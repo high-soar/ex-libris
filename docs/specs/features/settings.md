@@ -114,7 +114,7 @@ related_tests:
    - 公開書誌 API 3 種（NDL サーチ / AniList / Google Books）がいずれも API キー未設定のまま利用可能であること、および Google Books の共有クォータ制限（`429`）を回避したい場合のみ任意の API キーを端末ローカル（`syncMeta['metadataSettingsJson']`）へ保存できることを案内する。
    - **現在の設定状態バッジ**（`data-testid="google-books-api-key-status"`）：未設定時は `"未設定（キーレス）"`、設定済み時は `"設定済み（マスク保護）"` を表示する（保存済みキーの平文は DOM や入力欄へ再表示しない）。
    - **任意 API キー登録・削除フォーム**:
-     - パスワード型テキスト入力（`type="password"`, `autoComplete="off"`, `data-testid="google-books-api-key-input"`）＋ **「キーを保存」ボタン**（`data-testid="save-google-books-api-key-button"`：入力非空かつ保存中でないとき活性）。
+     - パスワード型テキスト入力（`type="password"`, `autoComplete="off"`, `data-testid="google-books-api-key-input"`）＋ **「キーを保存」ボタン**（`data-testid="save-google-books-api-key-button"`：入力非空かつ保存中でないとき活性。保存成功時は入力欄を即座に空文字へクリアする）。
      - 設定済み時のみ **「キーを削除」ボタン**（`data-testid="clear-google-books-api-key-button"`：保存中でないとき活性）を表示する。
      - 保存・削除成功時はステータス案内（`data-testid="metadata-settings-feedback"`）、失敗時はインラインエラーアラート（`role="alert"`, `data-testid="metadata-settings-error"`）を表示する。
 8. **モーダル：アプリ内 Drive フォルダ階層選択（`DriveFolderPickerModal`）**:
@@ -174,4 +174,4 @@ related_tests:
 | `AC-ST-07` | `SCR-04` の全コンポーネントが 1対1 の `*.stories.tsx`・親子分離 `*.test.tsx`（C0/C1/Functions/Lines 100%）・決定的初期状態注入による 1280px/375px VRT を PASS する。                                                                                                                                                       |
 | `AC-ST-08` | 連携済み かつ 有効ルート 1 件以上のとき `/settings` から「今すぐ同期（差分）」および「強制フルスキャン」を実行でき、最終同期日時・結果サマリ・失敗時エラー（`role="alert"`）が表示される（同期実行中はログアウト・ルート変更を `disabled` で排他保護しつつ、`TR-09` で `SCR-01` へ戻っても同期状態が共有継続される）。     |
 | `AC-ST-09` | `/settings` の `CoverExtractionSection` で表紙抽出キューの状態バッジ・プログレスバー・内訳冊数（抽出済み／待機／エラー）を確認でき、連携済みかつエラー巻が 1 冊以上あるとき「エラー分を再試行」ボタンから再抽出を実行できる。                                                                                              |
-| `AC-ST-10` | `/settings` で登録済みルートフォルダごとに「書誌連携: ON/OFF」（`metadataFetchEnabled: 1                                                                                                                                                                                                                                   | 0`）を独立して切り替え・永続化でき（未連携時も操作可・Drive 同期中は `disabled`）、かつ `MetadataProviderSection` で Google Books 任意 API キーの保存・マスク状態表示・削除ができる。 |
+| `AC-ST-10` | `/settings` で登録済みルートフォルダごとに「書誌連携: ON/OFF」（`metadataFetchEnabled: 1 \| 0`）を独立して切り替え・永続化でき（未連携時も操作可・Drive 同期中は `disabled`）、かつ `MetadataProviderSection` で Google Books 任意 API キーの保存・マスク状態表示・削除ができる。                                          |

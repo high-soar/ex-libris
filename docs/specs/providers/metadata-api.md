@@ -58,7 +58,7 @@ related_tests:
 | `src/providers/metadata/ndlMetadataClient.ts`            | Layer 1 (Provider) | 国立国会図書館サーチ OpenSearch XML クライアント（ひらがな読み仮名正規化・著者生没年/役割整形・同一シリーズ巻重複集約）                                                    |
 | `src/providers/metadata/anilistMetadataClient.ts`        | Layer 1 (Provider) | AniList GraphQL API クライアント（ネタバレタグ除外・`rank >= 60` 抽出・主要ジャンル/タグ日本語辞書変換・連載状況正規化・既刊巻数抽出）                                     |
 | `src/providers/metadata/googleBooksMetadataClient.ts`    | Layer 1 (Provider) | Google Books API クライアント（任意 API キー付与対応・HTML 除去あらすじ抽出・キー未設定時 `429`/`403` リトライ抑止即時失敗）                                               |
-| `src/storage/repositories/metadataSettingsRepository.ts` | Layer 3 (Storage)  | `syncMeta['metadataSettingsJson']`（`{ version: 1, googleBooksApiKey: string                                                                                               | null }`）の FIFO 直列化・破損自動修復付き永続化リポジトリ |
+| `src/storage/repositories/metadataSettingsRepository.ts` | Layer 3 (Storage)  | `syncMeta['metadataSettingsJson']`（`{ version: 1, googleBooksApiKey: string \| null }`）の FIFO 直列化・破損自動修復付き永続化リポジトリ                                  |
 
 ---
 
@@ -148,10 +148,12 @@ export interface MetadataHttpClient {
    - リトライ可否オプション `shouldRetry?: (error: MetadataHttpError, attempt: number) => boolean` を受け取り、`GoogleBooksMetadataClient` は **API キー未設定時の `429` / `403` を `false`（リトライ抑止・即時失敗）** と指定できる。
 2. **リーダー閲覧最優先プリエンプション（`pause("reader")` / `resume("reader")`）**:
    - `MetadataRequestGate` は一時停止理由集合 `pauseReasons: Set<MetadataPauseReason>`（`v0.3 [1/4]` では `"reader"`）を保持する。
-   - `AppShell`（`src/App.tsx`）の `useLayoutEffect` で `route.name === "reader-local" || route.name === "reader-volume"` を検知した瞬間（および遷移ハンドラから）`metadataRequestController.pause("reader")` を同期呼び出しする。
+   - `AppShell`（`src/App.tsx`）の `useLayoutEffect` で `route.name === "reader-local" || route.name === "reader-volume"` を検知した瞬間（および `BookshelfPage` / `SeriesDetailPage` の遷移ハンドラから）`metadataRequestController.pause("reader")` を同期呼び出しする。
    - `pause("reader")` 発火時は、現在実行中・待機中（レート間隔待機およびリトライバックオフ待機含む）の全リクエストの内部 `AbortController.abort()` を即時発火し、進行中通信を `MetadataHttpError("ABORTED")` で中断する。
    - `isPaused() === true` の間に新規リクエストが到着した場合も、外部通信を行わず即座に `MetadataHttpError("ABORTED")` を返してリーダー Fast-Path の帯域を 100% 保護する。
    - 非リーダー画面へ復帰した際は `metadataRequestController.resume("reader")` で一時停止を解除する。
+3. **テスト初期化契約（`resetForTest()`）**:
+   - `MetadataRequestController` は `resetForTest(): void` を提供し、全進行中リクエストの内部 `AbortController.abort()`・プロバイダ別 `lastCompletedAt`・直列キュー参照・`pauseReasons` 集合を初期状態へ戻す。`ServiceProvider` の `window.__exLibrisServices.resetTestDb()` から `mockMetadataHttpClient?.reset()` とあわせて一括呼び出しする。
 
 ---
 
@@ -225,7 +227,10 @@ export interface MetadataProviderClient {
    - `POST https://graphql.anilist.co`（`Content-Type: application/json`, `Accept: application/json`）
    - GraphQL クエリ変数: `{ search: trimmedTitle, perPage: maxResults }`
    - 取得フィールド: `Page(page: 1, perPage: $perPage) { media(search: $search, type: MANGA, sort: SEARCH_MATCH) { id title { native romaji english } status volumes genres tags { name rank isMediaSpoiler } staff(perPage: 10) { edges { role node { name { native full } } } } } }`
-   - レスポンス JSON に `errors` 配列が含まれ `data?.Page?.media` が欠落している場合は診断ログ記録の上で `MetadataHttpError("CLIENT_ERROR" | "SERVER_ERROR")` として扱う（`404 Not Found` 応答は該当なし `[]` として安全に扱う）。
+   - **応答エラー・異常 JSON 分類契約**:
+     - HTTP `404 Not Found` 応答は該当なし `[]` として安全に返す。
+     - HTTP `2xx` 応答の `bodyText` が JSON パース失敗または非プレーンオブジェクトの場合は診断ログ記録の上で `MetadataHttpError("SERVER_ERROR", { httpStatus: response.status, isRetryable: false })` を送出する。
+     - レスポンス JSON に非空 `errors` 配列が含まれ `data?.Page?.media` が欠落している場合は診断ログ記録の上で、`errors` 要素の `status` に `429` を含むなら `MetadataHttpError("RATE_LIMITED", { httpStatus: 429, isRetryable: true })`、`status >= 500` を含むなら `MetadataHttpError("SERVER_ERROR", { httpStatus: maxStatus, isRetryable: true })`、それ以外は `MetadataHttpError("CLIENT_ERROR", { httpStatus: firstStatus ?? 400, isRetryable: false })` を送出する。
 2. **正規化規約**:
    - `externalId`: `String(media.id)`
    - `title`: `media.title.native || media.title.romaji || media.title.english`（すべて空の不正要素はスキップ）
@@ -250,9 +255,10 @@ export interface MetadataProviderClient {
      - `printType=books`
      - `maxResults`: `Math.min(20, Math.max(1, maxResults))`
      - `key`: `MetadataSettingsRepository`（または注入プロバイダ関数 `getApiKey()`）が非空の任意 API キーを返した場合のみ付与する（未設定時はキーレスで送信）。
-2. **共有クォータ `429`/`403` 時の即時失敗ポリシー**:
-   - キーレス動作時（`hasApiKey === false`）に `429` または `403` を受信した場合は、共有プロジェクトクォータ枯渇とみなし、バックオフ待機・リトライを行わず即座に `MetadataHttpError("RATE_LIMITED", { httpStatus, isRetryable: false })` を送出する（後続 `#124` の自動名寄せオーケストレータが NDL / AniList の結果だけで遅延なく処理継続できるようにする）。
+2. **共有クォータ `429`/`403` 時の即時失敗・エラー正規化ポリシー**:
+   - キーレス動作時（`hasApiKey === false`）は、`MetadataRequestController` の `shouldRetry` で `error.httpStatus === 429 || error.httpStatus === 403` のリトライを抑止した上で、`GoogleBooksMetadataClient` 側で同エラーを捕捉し、共有プロジェクトクォータ枯渇として明示的に **`MetadataHttpError("RATE_LIMITED", { httpStatus: error.httpStatus, url: error.url, retryAfterMs: error.retryAfterMs, isRetryable: false })`** へ正規化して再送出する（後続 `#124` の自動名寄せオーケストレータが NDL / AniList の結果だけで遅延なく処理継続できるようにする）。
    - 任意 API キー設定時（`hasApiKey === true`）は通常の `429`/`5xx` 最大 2 回バックオフを適用する。
+   - HTTP `2xx` 応答の `bodyText` が JSON パース失敗または非プレーンオブジェクトの場合は診断ログ記録の上で `MetadataHttpError("SERVER_ERROR", { httpStatus: response.status, isRetryable: false })` を送出する。
 3. **正規化規約**:
    - `items` 未存在または空配列の場合は `[]` を返す。
    - `externalId`: `item.id`
@@ -273,21 +279,21 @@ export interface MetadataProviderClient {
   - `getSettings(): Promise<MetadataSettings>`（未保存時は `{ googleBooksApiKey: null }`。JSON 破損・非プレーンオブジェクト・非文字列/不正型時は破損レコードを `syncMeta` から自動削除して `{ googleBooksApiKey: null }` へフォールバック）
   - `saveGoogleBooksApiKey(apiKey: string): Promise<MetadataSettings>`（前後空白トリム。空文字の場合は `clearGoogleBooksApiKey()` と同等に `null` として保存）
   - `clearGoogleBooksApiKey(): Promise<MetadataSettings>`（`googleBooksApiKey: null` で保存またはキー削除）
-- UI 上でのマスク表示規約: 保存済みキーは入力欄へ平文再表示せず、状態バッジ（`設定済み（末尾4文字または固定マスク表示）`）および「キーを削除」導線で安全に管理する。
+- UI 上でのマスク保護規約: 保存済みキーは平文・部分文字列（末尾数文字等）を一切 DOM や入力欄へ露出せず、固定文言の状態バッジ **`"設定済み（マスク保護）"`**（未設定時は `"未設定（キーレス）"`）と保存成功時の入力欄即時クリア、および「キーを削除」導線で安全に管理する。
 
 ---
 
 ## 6. 受け入れ条件（`AC-MD-xx`）
 
-|   AC ID    | 受け入れ条件                                                                                                                                                                                                                                                                                                                       |
-| :--------: | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `AC-MD-01` | `capacitor.config.ts` の `CapacitorHttp.enabled: false` を維持したまま、`CapacitorMetadataHttpClient` が `CapacitorHttp.request()` で GET/POST 実行・タイムアウト・`AbortSignal`・`Retry-After` 解析・エラー分類を行い、Web/テスト環境は `MockMetadataHttpClient` 自動フォールバックで外部通信ゼロ（`NFR-05`）を維持する。         |
-| `AC-MD-02` | `NdlMetadataClient` が OpenSearch XML（`DOMParser` 非依存純粋 TS パーサー）からタイトル・ひらがな正規化済み `titleReading`・生没年/役割整形済み `authors`・`publisher`・`label`・`ndlId`/`isbn` を抽出し、同一シリーズの複数巻を 1 候補へ集約できる。                                                                              |
-| `AC-MD-03` | `AnilistMetadataClient` が GraphQL POST で MANGA 検索し、ネタバレタグ除外・`rank >= 60` 抽出・主要ジャンル/タグ日本語辞書変換、`RELEASING`/`HIATUS` → `'ongoing'`・`FINISHED`/`CANCELLED` → `'completed'` 変換、`knownTotalVolumes`・`anilistId` 抽出を行える。                                                                    |
-| `AC-MD-04` | `GoogleBooksMetadataClient` が `volumes` API（任意 API キー付与対応）からタイトル・著者・出版社・HTML 除去済みプレーンテキスト `synopsis`・`googleBooksId`/`isbn` を抽出でき、キー未設定時の `429`/`403` はリトライせず即時失敗する。                                                                                              |
-| `AC-MD-05` | `MetadataRequestController` がプロバイダ別最小間隔制御（NDL/Google Books `1s`・AniList `2s`）、既定 `10s` タイムアウト、`429`（`Retry-After` 優先）/ `5xx` 最大 2 回指数バックオフ、および `pause("reader")` 時の進行中リクエスト即時 `abort()`・新規遮断を実行でき、`AppShell` `useLayoutEffect` で `SCR-03` 遷移と同期連動する。 |
-| `AC-MD-06` | `MetadataHttpError` および診断ログ（`diagnosticLogger`）に URL クエリ `key=...`・ヘッダ・エラー詳細が渡されても、API キー等の機密は必ず `[REDACTED]` へマスクされ平文が一切残らない。                                                                                                                                              |
-| `AC-MD-07` | Dexie `version(4)` で `driveSyncRoots` に `metadataFetchEnabled: 0                                                                                                                                                                                                                                                                 | 1`および`collections`/`seriesCollections` が加算定義され、`version(3)`既存データからのアップグレード時に既存行へ`metadataFetchEnabled: 1` が補完（`updatedAt` 非汚染）され、`DriveSyncRootsRepository.setMetadataFetchEnabled` が FIFO 直列化＋`updatedAt` 更新で動作する。 |
-| `AC-MD-08` | `MetadataSettingsRepository` が `syncMeta['metadataSettingsJson']` へ Google Books 任意 API キーを FIFO 直列化で保存・削除・取得でき、破損レコード時は自動削除して `null` へ安全フォールバックする。                                                                                                                               |
-| `AC-MD-09` | `SCR-04`（`/settings`）でルートフォルダ行ごとに「同期: 有効/無効」と「書誌連携: ON/OFF」を独立切替でき、かつ `MetadataProviderSection` で Google Books 任意 API キーの保存・マスク状態確認・削除ができる（未連携時ローカル操作可・Drive 同期中 `disabled`・保存中優先度 1 ブロック）。                                             |
-| `AC-MD-10` | `src/bridges/http/`, `src/providers/metadata/`, `src/storage/`, `src/features/settings/` の全対象モジュールが実通信ゼロのローカルフィクスチャ単体テスト（C0/C1/Functions/Lines 100%）および 1280px/375px VRT を PASS する。                                                                                                        |
+|   AC ID    | 受け入れ条件                                                                                                                                                                                                                                                                                                                                            |
+| :--------: | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `AC-MD-01` | `capacitor.config.ts` の `CapacitorHttp.enabled: false` を維持したまま、`CapacitorMetadataHttpClient` が `CapacitorHttp.request()` で GET/POST 実行・タイムアウト・`AbortSignal`・`Retry-After` 解析・エラー分類を行い、Web/テスト環境は `MockMetadataHttpClient` 自動フォールバックで外部通信ゼロ（`NFR-05`）を維持する。                              |
+| `AC-MD-02` | `NdlMetadataClient` が OpenSearch XML（`DOMParser` 非依存純粋 TS パーサー）からタイトル・ひらがな正規化済み `titleReading`・生没年/役割整形済み `authors`・`publisher`・`label`・`externalId`（NDL 書誌 ID）/`isbn` を抽出し、同一シリーズの複数巻を 1 候補へ集約できる。                                                                               |
+| `AC-MD-03` | `AnilistMetadataClient` が GraphQL POST で MANGA 検索し、ネタバレタグ除外・`rank >= 60` 抽出・主要ジャンル/タグ日本語辞書変換、`RELEASING`/`HIATUS` → `'ongoing'`・`FINISHED`/`CANCELLED` → `'completed'` 変換、`knownTotalVolumes`・`externalId`（AniList メディア ID）抽出、および GraphQL `errors`/不正 JSON の決定論的分類を行える。                |
+| `AC-MD-04` | `GoogleBooksMetadataClient` が `volumes` API（任意 API キー付与対応）からタイトル・著者・出版社・HTML 除去済みプレーンテキスト `synopsis`・`externalId`（Google Books ボリューム ID）/`isbn` を抽出でき、キー未設定時の `429`/`403` はリトライせず `MetadataHttpError("RATE_LIMITED", { isRetryable: false })` として即時失敗する。                     |
+| `AC-MD-05` | `MetadataRequestController` がプロバイダ別最小間隔制御（NDL/Google Books `1s`・AniList `2s`）、既定 `10s` タイムアウト、`429`（`Retry-After` 優先）/ `5xx` 最大 2 回指数バックオフ、および `pause("reader")` 時の進行中リクエスト即時 `abort()`・新規遮断を実行でき、`AppShell` `useLayoutEffect` およびリーダー遷移ハンドラと同期連動する。            |
+| `AC-MD-06` | `MetadataHttpError` および診断ログ（`diagnosticLogger`）に URL クエリ `key=...`・ヘッダ・エラー詳細が渡されても、API キー等の機密は必ず `[REDACTED]` へマスクされ平文が一切残らない。                                                                                                                                                                   |
+| `AC-MD-07` | Dexie `version(4)` で `driveSyncRoots` に `metadataFetchEnabled: 0 \| 1` および `collections` / `seriesCollections` が加算定義され、`version(3)` 既存データからのアップグレード時に既存行へ `metadataFetchEnabled: 1` が補完（`updatedAt` 非汚染）され、`DriveSyncRootsRepository.setMetadataFetchEnabled` が FIFO 直列化＋`updatedAt` 更新で動作する。 |
+| `AC-MD-08` | `MetadataSettingsRepository` が `syncMeta['metadataSettingsJson']` へ Google Books 任意 API キーを FIFO 直列化で保存・削除・取得でき、破損レコード時は自動削除して `null` へ安全フォールバックする。                                                                                                                                                    |
+| `AC-MD-09` | `SCR-04`（`/settings`）でルートフォルダ行ごとに「同期: 有効/無効」と「書誌連携: ON/OFF」を独立切替でき、かつ `MetadataProviderSection` で Google Books 任意 API キーの保存（入力欄クリア）・`"設定済み（マスク保護）"` 表示・削除ができる（未連携時ローカル操作可・Drive 同期中 `disabled`・保存中優先度 1 ブロック）。                                 |
+| `AC-MD-10` | `src/bridges/http/`, `src/providers/metadata/`, `src/storage/`, `src/features/settings/` の全対象モジュールが実通信ゼロのローカルフィクスチャ単体テスト（C0/C1/Functions/Lines 100%）および 1280px/375px VRT を PASS する。                                                                                                                             |
