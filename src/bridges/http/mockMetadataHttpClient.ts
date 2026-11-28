@@ -1,3 +1,8 @@
+import {
+  classifyHttpStatusError,
+  DEFAULT_METADATA_HTTP_TIMEOUT_MS,
+  MetadataHttpError,
+} from "./metadataHttpErrors";
 import type {
   MetadataHttpClient,
   MetadataHttpRequest,
@@ -19,23 +24,158 @@ export type MockMetadataHttpHandler =
     ) =>
       MockMetadataHttpRouteResponse | Promise<MockMetadataHttpRouteResponse>);
 
+interface PatternRoute {
+  readonly pattern: RegExp;
+  handler: MockMetadataHttpHandler;
+}
+
+function waitWithTimeoutAndAbort(
+  delayMs: number,
+  timeoutMs: number,
+  signal: AbortSignal | undefined,
+  url: string,
+): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    const onAbort = () => {
+      cleanup();
+      reject(
+        new MetadataHttpError(
+          "ABORTED",
+          `書誌 API リクエストが中断されました: ${url}`,
+          { url, isRetryable: false },
+        ),
+      );
+    };
+
+    const timeoutTimer = setTimeout(() => {
+      cleanup();
+      reject(
+        new MetadataHttpError(
+          "TIMEOUT",
+          `書誌 API リクエストがタイムアウトしました (${timeoutMs}ms): ${url}`,
+          { url, isRetryable: true },
+        ),
+      );
+    }, timeoutMs);
+
+    const delayTimer = setTimeout(() => {
+      cleanup();
+      resolve();
+    }, delayMs);
+
+    const cleanup = () => {
+      clearTimeout(delayTimer);
+      clearTimeout(timeoutTimer);
+      if (signal) {
+        signal.removeEventListener("abort", onAbort);
+      }
+    };
+
+    if (signal) {
+      signal.addEventListener("abort", onAbort, { once: true });
+    }
+  });
+}
+
 export class MockMetadataHttpClient implements MetadataHttpClient {
+  private readonly exactRoutes = new Map<string, MockMetadataHttpHandler>();
+  private readonly patternRoutes: PatternRoute[] = [];
+  private readonly recordedRequests: MetadataHttpRequest[] = [];
+
   setResponse(
-    _matcher: string | RegExp,
-    _handler: MockMetadataHttpHandler,
+    matcher: string | RegExp,
+    handler: MockMetadataHttpHandler,
   ): void {
-    // stub
+    if (typeof matcher === "string") {
+      this.exactRoutes.set(matcher, handler);
+      return;
+    }
+
+    const existing = this.patternRoutes.find(
+      (route) =>
+        route.pattern.source === matcher.source &&
+        route.pattern.flags === matcher.flags,
+    );
+    if (existing) {
+      existing.handler = handler;
+      return;
+    }
+    this.patternRoutes.push({ pattern: matcher, handler });
   }
 
   getRequests(): readonly MetadataHttpRequest[] {
-    return [];
+    return [...this.recordedRequests];
   }
 
   reset(): void {
-    // stub
+    this.exactRoutes.clear();
+    this.patternRoutes.length = 0;
+    this.recordedRequests.length = 0;
   }
 
-  async request(_options: MetadataHttpRequest): Promise<MetadataHttpResponse> {
-    throw new Error("Not implemented");
+  async request(options: MetadataHttpRequest): Promise<MetadataHttpResponse> {
+    if (options.signal?.aborted) {
+      throw new MetadataHttpError(
+        "ABORTED",
+        `書誌 API リクエストが中断されました: ${options.url}`,
+        { url: options.url, isRetryable: false },
+      );
+    }
+
+    this.recordedRequests.push(options);
+
+    const handler = this.resolveHandler(options.url);
+    if (!handler) {
+      throw new MetadataHttpError(
+        "CLIENT_ERROR",
+        `モックルートが未登録です: ${options.url}`,
+        {
+          httpStatus: 404,
+          url: options.url,
+          isRetryable: false,
+        },
+      );
+    }
+
+    const routeResponse =
+      typeof handler === "function" ? await handler(options) : handler;
+
+    if (routeResponse.delayMs !== undefined && routeResponse.delayMs > 0) {
+      const timeoutMs = options.timeoutMs ?? DEFAULT_METADATA_HTTP_TIMEOUT_MS;
+      await waitWithTimeoutAndAbort(
+        routeResponse.delayMs,
+        timeoutMs,
+        options.signal,
+        options.url,
+      );
+    }
+
+    if (routeResponse.error) {
+      throw routeResponse.error;
+    }
+
+    const status = routeResponse.status ?? 200;
+    const headers = routeResponse.headers ?? {};
+    const bodyText = routeResponse.bodyText ?? "";
+
+    if (status >= 200 && status < 300) {
+      return {
+        status,
+        url: options.url,
+        headers,
+        bodyText,
+      };
+    }
+
+    throw classifyHttpStatusError(status, options.url, headers);
+  }
+
+  private resolveHandler(url: string): MockMetadataHttpHandler | undefined {
+    const exact = this.exactRoutes.get(url);
+    if (exact) {
+      return exact;
+    }
+    const matched = this.patternRoutes.find((route) => route.pattern.test(url));
+    return matched?.handler;
   }
 }

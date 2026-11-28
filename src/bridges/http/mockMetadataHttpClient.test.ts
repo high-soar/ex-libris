@@ -168,12 +168,11 @@ describe("MockMetadataHttpClient", () => {
     midController.abort();
     await abortExpectation;
 
-    // タイムアウト前に完了する正常遅延応答
+    // タイムアウト前に完了する正常遅延応答（timeoutMs 省略時の既定値フォールバック含む）
     const okController = new AbortController();
     const okPromise = client.request({
       url: "https://example.com/slow",
       method: "GET",
-      timeoutMs: 1_000,
       signal: okController.signal,
     });
     await vi.advanceTimersByTimeAsync(500);
