@@ -2,7 +2,7 @@
 type: spec-provider
 title: "自炊ファイル名スマートパーサー仕様書（src/providers/filename/）"
 description: "日本の自炊マンガ・商業誌・同人誌 ZIP/CBZ ファイル名およびサブフォルダ名から作品タイトル・正規化名寄せキー・読み仮名初期値・著者・単巻/小数/合本/上下巻の巻数情報を決定論的に抽出する純粋 TypeScript パーサー仕様の正本"
-status: "Approved"
+status: "Review (#123)"
 updated: "2026-11-28"
 tags:
   [
@@ -22,6 +22,7 @@ related_specs:
   - docs/specs/features/bookshelf.md
   - docs/specs/features/series-detail.md
   - docs/specs/providers/google-drive.md
+  - docs/specs/providers/metadata-api.md
   - docs/guidelines/testing.md
 related_tests:
   - src/providers/filename/textNormalization.test.ts
