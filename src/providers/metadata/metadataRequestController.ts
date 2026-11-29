@@ -1,3 +1,4 @@
+import { MetadataHttpError } from "../../bridges/http/metadataHttpErrors";
 import type {
   MetadataHttpClient,
   MetadataHttpRequest,
@@ -28,30 +29,187 @@ export interface MetadataRequestControllerOptions {
   readonly rateLimits?: Partial<Record<MetadataProviderId, number>>;
 }
 
-export class MetadataRequestController implements MetadataRequestGate {
-  constructor(_options: MetadataRequestControllerOptions) {}
+function createAbortedError(url: string): MetadataHttpError {
+  return new MetadataHttpError(
+    "ABORTED",
+    `書誌 API リクエストが中断されました: ${url}`,
+    { url, isRetryable: false },
+  );
+}
 
-  pause(_reason: MetadataPauseReason): void {
-    // stub
+function sleepAbortable(
+  ms: number,
+  signal: AbortSignal,
+  url: string,
+): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(createAbortedError(url));
+    };
+
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+export class MetadataRequestController implements MetadataRequestGate {
+  private readonly httpClient: MetadataHttpClient;
+  private readonly now: () => number;
+  private readonly rateLimits: Record<MetadataProviderId, number>;
+  private readonly queues = new Map<MetadataProviderId, Promise<void>>();
+  private readonly lastCompletedAt = new Map<MetadataProviderId, number>();
+  private readonly activeControllers = new Set<AbortController>();
+  private readonly pauseReasons = new Set<MetadataPauseReason>();
+
+  constructor(options: MetadataRequestControllerOptions) {
+    this.httpClient = options.httpClient;
+    this.now = options.now ?? Date.now;
+    this.rateLimits = {
+      ...METADATA_RATE_LIMITS,
+      ...options.rateLimits,
+    };
   }
 
-  resume(_reason: MetadataPauseReason): void {
-    // stub
+  pause(reason: MetadataPauseReason): void {
+    this.pauseReasons.add(reason);
+    this.abortAllActive();
+  }
+
+  resume(reason: MetadataPauseReason): void {
+    this.pauseReasons.delete(reason);
   }
 
   isPaused(): boolean {
-    return false;
+    return this.pauseReasons.size > 0;
   }
 
   resetForTest(): void {
-    // stub
+    this.abortAllActive();
+    this.pauseReasons.clear();
+    this.lastCompletedAt.clear();
+    this.queues.clear();
   }
 
   async request(
-    _providerId: MetadataProviderId,
-    _request: MetadataHttpRequest,
-    _options?: MetadataExecuteOptions,
+    providerId: MetadataProviderId,
+    request: MetadataHttpRequest,
+    options?: MetadataExecuteOptions,
   ): Promise<MetadataHttpResponse> {
-    throw new Error("Not implemented");
+    const callerSignal = options?.signal ?? request.signal;
+    if (this.isPaused() || callerSignal?.aborted) {
+      throw createAbortedError(request.url);
+    }
+
+    const internalController = new AbortController();
+    this.activeControllers.add(internalController);
+
+    const onCallerAbort = () => {
+      internalController.abort();
+    };
+    if (callerSignal) {
+      callerSignal.addEventListener("abort", onCallerAbort, { once: true });
+    }
+
+    const previousQueue = this.queues.get(providerId) ?? Promise.resolve();
+    const taskPromise = previousQueue.then(() =>
+      this.executeWithRateLimitAndRetry(
+        providerId,
+        request,
+        internalController.signal,
+        options,
+      ),
+    );
+
+    const nextQueue = taskPromise.then(
+      () => undefined,
+      () => undefined,
+    );
+    this.queues.set(providerId, nextQueue);
+
+    try {
+      return await taskPromise;
+    } finally {
+      this.activeControllers.delete(internalController);
+      if (callerSignal) {
+        callerSignal.removeEventListener("abort", onCallerAbort);
+      }
+    }
+  }
+
+  private abortAllActive(): void {
+    for (const controller of this.activeControllers) {
+      controller.abort();
+    }
+    this.activeControllers.clear();
+  }
+
+  private async executeWithRateLimitAndRetry(
+    providerId: MetadataProviderId,
+    request: MetadataHttpRequest,
+    signal: AbortSignal,
+    options?: MetadataExecuteOptions,
+  ): Promise<MetadataHttpResponse> {
+    if (signal.aborted) {
+      throw createAbortedError(request.url);
+    }
+
+    const minIntervalMs = this.rateLimits[providerId];
+    const lastAt = this.lastCompletedAt.get(providerId);
+    if (lastAt !== undefined && minIntervalMs > 0) {
+      const remainingMs = minIntervalMs - (this.now() - lastAt);
+      if (remainingMs > 0) {
+        await sleepAbortable(remainingMs, signal, request.url);
+      }
+    }
+
+    const timeoutMs =
+      request.timeoutMs ??
+      options?.timeoutMs ??
+      DEFAULT_METADATA_REQUEST_TIMEOUT_MS;
+
+    const executeAttempt = async (
+      attempt: number,
+    ): Promise<MetadataHttpResponse> => {
+      try {
+        const response = await this.httpClient.request({
+          ...request,
+          timeoutMs,
+          signal,
+        });
+        this.lastCompletedAt.set(providerId, this.now());
+        return response;
+      } catch (error) {
+        this.lastCompletedAt.set(providerId, this.now());
+
+        if (signal.aborted) {
+          throw createAbortedError(request.url);
+        }
+
+        if (!(error instanceof MetadataHttpError)) {
+          throw error;
+        }
+
+        const allowRetry =
+          attempt < MAX_METADATA_RETRIES &&
+          error.isRetryable &&
+          (options?.shouldRetry ? options.shouldRetry(error, attempt) : true);
+
+        if (!allowRetry) {
+          throw error;
+        }
+
+        const backoffMs =
+          error.retryAfterMs ?? BASE_METADATA_BACKOFF_MS * 2 ** attempt;
+        await sleepAbortable(backoffMs, signal, request.url);
+        return executeAttempt(attempt + 1);
+      }
+    };
+
+    return executeAttempt(0);
   }
 }
