@@ -112,7 +112,7 @@ function evaluateAutoMatch(
 
 function pickFirstNonEmptyString(
   ...values: readonly (string | null | undefined)[]
-): string | undefined {
+): string | null {
   for (const value of values) {
     if (typeof value === "string") {
       const trimmed = value.trim();
@@ -121,12 +121,12 @@ function pickFirstNonEmptyString(
       }
     }
   }
-  return undefined;
+  return null;
 }
 
 function pickFirstNonEmptyArray(
   ...arrays: readonly (readonly string[] | undefined)[]
-): string[] | undefined {
+): string[] | null {
   for (const array of arrays) {
     if (array !== undefined && array.length > 0) {
       const cleaned = array
@@ -137,7 +137,53 @@ function pickFirstNonEmptyArray(
       }
     }
   }
-  return undefined;
+  return null;
+}
+
+function resolveThreeProviderFields(
+  byProvider: Partial<Record<MetadataProviderId, MetadataCandidate | null>>,
+): {
+  readonly titleReading: string | null;
+  readonly authors: string[] | null;
+  readonly publisher: string | null;
+  readonly label: string | null;
+  readonly tags: string[] | null;
+  readonly synopsis: string | null;
+  readonly publicationStatus: PublicationStatus;
+  readonly knownTotalVolumes: number | null;
+  readonly providerExternalIds: SeriesExternalIds;
+} {
+  const ndl = byProvider.ndl ?? null;
+  const anilist = byProvider.anilist ?? null;
+  const googleBooks = byProvider["google-books"] ?? null;
+
+  return {
+    titleReading: pickFirstNonEmptyString(ndl?.titleReading),
+    authors: pickFirstNonEmptyArray(
+      ndl?.authors,
+      anilist?.authors,
+      googleBooks?.authors,
+    ),
+    publisher: pickFirstNonEmptyString(ndl?.publisher, googleBooks?.publisher),
+    label: pickFirstNonEmptyString(ndl?.label),
+    tags: pickFirstNonEmptyArray(anilist?.tags),
+    synopsis: pickFirstNonEmptyString(googleBooks?.synopsis),
+    publicationStatus:
+      anilist !== null && anilist.publicationStatus !== "unknown"
+        ? anilist.publicationStatus
+        : "unknown",
+    knownTotalVolumes:
+      anilist !== null && anilist.knownTotalVolumes !== null
+        ? anilist.knownTotalVolumes
+        : null,
+    providerExternalIds: {
+      ...(ndl !== null ? { ndlId: ndl.externalId } : {}),
+      ...(anilist !== null ? { anilistId: anilist.externalId } : {}),
+      ...(googleBooks !== null
+        ? { googleBooksId: googleBooks.externalId }
+        : {}),
+    },
+  };
 }
 
 function isAbortedReason(reason: unknown): boolean {
@@ -190,45 +236,30 @@ export function mergeAutoEnrichmentPatch(
   series: SeriesRecord,
   bestByProvider: Partial<Record<MetadataProviderId, MetadataCandidate | null>>,
 ): AutoEnrichmentPatch {
-  const ndl = bestByProvider.ndl ?? null;
-  const anilist = bestByProvider.anilist ?? null;
-  const googleBooks = bestByProvider["google-books"] ?? null;
-
-  const externalIds: SeriesExternalIds = {
-    ...series.externalIds,
-    ...(ndl !== null ? { ndlId: ndl.externalId } : {}),
-    ...(anilist !== null ? { anilistId: anilist.externalId } : {}),
-    ...(googleBooks !== null ? { googleBooksId: googleBooks.externalId } : {}),
-  };
+  const resolved = resolveThreeProviderFields(bestByProvider);
 
   return {
-    titleReading:
-      pickFirstNonEmptyString(ndl?.titleReading) ?? series.titleReading,
-    authors: pickFirstNonEmptyArray(
-      ndl?.authors,
-      anilist?.authors,
-      googleBooks?.authors,
-    ) ?? [...series.authors],
-    publisher:
-      pickFirstNonEmptyString(ndl?.publisher, googleBooks?.publisher) ??
-      series.publisher,
-    label: pickFirstNonEmptyString(ndl?.label) ?? series.label,
-    tags: pickFirstNonEmptyArray(anilist?.tags) ?? [...series.tags],
-    synopsis: pickFirstNonEmptyString(googleBooks?.synopsis) ?? series.synopsis,
+    titleReading: resolved.titleReading ?? series.titleReading,
+    authors: resolved.authors ?? [...series.authors],
+    publisher: resolved.publisher ?? series.publisher,
+    label: resolved.label ?? series.label,
+    tags: resolved.tags ?? [...series.tags],
+    synopsis: resolved.synopsis ?? series.synopsis,
     publicationStatus:
-      anilist !== null && anilist.publicationStatus !== "unknown"
-        ? anilist.publicationStatus
+      resolved.publicationStatus !== "unknown"
+        ? resolved.publicationStatus
         : series.publicationStatus,
-    knownTotalVolumes:
-      anilist !== null && anilist.knownTotalVolumes !== null
-        ? anilist.knownTotalVolumes
-        : series.knownTotalVolumes,
-    externalIds,
+    knownTotalVolumes: resolved.knownTotalVolumes ?? series.knownTotalVolumes,
+    externalIds: {
+      ...series.externalIds,
+      ...resolved.providerExternalIds,
+    },
   };
 }
 
 interface CandidateGroupBucket {
   readonly groupKey: string;
+  readonly title: string;
   readonly order: number;
   readonly byProvider: Partial<Record<MetadataProviderId, MetadataCandidate>>;
 }
@@ -309,6 +340,7 @@ export async function searchMergedMetadataCandidates(
       if (bucket === undefined) {
         bucket = {
           groupKey,
+          title: candidate.title.trim(),
           order: nextOrder,
           byProvider: {},
         };
@@ -326,46 +358,21 @@ export async function searchMergedMetadataCandidates(
     const sources = PROVIDER_ORDER.filter(
       (provider) => bucket.byProvider[provider] !== undefined,
     );
-    const ndl = bucket.byProvider.ndl;
-    const anilist = bucket.byProvider.anilist;
-    const googleBooks = bucket.byProvider["google-books"];
-
-    const title = pickFirstNonEmptyString(
-      ndl?.title,
-      anilist?.title,
-      googleBooks?.title,
-    )!;
-
-    const externalIds: SeriesExternalIds = {
-      ...(ndl !== undefined ? { ndlId: ndl.externalId } : {}),
-      ...(anilist !== undefined ? { anilistId: anilist.externalId } : {}),
-      ...(googleBooks !== undefined
-        ? { googleBooksId: googleBooks.externalId }
-        : {}),
-    };
+    const resolved = resolveThreeProviderFields(bucket.byProvider);
 
     const merged: MergedMetadataCandidate = {
       groupKey: bucket.groupKey,
       sources,
-      title,
-      titleReading: pickFirstNonEmptyString(ndl?.titleReading) ?? null,
-      authors:
-        pickFirstNonEmptyArray(
-          ndl?.authors,
-          anilist?.authors,
-          googleBooks?.authors,
-        ) ?? [],
-      publisher:
-        pickFirstNonEmptyString(ndl?.publisher, googleBooks?.publisher) ?? null,
-      label: pickFirstNonEmptyString(ndl?.label) ?? null,
-      tags: pickFirstNonEmptyArray(anilist?.tags) ?? [],
-      synopsis: pickFirstNonEmptyString(googleBooks?.synopsis) ?? null,
-      publicationStatus:
-        anilist !== undefined && anilist.publicationStatus !== "unknown"
-          ? anilist.publicationStatus
-          : "unknown",
-      knownTotalVolumes: anilist?.knownTotalVolumes ?? null,
-      externalIds,
+      title: bucket.title,
+      titleReading: resolved.titleReading,
+      authors: resolved.authors ?? [],
+      publisher: resolved.publisher,
+      label: resolved.label,
+      tags: resolved.tags ?? [],
+      synopsis: resolved.synopsis,
+      publicationStatus: resolved.publicationStatus,
+      knownTotalVolumes: resolved.knownTotalVolumes,
+      externalIds: resolved.providerExternalIds,
     };
 
     return {

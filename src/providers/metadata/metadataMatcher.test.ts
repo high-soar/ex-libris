@@ -121,11 +121,21 @@ describe("metadataMatcher", () => {
         ),
       ).toBe(false);
 
-      // 副題除去後一致だがどちらかの著者が空の場合は棄却
+      // 副題除去後一致だがどちらかの著者が空または空白のみの場合は棄却
       expect(
         matchesAutoEnrichmentCandidate(
           "ダンジョン飯",
           [],
+          makeCandidate({
+            title: "ダンジョン飯 -ガイドブック-",
+            authors: ["九井諒子"],
+          }),
+        ),
+      ).toBe(false);
+      expect(
+        matchesAutoEnrichmentCandidate(
+          "ダンジョン飯",
+          ["   "],
           makeCandidate({
             title: "ダンジョン飯 -ガイドブック-",
             authors: ["九井諒子"],
@@ -142,6 +152,16 @@ describe("metadataMatcher", () => {
           }),
         ),
       ).toBe(false);
+      expect(
+        matchesAutoEnrichmentCandidate(
+          "ダンジョン飯 〜特別編〜",
+          ["九井諒子"],
+          makeCandidate({
+            title: "ダンジョン飯",
+            authors: ["九井諒子"],
+          }),
+        ),
+      ).toBe(true);
 
       // 部分一致や派生作品は棄却
       expect(
