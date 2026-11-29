@@ -297,26 +297,34 @@ describe("MetadataEnrichmentSchedulerCore", () => {
       }),
     ]);
 
-    const ndlClient = makeClient("ndl", async (q) => [
-      makeCandidate({
-        provider: "ndl",
-        externalId: "ndl-dungeon",
-        title: q.title,
-        titleReading: "だんじょんめし",
-        publisher: "KADOKAWA",
-        label: "ハルタコミックス",
-      }),
-    ]);
-    const anilistClient = makeClient("anilist", async (q) => [
-      makeCandidate({
-        provider: "anilist",
-        externalId: "ani-dungeon",
-        title: q.title,
-        tags: ["ファンタジー"],
-        publicationStatus: "completed",
-        knownTotalVolumes: 14,
-      }),
-    ]);
+    const ndlClient = makeClient("ndl", async (q) =>
+      q.title === "ダンジョン飯"
+        ? [
+            makeCandidate({
+              provider: "ndl",
+              externalId: "ndl-dungeon",
+              title: q.title,
+              titleReading: "だんじょんめし",
+              publisher: "KADOKAWA",
+              label: "ハルタコミックス",
+            }),
+          ]
+        : [],
+    );
+    const anilistClient = makeClient("anilist", async (q) =>
+      q.title === "ダンジョン飯"
+        ? [
+            makeCandidate({
+              provider: "anilist",
+              externalId: "ani-dungeon",
+              title: q.title,
+              tags: ["ファンタジー"],
+              publicationStatus: "completed",
+              knownTotalVolumes: 14,
+            }),
+          ]
+        : [],
+    );
     // キーレス Google Books 429 (isRetryable: false) でも他 API 一致なら resolved 保存
     const googleBooksClient = makeClient("google-books", async () => {
       throw new MetadataHttpError("RATE_LIMITED", "共有枠429", {

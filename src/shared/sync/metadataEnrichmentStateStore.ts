@@ -20,12 +20,26 @@ export interface MetadataEnrichmentState extends MetadataEnrichmentProgressSnaps
 }
 
 export const useMetadataEnrichmentStateStore = create<MetadataEnrichmentState>(
-  () => ({
+  (set) => ({
     ...INITIAL_METADATA_ENRICHMENT_SNAPSHOT,
-    applySnapshot: () => undefined,
+    applySnapshot: (snapshot) => {
+      set({
+        phase: snapshot.phase,
+        totalCount: snapshot.totalCount,
+        resolvedCount: snapshot.resolvedCount,
+        pendingCount: snapshot.pendingCount,
+        notFoundCount: snapshot.notFoundCount,
+        lockedCount: snapshot.lockedCount,
+        activeSeriesId: snapshot.activeSeriesId,
+        pauseReasons: [...snapshot.pauseReasons],
+      });
+    },
   }),
 );
 
 export function resetMetadataEnrichmentState(): void {
-  // Red stub
+  useMetadataEnrichmentStateStore.setState({
+    ...INITIAL_METADATA_ENRICHMENT_SNAPSHOT,
+    pauseReasons: [],
+  });
 }
