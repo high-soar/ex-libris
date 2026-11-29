@@ -139,6 +139,8 @@ interface GlobalServicesBuildParams {
   readonly driveSyncMetaRepo: DriveSyncMetaRepository;
   readonly mockDriveSyncClient?: MockDriveSyncClient;
   readonly coverExtractionScheduler: CoverExtractionScheduler;
+  readonly mockMetadataHttpClient?: MockMetadataHttpClient;
+  readonly metadataRequestController: MetadataRequestController;
 }
 
 const TEST_MOCK_AUTH_STORAGE_KEY = "exLibris:test:mockGoogleAuthSession";
@@ -253,12 +255,14 @@ function buildGlobalServicesState(
       if (isWebDriverEnvironment()) {
         params.coverExtractionScheduler.pause("test-harness");
       }
+      params.metadataRequestController.resetForTest();
       resetCoverExtractionState();
       resetBookshelfUiState();
       resetDriveSyncState();
       params.mockGoogleAuthAdapter?.reset();
       params.mockDriveFolderClient?.reset();
       params.mockDriveSyncClient?.reset();
+      params.mockMetadataHttpClient?.reset();
       await resetTestDb();
     },
     ...(params.mockGoogleAuthAdapter !== undefined
@@ -275,6 +279,10 @@ function buildGlobalServicesState(
       ? { mockDriveSyncClient: params.mockDriveSyncClient }
       : {}),
     coverExtractionScheduler: params.coverExtractionScheduler,
+    ...(params.mockMetadataHttpClient !== undefined
+      ? { mockMetadataHttpClient: params.mockMetadataHttpClient }
+      : {}),
+    metadataRequestController: params.metadataRequestController,
     setTestCoverExtractionAutoRun: (enabled: boolean) => {
       writeTestCoverExtractionAutoRun(enabled);
       if (enabled) {
@@ -707,46 +715,6 @@ export function ServiceProvider({
     };
   }, [resolvedCoverExtractionScheduler]);
 
-  useEffect(() => {
-    window.__exLibrisServices = buildGlobalServicesState({
-      appBridge: resolvedAppBridge,
-      mockGoogleAuthAdapter: resolvedMockGoogleAuthAdapter,
-      mockDriveFolderClient: resolvedMockDriveFolderClient,
-      driveSyncEngine: resolvedDriveSyncEngine,
-      seriesRepo: resolvedSeriesRepo,
-      volumesRepo: resolvedVolumesRepo,
-      driveSyncMetaRepo: resolvedDriveSyncMetaRepo,
-      mockDriveSyncClient: resolvedMockDriveSyncClient,
-      coverExtractionScheduler: resolvedCoverExtractionScheduler,
-    });
-  }, [
-    resolvedAppBridge,
-    resolvedMockGoogleAuthAdapter,
-    resolvedMockDriveFolderClient,
-    resolvedDriveSyncEngine,
-    resolvedSeriesRepo,
-    resolvedVolumesRepo,
-    resolvedDriveSyncMetaRepo,
-    resolvedMockDriveSyncClient,
-    resolvedCoverExtractionScheduler,
-  ]);
-
-  useEffect(() => {
-    if (
-      resolvedMockGoogleAuthAdapter === undefined ||
-      !shouldPersistTestMockAuth()
-    ) {
-      return undefined;
-    }
-    return resolvedGoogleAuthBridge.subscribeSession((session) => {
-      writePersistedMockAuthSession(
-        session !== null
-          ? { email: session.email, accessToken: session.accessToken }
-          : null,
-      );
-    });
-  }, [resolvedGoogleAuthBridge, resolvedMockGoogleAuthAdapter]);
-
   const resolvedMetadataSettingsRepo = useStableService(
     metadataSettingsRepo,
     createDefaultMetadataSettingsRepo,
@@ -755,6 +723,10 @@ export function ServiceProvider({
     metadataHttpClient,
     createDefaultMetadataHttpClient,
   );
+  const resolvedMockMetadataHttpClient =
+    resolvedMetadataHttpClient instanceof MockMetadataHttpClient
+      ? resolvedMetadataHttpClient
+      : undefined;
   const createDefaultMetadataRequestController = useCallback(
     () =>
       new MetadataRequestController({
@@ -792,13 +764,59 @@ export function ServiceProvider({
     () =>
       new GoogleBooksMetadataClient({
         requestController: resolvedMetadataRequestController,
+        getApiKey: async () =>
+          (await resolvedMetadataSettingsRepo.getSettings()).googleBooksApiKey,
       }),
-    [resolvedMetadataRequestController],
+    [resolvedMetadataRequestController, resolvedMetadataSettingsRepo],
   );
   const resolvedGoogleBooksMetadataClient = useStableService(
     googleBooksMetadataClient,
     createDefaultGoogleBooksMetadataClient,
   );
+
+  useEffect(() => {
+    window.__exLibrisServices = buildGlobalServicesState({
+      appBridge: resolvedAppBridge,
+      mockGoogleAuthAdapter: resolvedMockGoogleAuthAdapter,
+      mockDriveFolderClient: resolvedMockDriveFolderClient,
+      driveSyncEngine: resolvedDriveSyncEngine,
+      seriesRepo: resolvedSeriesRepo,
+      volumesRepo: resolvedVolumesRepo,
+      driveSyncMetaRepo: resolvedDriveSyncMetaRepo,
+      mockDriveSyncClient: resolvedMockDriveSyncClient,
+      coverExtractionScheduler: resolvedCoverExtractionScheduler,
+      mockMetadataHttpClient: resolvedMockMetadataHttpClient,
+      metadataRequestController: resolvedMetadataRequestController,
+    });
+  }, [
+    resolvedAppBridge,
+    resolvedMockGoogleAuthAdapter,
+    resolvedMockDriveFolderClient,
+    resolvedDriveSyncEngine,
+    resolvedSeriesRepo,
+    resolvedVolumesRepo,
+    resolvedDriveSyncMetaRepo,
+    resolvedMockDriveSyncClient,
+    resolvedCoverExtractionScheduler,
+    resolvedMockMetadataHttpClient,
+    resolvedMetadataRequestController,
+  ]);
+
+  useEffect(() => {
+    if (
+      resolvedMockGoogleAuthAdapter === undefined ||
+      !shouldPersistTestMockAuth()
+    ) {
+      return undefined;
+    }
+    return resolvedGoogleAuthBridge.subscribeSession((session) => {
+      writePersistedMockAuthSession(
+        session !== null
+          ? { email: session.email, accessToken: session.accessToken }
+          : null,
+      );
+    });
+  }, [resolvedGoogleAuthBridge, resolvedMockGoogleAuthAdapter]);
 
   const contextValue = useMemo<ServiceContextValue>(
     () => ({

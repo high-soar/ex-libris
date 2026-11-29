@@ -215,6 +215,8 @@ describe("ServiceProvider", () => {
       driveSyncMetaRepo: captured[0]?.driveSyncMetaRepo,
       mockDriveSyncClient: captured[0]?.driveSyncClient,
       coverExtractionScheduler: captured[0]?.coverExtractionScheduler,
+      mockMetadataHttpClient: captured[0]?.metadataHttpClient,
+      metadataRequestController: captured[0]?.metadataRequestController,
       setTestCoverExtractionAutoRun: expect.any(Function),
     });
 
@@ -612,6 +614,8 @@ describe("ServiceProvider", () => {
       volumesRepo: customVolumesRepo1,
       driveSyncMetaRepo: customSyncMetaRepo1,
       coverExtractionScheduler: customCoverScheduler1,
+      mockMetadataHttpClient: captured[0]?.metadataHttpClient,
+      metadataRequestController: captured[0]?.metadataRequestController,
       setTestCoverExtractionAutoRun: expect.any(Function),
     });
     expect("mockGoogleAuthAdapter" in window.__exLibrisServices!).toBe(false);
@@ -663,6 +667,8 @@ describe("ServiceProvider", () => {
       driveSyncMetaRepo: customSyncMetaRepo2,
       mockDriveSyncClient: customSyncClient2,
       coverExtractionScheduler: customCoverScheduler2,
+      mockMetadataHttpClient: captured[1]?.metadataHttpClient,
+      metadataRequestController: captured[1]?.metadataRequestController,
       setTestCoverExtractionAutoRun: expect.any(Function),
     });
     expect("mockGoogleAuthAdapter" in window.__exLibrisServices!).toBe(false);
