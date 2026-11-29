@@ -1,4 +1,26 @@
+import type {
+  MergedMetadataCandidate,
+  MetadataProviderSearchError,
+} from "../../providers/metadata/types";
 import type { SeriesDetailViewModel } from "../bookshelf/bookshelfViewModel";
+
+export interface SeriesDetailSearchModalSnapshot {
+  readonly isOpen: boolean;
+  readonly titleQuery?: string;
+  readonly authorQuery?: string;
+  readonly candidates?: readonly MergedMetadataCandidate[];
+  readonly providerErrors?: readonly MetadataProviderSearchError[];
+  readonly hasSearched?: boolean;
+  readonly isSearching?: boolean;
+  readonly isApplying?: boolean;
+  readonly errorMessage?: string | null;
+}
+
+export interface SeriesDetailEditModalSnapshot {
+  readonly isOpen: boolean;
+  readonly isSaving?: boolean;
+  readonly errorMessage?: string | null;
+}
 
 export type SeriesDetailPageInitialSnapshot =
   | { readonly kind: "loading" }
@@ -8,4 +30,8 @@ export type SeriesDetailPageInitialSnapshot =
       readonly viewModel: SeriesDetailViewModel;
       readonly isGoogleConnected?: boolean;
       readonly isSyncing?: boolean;
+      readonly searchModalState?: SeriesDetailSearchModalSnapshot;
+      readonly editModalState?: SeriesDetailEditModalSnapshot;
+      readonly isSavingMetadata?: boolean;
+      readonly metadataActionError?: string | null;
     };

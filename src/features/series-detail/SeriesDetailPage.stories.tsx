@@ -1,9 +1,16 @@
 import type { Meta, StoryObj } from "@storybook/react";
 import { ServiceProvider } from "../../app/ServiceProvider";
+import { NoopCoverExtractionScheduler } from "../../engine/cover/CoverExtractionSchedulerCore";
+import { NoopMetadataEnrichmentScheduler } from "../../providers/metadata/MetadataEnrichmentSchedulerCore";
+import type { MergedMetadataCandidate } from "../../providers/metadata/types";
 import { RouterProvider } from "../../shared/router/RouterProvider";
 import type { SeriesRecord, VolumeRecord } from "../../storage/types";
 import type { SeriesDetailViewModel } from "../bookshelf/bookshelfViewModel";
 import { SeriesDetailPage } from "./SeriesDetailPage";
+
+const STORY_COVER_SCHEDULER = new NoopCoverExtractionScheduler();
+const STORY_METADATA_ENRICHMENT_SCHEDULER =
+  new NoopMetadataEnrichmentScheduler();
 
 const SAMPLE_SERIES: SeriesRecord = {
   id: "series-dungeon",
@@ -127,6 +134,27 @@ const SAMPLE_VIEW_MODEL: SeriesDetailViewModel = {
   ],
 };
 
+const SAMPLE_CANDIDATES: readonly MergedMetadataCandidate[] = [
+  {
+    groupKey: "ダンジョン飯",
+    sources: ["ndl", "anilist", "google-books"],
+    title: "ダンジョン飯",
+    titleReading: "だんじょんめし",
+    authors: ["九井諒子"],
+    publisher: "KADOKAWA",
+    label: "ハルタコミックス",
+    tags: ["ファンタジー", "グルメ"],
+    synopsis: "迷宮の魔物を調理して食べる冒険記。",
+    publicationStatus: "completed",
+    knownTotalVolumes: 14,
+    externalIds: {
+      ndlId: "026000001",
+      anilistId: "86082",
+      googleBooksId: "gb-dungeon-01",
+    },
+  },
+];
+
 const meta: Meta<typeof SeriesDetailPage> = {
   title: "SeriesDetail/SeriesDetailPage",
   component: SeriesDetailPage,
@@ -135,7 +163,10 @@ const meta: Meta<typeof SeriesDetailPage> = {
   },
   decorators: [
     (Story) => (
-      <ServiceProvider>
+      <ServiceProvider
+        coverExtractionScheduler={STORY_COVER_SCHEDULER}
+        metadataEnrichmentScheduler={STORY_METADATA_ENRICHMENT_SCHEDULER}
+      >
         <RouterProvider initialPath="/series/series-dungeon">
           <Story />
         </RouterProvider>
@@ -207,6 +238,38 @@ export const WithCoverErrors: Story = {
       },
       isGoogleConnected: true,
       isSyncing: false,
+    },
+  },
+};
+
+/** 書誌候補再検索モーダルを開いた状態（背面 inert） */
+export const SearchModalOpen: Story = {
+  name: "書誌再検索モーダル表示中",
+  args: {
+    initialSnapshot: {
+      kind: "ready",
+      viewModel: SAMPLE_VIEW_MODEL,
+      searchModalState: {
+        isOpen: true,
+        titleQuery: "ダンジョン飯",
+        authorQuery: "九井諒子",
+        hasSearched: true,
+        candidates: SAMPLE_CANDIDATES,
+      },
+    },
+  },
+};
+
+/** 書誌手動編集モーダルを開いた状態（背面 inert） */
+export const EditModalOpen: Story = {
+  name: "書誌手動編集モーダル表示中",
+  args: {
+    initialSnapshot: {
+      kind: "ready",
+      viewModel: SAMPLE_VIEW_MODEL,
+      editModalState: {
+        isOpen: true,
+      },
     },
   },
 };
