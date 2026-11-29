@@ -7,19 +7,29 @@ import {
   useState,
 } from "react";
 import { useServices } from "../../app/serviceContext";
+import { MetadataHttpError } from "../../bridges/http/metadataHttpErrors";
 import { diagnosticLogger } from "../../diagnostics/diagnosticLogger";
+import { isAbortError } from "../../engine/zip/errors";
+import { searchMergedMetadataCandidates } from "../../providers/metadata/metadataMatcher";
+import type {
+  MergedMetadataCandidate,
+  MetadataProviderSearchError,
+} from "../../providers/metadata/types";
 import { buildReaderVolumePath } from "../../shared/router/routeMatcher";
 import { useRouter } from "../../shared/router/routerContext";
 import { useDriveSyncStateStore } from "../../shared/sync/driveSyncStateStore";
 import { useViewportVolumeObserver } from "../../shared/ui/useViewportVolumeObserver";
+import type { UpdateManualMetadataInput } from "../../storage/repositories/seriesRepository";
 import type { ReadingProgressRecord } from "../../storage/types";
 import { useBookshelfUiStateStore } from "../bookshelf/bookshelfUiStateStore";
 import {
   type SeriesDetailViewModel,
   buildSeriesDetailViewModel,
 } from "../bookshelf/bookshelfViewModel";
+import { MetadataSearchModal } from "./MetadataSearchModal";
 import { SeriesDetailEmptyState } from "./SeriesDetailEmptyState";
 import { SeriesDetailHeader } from "./SeriesDetailHeader";
+import { SeriesMetadataEditModal } from "./SeriesMetadataEditModal";
 import { SeriesSummaryCard } from "./SeriesSummaryCard";
 import { SeriesVolumeListSection } from "./SeriesVolumeListSection";
 import type { SeriesDetailPageInitialSnapshot } from "./types";
@@ -30,13 +40,23 @@ export interface SeriesDetailPageProps {
   readonly onRegisterModalBack?: (closeModalFn: (() => void) | null) => void;
 }
 
+const ALL_PROVIDER_COUNT = 3;
+
 function formatErrorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+function isAbortedSearchError(error: unknown): boolean {
+  return (
+    isAbortError(error) ||
+    (error instanceof MetadataHttpError && error.code === "ABORTED")
+  );
 }
 
 export function SeriesDetailPage({
   seriesId,
   initialSnapshot,
+  onRegisterModalBack,
 }: SeriesDetailPageProps): ReactNode {
   const {
     googleAuthBridge,
@@ -46,8 +66,12 @@ export function SeriesDetailPage({
     readingProgressRepo,
     coverExtractionScheduler,
     metadataRequestController,
+    ndlMetadataClient,
+    anilistMetadataClient,
+    googleBooksMetadataClient,
+    metadataEnrichmentScheduler,
   } = useServices();
-  const { navigate, back } = useRouter();
+  const { navigate, back, setBackBlocked } = useRouter();
   const saveSeriesDetailScroll = useBookshelfUiStateStore(
     (state) => state.saveSeriesDetailScroll,
   );
@@ -60,25 +84,104 @@ export function SeriesDetailPage({
   const syncPhase = useDriveSyncStateStore((state) => state.phase);
 
   const hasSnapshot = initialSnapshot !== undefined;
+  const readySnapshot =
+    initialSnapshot?.kind === "ready" ? initialSnapshot : null;
+
   const mainRef = useRef<HTMLElement | null>(null);
+  const openSearchButtonRef = useRef<HTMLButtonElement | null>(null);
+  const openEditButtonRef = useRef<HTMLButtonElement | null>(null);
+  const isMountedRef = useRef<boolean>(true);
+  const searchAbortRef = useRef<AbortController | null>(null);
+  const searchEpochRef = useRef<number>(0);
+
   const [isSettled, setIsSettled] = useState<boolean>(
     hasSnapshot ? initialSnapshot.kind !== "loading" : false,
   );
   const [viewModel, setViewModel] = useState<SeriesDetailViewModel | null>(
-    initialSnapshot?.kind === "ready" ? initialSnapshot.viewModel : null,
+    readySnapshot?.viewModel ?? null,
   );
   const [isGoogleConnected, setIsGoogleConnected] = useState<boolean>(() => {
     if (hasSnapshot) {
-      return initialSnapshot.kind === "ready"
-        ? (initialSnapshot.isGoogleConnected ?? true)
+      return readySnapshot !== null
+        ? (readySnapshot.isGoogleConnected ?? true)
         : false;
     }
     return googleAuthBridge.getCachedSession() !== null;
   });
 
+  const [isSearchModalOpen, setIsSearchModalOpen] = useState<boolean>(
+    readySnapshot?.searchModalState?.isOpen ?? false,
+  );
+  const [searchTitleQuery, setSearchTitleQuery] = useState<string>(
+    readySnapshot?.searchModalState?.titleQuery ?? "",
+  );
+  const [searchAuthorQuery, setSearchAuthorQuery] = useState<string>(
+    readySnapshot?.searchModalState?.authorQuery ?? "",
+  );
+  const [searchCandidates, setSearchCandidates] = useState<
+    readonly MergedMetadataCandidate[]
+  >(readySnapshot?.searchModalState?.candidates ?? []);
+  const [searchProviderErrors, setSearchProviderErrors] = useState<
+    readonly MetadataProviderSearchError[]
+  >(readySnapshot?.searchModalState?.providerErrors ?? []);
+  const [hasSearched, setHasSearched] = useState<boolean>(
+    readySnapshot?.searchModalState?.hasSearched ?? false,
+  );
+  const [isSearching, setIsSearching] = useState<boolean>(
+    readySnapshot?.searchModalState?.isSearching ?? false,
+  );
+  const [isApplyingCandidate, setIsApplyingCandidate] = useState<boolean>(
+    readySnapshot?.searchModalState?.isApplying ?? false,
+  );
+  const [searchErrorMessage, setSearchErrorMessage] = useState<string | null>(
+    readySnapshot?.searchModalState?.errorMessage ?? null,
+  );
+
+  const [isEditModalOpen, setIsEditModalOpen] = useState<boolean>(
+    readySnapshot?.editModalState?.isOpen ?? false,
+  );
+  const [isSavingEdit, setIsSavingEdit] = useState<boolean>(
+    readySnapshot?.editModalState?.isSaving ?? false,
+  );
+  const [editErrorMessage, setEditErrorMessage] = useState<string | null>(
+    readySnapshot?.editModalState?.errorMessage ?? null,
+  );
+
+  const [isTogglingLock, setIsTogglingLock] = useState<boolean>(
+    readySnapshot?.isSavingMetadata ?? false,
+  );
+  const [metadataActionError, setMetadataActionError] = useState<string | null>(
+    readySnapshot?.metadataActionError ?? null,
+  );
+
+  const isAnyModalOpen = isSearchModalOpen || isEditModalOpen;
+  const isSavingMetadata =
+    isApplyingCandidate || isSavingEdit || isTogglingLock;
+
+  const viewModelRef = useRef<SeriesDetailViewModel | null>(viewModel);
+  viewModelRef.current = viewModel;
+  const searchTitleQueryRef = useRef<string>(searchTitleQuery);
+  searchTitleQueryRef.current = searchTitleQuery;
+  const searchAuthorQueryRef = useRef<string>(searchAuthorQuery);
+  searchAuthorQueryRef.current = searchAuthorQuery;
+  const isSearchModalOpenRef = useRef<boolean>(isSearchModalOpen);
+  isSearchModalOpenRef.current = isSearchModalOpen;
+  const isEditModalOpenRef = useRef<boolean>(isEditModalOpen);
+  isEditModalOpenRef.current = isEditModalOpen;
+  const isSearchingRef = useRef<boolean>(isSearching);
+  isSearchingRef.current = isSearching;
+  const isApplyingCandidateRef = useRef<boolean>(isApplyingCandidate);
+  isApplyingCandidateRef.current = isApplyingCandidate;
+  const isSavingEditRef = useRef<boolean>(isSavingEdit);
+  isSavingEditRef.current = isSavingEdit;
+  const isTogglingLockRef = useRef<boolean>(isTogglingLock);
+  isTogglingLockRef.current = isTogglingLock;
+  const isSavingMetadataRef = useRef<boolean>(isSavingMetadata);
+  isSavingMetadataRef.current = isSavingMetadata;
+
   const effectiveIsSyncing = hasSnapshot
-    ? initialSnapshot.kind === "ready"
-      ? (initialSnapshot.isSyncing ?? false)
+    ? readySnapshot !== null
+      ? (readySnapshot.isSyncing ?? false)
       : false
     : syncPhase === "syncing";
   const canRetryCovers = isGoogleConnected && !effectiveIsSyncing;
@@ -100,6 +203,22 @@ export function SeriesDetailPage({
     pendingVolumeIds,
     enabled: !hasSnapshot,
   });
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      searchAbortRef.current?.abort();
+      searchAbortRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    setBackBlocked(isSavingMetadata);
+    return () => {
+      setBackBlocked(false);
+    };
+  }, [isSavingMetadata, setBackBlocked]);
 
   useEffect(() => {
     if (hasSnapshot) {
@@ -181,6 +300,26 @@ export function SeriesDetailPage({
       });
     });
   }, [coverExtractionScheduler, hasSnapshot, seriesId]);
+
+  useEffect(() => {
+    if (hasSnapshot) {
+      return;
+    }
+    return metadataEnrichmentScheduler.subscribeSeriesUpdated((event) => {
+      if (event.series.id !== seriesId) {
+        return;
+      }
+      setViewModel((prev) => {
+        if (prev === null || prev.series === event.series) {
+          return prev;
+        }
+        return {
+          ...prev,
+          series: event.series,
+        };
+      });
+    });
+  }, [hasSnapshot, metadataEnrichmentScheduler, seriesId]);
 
   useEffect(() => {
     if (hasSnapshot) {
@@ -284,6 +423,47 @@ export function SeriesDetailPage({
     clearSeriesDetailScroll();
   }, [isSettled, seriesId, clearSeriesDetailScroll]);
 
+  const handleCloseMetadataSearch = useCallback(() => {
+    if (isApplyingCandidateRef.current) {
+      return;
+    }
+    searchEpochRef.current += 1;
+    searchAbortRef.current?.abort();
+    searchAbortRef.current = null;
+    isSearchingRef.current = false;
+    setIsSearching(false);
+    setIsSearchModalOpen(false);
+  }, []);
+
+  const handleCloseMetadataEdit = useCallback(() => {
+    if (isSavingEditRef.current) {
+      return;
+    }
+    setIsEditModalOpen(false);
+  }, []);
+
+  const handleCloseActiveModal = useCallback(() => {
+    if (isSavingMetadataRef.current) {
+      return;
+    }
+    if (isSearchModalOpenRef.current) {
+      handleCloseMetadataSearch();
+      return;
+    }
+    handleCloseMetadataEdit();
+  }, [handleCloseMetadataEdit, handleCloseMetadataSearch]);
+
+  useEffect(() => {
+    if (!isAnyModalOpen) {
+      onRegisterModalBack?.(null);
+      return;
+    }
+    onRegisterModalBack?.(handleCloseActiveModal);
+    return () => {
+      onRegisterModalBack?.(null);
+    };
+  }, [handleCloseActiveModal, isAnyModalOpen, onRegisterModalBack]);
+
   const handleBack = useCallback(() => {
     back();
   }, [back]);
@@ -293,6 +473,7 @@ export function SeriesDetailPage({
       saveSeriesDetailScroll(seriesId, window.scrollY);
       coverExtractionScheduler.pause("reader");
       metadataRequestController.pause("reader");
+      metadataEnrichmentScheduler.pause("reader");
       navigate(buildReaderVolumePath(volumeId), {
         readerOrigin: "series-detail",
         seriesId,
@@ -300,6 +481,7 @@ export function SeriesDetailPage({
     },
     [
       coverExtractionScheduler,
+      metadataEnrichmentScheduler,
       metadataRequestController,
       navigate,
       saveSeriesDetailScroll,
@@ -311,56 +493,360 @@ export function SeriesDetailPage({
     void coverExtractionScheduler.retryFailedCovers({ seriesId });
   }, [coverExtractionScheduler, seriesId]);
 
+  const handleOpenMetadataSearch = useCallback(() => {
+    const current = viewModelRef.current;
+    if (
+      current === null ||
+      isSavingMetadataRef.current ||
+      isSearchModalOpenRef.current ||
+      isEditModalOpenRef.current
+    ) {
+      return;
+    }
+    setSearchTitleQuery(current.series.title);
+    setSearchAuthorQuery(current.series.authors[0] ?? "");
+    setSearchCandidates([]);
+    setSearchProviderErrors([]);
+    setHasSearched(false);
+    setSearchErrorMessage(null);
+    setMetadataActionError(null);
+    setIsSearchModalOpen(true);
+  }, []);
+
+  const handleOpenMetadataEdit = useCallback(() => {
+    if (
+      viewModelRef.current === null ||
+      isSavingMetadataRef.current ||
+      isSearchModalOpenRef.current ||
+      isEditModalOpenRef.current
+    ) {
+      return;
+    }
+    setEditErrorMessage(null);
+    setMetadataActionError(null);
+    setIsEditModalOpen(true);
+  }, []);
+
+  const handleSearchMetadata = useCallback(async () => {
+    if (isSearchingRef.current || isApplyingCandidateRef.current) {
+      return;
+    }
+    const trimmedTitle = searchTitleQueryRef.current.trim();
+    if (trimmedTitle.length === 0) {
+      return;
+    }
+    const trimmedAuthor = searchAuthorQueryRef.current.trim();
+
+    searchEpochRef.current += 1;
+    const requestEpoch = searchEpochRef.current;
+    const controller = new AbortController();
+    searchAbortRef.current = controller;
+
+    isSearchingRef.current = true;
+    setIsSearching(true);
+    setSearchErrorMessage(null);
+    setSearchProviderErrors([]);
+
+    try {
+      const result = await searchMergedMetadataCandidates({
+        query: {
+          title: trimmedTitle,
+          ...(trimmedAuthor.length > 0 ? { authors: [trimmedAuthor] } : {}),
+          maxResults: 5,
+        },
+        ndlClient: ndlMetadataClient,
+        anilistClient: anilistMetadataClient,
+        googleBooksClient: googleBooksMetadataClient,
+        signal: controller.signal,
+      });
+      if (!isMountedRef.current || searchEpochRef.current !== requestEpoch) {
+        return;
+      }
+      if (
+        result.candidates.length === 0 &&
+        result.providerErrors.length === ALL_PROVIDER_COUNT
+      ) {
+        setSearchCandidates([]);
+        setSearchProviderErrors([]);
+        setSearchErrorMessage(
+          "書誌候補の検索に失敗しました。通信環境を確認して再試行してください。",
+        );
+        setHasSearched(true);
+        return;
+      }
+      setSearchCandidates(result.candidates);
+      setSearchProviderErrors(result.providerErrors);
+      setHasSearched(true);
+    } catch (error: unknown) {
+      if (
+        !isMountedRef.current ||
+        searchEpochRef.current !== requestEpoch ||
+        isAbortedSearchError(error)
+      ) {
+        return;
+      }
+      diagnosticLogger.warn(
+        "series-detail",
+        "書誌候補の検索に失敗しました",
+        formatErrorMessage(error),
+      );
+      setSearchCandidates([]);
+      setSearchProviderErrors([]);
+      setSearchErrorMessage(
+        "書誌候補の検索に失敗しました。通信環境を確認して再試行してください。",
+      );
+      setHasSearched(true);
+    } finally {
+      if (searchAbortRef.current === controller) {
+        searchAbortRef.current = null;
+      }
+      if (isMountedRef.current && searchEpochRef.current === requestEpoch) {
+        isSearchingRef.current = false;
+        setIsSearching(false);
+      }
+    }
+  }, [anilistMetadataClient, googleBooksMetadataClient, ndlMetadataClient]);
+
+  const handleApplyMetadataCandidate = useCallback(
+    async (candidate: MergedMetadataCandidate) => {
+      if (
+        isApplyingCandidateRef.current ||
+        isSearchingRef.current ||
+        viewModelRef.current === null
+      ) {
+        return;
+      }
+      isApplyingCandidateRef.current = true;
+      setIsApplyingCandidate(true);
+      setSearchErrorMessage(null);
+
+      try {
+        const updatedSeries = await seriesRepo.applyMetadataCandidate(
+          seriesId,
+          candidate,
+        );
+        if (!isMountedRef.current) {
+          return;
+        }
+        if (updatedSeries !== null) {
+          setViewModel((prev) => ({ ...prev!, series: updatedSeries }));
+        }
+        void metadataEnrichmentScheduler.syncQueue();
+        setIsSearchModalOpen(false);
+      } catch (error: unknown) {
+        if (!isMountedRef.current) {
+          return;
+        }
+        diagnosticLogger.warn(
+          "series-detail",
+          "書誌候補の適用に失敗しました",
+          formatErrorMessage(error),
+        );
+        setSearchErrorMessage(
+          "書誌候補の適用に失敗しました。時間をおいて再試行してください。",
+        );
+      } finally {
+        if (isMountedRef.current) {
+          isApplyingCandidateRef.current = false;
+          setIsApplyingCandidate(false);
+        }
+      }
+    },
+    [metadataEnrichmentScheduler, seriesId, seriesRepo],
+  );
+
+  const handleSaveManualMetadata = useCallback(
+    async (input: UpdateManualMetadataInput) => {
+      if (isSavingEditRef.current || viewModelRef.current === null) {
+        return;
+      }
+      isSavingEditRef.current = true;
+      setIsSavingEdit(true);
+      setEditErrorMessage(null);
+
+      try {
+        const updatedSeries = await seriesRepo.updateManualMetadata(
+          seriesId,
+          input,
+        );
+        if (!isMountedRef.current) {
+          return;
+        }
+        if (updatedSeries !== null) {
+          setViewModel((prev) => ({ ...prev!, series: updatedSeries }));
+        }
+        void metadataEnrichmentScheduler.syncQueue();
+        setIsEditModalOpen(false);
+      } catch (error: unknown) {
+        if (!isMountedRef.current) {
+          return;
+        }
+        diagnosticLogger.warn(
+          "series-detail",
+          "書誌情報の保存に失敗しました",
+          formatErrorMessage(error),
+        );
+        setEditErrorMessage(
+          "書誌情報の保存に失敗しました。時間をおいて再試行してください。",
+        );
+      } finally {
+        if (isMountedRef.current) {
+          isSavingEditRef.current = false;
+          setIsSavingEdit(false);
+        }
+      }
+    },
+    [metadataEnrichmentScheduler, seriesId, seriesRepo],
+  );
+
+  const handleToggleMetadataLock = useCallback(async () => {
+    const current = viewModelRef.current;
+    if (
+      isTogglingLockRef.current ||
+      isSavingMetadataRef.current ||
+      current === null
+    ) {
+      return;
+    }
+    const previousSeries = current.series;
+    const nextLocked = !previousSeries.metadataLocked;
+
+    isTogglingLockRef.current = true;
+    setIsTogglingLock(true);
+    setMetadataActionError(null);
+    setViewModel((prev) => ({
+      ...prev!,
+      series: { ...prev!.series, metadataLocked: nextLocked },
+    }));
+
+    try {
+      const updatedSeries = await seriesRepo.setMetadataLocked(
+        seriesId,
+        nextLocked,
+      );
+      if (!isMountedRef.current) {
+        return;
+      }
+      setViewModel((prev) => ({
+        ...prev!,
+        series: updatedSeries ?? previousSeries,
+      }));
+      void metadataEnrichmentScheduler.syncQueue();
+    } catch (error: unknown) {
+      if (!isMountedRef.current) {
+        return;
+      }
+      setViewModel((prev) => ({ ...prev!, series: previousSeries }));
+      diagnosticLogger.warn(
+        "series-detail",
+        "書誌ロック状態の更新に失敗しました",
+        formatErrorMessage(error),
+      );
+      setMetadataActionError("書誌ロック状態の更新に失敗しました。");
+    } finally {
+      if (isMountedRef.current) {
+        isTogglingLockRef.current = false;
+        setIsTogglingLock(false);
+      }
+    }
+  }, [metadataEnrichmentScheduler, seriesId, seriesRepo]);
+
   return (
     <div
       data-testid="series-detail-page"
       className="min-h-screen bg-slate-950 text-slate-100"
     >
-      <SeriesDetailHeader
-        title={viewModel?.series.title ?? null}
-        onBack={handleBack}
-      />
+      <div data-testid="series-detail-main-content" inert={isAnyModalOpen}>
+        <SeriesDetailHeader
+          title={viewModel?.series.title ?? null}
+          isBackBlocked={isSavingMetadata}
+          onBack={handleBack}
+        />
 
-      <main
-        ref={mainRef}
-        style={{
-          paddingBottom: "calc(2rem + env(safe-area-inset-bottom, 0px))",
-        }}
-        className="mx-auto max-w-4xl space-y-6 px-4 py-6 sm:px-6"
-      >
-        {!isSettled ? (
-          <div
-            data-testid="series-detail-loading"
-            role="status"
-            aria-live="polite"
-            className="rounded-2xl border border-slate-800 bg-slate-900/80 px-6 py-10 text-center text-sm text-slate-300"
-          >
-            シリーズ情報を読み込み中...
-          </div>
-        ) : viewModel === null ? (
-          <SeriesDetailEmptyState onBack={handleBack} />
-        ) : (
-          <>
-            <SeriesSummaryCard
-              series={viewModel.series}
-              representativeVolume={viewModel.representativeVolume}
-              volumeCount={viewModel.volumeCount}
-              completedCount={viewModel.completedCount}
-              quickLaunch={viewModel.quickLaunch}
-              onQuickRead={handleSelectVolume}
-              onOpenMetadataSearch={() => {}}
-              onOpenMetadataEdit={() => {}}
-              onToggleMetadataLock={() => {}}
-            />
-            <SeriesVolumeListSection
-              volumes={viewModel.volumes}
-              canRetryCovers={canRetryCovers}
-              onRetryFailedCovers={handleRetryFailedCovers}
-              onSelectVolume={handleSelectVolume}
-            />
-          </>
-        )}
-      </main>
+        <main
+          ref={mainRef}
+          style={{
+            paddingBottom: "calc(2rem + env(safe-area-inset-bottom, 0px))",
+          }}
+          className="mx-auto max-w-4xl space-y-6 px-4 py-6 sm:px-6"
+        >
+          {!isSettled ? (
+            <div
+              data-testid="series-detail-loading"
+              role="status"
+              aria-live="polite"
+              className="rounded-2xl border border-slate-800 bg-slate-900/80 px-6 py-10 text-center text-sm text-slate-300"
+            >
+              シリーズ情報を読み込み中...
+            </div>
+          ) : viewModel === null ? (
+            <SeriesDetailEmptyState onBack={handleBack} />
+          ) : (
+            <>
+              <SeriesSummaryCard
+                series={viewModel.series}
+                representativeVolume={viewModel.representativeVolume}
+                volumeCount={viewModel.volumeCount}
+                completedCount={viewModel.completedCount}
+                quickLaunch={viewModel.quickLaunch}
+                isSavingMetadata={isSavingMetadata}
+                metadataActionError={metadataActionError}
+                openSearchButtonRef={openSearchButtonRef}
+                openEditButtonRef={openEditButtonRef}
+                onQuickRead={handleSelectVolume}
+                onOpenMetadataSearch={handleOpenMetadataSearch}
+                onOpenMetadataEdit={handleOpenMetadataEdit}
+                onToggleMetadataLock={() => {
+                  void handleToggleMetadataLock();
+                }}
+              />
+              <SeriesVolumeListSection
+                volumes={viewModel.volumes}
+                canRetryCovers={canRetryCovers}
+                onRetryFailedCovers={handleRetryFailedCovers}
+                onSelectVolume={handleSelectVolume}
+              />
+            </>
+          )}
+        </main>
+      </div>
+
+      {viewModel !== null && (
+        <>
+          <MetadataSearchModal
+            isOpen={isSearchModalOpen}
+            titleQuery={searchTitleQuery}
+            authorQuery={searchAuthorQuery}
+            candidates={searchCandidates}
+            providerErrors={searchProviderErrors}
+            hasSearched={hasSearched}
+            isSearching={isSearching}
+            isApplying={isApplyingCandidate}
+            errorMessage={searchErrorMessage}
+            fallbackFocusRef={openSearchButtonRef}
+            onChangeTitleQuery={setSearchTitleQuery}
+            onChangeAuthorQuery={setSearchAuthorQuery}
+            onSearch={() => {
+              void handleSearchMetadata();
+            }}
+            onApplyCandidate={(candidate) => {
+              void handleApplyMetadataCandidate(candidate);
+            }}
+            onClose={handleCloseMetadataSearch}
+          />
+          <SeriesMetadataEditModal
+            isOpen={isEditModalOpen}
+            series={viewModel.series}
+            isSaving={isSavingEdit}
+            errorMessage={editErrorMessage}
+            fallbackFocusRef={openEditButtonRef}
+            onSubmit={(input) => {
+              void handleSaveManualMetadata(input);
+            }}
+            onClose={handleCloseMetadataEdit}
+          />
+        </>
+      )}
     </div>
   );
 }

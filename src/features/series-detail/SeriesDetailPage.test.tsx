@@ -26,6 +26,7 @@ import type {
   CoverExtractionVolumeUpdateEvent,
 } from "../../engine/cover/types";
 import { MetadataRequestController } from "../../providers/metadata/metadataRequestController";
+import * as MetadataMatcherModule from "../../providers/metadata/metadataMatcher";
 import type {
   MergedMetadataCandidate,
   MetadataCandidate,
@@ -1683,9 +1684,19 @@ describe("SeriesDetailPage", () => {
       }),
     });
 
-    // applyMetadataCandidate / updateManualMetadata が null 返却でもクラッシュしない
+    // 1. 著者未設定シリーズで検索モーダルを開くと authorQuery="" で初期化され、二重オープン抑止が機能する
+    const emptyAuthorsSeries = createSeries({ authors: [] });
+    const servicesNoAuthors = createMockServices({
+      ndlMetadataClient: ndlClient,
+      seriesRepo: createMockSeriesRepository({
+        getById: vi.fn().mockResolvedValue(emptyAuthorsSeries),
+        applyMetadataCandidate: vi.fn().mockResolvedValue(null),
+        updateManualMetadata: vi.fn().mockResolvedValue(null),
+      }),
+    });
+
     const { unmount } = render(
-      <ServiceContext.Provider value={services}>
+      <ServiceContext.Provider value={servicesNoAuthors}>
         <RouterContext.Provider value={router}>
           <SeriesDetailPage seriesId="series-1" />
         </RouterContext.Provider>
@@ -1695,10 +1706,14 @@ describe("SeriesDetailPage", () => {
       expect(summarySpy).toHaveBeenCalled();
     });
 
-    // 著者未設定シリーズで検索モーダルを開くと authorQuery="" で初期化
     act(() => {
       summarySpy.mock.calls.at(-1)![0].onOpenMetadataEdit();
     });
+    // 編集中（モーダル表示中）の二重オープン呼び出しは無視
+    act(() => {
+      summarySpy.mock.calls.at(-1)![0].onOpenMetadataEdit();
+    });
+
     await act(async () => {
       editModalSpy.mock.calls.at(-1)![0].onSubmit({
         title: "ダンジョン飯",
@@ -1722,6 +1737,11 @@ describe("SeriesDetailPage", () => {
     act(() => {
       summarySpy.mock.calls.at(-1)![0].onOpenMetadataSearch();
     });
+    expect(searchModalSpy).toHaveBeenLastCalledWith(
+      expect.objectContaining({ authorQuery: "" }),
+      undefined,
+    );
+
     await act(async () => {
       searchModalSpy.mock.calls.at(-1)![0].onApplyCandidate({
         groupKey: "ダンジョン飯",
@@ -1744,7 +1764,73 @@ describe("SeriesDetailPage", () => {
       undefined,
     );
 
-    // 検索実行中にアンマウントされた場合、後続 reject を無視
+    // 2. マウント中の検索 ABORTED 例外と予期せぬ例外・古い世代の検索解決無視
+    const searchSpy = vi.spyOn(
+      MetadataMatcherModule,
+      "searchMergedMetadataCandidates",
+    );
+    act(() => {
+      summarySpy.mock.calls.at(-1)![0].onOpenMetadataSearch();
+    });
+    searchSpy.mockRejectedValueOnce(new DOMException("Aborted", "AbortError"));
+    await act(async () => {
+      searchModalSpy.mock.calls.at(-1)![0].onSearch();
+      await Promise.resolve();
+    });
+    expect(diagnosticLogger.getEntries()).toHaveLength(0);
+
+    searchSpy.mockRejectedValueOnce(new Error("Unexpected matcher failure"));
+    await act(async () => {
+      searchModalSpy.mock.calls.at(-1)![0].onSearch();
+      await Promise.resolve();
+    });
+    expect(searchModalSpy).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        hasSearched: true,
+        errorMessage: expect.stringContaining("書誌候補の検索に失敗しました"),
+      }),
+      undefined,
+    );
+
+    searchSpy.mockRejectedValueOnce(
+      new MetadataHttpError("SERVER_ERROR", "unexpected"),
+    );
+    await act(async () => {
+      searchModalSpy.mock.calls.at(-1)![0].onSearch();
+      await Promise.resolve();
+    });
+    expect(searchModalSpy).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        hasSearched: true,
+        errorMessage: expect.stringContaining("書誌候補の検索に失敗しました"),
+      }),
+      undefined,
+    );
+
+    let resolveStaleSearch!: (
+      value: Awaited<
+        ReturnType<typeof MetadataMatcherModule.searchMergedMetadataCandidates>
+      >,
+    ) => void;
+    searchSpy.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveStaleSearch = resolve;
+        }),
+    );
+    act(() => {
+      searchModalSpy.mock.calls.at(-1)![0].onSearch();
+    });
+    act(() => {
+      searchModalSpy.mock.calls.at(-1)![0].onClose();
+    });
+    await act(async () => {
+      resolveStaleSearch({ candidates: [], providerErrors: [] });
+      await Promise.resolve();
+    });
+    searchSpy.mockRestore();
+
+    // 3. 検索実行中にアンマウントされた場合、後続 reject を無視
     act(() => {
       summarySpy.mock.calls.at(-1)![0].onOpenMetadataSearch();
     });
@@ -1756,5 +1842,148 @@ describe("SeriesDetailPage", () => {
       rejectUnexpectedSearch(new Error("late search failure"));
       await Promise.resolve();
     });
+
+    // 4. apply / update / lock 各非同期処理の完了・失敗前にアンマウントされた場合は状態更新・ログを行わない
+    const sampleCandidate: MergedMetadataCandidate = {
+      groupKey: "ダンジョン飯",
+      sources: ["ndl"],
+      title: "ダンジョン飯",
+      titleReading: "だんじょんめし",
+      authors: [],
+      publisher: null,
+      label: null,
+      tags: [],
+      synopsis: null,
+      publicationStatus: "unknown",
+      knownTotalVolumes: null,
+      externalIds: {},
+    };
+    const sampleManualInput: UpdateManualMetadataInput = {
+      title: "ダンジョン飯",
+      titleReading: "だんじょんめし",
+      authors: [],
+      publisher: "",
+      label: "",
+      tags: [],
+      synopsis: "",
+      publicationStatus: "unknown",
+      knownTotalVolumes: null,
+      metadataLocked: true,
+    };
+
+    const runMutationUnmount = async (
+      setupRepo: (
+        resolveRef: { fn: (val: SeriesRecord | null) => void },
+        rejectRef: { fn: (err: unknown) => void },
+      ) => Partial<SeriesRepository>,
+      trigger: () => void,
+    ) => {
+      const resolveRef = { fn: (_val: SeriesRecord | null) => {} };
+      const rejectRef = { fn: (_err: unknown) => {} };
+      const repoResolve = createMockSeriesRepository(
+        setupRepo(resolveRef, rejectRef),
+      );
+      summarySpy.mockClear();
+      const { unmount: unmountA } = render(
+        <ServiceContext.Provider
+          value={createMockServices({ seriesRepo: repoResolve })}
+        >
+          <RouterContext.Provider value={router}>
+            <SeriesDetailPage seriesId="series-1" />
+          </RouterContext.Provider>
+        </ServiceContext.Provider>,
+      );
+      await waitFor(() => expect(summarySpy).toHaveBeenCalled());
+      trigger();
+      unmountA();
+      await act(async () => {
+        resolveRef.fn(createSeries());
+        await Promise.resolve();
+      });
+
+      const repoReject = createMockSeriesRepository(
+        setupRepo(resolveRef, rejectRef),
+      );
+      summarySpy.mockClear();
+      const { unmount: unmountB } = render(
+        <ServiceContext.Provider
+          value={createMockServices({ seriesRepo: repoReject })}
+        >
+          <RouterContext.Provider value={router}>
+            <SeriesDetailPage seriesId="series-1" />
+          </RouterContext.Provider>
+        </ServiceContext.Provider>,
+      );
+      await waitFor(() => expect(summarySpy).toHaveBeenCalled());
+      trigger();
+      unmountB();
+      await act(async () => {
+        rejectRef.fn(new Error("unmounted error"));
+        await Promise.resolve();
+      });
+    };
+
+    await runMutationUnmount(
+      (resolveRef, rejectRef) => ({
+        applyMetadataCandidate: vi.fn(
+          () =>
+            new Promise<SeriesRecord | null>((res, rej) => {
+              resolveRef.fn = res;
+              rejectRef.fn = rej;
+            }),
+        ),
+      }),
+      () => {
+        act(() => {
+          summarySpy.mock.calls.at(-1)![0].onOpenMetadataSearch();
+        });
+        act(() => {
+          searchModalSpy.mock.calls
+            .at(-1)![0]
+            .onApplyCandidate(sampleCandidate);
+        });
+      },
+    );
+
+    await runMutationUnmount(
+      (resolveRef, rejectRef) => ({
+        updateManualMetadata: vi.fn(
+          () =>
+            new Promise<SeriesRecord | null>((res, rej) => {
+              resolveRef.fn = res;
+              rejectRef.fn = rej;
+            }),
+        ),
+      }),
+      () => {
+        act(() => {
+          summarySpy.mock.calls.at(-1)![0].onOpenMetadataEdit();
+        });
+        act(() => {
+          editModalSpy.mock.calls.at(-1)![0].onSubmit(sampleManualInput);
+        });
+      },
+    );
+
+    await runMutationUnmount(
+      (resolveRef, rejectRef) => ({
+        setMetadataLocked: vi.fn(
+          () =>
+            new Promise<SeriesRecord | null>((res, rej) => {
+              resolveRef.fn = res;
+              rejectRef.fn = rej;
+            }),
+        ),
+      }),
+      () => {
+        act(() => {
+          summarySpy.mock.calls.at(-1)![0].onToggleMetadataLock();
+          // ロック処理中の再押下は無視されること
+          summarySpy.mock.calls.at(-1)![0].onToggleMetadataLock();
+        });
+      },
+    );
+
+    expect(services).toBeDefined();
   });
 });
