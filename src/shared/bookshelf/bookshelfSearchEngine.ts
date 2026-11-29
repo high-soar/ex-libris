@@ -90,6 +90,36 @@ export function buildSeriesSearchIndex<T extends SearchableSeriesItem>(
   return { entries };
 }
 
+function matchesFilterCriteria<T extends SearchableSeriesItem>(
+  entry: SeriesSearchIndexEntry<T>,
+  criteria: BookshelfFilterCriteria,
+  tokens: readonly string[],
+): boolean {
+  if (
+    criteria.rootFolderId !== null &&
+    !entry.rootFolderIdSet.has(criteria.rootFolderId)
+  ) {
+    return false;
+  }
+  if (
+    criteria.readStatus !== "all" &&
+    entry.item.readStatus !== criteria.readStatus
+  ) {
+    return false;
+  }
+  for (const tag of criteria.tags) {
+    if (!entry.tagSet.has(tag)) {
+      return false;
+    }
+  }
+  for (const token of tokens) {
+    if (!entry.searchableText.includes(token)) {
+      return false;
+    }
+  }
+  return true;
+}
+
 export function searchAndSortSeries<T extends SearchableSeriesItem>(
   index: SeriesSearchIndex<T>,
   criteria: BookshelfFilterCriteria,
@@ -99,42 +129,9 @@ export function searchAndSortSeries<T extends SearchableSeriesItem>(
   const matched: T[] = [];
 
   for (const entry of index.entries) {
-    if (
-      criteria.rootFolderId !== null &&
-      !entry.rootFolderIdSet.has(criteria.rootFolderId)
-    ) {
-      continue;
+    if (matchesFilterCriteria(entry, criteria, tokens)) {
+      matched.push(entry.item);
     }
-    if (
-      criteria.readStatus !== "all" &&
-      entry.item.readStatus !== criteria.readStatus
-    ) {
-      continue;
-    }
-
-    let tagsMatch = true;
-    for (const tag of criteria.tags) {
-      if (!entry.tagSet.has(tag)) {
-        tagsMatch = false;
-        break;
-      }
-    }
-    if (!tagsMatch) {
-      continue;
-    }
-
-    let tokensMatch = true;
-    for (const token of tokens) {
-      if (!entry.searchableText.includes(token)) {
-        tokensMatch = false;
-        break;
-      }
-    }
-    if (!tokensMatch) {
-      continue;
-    }
-
-    matched.push(entry.item);
   }
 
   return sortSeriesItems(matched, sortOrder);

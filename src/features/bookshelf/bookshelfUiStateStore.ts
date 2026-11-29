@@ -31,6 +31,17 @@ function normalizeScrollY(scrollY: number): number {
   return Number.isFinite(scrollY) && scrollY > 0 ? scrollY : 0;
 }
 
+function cloneFilterCriteria(
+  filter: BookshelfFilterCriteria,
+): BookshelfFilterCriteria {
+  return {
+    query: filter.query,
+    rootFolderId: filter.rootFolderId,
+    readStatus: filter.readStatus,
+    tags: [...filter.tags],
+  };
+}
+
 export const useBookshelfUiStateStore = create<BookshelfUiState>((set) => ({
   scrollY: 0,
   sortOrder: "lastReadDesc",
@@ -63,27 +74,13 @@ export const useBookshelfUiStateStore = create<BookshelfUiState>((set) => ({
     set({ seriesDetailScroll: null });
   },
   setAppliedFilter: (filter: BookshelfFilterCriteria) => {
-    set({
-      appliedFilter: {
-        query: filter.query,
-        rootFolderId: filter.rootFolderId,
-        readStatus: filter.readStatus,
-        tags: [...filter.tags],
-      },
-    });
+    set({ appliedFilter: cloneFilterCriteria(filter) });
   },
   clearAppliedFilter: () => {
     set({ appliedFilter: EMPTY_BOOKSHELF_FILTER_CRITERIA });
   },
   setSearchDraftFilter: (filter: BookshelfFilterCriteria) => {
-    set({
-      searchDraftFilter: {
-        query: filter.query,
-        rootFolderId: filter.rootFolderId,
-        readStatus: filter.readStatus,
-        tags: [...filter.tags],
-      },
-    });
+    set({ searchDraftFilter: cloneFilterCriteria(filter) });
   },
   resetSearchFilters: () => {
     set({

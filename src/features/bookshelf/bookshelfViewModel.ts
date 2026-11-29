@@ -1,3 +1,4 @@
+import type { SearchableSeriesItem } from "../../shared/bookshelf/bookshelfSearchEngine";
 import {
   resolveRepresentativeVolume,
   resolveRepresentativeVolumeNonEmpty,
@@ -23,21 +24,8 @@ export interface QuickLaunchTarget {
   readonly seriesDetailLabel: string;
 }
 
-export interface BookshelfSeriesCardItem {
-  readonly seriesId: string;
-  readonly title: string;
-  readonly titleReading: string;
-  readonly authors: readonly string[];
-  readonly publisher: string;
-  readonly label: string;
-  readonly tags: readonly string[];
-  readonly rootFolderIds: readonly string[];
-  readonly volumeCount: number;
+export interface BookshelfSeriesCardItem extends SearchableSeriesItem {
   readonly completedCount: number;
-  readonly readStatus: ReadStatus;
-  readonly lastReadAt: number | null;
-  readonly latestVolumeAddedAt: number;
-  readonly seriesAddedAt: number;
   readonly representativeVolume: VolumeRecord;
   readonly quickLaunchVolumeId: string;
   readonly quickLaunchLabel: string;

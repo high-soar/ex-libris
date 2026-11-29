@@ -186,6 +186,18 @@ describe("seriesOrdering (R1-09, AC-BS-10)", () => {
       sortSeriesItems(items, "titleAsc").map((item) => item.seriesId),
     ).toEqual(["s-3", "s-1", "s-1", "s-2"]);
 
+    // seriesId の降順入力（a > b 比較分岐）も昇順へ整列すること
+    expect(
+      sortSeriesItems([items[1]!, items[0]!], "titleAsc").map(
+        (item) => item.seriesId,
+      ),
+    ).toEqual(["s-1", "s-2"]);
+    expect(
+      sortSeriesItems([items[0]!, items[1]!], "titleAsc").map(
+        (item) => item.seriesId,
+      ),
+    ).toEqual(["s-1", "s-2"]);
+
     // titleDesc: titleReading 同値 → title 降順（同じタイトル > あいう）→ seriesId は常に昇順（s-1, s-1, s-2）
     expect(
       sortSeriesItems(items, "titleDesc").map((item) => item.seriesId),
