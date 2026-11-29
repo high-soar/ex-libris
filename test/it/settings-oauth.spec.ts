@@ -575,7 +575,7 @@ test.describe("SCN-03: Google OAuth連携・Driveフォルダ設定・診断ロ�
     expect(pageErrors).toEqual([]);
   });
 
-  test("(6) ルートフォルダ単位の書誌連携ON/OFFトグル永続化・ルート間独立性・同期無効および未連携時の操作可否 (AC-ST-10)", async ({
+  test("(6) ルートフォルダ単位の書誌連携ON/OFFトグル永続化・ルート間独立性・同期中排他・同期無効および未連携時の操作可否 (AC-ST-10)", async ({
     page,
   }) => {
     const pageErrors = trackPageErrors(page);
@@ -656,6 +656,47 @@ test.describe("SCN-03: Google OAuth連携・Driveフォルダ設定・診断ロ�
     await expect(
       page.getByRole("button", { name: "同人画集 の書誌自動取得をOFFにする" }),
     ).toHaveAttribute("aria-pressed", "true");
+
+    // Drive 同期実行中（isSyncing === true）は全ルートの書誌連携トグルが disabled 排他保護され、完了後に再有効化されること
+    await page.evaluate(() => {
+      const client = window.__exLibrisServices?.mockDriveSyncClient;
+      if (!client) {
+        throw new Error("mockDriveSyncClient is not available");
+      }
+      const originalGetStartPageToken = client.getStartPageToken.bind(client);
+      let releaseGate: (() => void) | null = null;
+      const gatePromise = new Promise<void>((resolve) => {
+        releaseGate = resolve;
+      });
+      (
+        window as unknown as { __releaseSyncGate?: () => void }
+      ).__releaseSyncGate = () => {
+        releaseGate?.();
+      };
+      client.getStartPageToken = async (signal?: AbortSignal) => {
+        await gatePromise;
+        client.getStartPageToken = originalGetStartPageToken;
+        return originalGetStartPageToken(signal);
+      };
+    });
+
+    await page.getByTestId("settings-sync-incremental-button").click();
+    await expect(page.getByTestId("settings-sync-spinner")).toBeVisible();
+    const metadataToggleButtons = page.getByTestId(
+      "toggle-metadata-fetch-button",
+    );
+    await expect(metadataToggleButtons).toHaveCount(2);
+    await expect(metadataToggleButtons.nth(0)).toBeDisabled();
+    await expect(metadataToggleButtons.nth(1)).toBeDisabled();
+
+    await page.evaluate(() => {
+      (
+        window as unknown as { __releaseSyncGate?: () => void }
+      ).__releaseSyncGate?.();
+    });
+    await expect(page.getByTestId("settings-sync-spinner")).toBeHidden();
+    await expect(metadataToggleButtons.nth(0)).toBeEnabled();
+    await expect(metadataToggleButtons.nth(1)).toBeEnabled();
 
     // Google 未連携（ログアウト）状態でも書誌連携トグルがローカル設定として操作・永続化可能であること
     await page.getByTestId("google-signout-button").click();
