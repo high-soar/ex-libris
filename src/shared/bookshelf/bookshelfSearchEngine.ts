@@ -1,7 +1,10 @@
+import { generateInitialTitleReading } from "../../providers/filename/textNormalization";
 import type { ReadStatus } from "../../storage/types";
-import type {
-  BookshelfSortOrder,
-  SortableSeriesFields,
+import {
+  compareJapaneseAsc,
+  sortSeriesItems,
+  type BookshelfSortOrder,
+  type SortableSeriesFields,
 } from "./seriesOrdering";
 
 export type BookshelfReadStatusFilter = "all" | ReadStatus;
@@ -40,35 +43,113 @@ export interface SeriesSearchIndex<T extends SearchableSeriesItem> {
 }
 
 export function hasActiveBookshelfFilter(
-  _criteria: BookshelfFilterCriteria,
+  criteria: BookshelfFilterCriteria,
 ): boolean {
-  return false;
+  return (
+    criteria.query.trim().length > 0 ||
+    criteria.rootFolderId !== null ||
+    criteria.readStatus !== "all" ||
+    criteria.tags.length > 0
+  );
 }
 
-export function normalizeSearchText(_input: string): string {
-  return "";
+export function normalizeSearchText(input: string): string {
+  return generateInitialTitleReading(input);
 }
 
-export function tokenizeSearchQuery(_query: string): string[] {
-  return [];
+export function tokenizeSearchQuery(query: string): string[] {
+  const normalized = normalizeSearchText(query);
+  if (normalized.length === 0) {
+    return [];
+  }
+  return normalized.split(" ");
 }
 
 export function buildSeriesSearchIndex<T extends SearchableSeriesItem>(
-  _items: readonly T[],
+  items: readonly T[],
 ): SeriesSearchIndex<T> {
-  return { entries: [] };
+  const entries: SeriesSearchIndexEntry<T>[] = items.map((item) => {
+    const searchableText = normalizeSearchText(
+      [
+        item.title,
+        item.titleReading,
+        ...item.authors,
+        item.publisher,
+        item.label,
+        ...item.tags,
+      ].join(" "),
+    );
+    return {
+      item,
+      searchableText,
+      rootFolderIdSet: new Set(item.rootFolderIds),
+      tagSet: new Set(item.tags),
+    };
+  });
+
+  return { entries };
 }
 
 export function searchAndSortSeries<T extends SearchableSeriesItem>(
-  _index: SeriesSearchIndex<T>,
-  _criteria: BookshelfFilterCriteria,
-  _sortOrder: BookshelfSortOrder,
+  index: SeriesSearchIndex<T>,
+  criteria: BookshelfFilterCriteria,
+  sortOrder: BookshelfSortOrder,
 ): T[] {
-  return [];
+  const tokens = tokenizeSearchQuery(criteria.query);
+  const matched: T[] = [];
+
+  for (const entry of index.entries) {
+    if (
+      criteria.rootFolderId !== null &&
+      !entry.rootFolderIdSet.has(criteria.rootFolderId)
+    ) {
+      continue;
+    }
+    if (
+      criteria.readStatus !== "all" &&
+      entry.item.readStatus !== criteria.readStatus
+    ) {
+      continue;
+    }
+
+    let tagsMatch = true;
+    for (const tag of criteria.tags) {
+      if (!entry.tagSet.has(tag)) {
+        tagsMatch = false;
+        break;
+      }
+    }
+    if (!tagsMatch) {
+      continue;
+    }
+
+    let tokensMatch = true;
+    for (const token of tokens) {
+      if (!entry.searchableText.includes(token)) {
+        tokensMatch = false;
+        break;
+      }
+    }
+    if (!tokensMatch) {
+      continue;
+    }
+
+    matched.push(entry.item);
+  }
+
+  return sortSeriesItems(matched, sortOrder);
 }
 
 export function collectAvailableTags(
-  _items: readonly Pick<SearchableSeriesItem, "tags">[],
+  items: readonly Pick<SearchableSeriesItem, "tags">[],
 ): string[] {
-  return [];
+  const uniqueTags = new Set<string>();
+  for (const item of items) {
+    for (const tag of item.tags) {
+      if (tag.trim().length > 0) {
+        uniqueTags.add(tag);
+      }
+    }
+  }
+  return Array.from(uniqueTags).sort(compareJapaneseAsc);
 }

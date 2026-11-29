@@ -208,7 +208,9 @@ export function buildBookshelfSeriesItems(
     let completedCount = 0;
     let hasReading = false;
     let latestVolumeAddedAt = sortedVolumes[0].addedAt;
+    const rootFolderIdSet = new Set<string>();
     for (const volume of sortedVolumes) {
+      rootFolderIdSet.add(volume.rootFolderId);
       if (volume.addedAt > latestVolumeAddedAt) {
         latestVolumeAddedAt = volume.addedAt;
       }
@@ -241,10 +243,10 @@ export function buildBookshelfSeriesItems(
       title: series.title,
       titleReading: series.titleReading,
       authors: series.authors,
-      publisher: "",
-      label: "",
-      tags: [],
-      rootFolderIds: [],
+      publisher: series.publisher,
+      label: series.label,
+      tags: series.tags,
+      rootFolderIds: Array.from(rootFolderIdSet),
       volumeCount: sortedVolumes.length,
       completedCount,
       readStatus,

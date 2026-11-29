@@ -62,10 +62,35 @@ export const useBookshelfUiStateStore = create<BookshelfUiState>((set) => ({
   clearSeriesDetailScroll: () => {
     set({ seriesDetailScroll: null });
   },
-  setAppliedFilter: () => {},
-  clearAppliedFilter: () => {},
-  setSearchDraftFilter: () => {},
-  resetSearchFilters: () => {},
+  setAppliedFilter: (filter: BookshelfFilterCriteria) => {
+    set({
+      appliedFilter: {
+        query: filter.query,
+        rootFolderId: filter.rootFolderId,
+        readStatus: filter.readStatus,
+        tags: [...filter.tags],
+      },
+    });
+  },
+  clearAppliedFilter: () => {
+    set({ appliedFilter: EMPTY_BOOKSHELF_FILTER_CRITERIA });
+  },
+  setSearchDraftFilter: (filter: BookshelfFilterCriteria) => {
+    set({
+      searchDraftFilter: {
+        query: filter.query,
+        rootFolderId: filter.rootFolderId,
+        readStatus: filter.readStatus,
+        tags: [...filter.tags],
+      },
+    });
+  },
+  resetSearchFilters: () => {
+    set({
+      appliedFilter: EMPTY_BOOKSHELF_FILTER_CRITERIA,
+      searchDraftFilter: EMPTY_BOOKSHELF_FILTER_CRITERIA,
+    });
+  },
 }));
 
 export function resetBookshelfUiState(): void {
