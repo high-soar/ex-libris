@@ -24,7 +24,12 @@ describe("AnilistMetadataClient", () => {
   };
 
   it("空タイトル時は通信せず空配列を返す (AC-MD-03)", async () => {
-    const { httpClient, client } = createClient();
+    const httpClient = new MockMetadataHttpClient();
+    const requestController = new MetadataRequestController({
+      httpClient,
+      rateLimits: { anilist: 0 },
+    });
+    const client = new AnilistMetadataClient({ requestController });
 
     expect(client.providerId).toBe("anilist");
     expect(await client.search({ title: "  " })).toEqual([]);

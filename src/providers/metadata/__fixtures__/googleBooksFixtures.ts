@@ -25,16 +25,38 @@ export const GOOGLE_BOOKS_SUCCESS_JSON = JSON.stringify({
       },
     },
     {
+      id: "gb-vol-003",
+      volumeInfo: {
+        title: "著者識別子なし作品",
+      },
+    },
+    {
+      id: "gb-vol-004",
+      volumeInfo: {
+        title: "非ISBN識別子作品",
+        industryIdentifiers: [{ type: "OTHER", identifier: "OCLC:12345" }],
+      },
+    },
+    {
+      id: "gb-vol-005",
+      volumeInfo: {
+        title: "ハイフンISBN作品",
+        industryIdentifiers: [{ type: "ISBN_13", identifier: "---" }],
+      },
+    },
+    {
       id: "gb-vol-invalid-title",
       volumeInfo: {
         title: "   ",
       },
     },
     {
-      id: "  ",
       volumeInfo: {
-        title: "ID欠落作品",
+        title: "ID未定義作品",
       },
+    },
+    {
+      id: "gb-vol-no-info",
     },
   ],
 });

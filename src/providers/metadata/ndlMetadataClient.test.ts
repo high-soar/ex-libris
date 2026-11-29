@@ -136,6 +136,20 @@ describe("NdlMetadataClient", () => {
         knownTotalVolumes: null,
         isbn: null,
       },
+      {
+        provider: "ndl",
+        externalId: "第1巻",
+        title: "第1巻",
+        titleReading: null,
+        authors: [],
+        publisher: null,
+        label: null,
+        tags: [],
+        synopsis: null,
+        publicationStatus: "unknown",
+        knownTotalVolumes: null,
+        isbn: null,
+      },
     ]);
 
     const limited = await client.search({

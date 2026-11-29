@@ -62,6 +62,10 @@ export const NDL_OPENSEARCH_EDGE_CASES_XML = `<?xml version="1.0" encoding="UTF-
       <dcndl:titleTranscription>123</dcndl:titleTranscription>
       <dc:creator>   </dc:creator>
       <dcndl:seriesTitle> ; 1</dcndl:seriesTitle>
+      <dc:identifier xsi:type="dcndl:ISBN">---</dc:identifier>
+    </item>
+    <item>
+      <title>第1巻</title>
     </item>
   </channel>
 </rss>`;

@@ -19,6 +19,8 @@ export const ANILIST_SUCCESS_JSON = JSON.stringify({
             { name: "LowRankTag", rank: 59, isMediaSpoiler: false },
             { name: "HiddenSpoiler", rank: 95, isMediaSpoiler: true },
             { name: "Fantasy", rank: 90, isMediaSpoiler: false },
+            { name: "  ", rank: 90, isMediaSpoiler: false },
+            { rank: 90, isMediaSpoiler: false },
           ],
           staff: {
             edges: [
@@ -29,6 +31,10 @@ export const ANILIST_SUCCESS_JSON = JSON.stringify({
               {
                 role: "Art",
                 node: { name: { native: null, full: "Tsukasa Abe" } },
+              },
+              {
+                role: "Art",
+                node: { name: { native: null, full: null } },
               },
               {
                 role: "Translator",
@@ -68,8 +74,8 @@ export const ANILIST_SUCCESS_JSON = JSON.stringify({
           },
           status: "HIATUS",
           volumes: null,
-          genres: [],
-          tags: [],
+          genres: null,
+          tags: null,
           staff: { edges: [] },
         },
         {

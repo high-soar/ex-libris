@@ -32,7 +32,12 @@ describe("GoogleBooksMetadataClient", () => {
   };
 
   it("空タイトル時は通信せず即座に空配列を返す (AC-MD-04)", async () => {
-    const { httpClient, client } = createClient();
+    const httpClient = new MockMetadataHttpClient();
+    const requestController = new MetadataRequestController({
+      httpClient,
+      rateLimits: { "google-books": 0 },
+    });
+    const client = new GoogleBooksMetadataClient({ requestController });
 
     expect(client.providerId).toBe("google-books");
     expect(await client.search({ title: "   " })).toEqual([]);
@@ -98,13 +103,57 @@ describe("GoogleBooksMetadataClient", () => {
         knownTotalVolumes: null,
         isbn: "4065207835",
       },
+      {
+        provider: "google-books",
+        externalId: "gb-vol-003",
+        title: "著者識別子なし作品",
+        titleReading: null,
+        authors: [],
+        publisher: null,
+        label: null,
+        tags: [],
+        synopsis: null,
+        publicationStatus: "unknown",
+        knownTotalVolumes: null,
+        isbn: null,
+      },
+      {
+        provider: "google-books",
+        externalId: "gb-vol-004",
+        title: "非ISBN識別子作品",
+        titleReading: null,
+        authors: [],
+        publisher: null,
+        label: null,
+        tags: [],
+        synopsis: null,
+        publicationStatus: "unknown",
+        knownTotalVolumes: null,
+        isbn: null,
+      },
+      {
+        provider: "google-books",
+        externalId: "gb-vol-005",
+        title: "ハイフンISBN作品",
+        titleReading: null,
+        authors: [],
+        publisher: null,
+        label: null,
+        tags: [],
+        synopsis: null,
+        publicationStatus: "unknown",
+        knownTotalVolumes: null,
+        isbn: null,
+      },
     ]);
   });
 
   it("キー未設定時は key パラメータを付けず、429 / 403 応答をリトライせず isRetryable: false の RATE_LIMITED へ正規化する (AC-MD-04)", async () => {
-    const { httpClient, client } = createClient(() => null);
+    vi.useFakeTimers();
+    const { httpClient, client } = createClient();
     let calls429 = 0;
     let calls403 = 0;
+    let calls503 = 0;
 
     httpClient.setResponse(
       /^https:\/\/www\.googleapis\.com\/books\/v1\/volumes\?q=intitle%3Aquota429/,
@@ -118,6 +167,16 @@ describe("GoogleBooksMetadataClient", () => {
       () => {
         calls403 += 1;
         return { status: 403 };
+      },
+    );
+    httpClient.setResponse(
+      /^https:\/\/www\.googleapis\.com\/books\/v1\/volumes\?q=intitle%3Aserver503/,
+      () => {
+        calls503 += 1;
+        if (calls503 === 1) {
+          return { status: 503 };
+        }
+        return { status: 200, bodyText: GOOGLE_BOOKS_EMPTY_JSON };
       },
     );
     httpClient.setResponse(
@@ -143,6 +202,12 @@ describe("GoogleBooksMetadataClient", () => {
     });
     expect(calls403).toBe(1);
 
+    // キー未設定でも 503 は通常リトライされること
+    const retry503Promise = client.search({ title: "server503" });
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(await retry503Promise).toEqual([]);
+    expect(calls503).toBe(2);
+
     expect(await client.search({ title: "empty" })).toEqual([]);
     const lastUrl = new URL(
       httpClient.getRequests()[httpClient.getRequests().length - 1].url,
@@ -150,7 +215,7 @@ describe("GoogleBooksMetadataClient", () => {
     expect(lastUrl.searchParams.get("key")).toBeNull();
   });
 
-  it("任意 API キー設定時は 429 に対して通常バックオフリトライを許可し、不正 JSON 時はマスク済みログで SERVER_ERROR を送出する (AC-MD-04, AC-MD-06)", async () => {
+  it("任意 API キー設定時は 429 に対して通常バックオフリトライを許可し、不正 JSON・非オブジェクト時はマスク済みログで SERVER_ERROR を送出する (AC-MD-04, AC-MD-06)", async () => {
     vi.useFakeTimers();
     const { httpClient, logger, client } = createClient(
       async () => "AIzaSuperSecretKey",
@@ -174,6 +239,13 @@ describe("GoogleBooksMetadataClient", () => {
       },
     );
     httpClient.setResponse(
+      /^https:\/\/www\.googleapis\.com\/books\/v1\/volumes\?q=intitle%3Aarray/,
+      {
+        status: 200,
+        bodyText: JSON.stringify(["array-not-object"]),
+      },
+    );
+    httpClient.setResponse(
       /^https:\/\/www\.googleapis\.com\/books\/v1\/volumes\?q=intitle%3A404/,
       {
         status: 404,
@@ -186,6 +258,13 @@ describe("GoogleBooksMetadataClient", () => {
     expect(attempt).toBe(2);
 
     await expect(client.search({ title: "broken" })).rejects.toMatchObject({
+      code: "SERVER_ERROR",
+      httpStatus: 200,
+      isRetryable: false,
+      url: expect.stringContaining("key=[REDACTED]"),
+    });
+
+    await expect(client.search({ title: "array" })).rejects.toMatchObject({
       code: "SERVER_ERROR",
       httpStatus: 200,
       isRetryable: false,
