@@ -1233,7 +1233,7 @@ test.describe("SCN-07: 書誌自動名寄せ・SCR-02候補再検索/手動編�
       "同期完了",
     );
 
-    // 閲覧対象シリーズだけ先に resolved + locked にしておき、モーダル検証中の不意の更新を避ける
+    // この時点では autoRun 無効のままシリーズ ID を取得し、前半 A/B でモーダル閉鎖・C で候補適用中ロックと優先度 1 ブロックを検証した後に D で setTestMetadataEnrichmentAutoRun(true) を有効化してプリエンプションを検証する
     const initialSeries = await readAllActiveSeries(page);
     const readerSeries = initialSeries.find((s) =>
       s.title.includes("閲覧対象シリーズ"),
