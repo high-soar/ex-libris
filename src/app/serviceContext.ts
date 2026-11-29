@@ -9,7 +9,10 @@ import type {
   DriveSyncEngine,
 } from "../providers/gdrive/types";
 import type { MetadataRequestController } from "../providers/metadata/metadataRequestController";
-import type { MetadataProviderClient } from "../providers/metadata/types";
+import type {
+  MetadataEnrichmentScheduler,
+  MetadataProviderClient,
+} from "../providers/metadata/types";
 import type { DriveSyncMetaRepository } from "../storage/repositories/driveSyncMetaRepository";
 import type { DriveSyncRootsRepository } from "../storage/repositories/driveSyncRootsRepository";
 import type { MetadataSettingsRepository } from "../storage/repositories/metadataSettingsRepository";
@@ -41,6 +44,7 @@ export interface ServiceContextValue {
   readonly ndlMetadataClient: MetadataProviderClient;
   readonly anilistMetadataClient: MetadataProviderClient;
   readonly googleBooksMetadataClient: MetadataProviderClient;
+  readonly metadataEnrichmentScheduler: MetadataEnrichmentScheduler;
 }
 
 export const ServiceContext = createContext<ServiceContextValue | null>(null);

@@ -8,7 +8,10 @@ import type { MockDriveFolderClient } from "./providers/gdrive/mockDriveFolderCl
 import type { MockDriveSyncClient } from "./providers/gdrive/mockDriveSyncClient";
 import type { DriveSyncEngine } from "./providers/gdrive/types";
 import type { MetadataRequestController } from "./providers/metadata/metadataRequestController";
-import type { MetadataProviderClient } from "./providers/metadata/types";
+import type {
+  MetadataEnrichmentScheduler,
+  MetadataProviderClient,
+} from "./providers/metadata/types";
 import type { DriveSyncMetaRepository } from "./storage/repositories/driveSyncMetaRepository";
 import type { SeriesRepository } from "./storage/repositories/seriesRepository";
 import type { VolumesRepository } from "./storage/repositories/volumesRepository";
@@ -42,6 +45,10 @@ export interface ExLibrisServicesState {
   readonly metadataRequestController?: MetadataRequestController;
   /** 非ネイティブかつ DEV / test / WebDriver 環境でのみ公開される Google Books 書誌クライアント */
   readonly googleBooksMetadataClient?: MetadataProviderClient;
+  /** 非ネイティブかつ DEV / test / WebDriver 環境でのみ公開される書誌自動補完スケジューラ */
+  readonly metadataEnrichmentScheduler?: MetadataEnrichmentScheduler;
+  /** 非ネイティブかつ DEV / test / WebDriver 環境でのみ公開される書誌自動補完自動実行トグル */
+  readonly setTestMetadataEnrichmentAutoRun?: (enabled: boolean) => void;
 }
 
 declare global {

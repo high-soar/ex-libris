@@ -10,6 +10,7 @@ import type {
   DriveSyncClient,
   DriveSyncEngine,
 } from "../providers/gdrive/types";
+import { NoopMetadataEnrichmentScheduler } from "../providers/metadata/MetadataEnrichmentSchedulerCore";
 import { MetadataRequestController } from "../providers/metadata/metadataRequestController";
 import type { MetadataProviderClient } from "../providers/metadata/types";
 import type { DriveSyncMetaRepository } from "../storage/repositories/driveSyncMetaRepository";
@@ -133,6 +134,7 @@ describe("serviceContext", () => {
       providerId: "google-books",
       search: vi.fn(async () => []),
     };
+    const metadataEnrichmentScheduler = new NoopMetadataEnrichmentScheduler();
 
     const value: ServiceContextValue = {
       appBridge: new MockAppBridge(),
@@ -193,6 +195,7 @@ describe("serviceContext", () => {
       ndlMetadataClient,
       anilistMetadataClient,
       googleBooksMetadataClient,
+      metadataEnrichmentScheduler,
     };
 
     const wrapper = ({ children }: { children: ReactNode }) =>

@@ -5,12 +5,15 @@ import type {
   DiagnosticLogger,
 } from "../../diagnostics/types";
 import { NoopCoverExtractionScheduler } from "../../engine/cover/CoverExtractionSchedulerCore";
+import { NoopMetadataEnrichmentScheduler } from "../../providers/metadata/MetadataEnrichmentSchedulerCore";
 import { RouterProvider } from "../../shared/router/RouterProvider";
 import { APP_NAME, APP_VERSION } from "../../shared/constants/app";
 import type { DriveSyncRootRecord } from "../../storage/types";
 import { SettingsPage } from "./SettingsPage";
 
 const STORY_COVER_SCHEDULER = new NoopCoverExtractionScheduler();
+const STORY_METADATA_ENRICHMENT_SCHEDULER =
+  new NoopMetadataEnrichmentScheduler();
 
 const FIXED_REPORT_TIME = new Date("2026-11-23T00:05:00.000Z");
 
@@ -133,7 +136,10 @@ const meta: Meta<typeof SettingsPage> = {
   },
   decorators: [
     (Story) => (
-      <ServiceProvider coverExtractionScheduler={STORY_COVER_SCHEDULER}>
+      <ServiceProvider
+        coverExtractionScheduler={STORY_COVER_SCHEDULER}
+        metadataEnrichmentScheduler={STORY_METADATA_ENRICHMENT_SCHEDULER}
+      >
         <RouterProvider initialPath="/settings">
           <Story />
         </RouterProvider>
@@ -209,6 +215,16 @@ export const ConnectedWithRoots: Story = {
         pendingCount: 3,
         errorCount: 1,
         activeVolumeId: "vol-9",
+        pauseReasons: [],
+      },
+      metadataEnrichmentState: {
+        phase: "idle",
+        totalCount: 10,
+        resolvedCount: 6,
+        pendingCount: 1,
+        notFoundCount: 2,
+        lockedCount: 1,
+        activeSeriesId: null,
         pauseReasons: [],
       },
       metadataSettingsState: {

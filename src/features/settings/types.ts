@@ -9,6 +9,7 @@ import type {
   DriveSyncUiPhase,
 } from "../../shared/sync/driveSyncStateStore";
 import type { DriveSyncRootRecord } from "../../storage/types";
+import type { MetadataEnrichmentProgressSnapshot } from "../../providers/metadata/types";
 
 export type GoogleAccountAuthStatus =
   "unlinked" | "signing-in" | "signing-out" | "connected";
@@ -58,6 +59,7 @@ export interface SettingsPageInitialSnapshot {
   readonly syncRoots: readonly DriveSyncRootRecord[];
   readonly syncState?: SettingsSyncSnapshotState;
   readonly coverExtractionState?: CoverExtractionProgressSnapshot;
+  readonly metadataEnrichmentState?: MetadataEnrichmentProgressSnapshot;
   readonly metadataSettingsState?: SettingsMetadataSnapshotState;
   readonly diagnosticEntries?: readonly DiagnosticEntry[];
   readonly copyStatus?: DiagnosticsCopyStatus;

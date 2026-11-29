@@ -27,6 +27,7 @@ import type { SeriesDetailPageInitialSnapshot } from "./types";
 export interface SeriesDetailPageProps {
   readonly seriesId: string;
   readonly initialSnapshot?: SeriesDetailPageInitialSnapshot;
+  readonly onRegisterModalBack?: (closeModalFn: (() => void) | null) => void;
 }
 
 function formatErrorMessage(error: unknown): string {

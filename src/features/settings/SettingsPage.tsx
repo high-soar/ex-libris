@@ -23,11 +23,16 @@ import type {
   DriveApiErrorCode,
   DriveFolderMetadata,
 } from "../../providers/gdrive/types";
+import type { MetadataEnrichmentProgressSnapshot } from "../../providers/metadata/types";
 import { useRouter } from "../../shared/router/routerContext";
 import {
   INITIAL_COVER_EXTRACTION_SNAPSHOT,
   useCoverExtractionStateStore,
 } from "../../shared/sync/coverExtractionStateStore";
+import {
+  INITIAL_METADATA_ENRICHMENT_SNAPSHOT,
+  useMetadataEnrichmentStateStore,
+} from "../../shared/sync/metadataEnrichmentStateStore";
 import { useDriveSyncStateStore } from "../../shared/sync/driveSyncStateStore";
 import type { DriveSyncRootRecord } from "../../storage/types";
 import { CoverExtractionSection } from "./CoverExtractionSection";
@@ -105,6 +110,7 @@ export function SettingsPage({
     driveSyncMetaRepo,
     driveSyncEngine,
     coverExtractionScheduler,
+    metadataEnrichmentScheduler,
     metadataSettingsRepo,
   } = useServices();
   const { back, setBackBlocked } = useRouter();
@@ -144,6 +150,31 @@ export function SettingsPage({
     (state) => state.activeVolumeId,
   );
   const storeCoverPauseReasons = useCoverExtractionStateStore(
+    (state) => state.pauseReasons,
+  );
+
+  const storeEnrichmentPhase = useMetadataEnrichmentStateStore(
+    (state) => state.phase,
+  );
+  const storeEnrichmentTotalCount = useMetadataEnrichmentStateStore(
+    (state) => state.totalCount,
+  );
+  const storeEnrichmentResolvedCount = useMetadataEnrichmentStateStore(
+    (state) => state.resolvedCount,
+  );
+  const storeEnrichmentPendingCount = useMetadataEnrichmentStateStore(
+    (state) => state.pendingCount,
+  );
+  const storeEnrichmentNotFoundCount = useMetadataEnrichmentStateStore(
+    (state) => state.notFoundCount,
+  );
+  const storeEnrichmentLockedCount = useMetadataEnrichmentStateStore(
+    (state) => state.lockedCount,
+  );
+  const storeEnrichmentActiveSeriesId = useMetadataEnrichmentStateStore(
+    (state) => state.activeSeriesId,
+  );
+  const storeEnrichmentPauseReasons = useMetadataEnrichmentStateStore(
     (state) => state.pauseReasons,
   );
 
@@ -261,6 +292,20 @@ export function SettingsPage({
           errorCount: storeCoverErrorCount,
           activeVolumeId: storeCoverActiveVolumeId,
           pauseReasons: storeCoverPauseReasons,
+        };
+  const effectiveMetadataEnrichmentState: MetadataEnrichmentProgressSnapshot =
+    hasSnapshot
+      ? (initialSnapshot.metadataEnrichmentState ??
+        INITIAL_METADATA_ENRICHMENT_SNAPSHOT)
+      : {
+          phase: storeEnrichmentPhase,
+          totalCount: storeEnrichmentTotalCount,
+          resolvedCount: storeEnrichmentResolvedCount,
+          pendingCount: storeEnrichmentPendingCount,
+          notFoundCount: storeEnrichmentNotFoundCount,
+          lockedCount: storeEnrichmentLockedCount,
+          activeSeriesId: storeEnrichmentActiveSeriesId,
+          pauseReasons: storeEnrichmentPauseReasons,
         };
   const isSyncing = effectiveSyncPhase === "syncing";
   const enabledRootCount = syncRoots.filter(
@@ -597,6 +642,11 @@ export function SettingsPage({
     setSyncRootsErrorMessage(null);
   }, []);
 
+  const syncBackgroundQueues = useCallback(() => {
+    void coverExtractionScheduler.syncQueue();
+    void metadataEnrichmentScheduler.syncQueue();
+  }, [coverExtractionScheduler, metadataEnrichmentScheduler]);
+
   const handleAddFolderByInput = useCallback(async () => {
     if (
       isSubmittingRootRef.current ||
@@ -648,7 +698,7 @@ export function SettingsPage({
       }
       setSyncRoots(nextRoots);
       setFolderInput("");
-      void coverExtractionScheduler.syncQueue();
+      syncBackgroundQueues();
     } catch (error: unknown) {
       if (!isMountedRef.current || isAbortError(error)) {
         return;
@@ -670,10 +720,10 @@ export function SettingsPage({
       }
     }
   }, [
-    coverExtractionScheduler,
     driveFolderClient,
     driveSyncRootsRepo,
     logger,
+    syncBackgroundQueues,
     syncDiagnosticsFromLogger,
   ]);
 
@@ -711,7 +761,7 @@ export function SettingsPage({
           return;
         }
         setSyncRoots(nextRoots);
-        void coverExtractionScheduler.syncQueue();
+        syncBackgroundQueues();
       } catch (error: unknown) {
         if (
           !isMountedRef.current ||
@@ -732,9 +782,9 @@ export function SettingsPage({
       }
     },
     [
-      coverExtractionScheduler,
       driveSyncRootsRepo,
       logger,
+      syncBackgroundQueues,
       syncDiagnosticsFromLogger,
     ],
   );
@@ -773,6 +823,7 @@ export function SettingsPage({
           return;
         }
         setSyncRoots(nextRoots);
+        void metadataEnrichmentScheduler.syncQueue();
       } catch (error: unknown) {
         if (
           !isMountedRef.current ||
@@ -792,7 +843,12 @@ export function SettingsPage({
         syncDiagnosticsFromLogger();
       }
     },
-    [driveSyncRootsRepo, logger, syncDiagnosticsFromLogger],
+    [
+      driveSyncRootsRepo,
+      logger,
+      metadataEnrichmentScheduler,
+      syncDiagnosticsFromLogger,
+    ],
   );
 
   const handleRemoveRoot = useCallback(
@@ -823,7 +879,7 @@ export function SettingsPage({
           return;
         }
         setSyncRoots(nextRoots);
-        void coverExtractionScheduler.syncQueue();
+        syncBackgroundQueues();
       } catch (error: unknown) {
         if (
           !isMountedRef.current ||
@@ -842,9 +898,9 @@ export function SettingsPage({
       }
     },
     [
-      coverExtractionScheduler,
       driveSyncRootsRepo,
       logger,
+      syncBackgroundQueues,
       syncDiagnosticsFromLogger,
     ],
   );
@@ -996,7 +1052,7 @@ export function SettingsPage({
           return;
         }
         setSyncRoots(nextRoots);
-        void coverExtractionScheduler.syncQueue();
+        syncBackgroundQueues();
         pickerEpochRef.current += 1;
         pickerAbortRef.current?.abort();
         pickerAbortRef.current = null;
@@ -1023,9 +1079,9 @@ export function SettingsPage({
       }
     },
     [
-      coverExtractionScheduler,
       driveSyncRootsRepo,
       logger,
+      syncBackgroundQueues,
       syncDiagnosticsFromLogger,
     ],
   );
@@ -1069,6 +1125,10 @@ export function SettingsPage({
   const handleRetryFailedCovers = useCallback(() => {
     void coverExtractionScheduler.retryFailedCovers();
   }, [coverExtractionScheduler]);
+
+  const handleRetryNotFoundMetadata = useCallback(() => {
+    void metadataEnrichmentScheduler.retryNotFoundMetadata();
+  }, [metadataEnrichmentScheduler]);
 
   const handleChangeGoogleBooksApiKeyInput = useCallback((value: string) => {
     setGoogleBooksApiKeyInput(value);
@@ -1252,9 +1312,13 @@ export function SettingsPage({
             isSaving={isSavingMetadataSettings}
             feedbackMessage={metadataSettingsFeedbackMessage}
             errorMessage={metadataSettingsErrorMessage}
+            enrichmentState={effectiveMetadataEnrichmentState}
+            syncPhase={effectiveSyncPhase}
+            isBackBlocked={isBackBlocked}
             onChangeApiKeyInput={handleChangeGoogleBooksApiKeyInput}
             onSaveApiKey={handleSaveGoogleBooksApiKey}
             onClearApiKey={handleClearGoogleBooksApiKey}
+            onRetryNotFoundMetadata={handleRetryNotFoundMetadata}
           />
           <DiagnosticsSection
             entries={diagnosticEntries}

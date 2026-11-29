@@ -35,6 +35,7 @@ import type {
   DriveFolderPage,
   DriveSyncEngine,
 } from "../../providers/gdrive/types";
+import type { MetadataEnrichmentScheduler } from "../../providers/metadata/types";
 import { RouterProvider } from "../../shared/router/RouterProvider";
 import { useRouter } from "../../shared/router/routerContext";
 import {
@@ -45,6 +46,11 @@ import {
   resetDriveSyncState,
   useDriveSyncStateStore,
 } from "../../shared/sync/driveSyncStateStore";
+import {
+  INITIAL_METADATA_ENRICHMENT_SNAPSHOT,
+  resetMetadataEnrichmentState,
+  useMetadataEnrichmentStateStore,
+} from "../../shared/sync/metadataEnrichmentStateStore";
 import { resetTestDb } from "../../storage/db";
 import type { DriveSyncMetaRepository } from "../../storage/repositories/driveSyncMetaRepository";
 import type { DriveSyncRootsRepository } from "../../storage/repositories/driveSyncRootsRepository";
@@ -227,6 +233,23 @@ function createMockCoverExtractionScheduler(
   };
 }
 
+function createMockMetadataEnrichmentScheduler(
+  overrides: Partial<MetadataEnrichmentScheduler> = {},
+): MetadataEnrichmentScheduler {
+  return {
+    syncQueue: vi.fn(async () => undefined),
+    pause: vi.fn(),
+    resume: vi.fn(),
+    retryNotFoundMetadata: vi.fn(async () => 0),
+    getSnapshot: vi.fn(() => INITIAL_METADATA_ENRICHMENT_SNAPSHOT),
+    subscribeProgress: vi.fn(() => () => undefined),
+    subscribeSeriesUpdated: vi.fn(() => () => undefined),
+    resetForTest: vi.fn(async () => undefined),
+    dispose: vi.fn(),
+    ...overrides,
+  };
+}
+
 function createMockMetadataSettingsRepo(
   overrides: Partial<MetadataSettingsRepository> = {},
 ): MetadataSettingsRepository {
@@ -276,8 +299,8 @@ describe("SettingsPage", () => {
     diagnosticLogger.clear();
     resetDriveSyncState();
     resetCoverExtractionState();
+    resetMetadataEnrichmentState();
     window.history.replaceState(null, "", "/settings");
-
     headerSpy = vi
       .spyOn(SettingsHeaderModule, "SettingsHeader")
       .mockImplementation(() => null);
@@ -310,6 +333,7 @@ describe("SettingsPage", () => {
     await resetTestDb();
     resetDriveSyncState();
     resetCoverExtractionState();
+    resetMetadataEnrichmentState();
     window.history.replaceState(null, "", originalUrl || "/");
     if (originalClipboardDescriptor) {
       Object.defineProperty(
@@ -394,6 +418,7 @@ describe("SettingsPage", () => {
       readonly syncMetaRepo?: DriveSyncMetaRepository;
       readonly syncEngine?: DriveSyncEngine;
       readonly coverExtractionScheduler?: CoverExtractionScheduler;
+      readonly metadataEnrichmentScheduler?: MetadataEnrichmentScheduler;
       readonly metadataSettingsRepo?: MetadataSettingsRepository;
       readonly initialPath?: string;
       readonly routerProbe?: (blocked: boolean) => void;
@@ -415,6 +440,10 @@ describe("SettingsPage", () => {
         driveSyncEngine={deps.syncEngine ?? createMockDriveSyncEngine()}
         coverExtractionScheduler={
           deps.coverExtractionScheduler ?? createMockCoverExtractionScheduler()
+        }
+        metadataEnrichmentScheduler={
+          deps.metadataEnrichmentScheduler ??
+          createMockMetadataEnrichmentScheduler()
         }
         metadataSettingsRepo={
           deps.metadataSettingsRepo ?? createMockMetadataSettingsRepo()
@@ -2480,5 +2509,232 @@ describe("SettingsPage", () => {
       unmountClearReject.reject(new Error("unmount clear err"));
       await flushMicrotasks();
     });
+  });
+
+  it("MetadataProviderSectionへ書誌自動補完スナップショット/ストア状態・再照会ハンドラ・全ルート操作syncQueueを配線すること (AC-ST-10, AC-ST-11)", async () => {
+    // 1. ConnectedWithRoots ストーリー: initialSnapshot.metadataEnrichmentState を伝達
+    const { unmount: u1 } = await renderAndFlush(<ConnectedWithRoots />);
+    expect(getMetadataProviderProps()).toMatchObject({
+      syncPhase: "completed",
+      isBackBlocked: false,
+      enrichmentState: {
+        phase: "idle",
+        totalCount: 10,
+        resolvedCount: 6,
+        pendingCount: 1,
+        notFoundCount: 2,
+        lockedCount: 1,
+      },
+    });
+    u1();
+
+    // 2. Unlinked ストーリー: metadataEnrichmentState 省略時は既定スナップショットへフォールバック
+    const { unmount: u2 } = await renderAndFlush(<Unlinked />);
+    expect(getMetadataProviderProps().enrichmentState).toEqual(
+      INITIAL_METADATA_ENRICHMENT_SNAPSHOT,
+    );
+    u2();
+
+    // 3. 通常マウント時: useMetadataEnrichmentStateStore 購読・retryNotFoundMetadata 呼出・ルート5操作の syncQueue 呼出
+    const initialEnrichmentSnapshot = {
+      phase: "idle" as const,
+      totalCount: 8,
+      resolvedCount: 5,
+      pendingCount: 0,
+      notFoundCount: 2,
+      lockedCount: 1,
+      activeSeriesId: null,
+      pauseReasons: [],
+    };
+    const metadataEnrichmentScheduler = createMockMetadataEnrichmentScheduler({
+      getSnapshot: vi.fn(() => initialEnrichmentSnapshot),
+    });
+    const authBridge = createMockGoogleAuthBridge({
+      getCachedSession: vi.fn(() => ({
+        email: "reader@example.com",
+        accessToken: "ya29.ok",
+        expiresAt: Date.now() + 3_600_000,
+      })),
+    });
+    const syncRootsRepo = createMockSyncRootsRepo({
+      listActive: vi
+        .fn()
+        .mockResolvedValueOnce([
+          createSampleRoot({
+            folderId: "folder-a",
+            enabled: 1,
+            metadataFetchEnabled: 1,
+          }),
+        ])
+        .mockResolvedValueOnce([
+          createSampleRoot({
+            folderId: "folder-a",
+            enabled: 1,
+            metadataFetchEnabled: 1,
+          }),
+          createSampleRoot({
+            folderId: "folder-b",
+            enabled: 1,
+            metadataFetchEnabled: 1,
+          }),
+        ])
+        .mockResolvedValueOnce([
+          createSampleRoot({
+            folderId: "folder-a",
+            enabled: 1,
+            metadataFetchEnabled: 1,
+          }),
+          createSampleRoot({
+            folderId: "folder-b",
+            enabled: 1,
+            metadataFetchEnabled: 1,
+          }),
+          createSampleRoot({
+            folderId: "folder-c",
+            enabled: 1,
+            metadataFetchEnabled: 1,
+          }),
+        ])
+        .mockResolvedValueOnce([
+          createSampleRoot({
+            folderId: "folder-a",
+            enabled: 0,
+            metadataFetchEnabled: 1,
+          }),
+          createSampleRoot({
+            folderId: "folder-b",
+            enabled: 1,
+            metadataFetchEnabled: 1,
+          }),
+          createSampleRoot({
+            folderId: "folder-c",
+            enabled: 1,
+            metadataFetchEnabled: 1,
+          }),
+        ])
+        .mockResolvedValueOnce([
+          createSampleRoot({
+            folderId: "folder-a",
+            enabled: 0,
+            metadataFetchEnabled: 0,
+          }),
+          createSampleRoot({
+            folderId: "folder-b",
+            enabled: 1,
+            metadataFetchEnabled: 1,
+          }),
+          createSampleRoot({
+            folderId: "folder-c",
+            enabled: 1,
+            metadataFetchEnabled: 1,
+          }),
+        ])
+        .mockResolvedValueOnce([
+          createSampleRoot({
+            folderId: "folder-b",
+            enabled: 1,
+            metadataFetchEnabled: 1,
+          }),
+          createSampleRoot({
+            folderId: "folder-c",
+            enabled: 1,
+            metadataFetchEnabled: 1,
+          }),
+        ]),
+    });
+
+    await renderSettings({
+      authBridge,
+      syncRootsRepo,
+      metadataEnrichmentScheduler,
+    });
+
+    expect(getMetadataProviderProps()).toMatchObject({
+      syncPhase: "idle",
+      isBackBlocked: false,
+      enrichmentState: initialEnrichmentSnapshot,
+    });
+
+    // store 更新が即時反映されること
+    act(() => {
+      useMetadataEnrichmentStateStore.setState({
+        phase: "running",
+        pendingCount: 2,
+        notFoundCount: 1,
+        activeSeriesId: "series-2",
+      });
+      useDriveSyncStateStore.setState({ phase: "syncing" });
+    });
+    expect(getMetadataProviderProps()).toMatchObject({
+      syncPhase: "syncing",
+      enrichmentState: {
+        phase: "running",
+        totalCount: 8,
+        resolvedCount: 5,
+        pendingCount: 2,
+        notFoundCount: 1,
+        lockedCount: 1,
+        activeSeriesId: "series-2",
+        pauseReasons: [],
+      },
+    });
+
+    act(() => {
+      useDriveSyncStateStore.setState({ phase: "idle" });
+    });
+
+    // 再照会ボタンコールバック -> retryNotFoundMetadata()
+    act(() => {
+      getMetadataProviderProps().onRetryNotFoundMetadata();
+    });
+    expect(
+      metadataEnrichmentScheduler.retryNotFoundMetadata,
+    ).toHaveBeenCalledTimes(1);
+
+    const syncQueueMock = vi.mocked(metadataEnrichmentScheduler.syncQueue);
+    syncQueueMock.mockClear();
+
+    // 1. URL/ID によるルート追加 -> syncQueue
+    act(() => {
+      getSyncRootsProps().onChangeFolderInput("folder-b");
+    });
+    await act(async () => {
+      getSyncRootsProps().onAddFolderByInput();
+      await flushMicrotasks();
+      await flushMicrotasks();
+    });
+    expect(syncQueueMock).toHaveBeenCalledTimes(1);
+
+    // 2. ピッカー確定によるルート追加 -> syncQueue
+    await act(async () => {
+      getPickerProps().onSelectFolder({ id: "folder-c", name: "Folder C" });
+      await flushMicrotasks();
+      await flushMicrotasks();
+    });
+    expect(syncQueueMock).toHaveBeenCalledTimes(2);
+
+    // 3. 同期有効/無効トグル -> syncQueue
+    await act(async () => {
+      getSyncRootsProps().onToggleRootEnabled("folder-a", false);
+      await flushMicrotasks();
+      await flushMicrotasks();
+    });
+    expect(syncQueueMock).toHaveBeenCalledTimes(3);
+
+    // 4. 書誌連携 ON/OFF トグル -> syncQueue
+    await act(async () => {
+      getSyncRootsProps().onToggleRootMetadataFetch("folder-a", false);
+      await flushMicrotasks();
+      await flushMicrotasks();
+    });
+    expect(syncQueueMock).toHaveBeenCalledTimes(4);
+
+    // 5. ルート登録解除 -> syncQueue
+    await act(async () => {
+      getSyncRootsProps().onRemoveRoot("folder-a");
+      await flushMicrotasks();
+      await flushMicrotasks();
+    });
+    expect(syncQueueMock).toHaveBeenCalledTimes(5);
   });
 });

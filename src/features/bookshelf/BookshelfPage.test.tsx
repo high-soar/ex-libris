@@ -27,6 +27,10 @@ import type {
   GoogleAuthSession,
 } from "../../bridges/oauth/types";
 import { MetadataRequestController } from "../../providers/metadata/metadataRequestController";
+import type {
+  MetadataEnrichmentScheduler,
+  MetadataEnrichmentSeriesUpdateEvent,
+} from "../../providers/metadata/types";
 import { diagnosticLogger } from "../../diagnostics/diagnosticLogger";
 import type {
   CoverExtractionScheduler,
@@ -37,6 +41,7 @@ import {
   INITIAL_COVER_EXTRACTION_SNAPSHOT,
   resetCoverExtractionState,
 } from "../../shared/sync/coverExtractionStateStore";
+import { INITIAL_METADATA_ENRICHMENT_SNAPSHOT } from "../../shared/sync/metadataEnrichmentStateStore";
 import {
   resetDriveSyncState,
   useDriveSyncStateStore,
@@ -335,6 +340,38 @@ function createMockCoverExtractionScheduler(
   };
 }
 
+function createMockMetadataEnrichmentScheduler(
+  overrides: Partial<MetadataEnrichmentScheduler> = {},
+): MetadataEnrichmentScheduler & {
+  emitSeriesUpdated: (event: MetadataEnrichmentSeriesUpdateEvent) => void;
+} {
+  const seriesListeners = new Set<
+    (event: MetadataEnrichmentSeriesUpdateEvent) => void
+  >();
+  return {
+    syncQueue: vi.fn(async () => undefined),
+    pause: vi.fn(),
+    resume: vi.fn(),
+    retryNotFoundMetadata: vi.fn(async () => 0),
+    getSnapshot: vi.fn(() => INITIAL_METADATA_ENRICHMENT_SNAPSHOT),
+    subscribeProgress: vi.fn(() => () => undefined),
+    subscribeSeriesUpdated: vi.fn((listener) => {
+      seriesListeners.add(listener);
+      return () => {
+        seriesListeners.delete(listener);
+      };
+    }),
+    emitSeriesUpdated: (event) => {
+      for (const listener of [...seriesListeners]) {
+        listener(event);
+      }
+    },
+    resetForTest: vi.fn(async () => undefined),
+    dispose: vi.fn(),
+    ...overrides,
+  };
+}
+
 function TestServiceProvider({ children, ...props }: ServiceProviderProps) {
   const defaultsRef = useRef<{
     readingProgressRepo: ReadingProgressRepository;
@@ -345,6 +382,7 @@ function TestServiceProvider({ children, ...props }: ServiceProviderProps) {
     driveSyncMetaRepo: DriveSyncMetaRepository;
     driveSyncEngine: DriveSyncEngine;
     coverExtractionScheduler: CoverExtractionScheduler;
+    metadataEnrichmentScheduler: MetadataEnrichmentScheduler;
   } | null>(null);
   if (defaultsRef.current === null) {
     defaultsRef.current = {
@@ -356,6 +394,7 @@ function TestServiceProvider({ children, ...props }: ServiceProviderProps) {
       driveSyncMetaRepo: createMockDriveSyncMetaRepo(),
       driveSyncEngine: createMockDriveSyncEngine(),
       coverExtractionScheduler: createMockCoverExtractionScheduler(),
+      metadataEnrichmentScheduler: createMockMetadataEnrichmentScheduler(),
     };
   }
   const defaults = defaultsRef.current;
@@ -375,6 +414,10 @@ function TestServiceProvider({ children, ...props }: ServiceProviderProps) {
       driveSyncEngine={props.driveSyncEngine ?? defaults.driveSyncEngine}
       coverExtractionScheduler={
         props.coverExtractionScheduler ?? defaults.coverExtractionScheduler
+      }
+      metadataEnrichmentScheduler={
+        props.metadataEnrichmentScheduler ??
+        defaults.metadataEnrichmentScheduler
       }
       {...props}
     >
@@ -1962,6 +2005,7 @@ describe("BookshelfPage", () => {
       httpClient: new MockMetadataHttpClient(),
     });
     const metadataPauseSpy = vi.spyOn(metadataController, "pause");
+    const enrichmentScheduler = createMockMetadataEnrichmentScheduler();
 
     const { unmount } = await renderAndFlush(
       <TestServiceProvider
@@ -1986,6 +2030,7 @@ describe("BookshelfPage", () => {
         })}
         coverExtractionScheduler={scheduler}
         metadataRequestController={metadataController}
+        metadataEnrichmentScheduler={enrichmentScheduler}
       >
         <RouterProvider initialPath="/">
           <BookshelfPage
@@ -1997,6 +2042,7 @@ describe("BookshelfPage", () => {
     );
 
     expect(scheduler.subscribeVolumeUpdated).toHaveBeenCalledTimes(1);
+    expect(enrichmentScheduler.subscribeSeriesUpdated).toHaveBeenCalledTimes(1);
     expect(viewportObserverSpy).toHaveBeenLastCalledWith(
       expect.objectContaining({
         screenKey: "bookshelf",
@@ -2075,16 +2121,19 @@ describe("BookshelfPage", () => {
     // TR-02b クイック起動時に同期 pause("reader") が呼ばれること
     vi.mocked(scheduler.pause).mockClear();
     metadataPauseSpy.mockClear();
+    vi.mocked(enrichmentScheduler.pause).mockClear();
     act(() => {
       getLatestSeriesGridProps().onQuickRead("series-a", "vol-a1");
     });
     expect(scheduler.pause).toHaveBeenCalledWith("reader");
     expect(metadataPauseSpy).toHaveBeenCalledWith("reader");
+    expect(enrichmentScheduler.pause).toHaveBeenCalledWith("reader");
     expect(window.location.pathname).toBe("/read/volume/vol-a1");
 
     // TR-02a ローカル ZIP 選択時に同期 pause("reader") が呼ばれること
     vi.mocked(scheduler.pause).mockClear();
     metadataPauseSpy.mockClear();
+    vi.mocked(enrichmentScheduler.pause).mockClear();
     window.history.replaceState(null, "", "/");
     const input = screen.getByTestId("local-zip-file-input");
     fireEvent.change(input, {
@@ -2094,8 +2143,184 @@ describe("BookshelfPage", () => {
     });
     expect(scheduler.pause).toHaveBeenCalledWith("reader");
     expect(metadataPauseSpy).toHaveBeenCalledWith("reader");
+    expect(enrichmentScheduler.pause).toHaveBeenCalledWith("reader");
     expect(window.location.pathname).toBe("/read/local");
 
     unmount();
+  });
+
+  it("metadataEnrichmentScheduler.subscribeSeriesUpdatedで著者・読み仮名・タイトルをインプレース反映し、重複更新・非該当・アンマウント・initialSnapshotを安全に扱うこと (AC-MD-12)", async () => {
+    const existingBlob = new Blob(["card-b"], { type: "image/webp" });
+    const seriesA = createSampleSeriesRecord({
+      id: "series-a",
+      title: "作品A",
+      titleReading: "さくひんa",
+      authors: ["旧著者"],
+      addedAt: 200,
+    });
+    const seriesB = createSampleSeriesRecord({
+      id: "series-b",
+      title: "作品B",
+      titleReading: "さくひんb",
+      authors: ["著者B"],
+      addedAt: 100,
+    });
+    const volA = createSampleVolumeRecord({
+      id: "vol-a1",
+      seriesId: "series-a",
+      rootFolderId: "root-1",
+      coverStatus: "ready",
+      addedAt: 200,
+    });
+    const volB = createSampleVolumeRecord({
+      id: "vol-b1",
+      seriesId: "series-b",
+      rootFolderId: "root-1",
+      coverStatus: "ready",
+      coverBlob: existingBlob,
+      addedAt: 100,
+    });
+
+    const enrichmentScheduler = createMockMetadataEnrichmentScheduler();
+
+    // 1. initialSnapshot 指定時は subscribeSeriesUpdated を行わない
+    const { unmount: unmountSnap } = await renderAndFlush(
+      <TestServiceProvider metadataEnrichmentScheduler={enrichmentScheduler}>
+        <RouterProvider initialPath="/">
+          <BookshelfPage
+            initialSnapshot={{
+              driveSetupState: { kind: "ready" },
+              seriesItems: [],
+            }}
+          />
+        </RouterProvider>
+      </TestServiceProvider>,
+    );
+    expect(enrichmentScheduler.subscribeSeriesUpdated).not.toHaveBeenCalled();
+    unmountSnap();
+
+    // 2. 通常マウント時のインプレース反映・重複抑止・アンマウント解除
+    const { unmount } = await renderAndFlush(
+      <TestServiceProvider
+        driveSyncRootsRepo={createMockDriveSyncRootsRepo({
+          listActive: vi.fn(async () => [
+            {
+              folderId: "root-1",
+              folderName: "Comics",
+              enabled: 1 as const,
+              metadataFetchEnabled: 1 as const,
+              addedAt: 1,
+              updatedAt: 1,
+              deletedAt: null,
+            },
+          ]),
+        })}
+        seriesRepo={createMockSeriesRepo({
+          listActive: vi.fn(async () => [seriesA, seriesB]),
+        })}
+        volumesRepo={createMockVolumesRepo({
+          listVisibleByEnabledRoots: vi.fn(async () => [volA, volB]),
+        })}
+        metadataEnrichmentScheduler={enrichmentScheduler}
+      >
+        <RouterProvider initialPath="/">
+          <BookshelfPage
+            initialDriveSetupState={{ kind: "ready" }}
+            initialRecentHistory={[]}
+          />
+        </RouterProvider>
+      </TestServiceProvider>,
+    );
+
+    expect(enrichmentScheduler.subscribeSeriesUpdated).toHaveBeenCalledTimes(1);
+    const beforeItems = getLatestSeriesGridProps().items;
+    const beforeCardB = beforeItems.find((i) => i.seriesId === "series-b")!;
+
+    // 非該当 seriesId は参照を変えない
+    act(() => {
+      enrichmentScheduler.emitSeriesUpdated({
+        series: createSampleSeriesRecord({ id: "series-unknown" }),
+      });
+    });
+    expect(getLatestSeriesGridProps().items).toBe(beforeItems);
+
+    // 同一値（重複更新・別配列インスタンス）では不要な再生成を行わない
+    act(() => {
+      enrichmentScheduler.emitSeriesUpdated({
+        series: {
+          ...seriesA,
+          authors: ["旧著者"],
+        },
+      });
+    });
+    expect(getLatestSeriesGridProps().items).toBe(beforeItems);
+
+    // 同一配列参照の重複更新でも不要な再生成を行わない
+    act(() => {
+      enrichmentScheduler.emitSeriesUpdated({
+        series: seriesA,
+      });
+    });
+    expect(getLatestSeriesGridProps().items).toBe(beforeItems);
+
+    // 著者数変化・読み仮名変化をインプレース反映し、他カードの参照と Blob を維持
+    const updatedSeriesA = {
+      ...seriesA,
+      titleReading: "さくひんえー",
+      authors: ["新著者1", "新著者2"],
+      metadataStatus: "resolved" as const,
+    };
+    act(() => {
+      enrichmentScheduler.emitSeriesUpdated({ series: updatedSeriesA });
+    });
+    const afterItems1 = getLatestSeriesGridProps().items;
+    const afterCardA1 = afterItems1.find((i) => i.seriesId === "series-a")!;
+    const afterCardB1 = afterItems1.find((i) => i.seriesId === "series-b")!;
+    expect(afterCardA1.titleReading).toBe("さくひんえー");
+    expect(afterCardA1.authors).toEqual(["新著者1", "新著者2"]);
+    expect(afterCardB1).toBe(beforeCardB);
+    expect(afterCardB1.representativeVolume.coverBlob).toBe(existingBlob);
+
+    // 同じ著者数で値だけ変化した場合もインプレース反映される
+    act(() => {
+      enrichmentScheduler.emitSeriesUpdated({
+        series: {
+          ...updatedSeriesA,
+          authors: ["新著者1", "改訂著者2"],
+        },
+      });
+    });
+    const afterCardA2 = getLatestSeriesGridProps().items.find(
+      (i) => i.seriesId === "series-a",
+    )!;
+    expect(afterCardA2.authors).toEqual(["新著者1", "改訂著者2"]);
+
+    // タイトル変更のみでもインプレース反映される
+    act(() => {
+      enrichmentScheduler.emitSeriesUpdated({
+        series: {
+          ...updatedSeriesA,
+          title: "作品A改",
+          authors: ["新著者1", "改訂著者2"],
+        },
+      });
+    });
+    const afterCardA3 = getLatestSeriesGridProps().items.find(
+      (i) => i.seriesId === "series-a",
+    )!;
+    expect(afterCardA3.title).toBe("作品A改");
+
+    // アンマウント後は購読解除されイベント発火しない
+    const itemsBeforeUnmount = getLatestSeriesGridProps().items;
+    unmount();
+    act(() => {
+      enrichmentScheduler.emitSeriesUpdated({
+        series: {
+          ...updatedSeriesA,
+          titleReading: "あんまうんとご",
+        },
+      });
+    });
+    expect(getLatestSeriesGridProps().items).toBe(itemsBeforeUnmount);
   });
 });

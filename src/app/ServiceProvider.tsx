@@ -41,9 +41,13 @@ import type {
 } from "../providers/gdrive/types";
 import { AnilistMetadataClient } from "../providers/metadata/anilistMetadataClient";
 import { GoogleBooksMetadataClient } from "../providers/metadata/googleBooksMetadataClient";
+import { MetadataEnrichmentSchedulerCore } from "../providers/metadata/MetadataEnrichmentSchedulerCore";
 import { MetadataRequestController } from "../providers/metadata/metadataRequestController";
 import { NdlMetadataClient } from "../providers/metadata/ndlMetadataClient";
-import type { MetadataProviderClient } from "../providers/metadata/types";
+import type {
+  MetadataEnrichmentScheduler,
+  MetadataProviderClient,
+} from "../providers/metadata/types";
 import {
   resetCoverExtractionState,
   useCoverExtractionStateStore,
@@ -52,6 +56,10 @@ import {
   resetDriveSyncState,
   useDriveSyncStateStore,
 } from "../shared/sync/driveSyncStateStore";
+import {
+  resetMetadataEnrichmentState,
+  useMetadataEnrichmentStateStore,
+} from "../shared/sync/metadataEnrichmentStateStore";
 import { db, resetTestDb } from "../storage/db";
 import {
   DexieDriveSyncMetaRepository,
@@ -115,6 +123,7 @@ export interface ServiceProviderProps {
   readonly ndlMetadataClient?: MetadataProviderClient;
   readonly anilistMetadataClient?: MetadataProviderClient;
   readonly googleBooksMetadataClient?: MetadataProviderClient;
+  readonly metadataEnrichmentScheduler?: MetadataEnrichmentScheduler;
 }
 
 export interface ResetTestDbExposureOptions {
@@ -142,11 +151,14 @@ interface GlobalServicesBuildParams {
   readonly mockMetadataHttpClient?: MockMetadataHttpClient;
   readonly metadataRequestController: MetadataRequestController;
   readonly googleBooksMetadataClient: MetadataProviderClient;
+  readonly metadataEnrichmentScheduler: MetadataEnrichmentScheduler;
 }
 
 const TEST_MOCK_AUTH_STORAGE_KEY = "exLibris:test:mockGoogleAuthSession";
 const TEST_COVER_EXTRACTION_AUTO_RUN_KEY =
   "exLibris:test:coverExtractionAutoRun";
+const TEST_METADATA_ENRICHMENT_AUTO_RUN_KEY =
+  "exLibris:test:metadataEnrichmentAutoRun";
 
 interface PersistedMockGoogleAuthSession {
   readonly email: string;
@@ -214,26 +226,45 @@ function writePersistedMockAuthSession(
   }
 }
 
-function readTestCoverExtractionAutoRun(): boolean {
+function readTestAutoRunFlag(storageKey: string): boolean {
   try {
-    return (
-      window.sessionStorage.getItem(TEST_COVER_EXTRACTION_AUTO_RUN_KEY) === "1"
-    );
+    return window.sessionStorage.getItem(storageKey) === "1";
   } catch {
     return false;
   }
 }
 
-function writeTestCoverExtractionAutoRun(enabled: boolean): void {
+function writeTestAutoRunFlag(storageKey: string, enabled: boolean): void {
   try {
     if (enabled) {
-      window.sessionStorage.setItem(TEST_COVER_EXTRACTION_AUTO_RUN_KEY, "1");
+      window.sessionStorage.setItem(storageKey, "1");
       return;
     }
-    window.sessionStorage.removeItem(TEST_COVER_EXTRACTION_AUTO_RUN_KEY);
+    window.sessionStorage.removeItem(storageKey);
   } catch {
     // ストレージアクセスが制限された環境では永続化をスキップする
   }
+}
+
+interface TestHarnessControllableScheduler {
+  pause(reason: "test-harness"): void;
+  resume(reason: "test-harness"): void;
+  syncQueue(): Promise<void>;
+}
+
+function createTestAutoRunToggle(
+  storageKey: string,
+  scheduler: TestHarnessControllableScheduler,
+): (enabled: boolean) => void {
+  return (enabled: boolean) => {
+    writeTestAutoRunFlag(storageKey, enabled);
+    if (enabled) {
+      scheduler.resume("test-harness");
+      void scheduler.syncQueue();
+    } else {
+      scheduler.pause("test-harness");
+    }
+  };
 }
 
 function buildGlobalServicesState(
@@ -251,13 +282,17 @@ function buildGlobalServicesState(
     appBridge: params.appBridge,
     resetTestDb: async () => {
       writePersistedMockAuthSession(null);
-      writeTestCoverExtractionAutoRun(false);
+      writeTestAutoRunFlag(TEST_COVER_EXTRACTION_AUTO_RUN_KEY, false);
+      writeTestAutoRunFlag(TEST_METADATA_ENRICHMENT_AUTO_RUN_KEY, false);
       await params.coverExtractionScheduler.resetForTest();
+      await params.metadataEnrichmentScheduler.resetForTest();
       if (isWebDriverEnvironment()) {
         params.coverExtractionScheduler.pause("test-harness");
+        params.metadataEnrichmentScheduler.pause("test-harness");
       }
       params.metadataRequestController.resetForTest();
       resetCoverExtractionState();
+      resetMetadataEnrichmentState();
       resetBookshelfUiState();
       resetDriveSyncState();
       params.mockGoogleAuthAdapter?.reset();
@@ -285,15 +320,15 @@ function buildGlobalServicesState(
       : {}),
     metadataRequestController: params.metadataRequestController,
     googleBooksMetadataClient: params.googleBooksMetadataClient,
-    setTestCoverExtractionAutoRun: (enabled: boolean) => {
-      writeTestCoverExtractionAutoRun(enabled);
-      if (enabled) {
-        params.coverExtractionScheduler.resume("test-harness");
-        void params.coverExtractionScheduler.syncQueue();
-      } else {
-        params.coverExtractionScheduler.pause("test-harness");
-      }
-    },
+    setTestCoverExtractionAutoRun: createTestAutoRunToggle(
+      TEST_COVER_EXTRACTION_AUTO_RUN_KEY,
+      params.coverExtractionScheduler,
+    ),
+    metadataEnrichmentScheduler: params.metadataEnrichmentScheduler,
+    setTestMetadataEnrichmentAutoRun: createTestAutoRunToggle(
+      TEST_METADATA_ENRICHMENT_AUTO_RUN_KEY,
+      params.metadataEnrichmentScheduler,
+    ),
   };
 }
 
@@ -407,7 +442,11 @@ function createDefaultCoverExtractionScheduler(params: {
     createWorkerClient: () => createCoverWorkerClient(),
   });
 
-  if (!isNative && isWebDriver && !readTestCoverExtractionAutoRun()) {
+  if (
+    !isNative &&
+    isWebDriver &&
+    !readTestAutoRunFlag(TEST_COVER_EXTRACTION_AUTO_RUN_KEY)
+  ) {
     scheduler.pause("test-harness");
   }
 
@@ -424,6 +463,34 @@ function createDefaultMetadataHttpClient(): MetadataHttpClient {
     : new MockMetadataHttpClient();
 }
 
+function createDefaultMetadataEnrichmentScheduler(params: {
+  readonly driveSyncRootsRepo: DriveSyncRootsRepository;
+  readonly seriesRepo: SeriesRepository;
+  readonly volumesRepo: VolumesRepository;
+  readonly ndlClient: MetadataProviderClient;
+  readonly anilistClient: MetadataProviderClient;
+  readonly googleBooksClient: MetadataProviderClient;
+}): MetadataEnrichmentScheduler {
+  const scheduler = new MetadataEnrichmentSchedulerCore({
+    driveSyncRootsRepo: params.driveSyncRootsRepo,
+    seriesRepo: params.seriesRepo,
+    volumesRepo: params.volumesRepo,
+    ndlClient: params.ndlClient,
+    anilistClient: params.anilistClient,
+    googleBooksClient: params.googleBooksClient,
+  });
+
+  if (
+    !Capacitor.isNativePlatform() &&
+    isWebDriverEnvironment() &&
+    !readTestAutoRunFlag(TEST_METADATA_ENRICHMENT_AUTO_RUN_KEY)
+  ) {
+    scheduler.pause("test-harness");
+  }
+
+  return scheduler;
+}
+
 function useStableService<T>(
   provided: T | undefined,
   createDefault: () => T,
@@ -438,6 +505,102 @@ function useStableService<T>(
     }
     return fallbackRef.current;
   }, [createDefault, provided]);
+}
+
+function useOwnedScheduler<T extends { dispose(): void }>(
+  provided: T | undefined,
+  createDefault: () => T,
+): T {
+  const defaultRef = useRef<T | null>(null);
+  const [version, setVersion] = useState(0);
+
+  const resolved = useMemo<T>(() => {
+    void version;
+    if (provided) {
+      return provided;
+    }
+    if (!defaultRef.current) {
+      defaultRef.current = createDefault();
+    }
+    return defaultRef.current;
+  }, [createDefault, provided, version]);
+
+  useEffect(() => {
+    if (provided !== undefined) {
+      return undefined;
+    }
+    if (defaultRef.current === null) {
+      defaultRef.current = createDefault();
+      setVersion((v) => v + 1);
+    }
+    return () => {
+      defaultRef.current?.dispose();
+      defaultRef.current = null;
+    };
+  }, [createDefault, provided]);
+
+  return resolved;
+}
+
+interface BackgroundResyncScheduler {
+  pause(reason: "drive-sync"): void;
+  resume(reason: "drive-sync"): void;
+  syncQueue(): Promise<void>;
+  getSnapshot(): {
+    readonly phase: string;
+    readonly pendingCount: number;
+    readonly pauseReasons: readonly string[];
+  };
+}
+
+function useBackgroundSchedulerResync(
+  scheduler: BackgroundResyncScheduler,
+): void {
+  useEffect(() => {
+    let prevPhase = useDriveSyncStateStore.getState().phase;
+    if (prevPhase === "syncing") {
+      scheduler.pause("drive-sync");
+    }
+    return useDriveSyncStateStore.subscribe((state) => {
+      const nextPhase = state.phase;
+      if (nextPhase === prevPhase) {
+        return;
+      }
+      const wasSyncing = prevPhase === "syncing";
+      prevPhase = nextPhase;
+      if (nextPhase === "syncing") {
+        scheduler.pause("drive-sync");
+      } else if (wasSyncing) {
+        scheduler.resume("drive-sync");
+        void scheduler.syncQueue();
+      }
+    });
+  }, [scheduler]);
+
+  useEffect(() => {
+    const handleOnline = (): void => {
+      void scheduler.syncQueue();
+    };
+    const handleVisibilityChange = (): void => {
+      if (document.visibilityState !== "visible") {
+        return;
+      }
+      const snapshot = scheduler.getSnapshot();
+      if (
+        snapshot.phase === "idle" &&
+        snapshot.pendingCount > 0 &&
+        snapshot.pauseReasons.length === 0
+      ) {
+        void scheduler.syncQueue();
+      }
+    };
+    window.addEventListener("online", handleOnline);
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    return () => {
+      window.removeEventListener("online", handleOnline);
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+    };
+  }, [scheduler]);
 }
 
 export function ServiceProvider({
@@ -462,6 +625,7 @@ export function ServiceProvider({
   ndlMetadataClient,
   anilistMetadataClient,
   googleBooksMetadataClient,
+  metadataEnrichmentScheduler,
 }: ServiceProviderProps) {
   const resolvedAppBridge = useStableService(appBridge, createDefaultAppBridge);
   const resolvedZipIndexCacheRepo = useStableService(
@@ -579,41 +743,10 @@ export function ServiceProvider({
     ],
   );
 
-  const defaultCoverSchedulerRef = useRef<CoverExtractionScheduler | null>(
-    null,
+  const resolvedCoverExtractionScheduler = useOwnedScheduler(
+    coverExtractionScheduler,
+    createDefaultCoverScheduler,
   );
-  const [defaultCoverSchedulerVersion, setDefaultCoverSchedulerVersion] =
-    useState(0);
-
-  const resolvedCoverExtractionScheduler =
-    useMemo<CoverExtractionScheduler>(() => {
-      void defaultCoverSchedulerVersion;
-      if (coverExtractionScheduler) {
-        return coverExtractionScheduler;
-      }
-      if (!defaultCoverSchedulerRef.current) {
-        defaultCoverSchedulerRef.current = createDefaultCoverScheduler();
-      }
-      return defaultCoverSchedulerRef.current;
-    }, [
-      coverExtractionScheduler,
-      createDefaultCoverScheduler,
-      defaultCoverSchedulerVersion,
-    ]);
-
-  useEffect(() => {
-    if (coverExtractionScheduler !== undefined) {
-      return undefined;
-    }
-    if (defaultCoverSchedulerRef.current === null) {
-      defaultCoverSchedulerRef.current = createDefaultCoverScheduler();
-      setDefaultCoverSchedulerVersion((version) => version + 1);
-    }
-    return () => {
-      defaultCoverSchedulerRef.current?.dispose();
-      defaultCoverSchedulerRef.current = null;
-    };
-  }, [coverExtractionScheduler, createDefaultCoverScheduler]);
 
   const resolvedCreateCoordinatorSession = useMemo(
     () =>
@@ -671,51 +804,7 @@ export function ServiceProvider({
     };
   }, [resolvedGoogleAuthBridge, resolvedCoverExtractionScheduler]);
 
-  useEffect(() => {
-    let prevPhase = useDriveSyncStateStore.getState().phase;
-    if (prevPhase === "syncing") {
-      resolvedCoverExtractionScheduler.pause("drive-sync");
-    }
-    return useDriveSyncStateStore.subscribe((state) => {
-      const nextPhase = state.phase;
-      if (nextPhase === prevPhase) {
-        return;
-      }
-      const wasSyncing = prevPhase === "syncing";
-      prevPhase = nextPhase;
-      if (nextPhase === "syncing") {
-        resolvedCoverExtractionScheduler.pause("drive-sync");
-      } else if (wasSyncing) {
-        resolvedCoverExtractionScheduler.resume("drive-sync");
-        void resolvedCoverExtractionScheduler.syncQueue();
-      }
-    });
-  }, [resolvedCoverExtractionScheduler]);
-
-  useEffect(() => {
-    const handleOnline = (): void => {
-      void resolvedCoverExtractionScheduler.syncQueue();
-    };
-    const handleVisibilityChange = (): void => {
-      if (document.visibilityState !== "visible") {
-        return;
-      }
-      const snapshot = resolvedCoverExtractionScheduler.getSnapshot();
-      if (
-        snapshot.phase === "idle" &&
-        snapshot.pendingCount > 0 &&
-        snapshot.pauseReasons.length === 0
-      ) {
-        void resolvedCoverExtractionScheduler.syncQueue();
-      }
-    };
-    window.addEventListener("online", handleOnline);
-    document.addEventListener("visibilitychange", handleVisibilityChange);
-    return () => {
-      window.removeEventListener("online", handleOnline);
-      document.removeEventListener("visibilitychange", handleVisibilityChange);
-    };
-  }, [resolvedCoverExtractionScheduler]);
+  useBackgroundSchedulerResync(resolvedCoverExtractionScheduler);
 
   const resolvedMetadataSettingsRepo = useStableService(
     metadataSettingsRepo,
@@ -776,6 +865,43 @@ export function ServiceProvider({
     createDefaultGoogleBooksMetadataClient,
   );
 
+  const createDefaultEnrichmentScheduler = useCallback(
+    () =>
+      createDefaultMetadataEnrichmentScheduler({
+        driveSyncRootsRepo: resolvedDriveSyncRootsRepo,
+        seriesRepo: resolvedSeriesRepo,
+        volumesRepo: resolvedVolumesRepo,
+        ndlClient: resolvedNdlMetadataClient,
+        anilistClient: resolvedAnilistMetadataClient,
+        googleBooksClient: resolvedGoogleBooksMetadataClient,
+      }),
+    [
+      resolvedDriveSyncRootsRepo,
+      resolvedSeriesRepo,
+      resolvedVolumesRepo,
+      resolvedNdlMetadataClient,
+      resolvedAnilistMetadataClient,
+      resolvedGoogleBooksMetadataClient,
+    ],
+  );
+
+  const resolvedMetadataEnrichmentScheduler = useOwnedScheduler(
+    metadataEnrichmentScheduler,
+    createDefaultEnrichmentScheduler,
+  );
+
+  useEffect(() => {
+    const applySnapshot =
+      useMetadataEnrichmentStateStore.getState().applySnapshot;
+    applySnapshot(resolvedMetadataEnrichmentScheduler.getSnapshot());
+    const unsubscribe =
+      resolvedMetadataEnrichmentScheduler.subscribeProgress(applySnapshot);
+    void resolvedMetadataEnrichmentScheduler.syncQueue();
+    return unsubscribe;
+  }, [resolvedMetadataEnrichmentScheduler]);
+
+  useBackgroundSchedulerResync(resolvedMetadataEnrichmentScheduler);
+
   useEffect(() => {
     window.__exLibrisServices = buildGlobalServicesState({
       appBridge: resolvedAppBridge,
@@ -790,6 +916,7 @@ export function ServiceProvider({
       mockMetadataHttpClient: resolvedMockMetadataHttpClient,
       metadataRequestController: resolvedMetadataRequestController,
       googleBooksMetadataClient: resolvedGoogleBooksMetadataClient,
+      metadataEnrichmentScheduler: resolvedMetadataEnrichmentScheduler,
     });
   }, [
     resolvedAppBridge,
@@ -804,6 +931,7 @@ export function ServiceProvider({
     resolvedMockMetadataHttpClient,
     resolvedMetadataRequestController,
     resolvedGoogleBooksMetadataClient,
+    resolvedMetadataEnrichmentScheduler,
   ]);
 
   useEffect(() => {
@@ -844,6 +972,7 @@ export function ServiceProvider({
       ndlMetadataClient: resolvedNdlMetadataClient,
       anilistMetadataClient: resolvedAnilistMetadataClient,
       googleBooksMetadataClient: resolvedGoogleBooksMetadataClient,
+      metadataEnrichmentScheduler: resolvedMetadataEnrichmentScheduler,
     }),
     [
       resolvedAppBridge,
@@ -866,6 +995,7 @@ export function ServiceProvider({
       resolvedNdlMetadataClient,
       resolvedAnilistMetadataClient,
       resolvedGoogleBooksMetadataClient,
+      resolvedMetadataEnrichmentScheduler,
     ],
   );
 
