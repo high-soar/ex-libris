@@ -31,6 +31,7 @@ related_specs:
   - docs/guidelines/testing.md
   - docs/quality/bug-and-handover-log.md
 related_tests:
+  - src/shared/bookshelf/bookshelfSearchEngine.test.ts
   - src/shared/bookshelf/seriesOrdering.test.ts
   - src/features/bookshelf/bookshelfViewModel.test.ts
   - src/features/bookshelf/bookshelfUiStateStore.test.ts

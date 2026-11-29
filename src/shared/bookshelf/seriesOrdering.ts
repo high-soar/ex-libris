@@ -1,16 +1,31 @@
 import type { SeriesRecord, VolumeRecord } from "../../storage/types";
 
 export type BookshelfSortOrder =
-  "lastReadDesc" | "addedDesc" | "titleAsc" | "volumeCountDesc";
+  | "lastReadDesc"
+  | "addedDesc"
+  | "titleAsc"
+  | "titleDesc"
+  | "authorAsc"
+  | "volumeCountDesc";
 
 export interface SortableSeriesFields {
   readonly seriesId: string;
   readonly title: string;
   readonly titleReading: string;
+  readonly authors: readonly string[];
   readonly volumeCount: number;
   readonly lastReadAt: number | null;
   readonly latestVolumeAddedAt: number;
   readonly seriesAddedAt: number;
+}
+
+const JAPANESE_COLLATOR = new Intl.Collator("ja", {
+  sensitivity: "base",
+  numeric: true,
+});
+
+export function compareJapaneseAsc(a: string, b: string): number {
+  return JAPANESE_COLLATOR.compare(a, b);
 }
 
 function compareStringsAsc(a: string, b: string): number {
@@ -23,19 +38,57 @@ function compareStringsAsc(a: string, b: string): number {
   return 0;
 }
 
-function compareTitleTieBreak(
+function compareTitleAsc(
   a: SortableSeriesFields,
   b: SortableSeriesFields,
 ): number {
-  const readingDiff = compareStringsAsc(a.titleReading, b.titleReading);
+  const readingDiff = compareJapaneseAsc(a.titleReading, b.titleReading);
   if (readingDiff !== 0) {
     return readingDiff;
   }
-  const titleDiff = compareStringsAsc(a.title, b.title);
+  const titleDiff = compareJapaneseAsc(a.title, b.title);
   if (titleDiff !== 0) {
     return titleDiff;
   }
   return compareStringsAsc(a.seriesId, b.seriesId);
+}
+
+function compareTitleDesc(
+  a: SortableSeriesFields,
+  b: SortableSeriesFields,
+): number {
+  const readingDiff = compareJapaneseAsc(b.titleReading, a.titleReading);
+  if (readingDiff !== 0) {
+    return readingDiff;
+  }
+  const titleDiff = compareJapaneseAsc(b.title, a.title);
+  if (titleDiff !== 0) {
+    return titleDiff;
+  }
+  return compareStringsAsc(a.seriesId, b.seriesId);
+}
+
+function extractPrimaryAuthor(authors: readonly string[]): string {
+  return authors.find((author) => author.trim().length > 0)?.trim() ?? "";
+}
+
+function compareAuthorAsc(
+  a: SortableSeriesFields,
+  b: SortableSeriesFields,
+): number {
+  const aAuthor = extractPrimaryAuthor(a.authors);
+  const bAuthor = extractPrimaryAuthor(b.authors);
+  if (aAuthor.length === 0 || bAuthor.length === 0) {
+    if (aAuthor.length !== bAuthor.length) {
+      return aAuthor.length === 0 ? 1 : -1;
+    }
+    return compareTitleAsc(a, b);
+  }
+  const authorDiff = compareJapaneseAsc(aAuthor, bAuthor);
+  if (authorDiff !== 0) {
+    return authorDiff;
+  }
+  return compareTitleAsc(a, b);
 }
 
 function compareAddedDesc(
@@ -48,7 +101,7 @@ function compareAddedDesc(
   if (a.seriesAddedAt !== b.seriesAddedAt) {
     return b.seriesAddedAt - a.seriesAddedAt;
   }
-  return compareTitleTieBreak(a, b);
+  return compareTitleAsc(a, b);
 }
 
 const SERIES_SORT_COMPARATORS: Record<
@@ -68,12 +121,14 @@ const SERIES_SORT_COMPARATORS: Record<
     return compareAddedDesc(a, b);
   },
   addedDesc: compareAddedDesc,
-  titleAsc: compareTitleTieBreak,
+  titleAsc: compareTitleAsc,
+  titleDesc: compareTitleDesc,
+  authorAsc: compareAuthorAsc,
   volumeCountDesc: (a, b) => {
     if (a.volumeCount !== b.volumeCount) {
       return b.volumeCount - a.volumeCount;
     }
-    return compareTitleTieBreak(a, b);
+    return compareTitleAsc(a, b);
   },
 };
 

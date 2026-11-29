@@ -1,3 +1,4 @@
+import type { SearchableSeriesItem } from "../../shared/bookshelf/bookshelfSearchEngine";
 import {
   resolveRepresentativeVolume,
   resolveRepresentativeVolumeNonEmpty,
@@ -23,17 +24,8 @@ export interface QuickLaunchTarget {
   readonly seriesDetailLabel: string;
 }
 
-export interface BookshelfSeriesCardItem {
-  readonly seriesId: string;
-  readonly title: string;
-  readonly titleReading: string;
-  readonly authors: readonly string[];
-  readonly volumeCount: number;
+export interface BookshelfSeriesCardItem extends SearchableSeriesItem {
   readonly completedCount: number;
-  readonly readStatus: ReadStatus;
-  readonly lastReadAt: number | null;
-  readonly latestVolumeAddedAt: number;
-  readonly seriesAddedAt: number;
   readonly representativeVolume: VolumeRecord;
   readonly quickLaunchVolumeId: string;
   readonly quickLaunchLabel: string;
@@ -204,7 +196,9 @@ export function buildBookshelfSeriesItems(
     let completedCount = 0;
     let hasReading = false;
     let latestVolumeAddedAt = sortedVolumes[0].addedAt;
+    const rootFolderIdSet = new Set<string>();
     for (const volume of sortedVolumes) {
+      rootFolderIdSet.add(volume.rootFolderId);
       if (volume.addedAt > latestVolumeAddedAt) {
         latestVolumeAddedAt = volume.addedAt;
       }
@@ -237,6 +231,10 @@ export function buildBookshelfSeriesItems(
       title: series.title,
       titleReading: series.titleReading,
       authors: series.authors,
+      publisher: series.publisher,
+      label: series.label,
+      tags: series.tags,
+      rootFolderIds: Array.from(rootFolderIdSet),
       volumeCount: sortedVolumes.length,
       completedCount,
       readStatus,

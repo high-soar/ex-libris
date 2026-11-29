@@ -1,6 +1,10 @@
 import { act, renderHook } from "@testing-library/react";
 import { beforeEach, describe, expect, it } from "vitest";
 import {
+  EMPTY_BOOKSHELF_FILTER_CRITERIA,
+  type BookshelfFilterCriteria,
+} from "../../shared/bookshelf/bookshelfSearchEngine";
+import {
   resetBookshelfUiState,
   useBookshelfUiStateStore,
 } from "./bookshelfUiStateStore";
@@ -10,11 +14,13 @@ describe("bookshelfUiStateStore", () => {
     resetBookshelfUiState();
   });
 
-  it("初期状態ではscrollY=0・sortOrder='lastReadDesc'・seriesDetailScroll=nullであること", () => {
+  it("初期状態ではscrollY=0・sortOrder='lastReadDesc'・seriesDetailScroll=null・検索フィルタ空であること", () => {
     const state = useBookshelfUiStateStore.getState();
     expect(state.scrollY).toBe(0);
     expect(state.sortOrder).toBe("lastReadDesc");
     expect(state.seriesDetailScroll).toBeNull();
+    expect(state.appliedFilter).toEqual(EMPTY_BOOKSHELF_FILTER_CRITERIA);
+    expect(state.searchDraftFilter).toEqual(EMPTY_BOOKSHELF_FILTER_CRITERIA);
   });
 
   it("saveScrollYで正のスクロール位置を保存・更新し、非正数や非有限値は0へ正規化すること (TR-03, TR-09)", () => {
@@ -107,5 +113,75 @@ describe("bookshelfUiStateStore", () => {
     expect(result.current.scrollY).toBe(0);
     expect(result.current.sortOrder).toBe("lastReadDesc");
     expect(result.current.seriesDetailScroll).toBeNull();
+  });
+
+  it("setAppliedFilter・clearAppliedFilter・setSearchDraftFilter・resetSearchFiltersおよびresetBookshelfUiStateが検索フィルタ状態を管理すること (AC-BS-10, AC-BS-15)", () => {
+    const { result } = renderHook(() => useBookshelfUiStateStore());
+    const mutableTags = ["ファンタジー", "冒険"];
+    const applied: BookshelfFilterCriteria = {
+      query: "フリーレン",
+      rootFolderId: "root-1",
+      readStatus: "reading",
+      tags: mutableTags,
+    };
+    const draft: BookshelfFilterCriteria = {
+      query: "ダンジョン",
+      rootFolderId: "root-2",
+      readStatus: "unread",
+      tags: ["グルメ"],
+    };
+
+    act(() => {
+      result.current.setAppliedFilter(applied);
+      result.current.setSearchDraftFilter(draft);
+    });
+
+    // 呼び出し元の配列を破壊してもストア状態へ影響しないこと
+    mutableTags.push("外部変更");
+    expect(result.current.appliedFilter).toEqual({
+      query: "フリーレン",
+      rootFolderId: "root-1",
+      readStatus: "reading",
+      tags: ["ファンタジー", "冒険"],
+    });
+    expect(result.current.searchDraftFilter).toEqual(draft);
+
+    // clearAppliedFilter は appliedFilter のみ初期化し searchDraftFilter を維持
+    act(() => {
+      result.current.clearAppliedFilter();
+    });
+    expect(result.current.appliedFilter).toEqual(
+      EMPTY_BOOKSHELF_FILTER_CRITERIA,
+    );
+    expect(result.current.searchDraftFilter).toEqual(draft);
+
+    // resetSearchFilters は双方を初期化
+    act(() => {
+      result.current.setAppliedFilter(applied);
+    });
+    act(() => {
+      result.current.resetSearchFilters();
+    });
+    expect(result.current.appliedFilter).toEqual(
+      EMPTY_BOOKSHELF_FILTER_CRITERIA,
+    );
+    expect(result.current.searchDraftFilter).toEqual(
+      EMPTY_BOOKSHELF_FILTER_CRITERIA,
+    );
+
+    // resetBookshelfUiState でも双方を初期化
+    act(() => {
+      result.current.setAppliedFilter(applied);
+      result.current.setSearchDraftFilter(draft);
+    });
+    act(() => {
+      resetBookshelfUiState();
+    });
+    expect(result.current.appliedFilter).toEqual(
+      EMPTY_BOOKSHELF_FILTER_CRITERIA,
+    );
+    expect(result.current.searchDraftFilter).toEqual(
+      EMPTY_BOOKSHELF_FILTER_CRITERIA,
+    );
   });
 });

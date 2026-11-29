@@ -71,6 +71,7 @@ related_tests:
   - src/providers/gdrive/driveSyncEngine.test.ts
   - src/providers/metadata/metadataMatcher.test.ts
   - src/providers/metadata/MetadataEnrichmentSchedulerCore.test.ts
+  - src/shared/bookshelf/bookshelfSearchEngine.test.ts
   - src/shared/bookshelf/seriesOrdering.test.ts
   - src/shared/constants/app.test.ts
   - src/shared/router/RouterProvider.test.tsx

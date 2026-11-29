@@ -52,6 +52,7 @@ related_tests:
   - src/features/bookshelf/bookshelfUiStateStore.test.ts
   - src/features/bookshelf/bookshelfViewModel.test.ts
   - src/features/reader/localReaderSessionStore.test.ts
+  - src/shared/bookshelf/bookshelfSearchEngine.test.ts
   - src/shared/bookshelf/seriesOrdering.test.ts
   - src/shared/sync/coverExtractionStateStore.test.ts
   - src/shared/sync/driveSyncStateStore.test.ts
