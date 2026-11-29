@@ -158,7 +158,7 @@ describe("MetadataSearchModal", () => {
     expect(screen.getByTestId("metadata-search-empty")).toBeInTheDocument();
   });
 
-  it("Searching・Applying・ErrorStateストーリーで処理中全ボタンdisabledとEscape/背景クリック閉鎖抑止およびエラー表示を行うこと (AC-SD-09, AC-SD-11, AC-SD-12)", async () => {
+  it("Searching中は検索入力・送信のみ抑止して閉鎖(閉じる/Escape/背景クリック)を許可し、Applying中は全閉鎖・操作を抑止し、ErrorStateでエラー表示を行うこと (AC-SD-09, AC-SD-11, AC-SD-12)", async () => {
     const user = userEvent.setup();
     const onClose = vi.fn();
     const onSearch = vi.fn();
@@ -174,21 +174,26 @@ describe("MetadataSearchModal", () => {
     expect(screen.getByTestId("metadata-search-title-input")).toBeDisabled();
     expect(screen.getByTestId("metadata-search-author-input")).toBeDisabled();
     expect(screen.getByTestId("metadata-search-submit-button")).toBeDisabled();
-    expect(screen.getByTestId("close-metadata-search-button")).toBeDisabled();
+    expect(screen.getByTestId("close-metadata-search-button")).toBeEnabled();
     expect(
       screen.getByTestId("metadata-search-submit-button"),
     ).toHaveTextContent("検索中...");
 
     fireEvent.submit(screen.getByTestId("metadata-search-form"));
+    expect(onSearch).not.toHaveBeenCalled();
+
+    await user.click(screen.getByTestId("close-metadata-search-button"));
     await user.click(screen.getByTestId("metadata-search-backdrop"));
     fireEvent.keyDown(window, { key: "Escape" });
-    expect(onSearch).not.toHaveBeenCalled();
-    expect(onClose).not.toHaveBeenCalled();
+    expect(onClose).toHaveBeenCalledTimes(3);
     unmountSearching();
 
+    onClose.mockClear();
     const { unmount: unmountApplying } = render(
       <Applying onClose={onClose} onApplyCandidate={onApplyCandidate} />,
     );
+    expect(screen.getByTestId("metadata-search-title-input")).toBeDisabled();
+    expect(screen.getByTestId("metadata-search-author-input")).toBeDisabled();
     expect(screen.getByTestId("close-metadata-search-button")).toBeDisabled();
     expect(screen.getByTestId("metadata-search-submit-button")).toBeDisabled();
     const applyBtns = screen.getAllByTestId("metadata-search-apply-button");
@@ -197,6 +202,7 @@ describe("MetadataSearchModal", () => {
 
     await user.click(screen.getByTestId("metadata-search-backdrop"));
     fireEvent.keyDown(window, { key: "Escape" });
+    await user.click(applyBtns[0]);
     expect(onClose).not.toHaveBeenCalled();
     expect(onApplyCandidate).not.toHaveBeenCalled();
     unmountApplying();

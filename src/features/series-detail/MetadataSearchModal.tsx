@@ -242,7 +242,7 @@ export function MetadataSearchModal({
       return;
     }
     const handleKeyDown = (event: KeyboardEvent): void => {
-      if (event.key !== "Escape" || isBusy) {
+      if (event.key !== "Escape" || isApplying) {
         return;
       }
       event.preventDefault();
@@ -252,7 +252,7 @@ export function MetadataSearchModal({
     return () => {
       window.removeEventListener("keydown", handleKeyDown);
     };
-  }, [isBusy, isOpen, onClose]);
+  }, [isApplying, isOpen, onClose]);
 
   if (!isOpen) {
     return null;
@@ -279,7 +279,7 @@ export function MetadataSearchModal({
         data-testid="metadata-search-backdrop"
         aria-hidden="true"
         onClick={() => {
-          if (!isBusy) {
+          if (!isApplying) {
             onClose();
           }
         }}
@@ -304,7 +304,7 @@ export function MetadataSearchModal({
           <button
             type="button"
             data-testid="close-metadata-search-button"
-            disabled={isBusy}
+            disabled={isApplying}
             onClick={onClose}
             className="shrink-0 whitespace-nowrap touch-manipulation rounded-lg border border-slate-700 bg-slate-800 px-3 py-1 text-xs font-medium text-slate-200 transition-colors hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-40"
           >
