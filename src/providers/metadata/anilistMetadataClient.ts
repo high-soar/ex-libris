@@ -2,7 +2,10 @@ import { MetadataHttpError } from "../../bridges/http/metadataHttpErrors";
 import { diagnosticLogger } from "../../diagnostics/diagnosticLogger";
 import type { DiagnosticLogger } from "../../diagnostics/types";
 import type { PublicationStatus } from "../../storage/types";
-import type { MetadataRequestController } from "./metadataRequestController";
+import {
+  clampMetadataMaxResults,
+  type MetadataRequestController,
+} from "./metadataRequestController";
 import type {
   MetadataCandidate,
   MetadataProviderClient,
@@ -133,10 +136,6 @@ interface AnilistResponsePayload {
     } | null;
   } | null;
   readonly errors?: readonly AnilistGraphqlError[] | null;
-}
-
-function clampMaxResults(maxResults?: number): number {
-  return Math.min(20, Math.max(1, Math.trunc(maxResults ?? 5)));
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -273,7 +272,7 @@ export class AnilistMetadataClient implements MetadataProviderClient {
       return [];
     }
 
-    const perPage = clampMaxResults(query.maxResults);
+    const perPage = clampMetadataMaxResults(query.maxResults);
 
     let response;
     try {

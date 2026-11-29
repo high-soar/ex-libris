@@ -4,7 +4,10 @@ import {
   redactSensitiveText,
 } from "../../diagnostics/diagnosticLogger";
 import type { DiagnosticLogger } from "../../diagnostics/types";
-import type { MetadataRequestController } from "./metadataRequestController";
+import {
+  clampMetadataMaxResults,
+  type MetadataRequestController,
+} from "./metadataRequestController";
 import type {
   MetadataCandidate,
   MetadataProviderClient,
@@ -39,10 +42,6 @@ interface GoogleBooksVolumeItem {
 
 interface GoogleBooksResponsePayload {
   readonly items?: readonly GoogleBooksVolumeItem[];
-}
-
-function clampMaxResults(maxResults?: number): number {
-  return Math.min(20, Math.max(1, Math.trunc(maxResults ?? 5)));
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -105,7 +104,7 @@ export class GoogleBooksMetadataClient implements MetadataProviderClient {
         ? `intitle:${trimmedTitle} inauthor:${firstAuthor}`
         : `intitle:${trimmedTitle}`;
 
-    const maxResults = clampMaxResults(query.maxResults);
+    const maxResults = clampMetadataMaxResults(query.maxResults);
     const params = new URLSearchParams({
       q,
       langRestrict: "ja",

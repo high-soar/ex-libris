@@ -22,6 +22,14 @@ export const METADATA_RATE_LIMITS: Readonly<
 export const DEFAULT_METADATA_REQUEST_TIMEOUT_MS = 10_000;
 export const MAX_METADATA_RETRIES = 2;
 export const BASE_METADATA_BACKOFF_MS = 1_000;
+export const DEFAULT_METADATA_MAX_RESULTS = 5;
+
+export function clampMetadataMaxResults(maxResults?: number): number {
+  if (maxResults === undefined || !Number.isFinite(maxResults)) {
+    return DEFAULT_METADATA_MAX_RESULTS;
+  }
+  return Math.min(20, Math.max(1, Math.trunc(maxResults)));
+}
 
 export interface MetadataRequestControllerOptions {
   readonly httpClient: MetadataHttpClient;

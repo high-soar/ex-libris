@@ -3,6 +3,8 @@ import { MetadataHttpError } from "../../bridges/http/metadataHttpErrors";
 import { MockMetadataHttpClient } from "../../bridges/http/mockMetadataHttpClient";
 import {
   BASE_METADATA_BACKOFF_MS,
+  clampMetadataMaxResults,
+  DEFAULT_METADATA_MAX_RESULTS,
   DEFAULT_METADATA_REQUEST_TIMEOUT_MS,
   MAX_METADATA_RETRIES,
   METADATA_RATE_LIMITS,
@@ -15,7 +17,7 @@ describe("MetadataRequestController", () => {
     vi.restoreAllMocks();
   });
 
-  it("プロバイダ別最小間隔・既定タイムアウト・最大リトライ回数の定数を公開する (AC-MD-05)", () => {
+  it("プロバイダ別最小間隔・既定タイムアウト・最大リトライ回数の定数と maxResults クランプを提供する (AC-MD-05)", () => {
     expect(METADATA_RATE_LIMITS).toEqual({
       ndl: 1_000,
       anilist: 2_000,
@@ -24,6 +26,13 @@ describe("MetadataRequestController", () => {
     expect(DEFAULT_METADATA_REQUEST_TIMEOUT_MS).toBe(10_000);
     expect(MAX_METADATA_RETRIES).toBe(2);
     expect(BASE_METADATA_BACKOFF_MS).toBe(1_000);
+    expect(DEFAULT_METADATA_MAX_RESULTS).toBe(5);
+    expect(clampMetadataMaxResults(undefined)).toBe(5);
+    expect(clampMetadataMaxResults(Number.NaN)).toBe(5);
+    expect(clampMetadataMaxResults(Number.POSITIVE_INFINITY)).toBe(5);
+    expect(clampMetadataMaxResults(0)).toBe(1);
+    expect(clampMetadataMaxResults(25)).toBe(20);
+    expect(clampMetadataMaxResults(7.8)).toBe(7);
   });
 
   it("同一プロバイダへの連続リクエストを最小間隔（NDL 1s / AniList 2s）で直列実行し、異プロバイダは並列実行する (AC-MD-05)", async () => {

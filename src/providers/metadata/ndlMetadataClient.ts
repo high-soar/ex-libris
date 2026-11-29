@@ -2,7 +2,10 @@ import {
   generateInitialTitleReading,
   normalizeSeriesTitleKey,
 } from "../filename/textNormalization";
-import type { MetadataRequestController } from "./metadataRequestController";
+import {
+  clampMetadataMaxResults,
+  type MetadataRequestController,
+} from "./metadataRequestController";
 import type {
   MetadataCandidate,
   MetadataProviderClient,
@@ -40,10 +43,6 @@ interface MutableNdlCandidate {
   publisher: string | null;
   label: string | null;
   isbn: string | null;
-}
-
-function clampMaxResults(maxResults?: number): number {
-  return Math.min(20, Math.max(1, Math.trunc(maxResults ?? 5)));
 }
 
 function normalizeNdlSeriesTitle(rawTitle: string): string {
@@ -115,7 +114,7 @@ export class NdlMetadataClient implements MetadataProviderClient {
       return [];
     }
 
-    const maxResults = clampMaxResults(query.maxResults);
+    const maxResults = clampMetadataMaxResults(query.maxResults);
     const params = new URLSearchParams({
       title: trimmedTitle,
       dpid: "iss-ndl-opac",
