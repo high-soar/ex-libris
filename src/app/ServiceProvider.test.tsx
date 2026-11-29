@@ -477,6 +477,11 @@ describe("ServiceProvider", () => {
       findOrCreateByParsedTitle: vi.fn(),
       mergeAuthorsIfUnlocked: vi.fn(async () => null),
       updateLastReadAt: vi.fn(async () => null),
+      applyAutoEnrichedMetadata: vi.fn(async () => null),
+      applyMetadataCandidate: vi.fn(async () => null),
+      updateManualMetadata: vi.fn(async () => null),
+      setMetadataLocked: vi.fn(async () => null),
+      resetNotFoundMetadataToPending: vi.fn(async () => 0),
     };
     const customSeriesRepo2: SeriesRepository = {
       ...customSeriesRepo1,
@@ -1060,6 +1065,8 @@ describe("ServiceProvider", () => {
         publicationStatus: "unknown",
         knownTotalVolumes: null,
         externalIds: {},
+        metadataStatus: "pending",
+        sourceTitleKeys: ["テスト作品"],
         metadataLocked: false,
         representativeVolumeId: "vol-1",
         readerPresetJson: null,

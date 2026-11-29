@@ -34,6 +34,9 @@ related_specs:
   - docs/guidelines/testing.md
   - docs/quality/bug-and-handover-log.md
 related_tests:
+  - src/providers/metadata/metadataMatcher.test.ts
+  - src/providers/metadata/MetadataEnrichmentSchedulerCore.test.ts
+  - src/shared/sync/metadataEnrichmentStateStore.test.ts
   - src/storage/repositories/seriesRepository.test.ts
   - src/app/ServiceProvider.test.tsx
   - src/app/serviceContext.test.ts

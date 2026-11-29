@@ -103,6 +103,8 @@ function createSampleSeries(id = "series-1"): SeriesRecord {
     publicationStatus: "ongoing",
     knownTotalVolumes: 5,
     externalIds: { ndlId: "ndl-1" },
+    metadataStatus: "resolved",
+    sourceTitleKeys: ["サンプル漫画"],
     metadataLocked: false,
     representativeVolumeId: "vol-1",
     readerPresetJson: null,

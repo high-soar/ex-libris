@@ -17,6 +17,8 @@ const SAMPLE_SERIES: SeriesRecord = {
   publicationStatus: "completed",
   knownTotalVolumes: 14,
   externalIds: {},
+  metadataStatus: "pending",
+  sourceTitleKeys: ["ダンジョン飯"],
   metadataLocked: false,
   representativeVolumeId: "vol-1",
   readerPresetJson: null,

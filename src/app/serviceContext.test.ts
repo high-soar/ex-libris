@@ -61,6 +61,11 @@ describe("serviceContext", () => {
       findOrCreateByParsedTitle: vi.fn(),
       mergeAuthorsIfUnlocked: vi.fn(async () => null),
       updateLastReadAt: vi.fn(async () => null),
+      applyAutoEnrichedMetadata: vi.fn(async () => null),
+      applyMetadataCandidate: vi.fn(async () => null),
+      updateManualMetadata: vi.fn(async () => null),
+      setMetadataLocked: vi.fn(async () => null),
+      resetNotFoundMetadataToPending: vi.fn(async () => 0),
     };
     const volumesRepo: VolumesRepository = {
       getById: vi.fn(async () => null),

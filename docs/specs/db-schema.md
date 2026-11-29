@@ -32,6 +32,9 @@ related_tests:
   - src/storage/repositories/metadataSettingsRepository.test.ts
   - src/storage/repositories/seriesRepository.test.ts
   - src/storage/repositories/volumesRepository.test.ts
+  - src/providers/metadata/metadataMatcher.test.ts
+  - src/providers/metadata/MetadataEnrichmentSchedulerCore.test.ts
+  - src/shared/sync/metadataEnrichmentStateStore.test.ts
   - src/engine/zip/zipIndexValidation.test.ts
   - src/features/bookshelf/BookshelfPage.test.tsx
   - src/features/reader/ReaderPage.test.tsx
