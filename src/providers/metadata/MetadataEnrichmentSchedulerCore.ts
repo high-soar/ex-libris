@@ -323,6 +323,49 @@ export class MetadataEnrichmentSchedulerCore implements MetadataEnrichmentSchedu
     }
   }
 
+  private async persistAutoEnrichmentOutcome(
+    seriesId: string,
+    kind: "resolved" | "not_found",
+    patch: Parameters<SeriesRepository["applyAutoEnrichedMetadata"]>[1],
+  ): Promise<ProcessSeriesResult> {
+    let saved: SeriesRecord | null;
+    try {
+      saved = await this.deps.seriesRepo.applyAutoEnrichedMetadata(
+        seriesId,
+        patch,
+      );
+    } catch (saveError) {
+      const errorLabel =
+        kind === "resolved"
+          ? "書誌自動補完結果の保存に失敗したため当該セッションではスキップします"
+          : "書誌該当なし状態の保存に失敗したため当該セッションではスキップします";
+      return this.handlePersistenceFailure(
+        seriesId,
+        `${errorLabel}: seriesId=${seriesId}`,
+        saveError,
+      );
+    }
+
+    if (this.disposed) {
+      return { backoffMs: null, aborted: true };
+    }
+    this.transientErrorAttempts = 0;
+    const wasPending = this.pendingSeriesById.delete(seriesId);
+    this.pendingCount = this.pendingSeriesById.size;
+    if (saved !== null) {
+      if (wasPending && this.eligibleSeriesIds.has(saved.id)) {
+        if (kind === "resolved") {
+          this.resolvedCount += 1;
+        } else {
+          this.notFoundCount += 1;
+        }
+      }
+      this.emitSeriesUpdated({ series: saved });
+    }
+    this.emitProgress();
+    return { backoffMs: null, aborted: false };
+  }
+
   private async executeSeriesEnrichment(
     seriesId: string,
     epoch: number,
@@ -399,70 +442,16 @@ export class MetadataEnrichmentSchedulerCore implements MetadataEnrichmentSchedu
           anilist: anilistBest,
           "google-books": googleBooksBest,
         });
-        let saved: SeriesRecord | null;
-        try {
-          saved = await this.deps.seriesRepo.applyAutoEnrichedMetadata(
-            latest.id,
-            {
-              ...patch,
-              metadataStatus: "resolved",
-            },
-          );
-        } catch (saveError) {
-          return this.handlePersistenceFailure(
-            seriesId,
-            `書誌自動補完結果の保存に失敗したため当該セッションではスキップします: seriesId=${seriesId}`,
-            saveError,
-          );
-        }
-
-        if (this.disposed) {
-          return { backoffMs: null, aborted: true };
-        }
-        this.transientErrorAttempts = 0;
-        const wasPending = this.pendingSeriesById.delete(seriesId);
-        this.pendingCount = this.pendingSeriesById.size;
-        if (saved !== null) {
-          if (wasPending && this.eligibleSeriesIds.has(saved.id)) {
-            this.resolvedCount += 1;
-          }
-          this.emitSeriesUpdated({ series: saved });
-        }
-        this.emitProgress();
-        return { backoffMs: null, aborted: false };
+        return this.persistAutoEnrichmentOutcome(latest.id, "resolved", {
+          ...patch,
+          metadataStatus: "resolved",
+        });
       }
 
       if (transientFailureCount === 0) {
-        let saved: SeriesRecord | null;
-        try {
-          saved = await this.deps.seriesRepo.applyAutoEnrichedMetadata(
-            latest.id,
-            {
-              metadataStatus: "not_found",
-            },
-          );
-        } catch (saveError) {
-          return this.handlePersistenceFailure(
-            seriesId,
-            `書誌該当なし状態の保存に失敗したため当該セッションではスキップします: seriesId=${seriesId}`,
-            saveError,
-          );
-        }
-
-        if (this.disposed) {
-          return { backoffMs: null, aborted: true };
-        }
-        this.transientErrorAttempts = 0;
-        const wasPending = this.pendingSeriesById.delete(seriesId);
-        this.pendingCount = this.pendingSeriesById.size;
-        if (saved !== null) {
-          if (wasPending && this.eligibleSeriesIds.has(saved.id)) {
-            this.notFoundCount += 1;
-          }
-          this.emitSeriesUpdated({ series: saved });
-        }
-        this.emitProgress();
-        return { backoffMs: null, aborted: false };
+        return this.persistAutoEnrichmentOutcome(latest.id, "not_found", {
+          metadataStatus: "not_found",
+        });
       }
 
       this.requeueFront(seriesId);

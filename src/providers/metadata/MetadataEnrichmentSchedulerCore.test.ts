@@ -758,10 +758,11 @@ describe("MetadataEnrichmentSchedulerCore", () => {
     expect(await dbErrorScheduler.retryNotFoundMetadata()).toBe(0);
     dbErrorScheduler.dispose();
 
-    // 3. applyAutoEnrichedMetadata 失敗と null 返却（処理中ロック化）
+    // 3. applyAutoEnrichedMetadata 失敗（resolved・not_found 双方）と null 返却（処理中ロック化）
+    const saveFailSeries = makeSeries({ id: "s-err", title: "保存失敗作品" });
     const saveFailRepo = {
-      getById: vi.fn(async () => makeSeries({ id: "s-err" })),
-      listActive: vi.fn(async () => [makeSeries({ id: "s-err" })]),
+      getById: vi.fn(async () => saveFailSeries),
+      listActive: vi.fn(async () => [saveFailSeries]),
       applyAutoEnrichedMetadata: vi
         .fn()
         .mockRejectedValueOnce("save-string-error")
@@ -789,13 +790,36 @@ describe("MetadataEnrichmentSchedulerCore", () => {
     expect(saveFailScheduler.getSnapshot().resolvedCount).toBe(0);
     saveFailScheduler.dispose();
 
-    // 4. getById での非 Abort エラーおよび getById が null を返すケース
+    // not_found 側の保存失敗
+    const notFoundSaveFailRepo = {
+      getById: vi.fn(async () => saveFailSeries),
+      listActive: vi.fn(async () => [saveFailSeries]),
+      applyAutoEnrichedMetadata: vi
+        .fn()
+        .mockRejectedValueOnce(new Error("not_found save fail")),
+      resetNotFoundMetadataToPending: vi.fn(async () => 0),
+    };
+    const notFoundSaveFailScheduler = new MetadataEnrichmentSchedulerCore({
+      driveSyncRootsRepo: new DexieDriveSyncRootsRepository(db),
+      seriesRepo: notFoundSaveFailRepo,
+      volumesRepo: new DexieVolumesRepository(db),
+      ndlClient: makeClient("ndl"),
+      anilistClient: makeClient("anilist"),
+      googleBooksClient: makeClient("google-books"),
+      logger,
+    });
+    await notFoundSaveFailScheduler.syncQueue();
+    await waitForSnapshot(notFoundSaveFailScheduler);
+    notFoundSaveFailScheduler.dispose();
+
+    // 4. getById での非 Abort エラー・null 返却・プロバイダ単独 ABORTED
     const getFailRepo = {
       getById: vi
         .fn()
         .mockRejectedValueOnce(new Error("getById failed"))
-        .mockResolvedValueOnce(null),
-      listActive: vi.fn(async () => [makeSeries({ id: "s-err" })]),
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce(saveFailSeries),
+      listActive: vi.fn(async () => [saveFailSeries]),
       applyAutoEnrichedMetadata: vi.fn(async () => null),
       resetNotFoundMetadataToPending: vi.fn(async () => 0),
     };
@@ -803,7 +827,9 @@ describe("MetadataEnrichmentSchedulerCore", () => {
       driveSyncRootsRepo: new DexieDriveSyncRootsRepository(db),
       seriesRepo: getFailRepo,
       volumesRepo: new DexieVolumesRepository(db),
-      ndlClient: makeClient("ndl"),
+      ndlClient: makeClient("ndl", async () => {
+        throw new MetadataHttpError("ABORTED", "controller paused");
+      }),
       anilistClient: makeClient("anilist"),
       googleBooksClient: makeClient("google-books"),
       logger,
@@ -812,7 +838,62 @@ describe("MetadataEnrichmentSchedulerCore", () => {
     await waitForSnapshot(getFailScheduler);
     await getFailScheduler.syncQueue();
     await waitForSnapshot(getFailScheduler);
+    await getFailScheduler.syncQueue();
+    await waitForSnapshot(getFailScheduler);
     getFailScheduler.dispose();
+
+    // 5. syncQueue 実行中の resetForTest / dispose、および保存処理中の dispose
+    const syncHangGate = createDeferred<readonly DriveSyncRootRecord[]>();
+    const syncHangScheduler = new MetadataEnrichmentSchedulerCore({
+      driveSyncRootsRepo: { listActive: vi.fn(() => syncHangGate.promise) },
+      seriesRepo: new DexieSeriesRepository(db),
+      volumesRepo: new DexieVolumesRepository(db),
+      ndlClient: makeClient("ndl"),
+      anilistClient: makeClient("anilist"),
+      googleBooksClient: makeClient("google-books"),
+    });
+    const pendingSync = syncHangScheduler.syncQueue();
+    const pendingReset = syncHangScheduler.resetForTest();
+    syncHangGate.resolve([makeRoot()]);
+    await Promise.all([pendingSync, pendingReset]);
+
+    const syncDisposeGate = createDeferred<readonly DriveSyncRootRecord[]>();
+    const syncDisposeScheduler = new MetadataEnrichmentSchedulerCore({
+      driveSyncRootsRepo: { listActive: vi.fn(() => syncDisposeGate.promise) },
+      seriesRepo: new DexieSeriesRepository(db),
+      volumesRepo: new DexieVolumesRepository(db),
+      ndlClient: makeClient("ndl"),
+      anilistClient: makeClient("anilist"),
+      googleBooksClient: makeClient("google-books"),
+    });
+    const pendingSync2 = syncDisposeScheduler.syncQueue();
+    syncDisposeScheduler.dispose();
+    syncDisposeGate.resolve([makeRoot()]);
+    await pendingSync2;
+
+    const saveDisposeGate = createDeferred<SeriesRecord | null>();
+    const saveDisposeStarted = createDeferred<void>();
+    const saveDisposeScheduler = new MetadataEnrichmentSchedulerCore({
+      driveSyncRootsRepo: new DexieDriveSyncRootsRepository(db),
+      seriesRepo: {
+        getById: vi.fn(async () => saveFailSeries),
+        listActive: vi.fn(async () => [saveFailSeries]),
+        applyAutoEnrichedMetadata: vi.fn(() => {
+          saveDisposeStarted.resolve();
+          return saveDisposeGate.promise;
+        }),
+        resetNotFoundMetadataToPending: vi.fn(async () => 0),
+      },
+      volumesRepo: new DexieVolumesRepository(db),
+      ndlClient: makeClient("ndl"),
+      anilistClient: makeClient("anilist"),
+      googleBooksClient: makeClient("google-books"),
+    });
+    await saveDisposeScheduler.syncQueue();
+    await saveDisposeStarted.promise;
+    saveDisposeScheduler.dispose();
+    saveDisposeGate.resolve(saveFailSeries);
+    await Promise.resolve();
   });
 
   it("NoopMetadataEnrichmentSchedulerとdefaultAbortableSleepが安全に動作すること", async () => {
