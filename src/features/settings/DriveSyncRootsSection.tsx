@@ -16,6 +16,10 @@ export interface DriveSyncRootsSectionProps {
     folderId: string,
     nextEnabled: boolean,
   ) => void;
+  readonly onToggleRootMetadataFetch: (
+    folderId: string,
+    nextEnabled: boolean,
+  ) => void;
   readonly onRemoveRoot: (folderId: string) => void;
 }
 
@@ -23,6 +27,7 @@ function SyncRootRow({
   root,
   isSyncing,
   onToggleRootEnabled,
+  onToggleRootMetadataFetch,
   onRemoveRoot,
 }: {
   readonly root: DriveSyncRootRecord;
@@ -31,9 +36,14 @@ function SyncRootRow({
     folderId: string,
     nextEnabled: boolean,
   ) => void;
+  readonly onToggleRootMetadataFetch: (
+    folderId: string,
+    nextEnabled: boolean,
+  ) => void;
   readonly onRemoveRoot: (folderId: string) => void;
 }): ReactNode {
   const isEnabled = root.enabled === 1;
+  const isMetadataFetchEnabled = root.metadataFetchEnabled === 1;
 
   return (
     <li
@@ -54,7 +64,7 @@ function SyncRootRow({
           {root.folderId}
         </p>
       </div>
-      <div className="flex shrink-0 items-center gap-2">
+      <div className="flex shrink-0 flex-wrap items-center gap-2">
         <button
           type="button"
           data-testid="toggle-sync-root-button"
@@ -68,7 +78,24 @@ function SyncRootRow({
               : "border-slate-700 bg-slate-800 text-slate-300 hover:bg-slate-700"
           }`}
         >
-          {isEnabled ? "有効" : "無効"}
+          {isEnabled ? "同期: 有効" : "同期: 無効"}
+        </button>
+        <button
+          type="button"
+          data-testid="toggle-metadata-fetch-button"
+          aria-pressed={isMetadataFetchEnabled}
+          aria-label={`${root.folderName} の書誌自動取得を${isMetadataFetchEnabled ? "OFF" : "ON"}にする`}
+          disabled={isSyncing}
+          onClick={() =>
+            onToggleRootMetadataFetch(root.folderId, !isMetadataFetchEnabled)
+          }
+          className={`touch-manipulation rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
+            isMetadataFetchEnabled
+              ? "border-sky-500/40 bg-sky-500/20 text-sky-200 hover:bg-sky-500/30"
+              : "border-slate-700 bg-slate-800 text-slate-300 hover:bg-slate-700"
+          }`}
+        >
+          {isMetadataFetchEnabled ? "書誌連携: ON" : "書誌連携: OFF"}
         </button>
         <button
           type="button"
@@ -97,6 +124,7 @@ export function DriveSyncRootsSection({
   onAddFolderByInput,
   onOpenFolderPicker,
   onToggleRootEnabled,
+  onToggleRootMetadataFetch,
   onRemoveRoot,
 }: DriveSyncRootsSectionProps): ReactNode {
   const isAdditionDisabled = !isConnected || isSubmitting || isSyncing;
@@ -201,6 +229,7 @@ export function DriveSyncRootsSection({
               root={root}
               isSyncing={isSyncing}
               onToggleRootEnabled={onToggleRootEnabled}
+              onToggleRootMetadataFetch={onToggleRootMetadataFetch}
               onRemoveRoot={onRemoveRoot}
             />
           ))}

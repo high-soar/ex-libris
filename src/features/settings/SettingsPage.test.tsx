@@ -48,6 +48,7 @@ import {
 import { resetTestDb } from "../../storage/db";
 import type { DriveSyncMetaRepository } from "../../storage/repositories/driveSyncMetaRepository";
 import type { DriveSyncRootsRepository } from "../../storage/repositories/driveSyncRootsRepository";
+import type { MetadataSettingsRepository } from "../../storage/repositories/metadataSettingsRepository";
 import type { DriveSyncRootRecord } from "../../storage/types";
 import * as CoverExtractionSectionModule from "./CoverExtractionSection";
 import * as DiagnosticsSectionModule from "./DiagnosticsSection";
@@ -55,6 +56,7 @@ import * as DriveFolderPickerModalModule from "./DriveFolderPickerModal";
 import * as DriveSyncExecutionSectionModule from "./DriveSyncExecutionSection";
 import * as DriveSyncRootsSectionModule from "./DriveSyncRootsSection";
 import * as GoogleAccountSectionModule from "./GoogleAccountSection";
+import * as MetadataProviderSectionModule from "./MetadataProviderSection";
 import * as SettingsHeaderModule from "./SettingsHeader";
 import { SettingsPage, type SettingsPageProps } from "./SettingsPage";
 import * as stories from "./SettingsPage.stories";
@@ -225,6 +227,20 @@ function createMockCoverExtractionScheduler(
   };
 }
 
+function createMockMetadataSettingsRepo(
+  overrides: Partial<MetadataSettingsRepository> = {},
+): MetadataSettingsRepository {
+  return {
+    getSettings: vi.fn(async () => ({ googleBooksApiKey: null })),
+    saveGoogleBooksApiKey: vi.fn(async (apiKey) => ({
+      googleBooksApiKey:
+        apiKey !== null && apiKey.trim() !== "" ? apiKey.trim() : null,
+    })),
+    clearGoogleBooksApiKey: vi.fn(async () => ({ googleBooksApiKey: null })),
+    ...overrides,
+  };
+}
+
 describe("SettingsPage", () => {
   const originalClipboardDescriptor = Object.getOwnPropertyDescriptor(
     navigator,
@@ -244,6 +260,9 @@ describe("SettingsPage", () => {
   >;
   let coverExtractionSpy: MockInstance<
     typeof CoverExtractionSectionModule.CoverExtractionSection
+  >;
+  let metadataProviderSpy: MockInstance<
+    typeof MetadataProviderSectionModule.MetadataProviderSection
   >;
   let pickerSpy: MockInstance<
     typeof DriveFolderPickerModalModule.DriveFolderPickerModal
@@ -273,6 +292,9 @@ describe("SettingsPage", () => {
       .mockImplementation(() => null);
     coverExtractionSpy = vi
       .spyOn(CoverExtractionSectionModule, "CoverExtractionSection")
+      .mockImplementation(() => null);
+    metadataProviderSpy = vi
+      .spyOn(MetadataProviderSectionModule, "MetadataProviderSection")
       .mockImplementation(() => null);
     pickerSpy = vi
       .spyOn(DriveFolderPickerModalModule, "DriveFolderPickerModal")
@@ -334,6 +356,13 @@ describe("SettingsPage", () => {
       return call![0] as CoverExtractionSectionModule.CoverExtractionSectionProps;
     };
 
+  const getMetadataProviderProps =
+    (): MetadataProviderSectionModule.MetadataProviderSectionProps => {
+      const call = metadataProviderSpy.mock.calls.at(-1);
+      expect(call).toBeDefined();
+      return call![0] as MetadataProviderSectionModule.MetadataProviderSectionProps;
+    };
+
   const getPickerProps =
     (): DriveFolderPickerModalModule.DriveFolderPickerModalProps => {
       const call = pickerSpy.mock.calls.at(-1);
@@ -365,6 +394,7 @@ describe("SettingsPage", () => {
       readonly syncMetaRepo?: DriveSyncMetaRepository;
       readonly syncEngine?: DriveSyncEngine;
       readonly coverExtractionScheduler?: CoverExtractionScheduler;
+      readonly metadataSettingsRepo?: MetadataSettingsRepository;
       readonly initialPath?: string;
       readonly routerProbe?: (blocked: boolean) => void;
     } = {},
@@ -385,6 +415,9 @@ describe("SettingsPage", () => {
         driveSyncEngine={deps.syncEngine ?? createMockDriveSyncEngine()}
         coverExtractionScheduler={
           deps.coverExtractionScheduler ?? createMockCoverExtractionScheduler()
+        }
+        metadataSettingsRepo={
+          deps.metadataSettingsRepo ?? createMockMetadataSettingsRepo()
         }
       >
         <RouterProvider initialPath={deps.initialPath ?? "/settings"}>
@@ -1983,5 +2016,469 @@ describe("SettingsPage", () => {
       await flushMicrotasks();
     });
     expect(syncQueueMock).toHaveBeenCalledTimes(4);
+  });
+
+  it("DriveSyncRootsSectionの書誌連携ON/OFFトグルで楽観更新・DB永続化・失敗ロールバック・同期中排他・レース競合抑止が動作すること (AC-ST-10, AC-MD-09)", async () => {
+    const initialRoots = [
+      createSampleRoot({
+        folderId: "folder-a",
+        folderName: "Manga A",
+        metadataFetchEnabled: 1,
+      }),
+      createSampleRoot({
+        folderId: "folder-b",
+        folderName: "CG B",
+        metadataFetchEnabled: 0,
+      }),
+    ];
+    const updatedRoots = [
+      createSampleRoot({
+        folderId: "folder-a",
+        folderName: "Manga A",
+        metadataFetchEnabled: 0,
+      }),
+      createSampleRoot({
+        folderId: "folder-b",
+        folderName: "CG B",
+        metadataFetchEnabled: 0,
+      }),
+    ];
+
+    const setMetaDeferred = createDeferred<DriveSyncRootRecord | null>();
+    const listActiveMock = vi
+      .fn<() => Promise<readonly DriveSyncRootRecord[]>>()
+      .mockResolvedValueOnce(initialRoots)
+      .mockResolvedValueOnce(updatedRoots);
+    const setMetadataFetchEnabledMock = vi
+      .fn<
+        (
+          folderId: string,
+          enabled: boolean,
+        ) => Promise<DriveSyncRootRecord | null>
+      >()
+      .mockImplementationOnce(() => setMetaDeferred.promise)
+      .mockRejectedValueOnce(new Error("DB write failed"));
+
+    const syncRootsRepo = createMockSyncRootsRepo({
+      listActive: listActiveMock,
+      setMetadataFetchEnabled: setMetadataFetchEnabledMock,
+    });
+    const logger = createDiagnosticLogger();
+
+    const { unmount } = await renderSettings({ syncRootsRepo }, { logger });
+    expect(getSyncRootsProps().roots).toEqual(initialRoots);
+
+    // 1. 楽観更新 -> setMetadataFetchEnabled 完了 -> listActive 再反映
+    act(() => {
+      getSyncRootsProps().onToggleRootMetadataFetch("folder-a", false);
+    });
+    expect(getSyncRootsProps().roots[0].metadataFetchEnabled).toBe(0);
+    expect(getSyncRootsProps().roots[1].metadataFetchEnabled).toBe(0);
+
+    await act(async () => {
+      setMetaDeferred.resolve(updatedRoots[0]);
+      await flushMicrotasks();
+      await flushMicrotasks();
+    });
+    expect(setMetadataFetchEnabledMock).toHaveBeenCalledWith("folder-a", false);
+    expect(getSyncRootsProps().roots).toEqual(updatedRoots);
+    expect(getSyncRootsProps().errorMessage).toBeNull();
+
+    // 2. 更新失敗時は直前の状態へロールバックしエラー通知＆診断ログ記録
+    await act(async () => {
+      getSyncRootsProps().onToggleRootMetadataFetch("folder-b", true);
+      await flushMicrotasks();
+      await flushMicrotasks();
+    });
+    expect(setMetadataFetchEnabledMock).toHaveBeenCalledWith("folder-b", true);
+    expect(getSyncRootsProps().roots).toEqual(updatedRoots);
+    expect(getSyncRootsProps().errorMessage).toBe(
+      "ルートフォルダの書誌連携設定更新に失敗しました。",
+    );
+    expect(
+      logger
+        .getEntries()
+        .some((e) => e.message.includes("書誌連携設定更新に失敗")),
+    ).toBe(true);
+
+    // 3. Drive 同期中(isSyncing=true)は書誌連携トグルを抑止
+    act(() => {
+      useDriveSyncStateStore.setState({ phase: "syncing" });
+    });
+    setMetadataFetchEnabledMock.mockClear();
+    await act(async () => {
+      getSyncRootsProps().onToggleRootMetadataFetch("folder-a", true);
+      await flushMicrotasks();
+    });
+    expect(setMetadataFetchEnabledMock).not.toHaveBeenCalled();
+
+    // 4. stale mutation / unmount レースガード
+    act(() => {
+      useDriveSyncStateStore.setState({ phase: "idle" });
+    });
+    const staleDeferred1 = createDeferred<DriveSyncRootRecord | null>();
+    const staleDeferred2 = createDeferred<DriveSyncRootRecord | null>();
+    const staleListDeferred = createDeferred<readonly DriveSyncRootRecord[]>();
+    setMetadataFetchEnabledMock
+      .mockImplementationOnce(() => staleDeferred1.promise)
+      .mockImplementationOnce(() => staleDeferred2.promise);
+    listActiveMock.mockImplementationOnce(() => staleListDeferred.promise);
+
+    act(() => {
+      getSyncRootsProps().onToggleRootMetadataFetch("folder-a", true);
+    });
+    // 後続変更を先に発火して staleDeferred1 を古い世代にする
+    act(() => {
+      getSyncRootsProps().onToggleRootMetadataFetch("folder-b", true);
+    });
+    // staleDeferred1 が resolve / reject されても無視されること
+    await act(async () => {
+      staleDeferred1.resolve(initialRoots[0]);
+      await flushMicrotasks();
+    });
+    // staleDeferred2 を resolve して listActive 待ちに入り、そのまま unmount
+    await act(async () => {
+      staleDeferred2.resolve(updatedRoots[1]);
+      await flushMicrotasks();
+    });
+    unmount();
+    await act(async () => {
+      staleListDeferred.resolve(updatedRoots);
+      await flushMicrotasks();
+    });
+
+    // 5. reject 側での stale ガード確認
+    const staleErrDeferred = createDeferred<DriveSyncRootRecord | null>();
+    const freshSuccessDeferred = createDeferred<DriveSyncRootRecord | null>();
+    const raceRepo = createMockSyncRootsRepo({
+      listActive: vi.fn(async () => initialRoots),
+      setMetadataFetchEnabled: vi
+        .fn()
+        .mockImplementationOnce(() => staleErrDeferred.promise)
+        .mockImplementationOnce(() => freshSuccessDeferred.promise),
+    });
+    await renderSettings({ syncRootsRepo: raceRepo });
+    act(() => {
+      getSyncRootsProps().onToggleRootMetadataFetch("folder-a", false);
+      getSyncRootsProps().onToggleRootMetadataFetch("folder-b", true);
+    });
+    await act(async () => {
+      staleErrDeferred.reject(new Error("stale failure"));
+      freshSuccessDeferred.resolve(initialRoots[1]);
+      await flushMicrotasks();
+      await flushMicrotasks();
+    });
+    expect(getSyncRootsProps().errorMessage).toBeNull();
+  });
+
+  it("MetadataProviderSectionへinitialSnapshot・初期読込・保存・削除・isBackBlocked(優先度1)・異常系を正しく配線すること (AC-ST-06, AC-ST-10, AC-MD-08, AC-MD-09)", async () => {
+    // 1. Story snapshot 配線 (ConnectedWithRoots / ErrorState / Unlinked / isSaving)
+    const { unmount: uConnected } = await renderAndFlush(
+      <ConnectedWithRoots />,
+    );
+    expect(getMetadataProviderProps()).toMatchObject({
+      hasGoogleBooksApiKey: true,
+      apiKeyInput: "",
+      isSaving: false,
+      feedbackMessage: "Google Books API キーを端末ローカルに保存しました。",
+      errorMessage: null,
+    });
+    uConnected();
+
+    const { unmount: uError } = await renderAndFlush(<ErrorState />);
+    expect(getMetadataProviderProps()).toMatchObject({
+      hasGoogleBooksApiKey: false,
+      errorMessage: "Google Books API キーの保存に失敗しました。",
+    });
+    uError();
+
+    const { unmount: uUnlinked } = await renderAndFlush(<Unlinked />);
+    expect(getMetadataProviderProps()).toMatchObject({
+      hasGoogleBooksApiKey: false,
+      apiKeyInput: "",
+      isSaving: false,
+      feedbackMessage: null,
+      errorMessage: null,
+    });
+    uUnlinked();
+
+    const { unmount: uSavingSnapshot } = await renderSettings(
+      {},
+      {
+        initialSnapshot: {
+          authState: { status: "unlinked", email: null },
+          syncRoots: [],
+          metadataSettingsState: {
+            hasGoogleBooksApiKey: false,
+            apiKeyInput: "temp",
+            isSaving: true,
+          },
+        },
+      },
+    );
+    expect(getHeaderProps().isBackBlocked).toBe(true);
+    expect(getMetadataProviderProps()).toMatchObject({
+      hasGoogleBooksApiKey: false,
+      apiKeyInput: "temp",
+      isSaving: true,
+    });
+    uSavingSnapshot();
+
+    // 2. 通常マウント時の初期読込(設定済み) -> 入力変更 -> 保存成功(入力クリア & isBackBlocked 遷移) -> 削除成功
+    const saveDeferred = createDeferred<{
+      readonly googleBooksApiKey: string | null;
+    }>();
+    const clearDeferred = createDeferred<{
+      readonly googleBooksApiKey: string | null;
+    }>();
+    const metadataSettingsRepo = createMockMetadataSettingsRepo({
+      getSettings: vi.fn(async () => ({
+        googleBooksApiKey: "AIzaSy-existing",
+      })),
+      saveGoogleBooksApiKey: vi
+        .fn()
+        .mockImplementationOnce(() => saveDeferred.promise)
+        .mockRejectedValueOnce(new Error("save failed")),
+      clearGoogleBooksApiKey: vi
+        .fn()
+        .mockImplementationOnce(() => clearDeferred.promise)
+        .mockRejectedValueOnce(new Error("clear failed")),
+    });
+    const blockedHistory: boolean[] = [];
+    const logger = createDiagnosticLogger();
+
+    const { unmount } = await renderSettings(
+      {
+        metadataSettingsRepo,
+        routerProbe: (blocked) => blockedHistory.push(blocked),
+      },
+      { logger },
+    );
+
+    expect(getMetadataProviderProps().hasGoogleBooksApiKey).toBe(true);
+
+    // 空白のみ入力の保存は抑止
+    act(() => {
+      getMetadataProviderProps().onChangeApiKeyInput("   ");
+    });
+    await act(async () => {
+      getMetadataProviderProps().onSaveApiKey();
+      await flushMicrotasks();
+    });
+    expect(metadataSettingsRepo.saveGoogleBooksApiKey).not.toHaveBeenCalled();
+
+    // 有効なキーを入力して保存実行 -> 保存中は isBackBlocked=true、多重呼び出し抑止
+    act(() => {
+      getMetadataProviderProps().onChangeApiKeyInput("  AIzaSy-new-secret  ");
+    });
+    act(() => {
+      getMetadataProviderProps().onSaveApiKey();
+      getMetadataProviderProps().onSaveApiKey();
+      getMetadataProviderProps().onClearApiKey();
+    });
+    expect(getMetadataProviderProps().isSaving).toBe(true);
+    expect(getHeaderProps().isBackBlocked).toBe(true);
+    expect(blockedHistory.at(-1)).toBe(true);
+    expect(metadataSettingsRepo.saveGoogleBooksApiKey).toHaveBeenCalledTimes(1);
+    expect(metadataSettingsRepo.saveGoogleBooksApiKey).toHaveBeenCalledWith(
+      "AIzaSy-new-secret",
+    );
+    expect(metadataSettingsRepo.clearGoogleBooksApiKey).not.toHaveBeenCalled();
+
+    await act(async () => {
+      saveDeferred.resolve({ googleBooksApiKey: "AIzaSy-new-secret" });
+      await flushMicrotasks();
+    });
+    expect(getMetadataProviderProps()).toMatchObject({
+      hasGoogleBooksApiKey: true,
+      apiKeyInput: "",
+      isSaving: false,
+      feedbackMessage: "Google Books API キーを端末ローカルに保存しました。",
+      errorMessage: null,
+    });
+    expect(getHeaderProps().isBackBlocked).toBe(false);
+    // 診断ログに平文キーが露出していないこと
+    expect(logger.formatReport()).not.toContain("AIzaSy-new-secret");
+
+    // 入力変更時に feedbackMessage がクリアされること
+    act(() => {
+      getMetadataProviderProps().onChangeApiKeyInput("next-key");
+    });
+    expect(getMetadataProviderProps().feedbackMessage).toBeNull();
+
+    // 保存失敗時はエラーメッセージを表示し入力は残す
+    await act(async () => {
+      getMetadataProviderProps().onSaveApiKey();
+      await flushMicrotasks();
+    });
+    expect(getMetadataProviderProps()).toMatchObject({
+      isSaving: false,
+      errorMessage: "Google Books API キーの保存に失敗しました。",
+    });
+
+    // 削除実行 -> 処理中は isBackBlocked=true -> 完了後は未設定へ復帰
+    act(() => {
+      getMetadataProviderProps().onClearApiKey();
+    });
+    expect(getMetadataProviderProps().isSaving).toBe(true);
+    expect(getHeaderProps().isBackBlocked).toBe(true);
+
+    await act(async () => {
+      clearDeferred.resolve({ googleBooksApiKey: null });
+      await flushMicrotasks();
+    });
+    expect(getMetadataProviderProps()).toMatchObject({
+      hasGoogleBooksApiKey: false,
+      apiKeyInput: "",
+      isSaving: false,
+      feedbackMessage:
+        "Google Books API キーを削除しました（キーレスモードへ復帰）。",
+      errorMessage: null,
+    });
+    expect(getHeaderProps().isBackBlocked).toBe(false);
+
+    // 削除失敗時はエラーメッセージ表示
+    await act(async () => {
+      getMetadataProviderProps().onClearApiKey();
+      await flushMicrotasks();
+    });
+    expect(getMetadataProviderProps()).toMatchObject({
+      isSaving: false,
+      errorMessage: "Google Books API キーの削除に失敗しました。",
+    });
+
+    unmount();
+
+    // 3. 初期読込失敗および stale / unmount レースガード
+    const failingMetaRepo = createMockMetadataSettingsRepo({
+      getSettings: vi.fn(async () => {
+        throw new Error("read failed");
+      }),
+    });
+    const { unmount: uReadFail } = await renderSettings({
+      metadataSettingsRepo: failingMetaRepo,
+    });
+    expect(getMetadataProviderProps().errorMessage).toBe(
+      "書誌 API 設定の読み込みに失敗しました。",
+    );
+    uReadFail();
+
+    // 初期読込中に保存が先行した場合、古い初期読込の resolve / reject は無視されること
+    const slowGetResolve = createDeferred<{
+      readonly googleBooksApiKey: string | null;
+    }>();
+    const raceMetaRepo1 = createMockMetadataSettingsRepo({
+      getSettings: vi.fn(() => slowGetResolve.promise),
+    });
+    const { unmount: uRace1 } = await renderSettings({
+      metadataSettingsRepo: raceMetaRepo1,
+    });
+    act(() => {
+      getMetadataProviderProps().onChangeApiKeyInput("AIzaSy-fresh");
+    });
+    await act(async () => {
+      getMetadataProviderProps().onSaveApiKey();
+      await flushMicrotasks();
+    });
+    await act(async () => {
+      slowGetResolve.resolve({ googleBooksApiKey: null });
+      await flushMicrotasks();
+    });
+    expect(getMetadataProviderProps().hasGoogleBooksApiKey).toBe(true);
+    uRace1();
+
+    const slowGetReject = createDeferred<{
+      readonly googleBooksApiKey: string | null;
+    }>();
+    const raceMetaRepo2 = createMockMetadataSettingsRepo({
+      getSettings: vi.fn(() => slowGetReject.promise),
+    });
+    const { unmount: uRace2 } = await renderSettings({
+      metadataSettingsRepo: raceMetaRepo2,
+    });
+    uRace2();
+    await act(async () => {
+      slowGetReject.reject(new Error("after unmount"));
+      await flushMicrotasks();
+    });
+
+    // save / clear 中に unmount しても安全に終了すること (resolve & reject 両分岐)
+    const unmountSaveResolve = createDeferred<{
+      readonly googleBooksApiKey: string | null;
+    }>();
+    const unmountSaveRepo1 = createMockMetadataSettingsRepo({
+      saveGoogleBooksApiKey: vi.fn(() => unmountSaveResolve.promise),
+    });
+    const { unmount: uSave1 } = await renderSettings({
+      metadataSettingsRepo: unmountSaveRepo1,
+    });
+    act(() => {
+      getMetadataProviderProps().onChangeApiKeyInput("AIzaSy-unmount");
+    });
+    act(() => {
+      getMetadataProviderProps().onSaveApiKey();
+    });
+    uSave1();
+    await act(async () => {
+      unmountSaveResolve.resolve({ googleBooksApiKey: "AIzaSy-unmount" });
+      await flushMicrotasks();
+    });
+
+    const unmountSaveReject = createDeferred<{
+      readonly googleBooksApiKey: string | null;
+    }>();
+    const unmountSaveRepo2 = createMockMetadataSettingsRepo({
+      saveGoogleBooksApiKey: vi.fn(() => unmountSaveReject.promise),
+    });
+    const { unmount: uSave2 } = await renderSettings({
+      metadataSettingsRepo: unmountSaveRepo2,
+    });
+    act(() => {
+      getMetadataProviderProps().onChangeApiKeyInput("AIzaSy-unmount-err");
+    });
+    act(() => {
+      getMetadataProviderProps().onSaveApiKey();
+    });
+    uSave2();
+    await act(async () => {
+      unmountSaveReject.reject(new Error("unmount save err"));
+      await flushMicrotasks();
+    });
+
+    const unmountClearResolve = createDeferred<{
+      readonly googleBooksApiKey: string | null;
+    }>();
+    const unmountClearRepo1 = createMockMetadataSettingsRepo({
+      clearGoogleBooksApiKey: vi.fn(() => unmountClearResolve.promise),
+    });
+    const { unmount: uClear1 } = await renderSettings({
+      metadataSettingsRepo: unmountClearRepo1,
+    });
+    act(() => {
+      getMetadataProviderProps().onClearApiKey();
+    });
+    uClear1();
+    await act(async () => {
+      unmountClearResolve.resolve({ googleBooksApiKey: null });
+      await flushMicrotasks();
+    });
+
+    const unmountClearReject = createDeferred<{
+      readonly googleBooksApiKey: string | null;
+    }>();
+    const unmountClearRepo2 = createMockMetadataSettingsRepo({
+      clearGoogleBooksApiKey: vi.fn(() => unmountClearReject.promise),
+    });
+    const { unmount: uClear2 } = await renderSettings({
+      metadataSettingsRepo: unmountClearRepo2,
+    });
+    act(() => {
+      getMetadataProviderProps().onClearApiKey();
+    });
+    uClear2();
+    await act(async () => {
+      unmountClearReject.reject(new Error("unmount clear err"));
+      await flushMicrotasks();
+    });
   });
 });

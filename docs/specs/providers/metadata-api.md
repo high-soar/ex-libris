@@ -44,6 +44,7 @@ related_tests:
   - src/App.test.tsx
   - src/features/settings/SettingsPage.test.tsx
   - src/features/settings/DriveSyncRootsSection.test.tsx
+  - src/features/settings/MetadataProviderSection.test.tsx
   - test/it/settings-oauth.spec.ts
 ---
 

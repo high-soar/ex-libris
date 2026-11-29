@@ -51,6 +51,7 @@ related_tests:
   - src/features/bookshelf/BookshelfPage.test.tsx
   - src/features/series-detail/SeriesDetailPage.test.tsx
   - src/features/settings/DriveSyncRootsSection.test.tsx
+  - src/features/settings/MetadataProviderSection.test.tsx
   - src/features/settings/SettingsPage.test.tsx
   - test/vrt/vrt.spec.ts
   - test/it/settings-oauth.spec.ts

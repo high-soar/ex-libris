@@ -45,11 +45,20 @@ export interface SettingsSyncSnapshotState {
   readonly errorMessage?: string | null;
 }
 
+export interface SettingsMetadataSnapshotState {
+  readonly hasGoogleBooksApiKey: boolean;
+  readonly apiKeyInput?: string;
+  readonly isSaving?: boolean;
+  readonly feedbackMessage?: string | null;
+  readonly errorMessage?: string | null;
+}
+
 export interface SettingsPageInitialSnapshot {
   readonly authState: SettingsAuthSnapshotState;
   readonly syncRoots: readonly DriveSyncRootRecord[];
   readonly syncState?: SettingsSyncSnapshotState;
   readonly coverExtractionState?: CoverExtractionProgressSnapshot;
+  readonly metadataSettingsState?: SettingsMetadataSnapshotState;
   readonly diagnosticEntries?: readonly DiagnosticEntry[];
   readonly copyStatus?: DiagnosticsCopyStatus;
   readonly folderInput?: string;
