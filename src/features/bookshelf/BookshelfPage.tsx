@@ -568,24 +568,26 @@ export function BookshelfPage({
     void coverExtractionScheduler.retryFailedCovers();
   }, [coverExtractionScheduler]);
 
+  const pauseBackgroundTasksForReader = useCallback(() => {
+    coverExtractionScheduler.pause("reader");
+    metadataRequestController.pause("reader");
+    metadataEnrichmentScheduler.pause("reader");
+  }, [
+    coverExtractionScheduler,
+    metadataEnrichmentScheduler,
+    metadataRequestController,
+  ]);
+
   const handleQuickRead = useCallback(
     (seriesId: string, volumeId: string) => {
       saveScrollY(window.scrollY);
-      coverExtractionScheduler.pause("reader");
-      metadataRequestController.pause("reader");
-      metadataEnrichmentScheduler.pause("reader");
+      pauseBackgroundTasksForReader();
       navigate(buildReaderVolumePath(volumeId), {
         readerOrigin: "bookshelf",
         seriesId,
       });
     },
-    [
-      coverExtractionScheduler,
-      metadataEnrichmentScheduler,
-      metadataRequestController,
-      navigate,
-      saveScrollY,
-    ],
+    [navigate, pauseBackgroundTasksForReader, saveScrollY],
   );
 
   const handleOpenLocalZip = useCallback(() => {
@@ -611,19 +613,10 @@ export function BookshelfPage({
       setErrorMessage(null);
       clearScrollY();
       openLocalFile(file);
-      coverExtractionScheduler.pause("reader");
-      metadataRequestController.pause("reader");
-      metadataEnrichmentScheduler.pause("reader");
+      pauseBackgroundTasksForReader();
       navigate("/read/local");
     },
-    [
-      clearScrollY,
-      coverExtractionScheduler,
-      metadataEnrichmentScheduler,
-      metadataRequestController,
-      navigate,
-      openLocalFile,
-    ],
+    [clearScrollY, navigate, openLocalFile, pauseBackgroundTasksForReader],
   );
 
   const handleFileChange = useCallback(
