@@ -1,13 +1,18 @@
+import { MetadataHttpError } from "../../bridges/http/metadataHttpErrors";
+import { isAbortError } from "../../engine/zip/errors";
 import type {
   PublicationStatus,
   SeriesExternalIds,
   SeriesRecord,
 } from "../../storage/types";
+import { normalizeSeriesTitleKey } from "../filename/textNormalization";
 import type {
+  MergedMetadataCandidate,
   MergedMetadataSearchResult,
   MetadataCandidate,
   MetadataProviderClient,
   MetadataProviderId,
+  MetadataProviderSearchError,
   MetadataSearchQuery,
 } from "./types";
 
@@ -31,50 +36,353 @@ export interface SearchMergedMetadataCandidatesOptions {
   readonly signal?: AbortSignal;
 }
 
+const SUBTITLE_DELIMITER_PATTERN = /(?:[-‐‑‒–—―−]|：|:\s|[〜～~]|（|\().*$/;
+const WHITESPACE_PATTERN = /\s+/g;
+const PROVIDER_ORDER: readonly MetadataProviderId[] = [
+  "ndl",
+  "anilist",
+  "google-books",
+];
+
+function normalizeAuthorKey(author: string): string {
+  return author.normalize("NFKC").replace(WHITESPACE_PATTERN, "").toLowerCase();
+}
+
+function hasAuthorOverlap(
+  seriesAuthors: readonly string[],
+  candidateAuthors: readonly string[],
+): boolean {
+  if (seriesAuthors.length === 0 || candidateAuthors.length === 0) {
+    return false;
+  }
+  const seriesKeys = new Set(
+    seriesAuthors.map(normalizeAuthorKey).filter((key) => key.length > 0),
+  );
+  if (seriesKeys.size === 0) {
+    return false;
+  }
+  return candidateAuthors.some((author) => {
+    const key = normalizeAuthorKey(author);
+    return key.length > 0 && seriesKeys.has(key);
+  });
+}
+
+interface AutoMatchScore {
+  readonly matchTier: 1 | 2;
+  readonly authorMatch: 0 | 1;
+}
+
+function evaluateAutoMatch(
+  seriesTitle: string,
+  seriesAuthors: readonly string[],
+  candidate: MetadataCandidate,
+): AutoMatchScore | null {
+  const seriesKey = normalizeSeriesTitleKey(seriesTitle);
+  const candidateKey = normalizeSeriesTitleKey(candidate.title);
+  if (seriesKey.length === 0 || candidateKey.length === 0) {
+    return null;
+  }
+
+  const authorMatch: 0 | 1 = hasAuthorOverlap(seriesAuthors, candidate.authors)
+    ? 1
+    : 0;
+
+  if (candidateKey === seriesKey) {
+    return { matchTier: 2, authorMatch };
+  }
+
+  if (authorMatch === 0) {
+    return null;
+  }
+
+  const seriesBaseKey = normalizeSeriesTitleKey(stripSubtitle(seriesTitle));
+  const candidateBaseKey = normalizeSeriesTitleKey(
+    stripSubtitle(candidate.title),
+  );
+  if (
+    seriesBaseKey.length > 0 &&
+    candidateBaseKey.length > 0 &&
+    candidateBaseKey === seriesBaseKey
+  ) {
+    return { matchTier: 1, authorMatch: 1 };
+  }
+
+  return null;
+}
+
+function pickFirstNonEmptyString(
+  ...values: readonly (string | null | undefined)[]
+): string | undefined {
+  for (const value of values) {
+    if (typeof value === "string") {
+      const trimmed = value.trim();
+      if (trimmed.length > 0) {
+        return trimmed;
+      }
+    }
+  }
+  return undefined;
+}
+
+function pickFirstNonEmptyArray(
+  ...arrays: readonly (readonly string[] | undefined)[]
+): string[] | undefined {
+  for (const array of arrays) {
+    if (array !== undefined && array.length > 0) {
+      const cleaned = array
+        .map((item) => item.trim())
+        .filter((item) => item.length > 0);
+      if (cleaned.length > 0) {
+        return cleaned;
+      }
+    }
+  }
+  return undefined;
+}
+
+function isAbortedReason(reason: unknown): boolean {
+  return (
+    (reason instanceof MetadataHttpError && reason.code === "ABORTED") ||
+    isAbortError(reason)
+  );
+}
+
 export function stripSubtitle(title: string): string {
-  return title;
+  return title.trim().replace(SUBTITLE_DELIMITER_PATTERN, "").trim();
 }
 
 export function matchesAutoEnrichmentCandidate(
-  _seriesTitle: string,
-  _seriesAuthors: readonly string[],
-  _candidate: MetadataCandidate,
+  seriesTitle: string,
+  seriesAuthors: readonly string[],
+  candidate: MetadataCandidate,
 ): boolean {
-  return false;
+  return evaluateAutoMatch(seriesTitle, seriesAuthors, candidate) !== null;
 }
 
 export function selectBestAutoCandidate(
-  _seriesTitle: string,
-  _seriesAuthors: readonly string[],
-  _candidates: readonly MetadataCandidate[],
+  seriesTitle: string,
+  seriesAuthors: readonly string[],
+  candidates: readonly MetadataCandidate[],
 ): MetadataCandidate | null {
-  return null;
+  let bestCandidate: MetadataCandidate | null = null;
+  let bestScore: AutoMatchScore | null = null;
+
+  for (const candidate of candidates) {
+    const score = evaluateAutoMatch(seriesTitle, seriesAuthors, candidate);
+    if (score === null) {
+      continue;
+    }
+    if (
+      bestScore === null ||
+      score.matchTier > bestScore.matchTier ||
+      (score.matchTier === bestScore.matchTier &&
+        score.authorMatch > bestScore.authorMatch)
+    ) {
+      bestCandidate = candidate;
+      bestScore = score;
+    }
+  }
+
+  return bestCandidate;
 }
 
 export function mergeAutoEnrichmentPatch(
   series: SeriesRecord,
-  _bestByProvider: Partial<
-    Record<MetadataProviderId, MetadataCandidate | null>
-  >,
+  bestByProvider: Partial<Record<MetadataProviderId, MetadataCandidate | null>>,
 ): AutoEnrichmentPatch {
+  const ndl = bestByProvider.ndl ?? null;
+  const anilist = bestByProvider.anilist ?? null;
+  const googleBooks = bestByProvider["google-books"] ?? null;
+
+  const externalIds: SeriesExternalIds = {
+    ...series.externalIds,
+    ...(ndl !== null ? { ndlId: ndl.externalId } : {}),
+    ...(anilist !== null ? { anilistId: anilist.externalId } : {}),
+    ...(googleBooks !== null ? { googleBooksId: googleBooks.externalId } : {}),
+  };
+
   return {
-    titleReading: series.titleReading,
-    authors: series.authors,
-    publisher: series.publisher,
-    label: series.label,
-    tags: series.tags,
-    synopsis: series.synopsis,
-    publicationStatus: series.publicationStatus,
-    knownTotalVolumes: series.knownTotalVolumes,
-    externalIds: series.externalIds,
+    titleReading:
+      pickFirstNonEmptyString(ndl?.titleReading) ?? series.titleReading,
+    authors: pickFirstNonEmptyArray(
+      ndl?.authors,
+      anilist?.authors,
+      googleBooks?.authors,
+    ) ?? [...series.authors],
+    publisher:
+      pickFirstNonEmptyString(ndl?.publisher, googleBooks?.publisher) ??
+      series.publisher,
+    label: pickFirstNonEmptyString(ndl?.label) ?? series.label,
+    tags: pickFirstNonEmptyArray(anilist?.tags) ?? [...series.tags],
+    synopsis: pickFirstNonEmptyString(googleBooks?.synopsis) ?? series.synopsis,
+    publicationStatus:
+      anilist !== null && anilist.publicationStatus !== "unknown"
+        ? anilist.publicationStatus
+        : series.publicationStatus,
+    knownTotalVolumes:
+      anilist !== null && anilist.knownTotalVolumes !== null
+        ? anilist.knownTotalVolumes
+        : series.knownTotalVolumes,
+    externalIds,
   };
 }
 
+interface CandidateGroupBucket {
+  readonly groupKey: string;
+  readonly order: number;
+  readonly byProvider: Partial<Record<MetadataProviderId, MetadataCandidate>>;
+}
+
 export async function searchMergedMetadataCandidates(
-  _options: SearchMergedMetadataCandidatesOptions,
+  options: SearchMergedMetadataCandidatesOptions,
 ): Promise<MergedMetadataSearchResult> {
+  const signal = options.signal ?? options.query.signal;
+  if (signal?.aborted) {
+    throw new MetadataHttpError("ABORTED", "書誌検索が中断されました", {
+      isRetryable: false,
+    });
+  }
+
+  if (options.query.title.trim().length === 0) {
+    return {
+      candidates: [],
+      providerErrors: [],
+    };
+  }
+
+  const providerQuery: MetadataSearchQuery = {
+    ...options.query,
+    signal,
+  };
+
+  const clients: readonly [MetadataProviderId, MetadataProviderClient][] = [
+    ["ndl", options.ndlClient],
+    ["anilist", options.anilistClient],
+    ["google-books", options.googleBooksClient],
+  ];
+
+  const settled = await Promise.allSettled(
+    clients.map(([, client]) => client.search(providerQuery)),
+  );
+
+  for (const outcome of settled) {
+    if (outcome.status === "rejected" && isAbortedReason(outcome.reason)) {
+      throw outcome.reason;
+    }
+  }
+
+  const providerErrors: MetadataProviderSearchError[] = [];
+  const groups = new Map<string, CandidateGroupBucket>();
+  let nextOrder = 0;
+
+  for (let i = 0; i < clients.length; i += 1) {
+    const [providerId] = clients[i];
+    const outcome = settled[i];
+
+    if (outcome.status === "rejected") {
+      const reason = outcome.reason;
+      if (reason instanceof MetadataHttpError) {
+        providerErrors.push({
+          provider: providerId,
+          code: reason.code,
+          message: reason.message,
+          isRetryable: reason.isRetryable,
+        });
+      } else {
+        providerErrors.push({
+          provider: providerId,
+          code: "NETWORK_ERROR",
+          message: reason instanceof Error ? reason.message : String(reason),
+          isRetryable: true,
+        });
+      }
+      continue;
+    }
+
+    for (const candidate of outcome.value) {
+      const groupKey = normalizeSeriesTitleKey(candidate.title);
+      if (groupKey.length === 0) {
+        continue;
+      }
+
+      let bucket = groups.get(groupKey);
+      if (bucket === undefined) {
+        bucket = {
+          groupKey,
+          order: nextOrder,
+          byProvider: {},
+        };
+        nextOrder += 1;
+        groups.set(groupKey, bucket);
+      }
+
+      if (bucket.byProvider[providerId] === undefined) {
+        bucket.byProvider[providerId] = candidate;
+      }
+    }
+  }
+
+  const mergedWithOrder = Array.from(groups.values()).map((bucket) => {
+    const sources = PROVIDER_ORDER.filter(
+      (provider) => bucket.byProvider[provider] !== undefined,
+    );
+    const ndl = bucket.byProvider.ndl;
+    const anilist = bucket.byProvider.anilist;
+    const googleBooks = bucket.byProvider["google-books"];
+
+    const title = pickFirstNonEmptyString(
+      ndl?.title,
+      anilist?.title,
+      googleBooks?.title,
+    )!;
+
+    const externalIds: SeriesExternalIds = {
+      ...(ndl !== undefined ? { ndlId: ndl.externalId } : {}),
+      ...(anilist !== undefined ? { anilistId: anilist.externalId } : {}),
+      ...(googleBooks !== undefined
+        ? { googleBooksId: googleBooks.externalId }
+        : {}),
+    };
+
+    const merged: MergedMetadataCandidate = {
+      groupKey: bucket.groupKey,
+      sources,
+      title,
+      titleReading: pickFirstNonEmptyString(ndl?.titleReading) ?? null,
+      authors:
+        pickFirstNonEmptyArray(
+          ndl?.authors,
+          anilist?.authors,
+          googleBooks?.authors,
+        ) ?? [],
+      publisher:
+        pickFirstNonEmptyString(ndl?.publisher, googleBooks?.publisher) ?? null,
+      label: pickFirstNonEmptyString(ndl?.label) ?? null,
+      tags: pickFirstNonEmptyArray(anilist?.tags) ?? [],
+      synopsis: pickFirstNonEmptyString(googleBooks?.synopsis) ?? null,
+      publicationStatus:
+        anilist !== undefined && anilist.publicationStatus !== "unknown"
+          ? anilist.publicationStatus
+          : "unknown",
+      knownTotalVolumes: anilist?.knownTotalVolumes ?? null,
+      externalIds,
+    };
+
+    return {
+      order: bucket.order,
+      merged,
+    };
+  });
+
+  mergedWithOrder.sort((a, b) => {
+    if (a.merged.sources.length !== b.merged.sources.length) {
+      return b.merged.sources.length - a.merged.sources.length;
+    }
+    return a.order - b.order;
+  });
+
   return {
-    candidates: [],
-    providerErrors: [],
+    candidates: mergedWithOrder.map((item) => item.merged),
+    providerErrors,
   };
 }
