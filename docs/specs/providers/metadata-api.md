@@ -2,8 +2,8 @@
 type: spec-provider
 title: "公開書誌 API クライアント ＆ CORS 回避 HTTP ブリッジ仕様書（NDLサーチ / AniList / Google Books）"
 description: "CapacitorHttp.enabled: false を維持した MetadataHttpClient 抽象、プロバイダ別レート制御・429/5xx バックオフ・SCR-03 閲覧優先プリエンプション、NDLサーチ OpenSearch XML・AniList GraphQL・Google Books API の3種クライアント、および Google Books 任意 API キー端末ローカル保存契約の正本"
-status: "Review (#123)"
-updated: "2026-11-28"
+status: "Review (#124)"
+updated: "2026-11-29"
 tags:
   [
     provider,
@@ -16,6 +16,8 @@ tags:
     rate-limit,
     preemption,
     redaction,
+    enrichment,
+    matching,
     v0.3,
   ]
 related_specs:
@@ -24,6 +26,8 @@ related_specs:
   - docs/specs/architecture.md
   - docs/specs/db-schema.md
   - docs/specs/screen-transitions.md
+  - docs/specs/features/bookshelf.md
+  - docs/specs/features/series-detail.md
   - docs/specs/features/settings.md
   - docs/specs/providers/filename-parser.md
   - docs/guidelines/testing.md
@@ -40,8 +44,11 @@ related_tests:
   - src/storage/db.test.ts
   - src/storage/repositories/driveSyncRootsRepository.test.ts
   - src/storage/repositories/metadataSettingsRepository.test.ts
+  - src/storage/repositories/seriesRepository.test.ts
   - src/app/ServiceProvider.test.tsx
   - src/App.test.tsx
+  - src/features/bookshelf/BookshelfPage.test.tsx
+  - src/features/series-detail/SeriesDetailPage.test.tsx
   - src/features/settings/SettingsPage.test.tsx
   - src/features/settings/DriveSyncRootsSection.test.tsx
   - src/features/settings/MetadataProviderSection.test.tsx
@@ -50,25 +57,28 @@ related_tests:
 
 # 公開書誌 API クライアント ＆ CORS 回避 HTTP ブリッジ仕様書（NDLサーチ / AniList / Google Books）
 
-本ドキュメントは、ExLibris における公開書誌 API 連携基盤（Layer 4 Bridge `src/bridges/http/` および Layer 1 Provider `src/providers/metadata/`）のインターフェース契約、CORS 回避通信方針、レート制限・リトライ・閲覧最優先プリエンプション、3 種 API（NDL サーチ / AniList / Google Books）のリクエスト・正規化仕様、および受け入れ条件（`AC-MD-01`〜`AC-MD-10`）の正本（Single Source of Truth）です。
+本ドキュメントは、ExLibris における公開書誌 API 連携基盤（Layer 4 Bridge `src/bridges/http/` および Layer 1 Provider `src/providers/metadata/`）のインターフェース契約、CORS 回避通信方針、レート制限・リトライ・閲覧最優先プリエンプション、3 種 API（NDL サーチ / AniList / Google Books）のリクエスト・正規化仕様、書誌自動名寄せ・統合マージ・バックグラウンド補完スケジューラ仕様、および受け入れ条件（`AC-MD-01`〜`AC-MD-15`）の正本（Single Source of Truth）です。
 
 ---
 
 ## 1. モジュール構成とレイヤー責務境界
 
-| モジュールパス                                           |      レイヤー      | 責務                                                                                                                                                                       |
-| :------------------------------------------------------- | :----------------: | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `src/bridges/http/types.ts`                              |  Layer 4 (Bridge)  | `MetadataHttpMethod`, `MetadataHttpRequest`, `MetadataHttpResponse`, `MetadataHttpErrorCode`, `MetadataHttpClient` 等の純粋型定義                                          |
-| `src/bridges/http/metadataHttpErrors.ts`                 |  Layer 4 (Bridge)  | 型付き HTTP エラー `MetadataHttpError`（`code`, `httpStatus`, `retryAfterMs`, `url`, `isRetryable`）および `Retry-After` ヘッダ解析純関数                                  |
-| `src/bridges/http/capacitorMetadataHttpClient.ts`        |  Layer 4 (Bridge)  | Android 実機専用の `CapacitorHttp.request()` 明示アダプタ（`CapacitorHttp.enabled: false` 維持・タイムアウト・`AbortSignal` 競合・診断ログ `[REDACTED]` マスク）           |
-| `src/bridges/http/mockMetadataHttpClient.ts`             |  Layer 4 (Bridge)  | Web / Vitest / Storybook / Playwright IT 既定の決定論的モッククライアント（`NFR-05` 外部通信ゼロ・URL 完全一致／正規表現ルーティング・タイムアウト/`AbortSignal` 再現）    |
-| `src/providers/metadata/types.ts`                        | Layer 1 (Provider) | `MetadataProviderId`, `MetadataSearchQuery`, `MetadataCandidate`, `MetadataProviderClient`, `MetadataPauseReason`, `MetadataRequestGate`, `MetadataClientConfig` 純粋型    |
-| `src/providers/metadata/metadataRequestController.ts`    | Layer 1 (Provider) | プロバイダ別最小間隔レート制御（NDL/Google Books `1s`・AniList `2s`）、既定 `10s` タイムアウト、`429`/`5xx` 最大 2 回指数バックオフ、`pause("reader")` 即時 `abort()` 制御 |
-| `src/providers/metadata/xmlParser.ts`                    | Layer 1 (Provider) | 新規 npm 追加・`DOMParser` 非依存の純粋 TS 軽量 XML パーサー（名前空間タグ・属性・CDATA・実体参照デコード）および `stripHtmlToPlainText` HTML 除去純関数                   |
-| `src/providers/metadata/ndlMetadataClient.ts`            | Layer 1 (Provider) | 国立国会図書館サーチ OpenSearch XML クライアント（ひらがな読み仮名正規化・著者生没年/役割整形・同一シリーズ巻重複集約）                                                    |
-| `src/providers/metadata/anilistMetadataClient.ts`        | Layer 1 (Provider) | AniList GraphQL API クライアント（ネタバレタグ除外・`rank >= 60` 抽出・主要ジャンル/タグ日本語辞書変換・連載状況正規化・既刊巻数抽出）                                     |
-| `src/providers/metadata/googleBooksMetadataClient.ts`    | Layer 1 (Provider) | Google Books API クライアント（任意 API キー付与対応・HTML 除去あらすじ抽出・キー未設定時 `429`/`403` リトライ抑止即時失敗）                                               |
-| `src/storage/repositories/metadataSettingsRepository.ts` | Layer 3 (Storage)  | `syncMeta['metadataSettingsJson']`（`{ version: 1, googleBooksApiKey: string \| null }`）の FIFO 直列化・破損自動修復付き永続化リポジトリ                                  |
+| モジュールパス                                              |      レイヤー      | 責務                                                                                                                                                                       |
+| :---------------------------------------------------------- | :----------------: | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `src/bridges/http/types.ts`                                 |  Layer 4 (Bridge)  | `MetadataHttpMethod`, `MetadataHttpRequest`, `MetadataHttpResponse`, `MetadataHttpErrorCode`, `MetadataHttpClient` 等の純粋型定義                                          |
+| `src/bridges/http/metadataHttpErrors.ts`                    |  Layer 4 (Bridge)  | 型付き HTTP エラー `MetadataHttpError`（`code`, `httpStatus`, `retryAfterMs`, `url`, `isRetryable`）および `Retry-After` ヘッダ解析純関数                                  |
+| `src/bridges/http/capacitorMetadataHttpClient.ts`           |  Layer 4 (Bridge)  | Android 実機専用の `CapacitorHttp.request()` 明示アダプタ（`CapacitorHttp.enabled: false` 維持・タイムアウト・`AbortSignal` 競合・診断ログ `[REDACTED]` マスク）           |
+| `src/bridges/http/mockMetadataHttpClient.ts`                |  Layer 4 (Bridge)  | Web / Vitest / Storybook / Playwright IT 既定の決定論的モッククライアント（`NFR-05` 外部通信ゼロ・URL 完全一致／正規表現ルーティング・タイムアウト/`AbortSignal` 再現）    |
+| `src/providers/metadata/types.ts`                           | Layer 1 (Provider) | `MetadataProviderId`, `MetadataSearchQuery`, `MetadataCandidate`, `MergedMetadataCandidate`, `MetadataEnrichmentScheduler` 等の純粋型                                      |
+| `src/providers/metadata/metadataRequestController.ts`       | Layer 1 (Provider) | プロバイダ別最小間隔レート制御（NDL/Google Books `1s`・AniList `2s`）、既定 `10s` タイムアウト、`429`/`5xx` 最大 2 回指数バックオフ、`pause("reader")` 即時 `abort()` 制御 |
+| `src/providers/metadata/xmlParser.ts`                       | Layer 1 (Provider) | 新規 npm 追加・`DOMParser` 非依存の純粋 TS 軽量 XML パーサー（名前空間タグ・属性・CDATA・実体参照デコード）および `stripHtmlToPlainText` HTML 除去純関数                   |
+| `src/providers/metadata/ndlMetadataClient.ts`               | Layer 1 (Provider) | 国立国会図書館サーチ OpenSearch XML クライアント（ひらがな読み仮名正規化・著者生没年/役割整形・同一シリーズ巻重複集約）                                                    |
+| `src/providers/metadata/anilistMetadataClient.ts`           | Layer 1 (Provider) | AniList GraphQL API クライアント（ネタバレタグ除外・`rank >= 60` 抽出・主要ジャンル/タグ日本語辞書変換・連載状況正規化・既刊巻数抽出）                                     |
+| `src/providers/metadata/googleBooksMetadataClient.ts`       | Layer 1 (Provider) | Google Books API クライアント（任意 API キー付与対応・HTML 除去あらすじ抽出・キー未設定時 `429`/`403` リトライ抑止即時失敗）                                               |
+| `src/providers/metadata/metadataMatcher.ts`                 | Layer 1 (Provider) | 厳格タイトル照合・プロバイダ内最良候補選出・3 API 優先マージ（`title` 非変更自動補完パッチ）・手動再検索向け 3 API 並列検索＆統合候補グルーピング純関数群                  |
+| `src/providers/metadata/MetadataEnrichmentSchedulerCore.ts` | Layer 1 (Provider) | 独立バックグラウンド書誌自動補完スケジューラ（書誌連携 ON ルート抽出・`not_found` 収束・一過性障害バックオフ・`reader`/`drive-sync`/`test-harness` プリエンプション）      |
+| `src/shared/sync/metadataEnrichmentStateStore.ts`           |    Layer 4 (UI)    | `SCR-04` 向け書誌自動補完進捗スナップショット（`phase`, `totalCount`, `resolvedCount`, `pendingCount`, `notFoundCount`, `lockedCount` 等）を保持する Zustand ストア        |
+| `src/storage/repositories/metadataSettingsRepository.ts`    | Layer 3 (Storage)  | `syncMeta['metadataSettingsJson']`（`{ version: 1, googleBooksApiKey: string \| null }`）の FIFO 直列化・破損自動修復付き永続化リポジトリ                                  |
 
 ---
 
@@ -293,7 +303,136 @@ export interface MetadataProviderClient {
 
 ---
 
-## 6. 受け入れ条件（`AC-MD-xx`）
+## 6. 書誌自動名寄せ・3 API 統合マージ・手動再検索グルーピング契約（`metadataMatcher.ts`）
+
+### 6.1 厳格タイトル照合と最良候補選出（誤マッチ防止）
+
+自動補完（バックグラウンド名寄せ）では、同名異作や部分一致の無関係書籍による誤汚染を防ぐため、各プロバイダから返却された候補一覧に対し以下の厳格照合を満たす候補のみを自動採用対象とする：
+
+1. **完全一致（優先度 1）**: `normalizeSeriesTitleKey(candidate.title) === normalizeSeriesTitleKey(series.title)`。
+2. **副題除去後一致 ＋ 著者一致（優先度 2）**:
+   - 副題区切り（`-`・`：`・`: `・`〜`・`～`・`（`・`(` 以降）を除去して正規化したタイトルキーが `series.title` 側と一致し、**かつ** `series.authors` と `candidate.authors` の双方が非空で、正規化著者名（NFKC・全空白除去・ASCII 小文字化）が 1 名以上一致すること。
+3. **プロバイダ内最良候補の決定論的選出（`selectBestAutoCandidate`）**:
+   - 上記条件を満たす候補が複数ある場合は、①完全一致 > 副題除去後一致＋著者一致、②著者一致あり > 著者一致なし、③API 応答の先頭出現順、の順で最良 1 件を選出する。条件を満たす候補が 0 件のプロバイダは自動採用なし（`null`）とする。
+
+### 6.2 3 API 優先順位マージ規約（自動補完・手動統合候補共通）
+
+| フィールド          | 優先順位・採用ルール                                                                                                                 |
+| :------------------ | :----------------------------------------------------------------------------------------------------------------------------------- |
+| `title`             | **自動補完**: 既存 `series.title` を一切変更しない（ファイル名由来タイトル維持）。<br>**手動統合候補**: NDL > AniList > Google Books |
+| `titleReading`      | NDL（非空）優先。自動補完で未取得時は既存 `series.titleReading` を維持、手動候補適用時は `generateInitialTitleReading(title)` を生成 |
+| `authors`           | NDL（非空）> AniList（非空）> Google Books（非空）>（自動補完時は既存 `series.authors` を維持）                                      |
+| `publisher`         | NDL（非空）> Google Books（非空）>（自動補完時は既存維持）                                                                           |
+| `label`             | NDL（非空）>（自動補完時は既存維持）                                                                                                 |
+| `tags`              | AniList（非空）>（自動補完時は既存維持）                                                                                             |
+| `publicationStatus` | AniList（`"unknown"` 以外）>（自動補完時は既存維持）                                                                                 |
+| `knownTotalVolumes` | AniList（非 `null`）>（自動補完時は既存維持）                                                                                        |
+| `synopsis`          | Google Books（非空）>（自動補完時は既存維持）                                                                                        |
+| `externalIds`       | 一致採用されたプロバイダごとに `ndlId` / `anilistId` / `googleBooksId` を設定                                                        |
+
+### 6.3 手動再検索向け 3 API 並列検索・統合候補グルーピング（`searchMergedMetadataCandidates`）
+
+```ts
+export interface MergedMetadataCandidate {
+  readonly groupKey: string;
+  readonly sources: readonly MetadataProviderId[];
+  readonly title: string;
+  readonly titleReading: string | null;
+  readonly authors: readonly string[];
+  readonly publisher: string | null;
+  readonly label: string | null;
+  readonly tags: readonly string[];
+  readonly synopsis: string | null;
+  readonly publicationStatus: PublicationStatus;
+  readonly knownTotalVolumes: number | null;
+  readonly externalIds: SeriesExternalIds;
+}
+
+export interface MetadataProviderSearchError {
+  readonly provider: MetadataProviderId;
+  readonly code: MetadataHttpErrorCode;
+  readonly message: string;
+  readonly isRetryable: boolean;
+}
+
+export interface MergedMetadataSearchResult {
+  readonly candidates: readonly MergedMetadataCandidate[];
+  readonly providerErrors: readonly MetadataProviderSearchError[];
+}
+```
+
+- NDL / AniList / Google Books の 3 クライアントを `Promise.allSettled` で並列実行する（各 `maxResults` 既定 `5`、共有 `AbortSignal` 伝播）。
+- 返却された全候補を `normalizeSeriesTitleKey(candidate.title)` でグルーピングし、同一キーの複数プロバイダ候補を §6.2 の優先順位に従って 1 枚の `MergedMetadataCandidate`（`sources` は `["ndl", "anilist", "google-books"]` 順の採用プロバイダ配列）へ統合する。並び順は「統合プロバイダ数降順 → 初期出現順」とする。
+- いずれかのプロバイダが `MetadataHttpError("ABORTED")`（または `AbortError`）で中断された場合は、呼び出しキャンセルまたは `pause("reader")` とみなし例外を再送出する。それ以外の部分失敗（キーレス Google Books `429`・タイムアウト・ネットワーク断等）は `providerErrors` へ記録し、成功したプロバイダの候補をそのまま返却する。
+
+---
+
+## 7. バックグラウンド書誌自動補完スケジューラ契約（`MetadataEnrichmentSchedulerCore`）
+
+### 7.1 インターフェース契約
+
+```ts
+export type MetadataEnrichmentPauseReason =
+  "reader" | "drive-sync" | "test-harness";
+
+export type MetadataEnrichmentPhase = "idle" | "running" | "paused" | "backoff";
+
+export interface MetadataEnrichmentProgressSnapshot {
+  readonly phase: MetadataEnrichmentPhase;
+  /** 書誌連携 ON ルートに 1 冊以上の有効巻を持つ対象シリーズ総数（resolved + pending + notFound + locked） */
+  readonly totalCount: number;
+  readonly resolvedCount: number;
+  readonly pendingCount: number;
+  readonly notFoundCount: number;
+  readonly lockedCount: number;
+  readonly activeSeriesId: string | null;
+  readonly pauseReasons: readonly MetadataEnrichmentPauseReason[];
+}
+
+export interface MetadataEnrichmentSeriesUpdateEvent {
+  readonly series: SeriesRecord;
+}
+
+export interface MetadataEnrichmentScheduler {
+  syncQueue(): Promise<void>;
+  pause(reason: MetadataEnrichmentPauseReason): void;
+  resume(reason: MetadataEnrichmentPauseReason): void;
+  retryNotFoundMetadata(): Promise<number>;
+  getSnapshot(): MetadataEnrichmentProgressSnapshot;
+  subscribeProgress(
+    listener: (snapshot: MetadataEnrichmentProgressSnapshot) => void,
+  ): () => void;
+  subscribeSeriesUpdated(
+    listener: (event: MetadataEnrichmentSeriesUpdateEvent) => void,
+  ): () => void;
+  resetForTest(): Promise<void>;
+  dispose(): void;
+}
+```
+
+### 7.2 起動トリガー・対象抽出・一過性障害分離・テスト分離
+
+1. **起動・再同期トリガー**:
+   - ①`ServiceProvider` 初期マウント時、②手動 Drive 同期完了時（同期中は `pause("drive-sync")`）、③`SCR-04` でのルートフォルダ追加・同期有効/無効・書誌連携 ON/OFF・登録解除時、④`SCR-02` での書誌候補適用（`applyMetadataCandidate`）・手動編集保存（`updateManualMetadata`）・ロック切替（`setMetadataLocked`）成功時、⑤`retryNotFoundMetadata()` 実行時、⑥`window` `online` イベントおよび `document` `visibilitychange`（`visible` かつ `phase === "idle" && pendingCount > 0 && pauseReasons.length === 0`）復帰時。
+   - 並列 `syncQueue()` 呼び出しは最新世代直列化で保護し、実行中シリーズがルート無効化・書誌連携 OFF 化・ロック化により対象外になった場合は即座に `schedulerEpoch` を進めて進行中 `AbortController.abort()` を発火する。
+2. **ルートフォルダ別 `metadataFetchEnabled` 対象抽出 ＆ 排他 4 分類集計契約**:
+   - 有効ルート集合 `enabledRootIds`（`deletedAt === null && enabled === 1`）と書誌連携 ON ルート集合 `metadataEnabledRootIds`（`deletedAt === null && enabled === 1 && metadataFetchEnabled === 1`）を算出する。
+   - 有効巻（`enabledRootIds.has(v.rootFolderId) && v.isTrashed === 0`）のうち **1 冊以上が `metadataEnabledRootIds` に属する** アクティブシリーズのみを集計・自動補完対象（`eligible`）とする。全有効巻が OFF ルートに属するシリーズは `metadataStatus: "pending"` を維持したまま自動照会をスキップし、後日 ON へ切り替えた時点で自動的にキュー対象となる。
+   - **排他 4 分類集計（`totalCount === resolvedCount + pendingCount + notFoundCount + lockedCount`）**: `eligible` シリーズは **`metadataLocked === true` を最優先で `lockedCount` へ排他計上** し、`metadataLocked === false` のシリーズのみ `metadataStatus` に応じて `resolvedCount`（`"resolved"`）・`pendingCount`（`"pending"`）・`notFoundCount`（`"not_found"`）へ振り分ける（ロック済みかつ `not_found` のシリーズが `notFoundCount` に重複計上されて `SCR-04`「該当なし作品を再照会」ボタンが空振りするのを防止する）。
+   - `eligible` シリーズのうち **`metadataLocked === false && metadataStatus === "pending"`** のみを自動照会キューへ投入する（`locked` / `resolved` / `not_found` は投入しない）。
+3. **1 シリーズ処理・一過性エラー分離・LWW 非汚染**:
+   - 同時実行数は `1`（直列ループ）とし、1 シリーズにつき 3 API（NDL / AniList / Google Books）を並列照会して各プロバイダの厳格一致最良候補を選出する。
+   - **結果分岐**:
+     - ① 1 つ以上のプロバイダで厳格一致候補が得られた場合：一部プロバイダが失敗（例: キーレス Google Books `429`）していても `SeriesRepository.applyAutoEnrichedMetadata(seriesId, { ...mergedPatch, metadataStatus: "resolved" })` で **`updatedAt` 非汚染** のまま保存し、`subscribeSeriesUpdated` を配信する。
+     - ② 厳格一致候補が 0 件 **かつ** 一過性障害（`TIMEOUT` / `NETWORK_ERROR` / `SERVER_ERROR` / `isRetryable === true` の `RATE_LIMITED`）が 0 件（キーレス Google Books の `isRetryable === false` な `RATE_LIMITED` は一過性未完了に含めない）：`SeriesRepository.applyAutoEnrichedMetadata(seriesId, { metadataStatus: "not_found" })` で **`updatedAt` 非汚染** のまま保存し、無限再照会を防止する。
+     - ③ 厳格一致候補が 0 件 **かつ** 1 つ以上のプロバイダで一過性障害が発生した場合：DB を `not_found` で汚染せず **`pending` を維持** し、指数バックオフ（`1_000ms → 2_000ms → 4_000ms`、最大 3 回連続失敗で一時停止し `online`/`visibilitychange`/次回 `syncQueue()` で再開）へ遷移する。
+     - ④ `ABORTED`（`pause("reader")` 等）の場合：DB へ書き込まず即座にループを終了して `pending` を維持する。
+4. **WebDriver テスト環境分離 ＆ `resetForTest()`**:
+   - 非ネイティブ WebDriver 環境では `CoverExtractionScheduler` と同様に初期 `pause("test-harness")` を適用して既存 IT（`SCN-01`〜`SCN-06`）への意図しないモック通信を遮断し、`window.__exLibrisServices.setTestMetadataEnrichmentAutoRun(enabled)`（`sessionStorage` 永続化付き）で `SCN-07` のみ有効化する。`resetTestDb()` 実行時は `await metadataEnrichmentScheduler.resetForTest()`（WebDriver は `pause("test-harness")` 再適用）と `resetMetadataEnrichmentState()` を同時実行する。
+
+---
+
+## 8. 受け入れ条件（`AC-MD-xx`）
 
 |   AC ID    | 受け入れ条件                                                                                                                                                                                                                                                                                                                                            |
 | :--------: | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -307,3 +446,8 @@ export interface MetadataProviderClient {
 | `AC-MD-08` | `MetadataSettingsRepository` が `syncMeta['metadataSettingsJson']` へ Google Books 任意 API キーを FIFO 直列化で保存・削除・取得でき、破損レコード時は自動削除して `null` へ安全フォールバックする。                                                                                                                                                    |
 | `AC-MD-09` | `SCR-04`（`/settings`）でルートフォルダ行ごとに「同期: 有効/無効」と「書誌連携: ON/OFF」を独立切替でき、かつ `MetadataProviderSection` で Google Books 任意 API キーの保存（入力欄クリア）・`"設定済み（マスク保護）"` 表示・削除ができる（未連携時ローカル操作可・Drive 同期中 `disabled`・保存中優先度 1 ブロック）。                                 |
 | `AC-MD-10` | `src/bridges/http/`, `src/providers/metadata/`, `src/storage/`, `src/features/settings/` の全対象モジュールが実通信ゼロのローカルフィクスチャ単体テスト（C0/C1/Functions/Lines 100%）および 1280px/375px VRT を PASS する。                                                                                                                             |
+| `AC-MD-11` | `metadataMatcher` が厳格タイトル照合（正規化タイトル完全一致、または副題除去後一致＋著者一致）により誤マッチ候補を棄却し、`series.title` を変更せずに 3 API 優先順位で自動補完パッチを統合でき、手動再検索時は 3 API 並列検索結果を正規化タイトルキーで `MergedMetadataCandidate` へ集約しつつ部分失敗を `providerErrors` として返却できる。            |
+| `AC-MD-12` | `MetadataEnrichmentSchedulerCore` が有効巻 1 冊以上が書誌連携 ON ルートに属する未ロック・`pending` シリーズのみをバックグラウンド自動補完し、全有効巻 OFF ルート所属および `metadataLocked === true` のシリーズを抑止する。一部 API 失敗（キーレス Google Books `429` 等）でも他 API 一致時は `resolved` 保存し、`series.updatedAt` を一切変更しない。  |
+| `AC-MD-13` | 自動補完で一致 0 件かつ一過性エラー 0 件（キーレス `isRetryable === false` 除外）のシリーズを `metadataStatus: "not_found"` へ収束させて無限再照会を防止し、一過性通信障害時は `pending` 維持＋指数バックオフで保護し、`retryNotFoundMetadata()` で対象 `not_found` シリーズを `pending` へ戻して再照会できる。                                         |
+| `AC-MD-14` | `MetadataEnrichmentSchedulerCore` が `SCR-03` 遷移（`pause("reader")`）および Drive 同期（`pause("drive-sync")`）時に進行中リクエストを即時 `abort()`・新規遮断し、復帰時および `online`/`visibilitychange(visible)` 時に自動再開でき、WebDriver 環境では `test-harness` 一時停止と `resetForTest()` で既存 IT への非干渉を保つ。                       |
+| `AC-MD-15` | `SeriesRecord` の `metadataStatus` / `sourceTitleKeys` が `version(4)` 既存データに対し後方互換で正規化補完され、`SCR-02` でのタイトル変更後も `findOrCreateByParsedTitle` が `sourceTitleKeys` 照合により後続巻を同一シリーズへ合流させ、ユーザー明示操作（候補適用・手動編集・ロック切替）のみ `updatedAt` を更新する。                               |
