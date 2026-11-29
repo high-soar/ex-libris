@@ -1,12 +1,16 @@
 import { type ReactNode, type RefObject, useEffect, useState } from "react";
 import { CoverThumbnail } from "../../shared/ui/CoverThumbnail";
 import type {
-  PublicationStatus,
   SeriesExternalIds,
   SeriesRecord,
   VolumeRecord,
 } from "../../storage/types";
 import type { QuickLaunchTarget } from "../bookshelf/bookshelfViewModel";
+import {
+  METADATA_PROVIDER_LABELS,
+  formatPublisherAndLabel,
+  getPublicationStatusDisplay,
+} from "./metadataDisplay";
 
 const SYNOPSIS_COLLAPSE_LENGTH = 120;
 
@@ -26,34 +30,16 @@ export interface SeriesSummaryCardProps {
   readonly onToggleMetadataLock: () => void;
 }
 
-function resolvePublicationStatusBadge(
-  status: PublicationStatus,
-): { readonly label: string; readonly className: string } | null {
-  if (status === "ongoing") {
-    return {
-      label: "連載中",
-      className: "border-emerald-500/40 bg-emerald-500/15 text-emerald-300",
-    };
-  }
-  if (status === "completed") {
-    return {
-      label: "完結",
-      className: "border-sky-500/40 bg-sky-500/15 text-sky-200",
-    };
-  }
-  return null;
-}
-
 function collectExternalSourceLabels(externalIds: SeriesExternalIds): string[] {
   const labels: string[] = [];
   if (externalIds.ndlId) {
-    labels.push("NDL");
+    labels.push(METADATA_PROVIDER_LABELS.ndl);
   }
   if (externalIds.anilistId) {
-    labels.push("AniList");
+    labels.push(METADATA_PROVIDER_LABELS.anilist);
   }
   if (externalIds.googleBooksId) {
-    labels.push("Google Books");
+    labels.push(METADATA_PROVIDER_LABELS["google-books"]);
   }
   return labels;
 }
@@ -84,10 +70,11 @@ export function SeriesSummaryCard({
   const showReading =
     trimmedReading.length > 0 && trimmedReading !== trimmedTitle;
   const authorsLabel = series.authors.join(" / ");
-  const publisherLabel = [series.publisher.trim(), series.label.trim()]
-    .filter((part) => part.length > 0)
-    .join(" / ");
-  const statusBadge = resolvePublicationStatusBadge(series.publicationStatus);
+  const publisherLabel = formatPublisherAndLabel(
+    series.publisher,
+    series.label,
+  );
+  const statusBadge = getPublicationStatusDisplay(series.publicationStatus);
   const externalSources = collectExternalSourceLabels(series.externalIds);
   const trimmedSynopsis = series.synopsis.trim();
   const isSynopsisCollapsible =
@@ -167,7 +154,7 @@ export function SeriesSummaryCard({
             {statusBadge !== null && (
               <span
                 data-testid="series-publication-status-badge"
-                className={`rounded-full border px-2.5 py-0.5 font-medium ${statusBadge.className}`}
+                className={`rounded-full border px-2.5 py-0.5 font-medium ${statusBadge.badgeClassName}`}
               >
                 {statusBadge.label}
               </span>

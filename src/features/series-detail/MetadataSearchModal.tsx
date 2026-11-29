@@ -7,11 +7,14 @@ import {
 } from "react";
 import type {
   MergedMetadataCandidate,
-  MetadataProviderId,
   MetadataProviderSearchError,
 } from "../../providers/metadata/types";
 import { useModalFocusTrap } from "../../shared/ui/useModalFocusTrap";
-import type { PublicationStatus } from "../../storage/types";
+import {
+  METADATA_PROVIDER_LABELS,
+  formatPublisherAndLabel,
+  getPublicationStatusDisplay,
+} from "./metadataDisplay";
 
 export interface MetadataSearchModalProps {
   readonly isOpen: boolean;
@@ -31,23 +34,7 @@ export interface MetadataSearchModalProps {
   readonly onClose: () => void;
 }
 
-const PROVIDER_LABELS: Record<MetadataProviderId, string> = {
-  ndl: "NDL",
-  anilist: "AniList",
-  "google-books": "Google Books",
-};
-
 const SYNOPSIS_PREVIEW_LENGTH = 100;
-
-function formatPublicationStatus(status: PublicationStatus): string | null {
-  if (status === "ongoing") {
-    return "連載中";
-  }
-  if (status === "completed") {
-    return "完結";
-  }
-  return null;
-}
 
 function MetadataSearchResultsBody({
   candidates,
@@ -102,12 +89,11 @@ function MetadataSearchResultsBody({
     return (
       <ul data-testid="metadata-search-candidate-list" className="space-y-3">
         {candidates.map((candidate) => {
-          const publisherLabel = [candidate.publisher, candidate.label]
-            .filter(
-              (value): value is string => value !== null && value.length > 0,
-            )
-            .join(" / ");
-          const statusLabel = formatPublicationStatus(
+          const publisherLabel = formatPublisherAndLabel(
+            candidate.publisher,
+            candidate.label,
+          );
+          const statusDisplay = getPublicationStatusDisplay(
             candidate.publicationStatus,
           );
           const synopsisExcerpt =
@@ -129,12 +115,12 @@ function MetadataSearchResultsBody({
                     key={source}
                     className="rounded border border-indigo-400/30 bg-indigo-500/15 px-1.5 py-0.5 text-[11px] font-medium text-indigo-200"
                   >
-                    {PROVIDER_LABELS[source]}
+                    {METADATA_PROVIDER_LABELS[source]}
                   </span>
                 ))}
-                {statusLabel !== null && (
+                {statusDisplay !== null && (
                   <span className="rounded border border-slate-700 bg-slate-800 px-1.5 py-0.5 text-[11px] text-slate-200">
-                    {statusLabel}
+                    {statusDisplay.label}
                   </span>
                 )}
                 {candidate.knownTotalVolumes !== null && (
@@ -276,7 +262,7 @@ export function MetadataSearchModal({
   const hasError = errorMessage !== null && errorMessage.length > 0;
   const hasPartialWarning = !isSearching && providerErrors.length > 0;
   const failedProviderNames = providerErrors
-    .map((err) => PROVIDER_LABELS[err.provider])
+    .map((err) => METADATA_PROVIDER_LABELS[err.provider])
     .join("・");
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>): void => {

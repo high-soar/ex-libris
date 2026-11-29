@@ -43,11 +43,14 @@ related_tests:
   - src/features/reader/ReaderPage.test.tsx
   - src/features/reader/localReaderSessionStore.test.ts
   - src/features/reader/readerErrors.test.ts
+  - src/features/series-detail/MetadataSearchModal.test.tsx
   - src/features/series-detail/SeriesDetailEmptyState.test.tsx
   - src/features/series-detail/SeriesDetailHeader.test.tsx
   - src/features/series-detail/SeriesDetailPage.test.tsx
+  - src/features/series-detail/SeriesMetadataEditModal.test.tsx
   - src/features/series-detail/SeriesSummaryCard.test.tsx
   - src/features/series-detail/SeriesVolumeListSection.test.tsx
+  - src/features/series-detail/metadataDisplay.test.ts
   - src/features/settings/CoverExtractionSection.test.tsx
   - src/features/settings/DriveFolderPickerModal.test.tsx
   - src/features/settings/DriveSyncExecutionSection.test.tsx
