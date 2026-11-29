@@ -18,27 +18,40 @@ const meta: Meta<typeof BookshelfHeader> = {
     copyStatus: "idle",
     canSync: true,
     isSyncing: false,
+    canSearch: true,
+    hasActiveFilter: false,
     onCopyDiagnostics: () => {},
     onOpenLocalZip: () => {},
     onOpenSettings: () => {},
     onSyncDrive: () => {},
+    onOpenSearch: () => {},
   },
 };
 
 export default meta;
 type Story = StoryObj<typeof BookshelfHeader>;
 
-/** 本棚ヘッダーの初期表示状態（同期可能） */
+/** 本棚ヘッダーの初期表示状態（同期・検索可能） */
 export const Default: Story = {
   name: "初期状態",
 };
 
-/** Google Drive 未連携またはルート未設定時の同期ボタン非活性状態 */
+/** 検索フィルタ適用中のアクティブ強調状態 */
+export const SearchFilterActive: Story = {
+  name: "検索フィルタ適用中",
+  args: {
+    canSearch: true,
+    hasActiveFilter: true,
+  },
+};
+
+/** Google Drive 未連携またはルート未設定時の同期・検索ボタン非活性状態 */
 export const SyncDisabled: Story = {
   name: "同期非活性状態（未連携・ルート未設定）",
   args: {
     canSync: false,
     isSyncing: false,
+    canSearch: false,
   },
 };
 

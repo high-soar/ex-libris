@@ -1,0 +1,227 @@
+import type { Meta, StoryObj } from "@storybook/react";
+import { EMPTY_BOOKSHELF_FILTER_CRITERIA } from "../../shared/bookshelf/bookshelfSearchEngine";
+import type { ReadStatus, VolumeRecord } from "../../storage/types";
+import {
+  BookshelfSearchModal,
+  type BookshelfSearchRootOption,
+} from "./BookshelfSearchModal";
+import type { BookshelfSeriesCardItem } from "./bookshelfViewModel";
+
+const FIXED_TIMESTAMP = Date.UTC(2026, 10, 25, 12, 0, 0);
+
+function createSampleVolume(
+  seriesId: string,
+  volumeId: string,
+  rootFolderId: string,
+): VolumeRecord {
+  return {
+    id: volumeId,
+    seriesId,
+    volumeNumber: 1,
+    volumeLabel: "第1巻",
+    rawFileName: `${seriesId}-01.cbz`,
+    driveFileId: `drive-${volumeId}`,
+    parentFolderId: rootFolderId,
+    rootFolderId,
+    fileSize: 10_485_760,
+    md5Checksum: `md5-${volumeId}`,
+    driveModifiedTime: FIXED_TIMESTAMP,
+    coverBlob: null,
+    coverStatus: "pending",
+    coverCropMode: "auto",
+    coverPageIndex: 0,
+    coverUpdatedAt: null,
+    isTrashed: 0,
+    addedAt: FIXED_TIMESTAMP,
+    updatedAt: FIXED_TIMESTAMP,
+  };
+}
+
+function createSampleSeriesItem(params: {
+  readonly seriesId: string;
+  readonly title: string;
+  readonly titleReading: string;
+  readonly authors: readonly string[];
+  readonly publisher?: string;
+  readonly label?: string;
+  readonly tags?: readonly string[];
+  readonly volumeCount?: number;
+  readonly completedCount?: number;
+  readonly readStatus?: ReadStatus;
+  readonly rootFolderIds?: readonly string[];
+  readonly quickLaunchLabel?: string;
+}): BookshelfSeriesCardItem {
+  const rootFolderIds = params.rootFolderIds ?? ["root-main"];
+  const volumeId = `vol-${params.seriesId}-01`;
+  return {
+    seriesId: params.seriesId,
+    title: params.title,
+    titleReading: params.titleReading,
+    authors: params.authors,
+    publisher: params.publisher ?? "KADOKAWA",
+    label: params.label ?? "ハルタコミックス",
+    tags: params.tags ?? [],
+    volumeCount: params.volumeCount ?? 10,
+    completedCount: params.completedCount ?? 0,
+    readStatus: params.readStatus ?? "unread",
+    rootFolderIds,
+    lastReadAt: params.readStatus === "unread" ? null : FIXED_TIMESTAMP,
+    latestVolumeAddedAt: FIXED_TIMESTAMP,
+    seriesAddedAt: FIXED_TIMESTAMP,
+    representativeVolume: createSampleVolume(
+      params.seriesId,
+      volumeId,
+      rootFolderIds[0] ?? "root-main",
+    ),
+    quickLaunchVolumeId: volumeId,
+    quickLaunchLabel: params.quickLaunchLabel ?? "読む (第1巻)",
+  };
+}
+
+const SAMPLE_ROOTS: readonly BookshelfSearchRootOption[] = [
+  { folderId: "root-main", folderName: "メイン書庫" },
+  { folderId: "root-fantasy", folderName: "ファンタジー書庫" },
+];
+
+const SAMPLE_ITEMS: readonly BookshelfSeriesCardItem[] = [
+  createSampleSeriesItem({
+    seriesId: "series-dungeon",
+    title: "ダンジョン飯",
+    titleReading: "だんじょんめし",
+    authors: ["九井諒子"],
+    tags: ["ファンタジー", "グルメ"],
+    volumeCount: 14,
+    completedCount: 6,
+    readStatus: "reading",
+    rootFolderIds: ["root-fantasy"],
+    quickLaunchLabel: "続きを読む (第7巻)",
+  }),
+  createSampleSeriesItem({
+    seriesId: "series-akira",
+    title: "AKIRA",
+    titleReading: "あきら",
+    authors: ["大友克洋"],
+    publisher: "講談社",
+    label: "KCデラックス",
+    tags: ["SF", "アクション"],
+    volumeCount: 6,
+    completedCount: 6,
+    readStatus: "completed",
+    rootFolderIds: ["root-main"],
+    quickLaunchLabel: "最初から読む",
+  }),
+  createSampleSeriesItem({
+    seriesId: "series-untitled-author",
+    title: "無名アンソロジー",
+    titleReading: "むめいあんそろじー",
+    authors: [],
+    tags: ["短編集"],
+    volumeCount: 1,
+    completedCount: 0,
+    readStatus: "unread",
+    rootFolderIds: ["root-main"],
+    quickLaunchLabel: "読む (第1巻)",
+  }),
+];
+
+const OVERFLOW_ITEMS: readonly BookshelfSeriesCardItem[] = Array.from(
+  { length: 55 },
+  (_, index) =>
+    createSampleSeriesItem({
+      seriesId: `series-overflow-${String(index + 1).padStart(3, "0")}`,
+      title: `蔵書シリーズ ${index + 1}`,
+      titleReading: `ぞうしょしりーず ${index + 1}`,
+      authors: [`著者 ${index + 1}`],
+      tags: ["ファンタジー"],
+      volumeCount: 5,
+      completedCount: 0,
+      readStatus: "unread",
+      rootFolderIds: ["root-main"],
+    }),
+);
+
+const meta: Meta<typeof BookshelfSearchModal> = {
+  title: "Bookshelf/BookshelfSearchModal",
+  component: BookshelfSearchModal,
+  parameters: {
+    layout: "fullscreen",
+  },
+  decorators: [
+    (Story) => (
+      <div className="min-h-screen bg-slate-950 text-slate-100">
+        <Story />
+      </div>
+    ),
+  ],
+  args: {
+    isOpen: true,
+    criteria: EMPTY_BOOKSHELF_FILTER_CRITERIA,
+    activeRoots: SAMPLE_ROOTS,
+    availableTags: ["SF", "アクション", "グルメ", "ファンタジー", "短編集"],
+    matchedItems: SAMPLE_ITEMS,
+    totalSeriesCount: SAMPLE_ITEMS.length,
+    onChangeCriteria: () => {},
+    onResetCriteria: () => {},
+    onApplyToBookshelf: () => {},
+    onOpenDetail: () => {},
+    onQuickRead: () => {},
+    onClose: () => {},
+  },
+};
+
+export default meta;
+type Story = StoryObj<typeof BookshelfSearchModal>;
+
+/** 検索ダイアログの初期状態（全件表示・フィルタ未指定） */
+export const Default: Story = {
+  name: "初期状態（全件表示）",
+};
+
+/** キーワード・ルートフォルダ・読書状態・複数タグによる複合絞り込み状態 */
+export const FilteredWithTags: Story = {
+  name: "複合絞り込み状態",
+  args: {
+    criteria: {
+      query: "ダンジョン",
+      rootFolderId: "root-fantasy",
+      readStatus: "reading",
+      tags: ["ファンタジー", "グルメ"],
+    },
+    matchedItems: [SAMPLE_ITEMS[0]!],
+    totalSeriesCount: SAMPLE_ITEMS.length,
+  },
+};
+
+/** 50件超過時の上位50件プレビューおよび超過案内表示 */
+export const OverflowPreview: Story = {
+  name: "50件超過プレビュー表示",
+  args: {
+    matchedItems: OVERFLOW_ITEMS,
+    totalSeriesCount: 120,
+  },
+};
+
+/** 一致する作品が0件のときの空状態案内 */
+export const EmptyResults: Story = {
+  name: "検索結果0件",
+  args: {
+    criteria: {
+      query: "存在しない作品名",
+      rootFolderId: null,
+      readStatus: "all",
+      tags: [],
+    },
+    availableTags: [],
+    matchedItems: [],
+    totalSeriesCount: SAMPLE_ITEMS.length,
+  },
+};
+
+/** ダイアログが閉じている状態（DOM非出力） */
+export const Closed: Story = {
+  name: "閉鎖状態",
+  tags: ["skip-vrt"],
+  args: {
+    isOpen: false,
+  },
+};

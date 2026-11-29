@@ -2,14 +2,25 @@ import type { ReactNode } from "react";
 import type { CoverExtractionProgressSnapshot } from "../../engine/cover/types";
 import type { DriveSyncResult } from "../../providers/gdrive/types";
 import { INITIAL_COVER_EXTRACTION_SNAPSHOT } from "../../shared/sync/coverExtractionStateStore";
+import type { BookshelfFilterCriteria } from "../../shared/bookshelf/bookshelfSearchEngine";
 import {
   type BookshelfSortOrder,
   formatSyncTimestamp,
 } from "./bookshelfViewModel";
 
+export interface BookshelfToolbarRootOption {
+  readonly folderId: string;
+  readonly folderName: string;
+}
+
 export interface BookshelfToolbarProps {
   readonly seriesCount: number;
   readonly totalVolumeCount: number;
+  readonly filteredSeriesCount?: number;
+  readonly filteredVolumeCount?: number;
+  readonly appliedFilter?: BookshelfFilterCriteria;
+  readonly activeRoots?: readonly BookshelfToolbarRootOption[];
+  readonly onClearFilter?: () => void;
   readonly sortOrder: BookshelfSortOrder;
   readonly lastSyncedAt: number | null;
   readonly lastSyncResult: DriveSyncResult | null;

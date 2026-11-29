@@ -11,6 +11,9 @@ export interface BookshelfHeaderProps {
   readonly canSync?: boolean;
   readonly isSyncing?: boolean;
   readonly onSyncDrive?: () => void;
+  readonly canSearch?: boolean;
+  readonly hasActiveFilter?: boolean;
+  readonly onOpenSearch?: () => void;
 }
 
 function SyncSpinner(): ReactNode {
