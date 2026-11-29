@@ -1,5 +1,12 @@
 import { composeStories } from "@storybook/react";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from "@testing-library/react";
+import { createRef } from "react";
 import {
   afterEach,
   beforeEach,
@@ -13,7 +20,13 @@ import * as CoverThumbnailModule from "../../shared/ui/CoverThumbnail";
 import { SeriesSummaryCard } from "./SeriesSummaryCard";
 import * as stories from "./SeriesSummaryCard.stories";
 
-const { Reading, CompletedNoAuthors } = composeStories(stories);
+const {
+  Reading,
+  CompletedNoAuthors,
+  EnrichedWithLongSynopsis,
+  LockedMetadata,
+  MetadataActionError,
+} = composeStories(stories);
 
 describe("SeriesSummaryCard", () => {
   let coverSpy: MockInstance<typeof CoverThumbnailModule.CoverThumbnail>;
@@ -29,23 +42,46 @@ describe("SeriesSummaryCard", () => {
     vi.restoreAllMocks();
   });
 
-  it("全Storybookストーリーを描画し、代表表紙Propsとメタ情報・読了サマリを表示する (AC-SD-01, AC-SD-06)", () => {
+  it("全Storybookストーリーを描画し、代表表紙Propsと書誌メタデータ・バッジを表示する (AC-SD-01, AC-SD-06, AC-SD-08)", () => {
     const { unmount: unmountReading } = render(<Reading />);
     expect(screen.getByTestId("series-detail-title")).toHaveTextContent(
       "ダンジョン飯",
+    );
+    expect(screen.getByTestId("series-detail-reading")).toHaveTextContent(
+      "だんじょんめし",
     );
     expect(screen.getByTestId("series-detail-authors")).toHaveTextContent(
       "九井諒子",
     );
     expect(
-      screen.getByTestId("series-detail-progress-summary"),
-    ).toHaveTextContent("全 14 巻");
-    expect(
-      screen.getByTestId("series-detail-progress-summary"),
-    ).toHaveTextContent("1 / 14 冊読了");
+      screen.getByTestId("series-detail-publisher-label"),
+    ).toHaveTextContent("KADOKAWA / ハルタコミックス");
+    const summaryBadges = screen.getByTestId("series-detail-progress-summary");
+    expect(summaryBadges).toHaveTextContent("全 14 巻");
+    expect(summaryBadges).toHaveTextContent("1 / 14 冊読了");
+    expect(summaryBadges).toHaveTextContent("連載中");
+    expect(summaryBadges).toHaveTextContent("既刊 14 巻");
+    expect(screen.queryByTestId("series-metadata-locked-badge")).toBeNull();
+    expect(screen.getByTestId("series-detail-tags")).toHaveTextContent(
+      "ファンタジー",
+    );
+    expect(screen.getByTestId("series-detail-synopsis")).toHaveTextContent(
+      "妹を救うため、迷宮の魔物を調理して食べる冒険記。",
+    );
+    expect(screen.queryByTestId("series-synopsis-toggle-button")).toBeNull();
+    const sourcesEl = screen.getByTestId("series-detail-external-sources");
+    expect(within(sourcesEl).getByText("NDL")).toBeInTheDocument();
+    expect(within(sourcesEl).getByText("AniList")).toBeInTheDocument();
+    expect(within(sourcesEl).queryByText("Google Books")).toBeNull();
     expect(
       screen.getByTestId("series-detail-primary-read-button"),
     ).toHaveTextContent("続きを読む（第02巻）");
+    expect(
+      screen.getByTestId("series-toggle-metadata-lock-button"),
+    ).toHaveAttribute("aria-pressed", "false");
+    expect(
+      screen.getByTestId("series-toggle-metadata-lock-button"),
+    ).toHaveTextContent("自動更新をロック");
     expect(coverSpy).toHaveBeenCalledWith(
       expect.objectContaining({
         coverBlob: null,
@@ -58,39 +94,171 @@ describe("SeriesSummaryCard", () => {
     unmountReading();
 
     coverSpy.mockClear();
-    render(<CompletedNoAuthors />);
+    const { unmount: unmountCompleted } = render(<CompletedNoAuthors />);
     expect(screen.getByTestId("series-detail-title")).toHaveTextContent(
       "よつばと！",
     );
+    expect(screen.queryByTestId("series-detail-reading")).toBeNull();
     expect(screen.queryByTestId("series-detail-authors")).toBeNull();
+    expect(screen.queryByTestId("series-detail-publisher-label")).toBeNull();
+    expect(screen.queryByTestId("series-detail-tags")).toBeNull();
+    expect(screen.queryByTestId("series-detail-synopsis")).toBeNull();
+    expect(screen.queryByTestId("series-detail-external-sources")).toBeNull();
     expect(
       screen.getByTestId("series-detail-progress-summary"),
     ).toHaveTextContent("3 / 3 冊読了");
     expect(
+      screen.getByTestId("series-detail-progress-summary"),
+    ).not.toHaveTextContent("連載中");
+    expect(
+      screen.getByTestId("series-detail-progress-summary"),
+    ).not.toHaveTextContent("完結");
+    expect(
+      screen.getByTestId("series-detail-progress-summary"),
+    ).not.toHaveTextContent("既刊");
+    expect(
       screen.getByTestId("series-detail-primary-read-button"),
     ).toHaveTextContent("最初から読む（第01巻）");
+    unmountCompleted();
+
+    const { unmount: unmountEnriched } = render(<EnrichedWithLongSynopsis />);
+    expect(
+      screen.getByTestId("series-detail-progress-summary"),
+    ).toHaveTextContent("完結");
+    const enrichedSources = screen.getByTestId(
+      "series-detail-external-sources",
+    );
+    expect(within(enrichedSources).getByText("NDL")).toBeInTheDocument();
+    expect(within(enrichedSources).getByText("AniList")).toBeInTheDocument();
+    expect(
+      within(enrichedSources).getByText("Google Books"),
+    ).toBeInTheDocument();
+    const toggleSynopsisBtn = screen.getByTestId(
+      "series-synopsis-toggle-button",
+    );
+    expect(toggleSynopsisBtn).toHaveTextContent("続きを読む");
+    expect(toggleSynopsisBtn).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getByTestId("series-detail-synopsis")).not.toHaveTextContent(
+      "異色グルメファンタジーの決定版です。",
+    );
+    fireEvent.click(toggleSynopsisBtn);
+    expect(toggleSynopsisBtn).toHaveTextContent("閉じる");
+    expect(toggleSynopsisBtn).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByTestId("series-detail-synopsis")).toHaveTextContent(
+      "異色グルメファンタジーの決定版です。",
+    );
+    fireEvent.click(toggleSynopsisBtn);
+    expect(toggleSynopsisBtn).toHaveTextContent("続きを読む");
+    unmountEnriched();
+
+    const { unmount: unmountLocked } = render(<LockedMetadata />);
+    expect(
+      screen.getByTestId("series-metadata-locked-badge"),
+    ).toHaveTextContent("書誌ロック中");
+    const lockBtn = screen.getByTestId("series-toggle-metadata-lock-button");
+    expect(lockBtn).toHaveAttribute("aria-pressed", "true");
+    expect(lockBtn).toHaveTextContent("ロック中（解除）");
+    unmountLocked();
+
+    render(<MetadataActionError />);
+    const errorAlert = screen.getByTestId("series-metadata-action-error");
+    expect(errorAlert).toHaveAttribute("role", "alert");
+    expect(errorAlert).toHaveTextContent(
+      "書誌ロック状態の更新に失敗しました。",
+    );
   });
 
-  it("プライマリCTA押下でquickLaunch対象巻のvolumeIdをonQuickReadへ通知する (AC-SD-03)", () => {
+  it("各種アクションボタン・ref 転送・isSavingMetadata 時の disabled 制御が動作する (AC-SD-03, AC-SD-09, AC-SD-10, AC-SD-11)", () => {
     const onQuickRead = vi.fn();
-    render(
+    const onOpenMetadataSearch = vi.fn();
+    const onOpenMetadataEdit = vi.fn();
+    const onToggleMetadataLock = vi.fn();
+    const openSearchRef = createRef<HTMLButtonElement | null>();
+    const openEditRef = createRef<HTMLButtonElement | null>();
+
+    const { rerender } = render(
       <SeriesSummaryCard
-        title={Reading.args.title!}
-        authors={["九井諒子", "監修チーム"]}
+        series={{
+          ...Reading.args.series!,
+          authors: ["九井諒子", "監修チーム"],
+          publisher: "KADOKAWA",
+          label: "",
+        }}
         representativeVolume={Reading.args.representativeVolume!}
         volumeCount={Reading.args.volumeCount!}
         completedCount={Reading.args.completedCount!}
         quickLaunch={Reading.args.quickLaunch!}
+        openSearchButtonRef={openSearchRef}
+        openEditButtonRef={openEditRef}
         onQuickRead={onQuickRead}
+        onOpenMetadataSearch={onOpenMetadataSearch}
+        onOpenMetadataEdit={onOpenMetadataEdit}
+        onToggleMetadataLock={onToggleMetadataLock}
       />,
     );
 
     expect(screen.getByTestId("series-detail-authors")).toHaveTextContent(
       "九井諒子 / 監修チーム",
     );
+    expect(
+      screen.getByTestId("series-detail-publisher-label"),
+    ).toHaveTextContent("KADOKAWA");
+    expect(openSearchRef.current).toBe(
+      screen.getByTestId("series-open-metadata-search-button"),
+    );
+    expect(openEditRef.current).toBe(
+      screen.getByTestId("series-open-metadata-edit-button"),
+    );
 
     fireEvent.click(screen.getByTestId("series-detail-primary-read-button"));
     expect(onQuickRead).toHaveBeenCalledWith("vol-2");
+
+    fireEvent.click(screen.getByTestId("series-open-metadata-search-button"));
+    expect(onOpenMetadataSearch).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByTestId("series-open-metadata-edit-button"));
+    expect(onOpenMetadataEdit).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByTestId("series-toggle-metadata-lock-button"));
+    expect(onToggleMetadataLock).toHaveBeenCalledTimes(1);
+
+    // isSavingMetadata=true 時は書誌操作ボタン群がすべて disabled になり、レーベル単独・120文字境界も正しく描画されること
+    rerender(
+      <SeriesSummaryCard
+        series={{
+          ...Reading.args.series!,
+          publisher: "",
+          label: "ハルタコミックス",
+          synopsis: "あ".repeat(120),
+          externalIds: { googleBooksId: "gb-1" },
+        }}
+        representativeVolume={Reading.args.representativeVolume!}
+        volumeCount={Reading.args.volumeCount!}
+        completedCount={Reading.args.completedCount!}
+        quickLaunch={Reading.args.quickLaunch!}
+        isSavingMetadata={true}
+        metadataActionError=""
+        onQuickRead={onQuickRead}
+        onOpenMetadataSearch={onOpenMetadataSearch}
+        onOpenMetadataEdit={onOpenMetadataEdit}
+        onToggleMetadataLock={onToggleMetadataLock}
+      />,
+    );
+
+    expect(
+      screen.getByTestId("series-detail-publisher-label"),
+    ).toHaveTextContent("ハルタコミックス");
+    expect(screen.queryByTestId("series-synopsis-toggle-button")).toBeNull();
+    expect(screen.queryByTestId("series-metadata-action-error")).toBeNull();
+    expect(
+      screen.getByTestId("series-open-metadata-search-button"),
+    ).toBeDisabled();
+    expect(
+      screen.getByTestId("series-open-metadata-edit-button"),
+    ).toBeDisabled();
+    expect(
+      screen.getByTestId("series-toggle-metadata-lock-button"),
+    ).toBeDisabled();
   });
 
   it("代表表紙が pending のときのみ data-cover-volume-id を付与する (AC-SD-07)", () => {
@@ -103,8 +271,7 @@ describe("SeriesSummaryCard", () => {
 
     render(
       <SeriesSummaryCard
-        title={Reading.args.title!}
-        authors={Reading.args.authors!}
+        series={Reading.args.series!}
         representativeVolume={{
           ...Reading.args.representativeVolume!,
           coverStatus: "ready",
@@ -113,6 +280,9 @@ describe("SeriesSummaryCard", () => {
         completedCount={Reading.args.completedCount!}
         quickLaunch={Reading.args.quickLaunch!}
         onQuickRead={vi.fn()}
+        onOpenMetadataSearch={vi.fn()}
+        onOpenMetadataEdit={vi.fn()}
+        onToggleMetadataLock={vi.fn()}
       />,
     );
     expect(screen.getByTestId("series-summary-card")).not.toHaveAttribute(

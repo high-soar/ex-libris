@@ -342,13 +342,15 @@ export function SeriesDetailPage({
         ) : (
           <>
             <SeriesSummaryCard
-              title={viewModel.series.title}
-              authors={viewModel.series.authors}
+              series={viewModel.series}
               representativeVolume={viewModel.representativeVolume}
               volumeCount={viewModel.volumeCount}
               completedCount={viewModel.completedCount}
               quickLaunch={viewModel.quickLaunch}
               onQuickRead={handleSelectVolume}
+              onOpenMetadataSearch={() => {}}
+              onOpenMetadataEdit={() => {}}
+              onToggleMetadataLock={() => {}}
             />
             <SeriesVolumeListSection
               volumes={viewModel.volumes}

@@ -1,27 +1,41 @@
-import type { ReactNode } from "react";
+import type { ReactNode, RefObject } from "react";
 import { CoverThumbnail } from "../../shared/ui/CoverThumbnail";
-import type { VolumeRecord } from "../../storage/types";
+import type { SeriesRecord, VolumeRecord } from "../../storage/types";
 import type { QuickLaunchTarget } from "../bookshelf/bookshelfViewModel";
 
 export interface SeriesSummaryCardProps {
-  readonly title: string;
-  readonly authors: readonly string[];
+  readonly series: SeriesRecord;
   readonly representativeVolume: VolumeRecord;
   readonly volumeCount: number;
   readonly completedCount: number;
   readonly quickLaunch: QuickLaunchTarget;
+  readonly isSavingMetadata?: boolean;
+  readonly metadataActionError?: string | null;
+  readonly openSearchButtonRef?: RefObject<HTMLButtonElement | null>;
+  readonly openEditButtonRef?: RefObject<HTMLButtonElement | null>;
   readonly onQuickRead: (volumeId: string) => void;
+  readonly onOpenMetadataSearch: () => void;
+  readonly onOpenMetadataEdit: () => void;
+  readonly onToggleMetadataLock: () => void;
 }
 
 export function SeriesSummaryCard({
-  title,
-  authors,
+  series,
   representativeVolume,
   volumeCount,
   completedCount,
   quickLaunch,
+  isSavingMetadata: _isSavingMetadata = false,
+  metadataActionError: _metadataActionError = null,
+  openSearchButtonRef: _openSearchButtonRef,
+  openEditButtonRef: _openEditButtonRef,
   onQuickRead,
+  onOpenMetadataSearch: _onOpenMetadataSearch,
+  onOpenMetadataEdit: _onOpenMetadataEdit,
+  onToggleMetadataLock: _onToggleMetadataLock,
 }: SeriesSummaryCardProps): ReactNode {
+  const title = series.title;
+  const authors = series.authors;
   const authorsLabel = authors.join(" / ");
 
   return (

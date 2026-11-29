@@ -3,11 +3,13 @@ import { APP_VERSION } from "../../shared/constants/app";
 
 export interface SeriesDetailHeaderProps {
   readonly title?: string | null;
+  readonly isBackBlocked?: boolean;
   readonly onBack: () => void;
 }
 
 export function SeriesDetailHeader({
   title,
+  isBackBlocked: _isBackBlocked = false,
   onBack,
 }: SeriesDetailHeaderProps): ReactNode {
   const trimmedTitle = title?.trim() ?? "";

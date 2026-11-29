@@ -349,7 +349,7 @@ describe("SeriesDetailPage", () => {
     );
     expect(summarySpy).toHaveBeenCalledWith(
       expect.objectContaining({
-        title: "ダンジョン飯",
+        series: expect.objectContaining({ title: "ダンジョン飯" }),
         volumeCount: 3,
         completedCount: 1,
         onQuickRead: expect.any(Function),
