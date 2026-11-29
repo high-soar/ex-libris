@@ -44,9 +44,14 @@ import type {
 } from "../providers/gdrive/types";
 import { AnilistMetadataClient } from "../providers/metadata/anilistMetadataClient";
 import { GoogleBooksMetadataClient } from "../providers/metadata/googleBooksMetadataClient";
+import { MetadataEnrichmentSchedulerCore } from "../providers/metadata/MetadataEnrichmentSchedulerCore";
 import { MetadataRequestController } from "../providers/metadata/metadataRequestController";
 import { NdlMetadataClient } from "../providers/metadata/ndlMetadataClient";
-import type { MetadataProviderClient } from "../providers/metadata/types";
+import type {
+  MetadataEnrichmentProgressSnapshot,
+  MetadataEnrichmentScheduler,
+  MetadataProviderClient,
+} from "../providers/metadata/types";
 import {
   resetCoverExtractionState,
   useCoverExtractionStateStore,
@@ -55,6 +60,10 @@ import {
   resetDriveSyncState,
   useDriveSyncStateStore,
 } from "../shared/sync/driveSyncStateStore";
+import {
+  resetMetadataEnrichmentState,
+  useMetadataEnrichmentStateStore,
+} from "../shared/sync/metadataEnrichmentStateStore";
 import { db, resetTestDb } from "../storage/db";
 import {
   DexieDriveSyncMetaRepository,
@@ -114,6 +123,7 @@ describe("ServiceProvider", () => {
   beforeEach(async () => {
     diagnosticLogger.clear();
     resetCoverExtractionState();
+    resetMetadataEnrichmentState();
     resetDriveSyncState();
     window.sessionStorage.clear();
     resetGlobalServices();
@@ -124,6 +134,7 @@ describe("ServiceProvider", () => {
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
     resetCoverExtractionState();
+    resetMetadataEnrichmentState();
     resetDriveSyncState();
     window.sessionStorage.clear();
     resetGlobalServices();
@@ -203,6 +214,9 @@ describe("ServiceProvider", () => {
     expect(captured[0]?.coverExtractionScheduler).toBeInstanceOf(
       NoopCoverExtractionScheduler,
     );
+    expect(captured[0]?.metadataEnrichmentScheduler).toBeInstanceOf(
+      MetadataEnrichmentSchedulerCore,
+    );
     expect(window.__exLibrisServices).toEqual({
       isReady: true,
       appBridge: captured[0]?.appBridge,
@@ -219,6 +233,8 @@ describe("ServiceProvider", () => {
       metadataRequestController: captured[0]?.metadataRequestController,
       googleBooksMetadataClient: captured[0]?.googleBooksMetadataClient,
       setTestCoverExtractionAutoRun: expect.any(Function),
+      metadataEnrichmentScheduler: captured[0]?.metadataEnrichmentScheduler,
+      setTestMetadataEnrichmentAutoRun: expect.any(Function),
     });
 
     // 再レンダー時も同一のサービスインスタンスを維持すること
@@ -382,6 +398,12 @@ describe("ServiceProvider", () => {
     expect("setTestCoverExtractionAutoRun" in window.__exLibrisServices!).toBe(
       false,
     );
+    expect("metadataEnrichmentScheduler" in window.__exLibrisServices!).toBe(
+      false,
+    );
+    expect(
+      "setTestMetadataEnrichmentAutoRun" in window.__exLibrisServices!,
+    ).toBe(false);
   });
 
   it("DI props指定時は注入された各種Bridge・Repository・Clientを使用・更新しモック非該当時はグローバル公開しないこと", () => {
@@ -573,6 +595,28 @@ describe("ServiceProvider", () => {
     });
     const customCoverScheduler1 = createMockCoverScheduler();
     const customCoverScheduler2 = createMockCoverScheduler();
+    const createMockEnrichmentScheduler = (): MetadataEnrichmentScheduler => ({
+      syncQueue: vi.fn(async () => {}),
+      pause: vi.fn(),
+      resume: vi.fn(),
+      retryNotFoundMetadata: vi.fn(async () => 0),
+      getSnapshot: vi.fn(() => ({
+        phase: "idle" as const,
+        totalCount: 0,
+        resolvedCount: 0,
+        pendingCount: 0,
+        notFoundCount: 0,
+        lockedCount: 0,
+        activeSeriesId: null,
+        pauseReasons: [],
+      })),
+      subscribeProgress: vi.fn(() => () => {}),
+      subscribeSeriesUpdated: vi.fn(() => () => {}),
+      resetForTest: vi.fn(async () => {}),
+      dispose: vi.fn(),
+    });
+    const customEnrichmentScheduler1 = createMockEnrichmentScheduler();
+    const customEnrichmentScheduler2 = createMockEnrichmentScheduler();
 
     const captured: ServiceContextValue[] = [];
 
@@ -592,6 +636,7 @@ describe("ServiceProvider", () => {
         driveSyncClient={customSyncClient1}
         driveSyncEngine={customSyncEngine1}
         coverExtractionScheduler={customCoverScheduler1}
+        metadataEnrichmentScheduler={customEnrichmentScheduler1}
       >
         <ServicesProbe onCapture={(s) => captured.push(s)} />
       </ServiceProvider>,
@@ -611,6 +656,9 @@ describe("ServiceProvider", () => {
     expect(captured[0]?.driveSyncClient).toBe(customSyncClient1);
     expect(captured[0]?.driveSyncEngine).toBe(customSyncEngine1);
     expect(captured[0]?.coverExtractionScheduler).toBe(customCoverScheduler1);
+    expect(captured[0]?.metadataEnrichmentScheduler).toBe(
+      customEnrichmentScheduler1,
+    );
     expect(window.__exLibrisServices).toEqual({
       isReady: true,
       appBridge: customBridge1,
@@ -624,6 +672,8 @@ describe("ServiceProvider", () => {
       metadataRequestController: captured[0]?.metadataRequestController,
       googleBooksMetadataClient: captured[0]?.googleBooksMetadataClient,
       setTestCoverExtractionAutoRun: expect.any(Function),
+      metadataEnrichmentScheduler: customEnrichmentScheduler1,
+      setTestMetadataEnrichmentAutoRun: expect.any(Function),
     });
     expect("mockGoogleAuthAdapter" in window.__exLibrisServices!).toBe(false);
     expect("mockDriveFolderClient" in window.__exLibrisServices!).toBe(false);
@@ -645,6 +695,7 @@ describe("ServiceProvider", () => {
         driveSyncClient={customSyncClient2}
         driveSyncEngine={customSyncEngine2}
         coverExtractionScheduler={customCoverScheduler2}
+        metadataEnrichmentScheduler={customEnrichmentScheduler2}
       >
         <ServicesProbe onCapture={(s) => captured.push(s)} />
       </ServiceProvider>,
@@ -663,6 +714,9 @@ describe("ServiceProvider", () => {
     expect(captured[1]?.driveSyncClient).toBe(customSyncClient2);
     expect(captured[1]?.driveSyncEngine).toBe(customSyncEngine2);
     expect(captured[1]?.coverExtractionScheduler).toBe(customCoverScheduler2);
+    expect(captured[1]?.metadataEnrichmentScheduler).toBe(
+      customEnrichmentScheduler2,
+    );
     expect(window.__exLibrisServices).toEqual({
       isReady: true,
       appBridge: customBridge2,
@@ -678,6 +732,8 @@ describe("ServiceProvider", () => {
       metadataRequestController: captured[1]?.metadataRequestController,
       googleBooksMetadataClient: captured[1]?.googleBooksMetadataClient,
       setTestCoverExtractionAutoRun: expect.any(Function),
+      metadataEnrichmentScheduler: customEnrichmentScheduler2,
+      setTestMetadataEnrichmentAutoRun: expect.any(Function),
     });
     expect("mockGoogleAuthAdapter" in window.__exLibrisServices!).toBe(false);
 
@@ -685,6 +741,8 @@ describe("ServiceProvider", () => {
     unmount();
     expect(customCoverScheduler1.dispose).not.toHaveBeenCalled();
     expect(customCoverScheduler2.dispose).not.toHaveBeenCalled();
+    expect(customEnrichmentScheduler1.dispose).not.toHaveBeenCalled();
+    expect(customEnrichmentScheduler2.dispose).not.toHaveBeenCalled();
   });
 
   it("window.__exLibrisServices.resetTestDbが公開され呼び出しによりsyncMeta等のDBテーブル・mockDriveSyncClient・UI/同期/表紙ストアを初期化できること (R1-17)", async () => {
@@ -699,6 +757,10 @@ describe("ServiceProvider", () => {
       value: "stale-record",
     });
     window.sessionStorage.setItem("exLibris:test:coverExtractionAutoRun", "1");
+    window.sessionStorage.setItem(
+      "exLibris:test:metadataEnrichmentAutoRun",
+      "1",
+    );
     useCoverExtractionStateStore.getState().applySnapshot({
       phase: "running",
       totalCount: 5,
@@ -706,6 +768,16 @@ describe("ServiceProvider", () => {
       pendingCount: 2,
       errorCount: 1,
       activeVolumeId: "vol-1",
+      pauseReasons: [],
+    });
+    useMetadataEnrichmentStateStore.getState().applySnapshot({
+      phase: "running",
+      totalCount: 4,
+      resolvedCount: 1,
+      pendingCount: 2,
+      notFoundCount: 1,
+      lockedCount: 0,
+      activeSeriesId: "series-1",
       pauseReasons: [],
     });
     useBookshelfUiStateStore.setState({
@@ -728,6 +800,10 @@ describe("ServiceProvider", () => {
       window.__exLibrisServices!.coverExtractionScheduler!,
       "resetForTest",
     );
+    const enrichmentResetSpy = vi.spyOn(
+      window.__exLibrisServices!.metadataEnrichmentScheduler!,
+      "resetForTest",
+    );
 
     const resetFn = window.__exLibrisServices?.resetTestDb;
     expect(resetFn).toEqual(expect.any(Function));
@@ -737,7 +813,11 @@ describe("ServiceProvider", () => {
     expect(
       window.sessionStorage.getItem("exLibris:test:coverExtractionAutoRun"),
     ).toBeNull();
+    expect(
+      window.sessionStorage.getItem("exLibris:test:metadataEnrichmentAutoRun"),
+    ).toBeNull();
     expect(schedulerResetSpy).toHaveBeenCalledTimes(1);
+    expect(enrichmentResetSpy).toHaveBeenCalledTimes(1);
     expect(mockSyncResetSpy).toHaveBeenCalledTimes(1);
     expect(useCoverExtractionStateStore.getState()).toMatchObject({
       phase: "idle",
@@ -746,6 +826,16 @@ describe("ServiceProvider", () => {
       pendingCount: 0,
       errorCount: 0,
       activeVolumeId: null,
+      pauseReasons: [],
+    });
+    expect(useMetadataEnrichmentStateStore.getState()).toMatchObject({
+      phase: "idle",
+      totalCount: 0,
+      resolvedCount: 0,
+      pendingCount: 0,
+      notFoundCount: 0,
+      lockedCount: 0,
+      activeSeriesId: null,
       pauseReasons: [],
     });
     expect(useBookshelfUiStateStore.getState()).toMatchObject({
@@ -1773,5 +1863,362 @@ describe("ServiceProvider", () => {
     expect(window.__exLibrisServices?.googleBooksMetadataClient).toBe(
       customGoogleBooks,
     );
+  });
+
+  it("MetadataEnrichmentSchedulerCoreのStrictMode再生成・アンマウントdispose・WebDriver既定test-harness・setTestMetadataEnrichmentAutoRun・resetTestDb再適用を行うこと (AC-MD-14)", async () => {
+    const seedPendingSeries = async () => {
+      await db.driveSyncRoots.put({
+        folderId: "root-meta",
+        folderName: "Comics",
+        enabled: 1,
+        metadataFetchEnabled: 1,
+        addedAt: 1,
+        updatedAt: 1,
+        deletedAt: null,
+      });
+      await db.series.put({
+        id: "series-meta-1",
+        title: "自動補完テスト作品",
+        titleReading: "じどうほかんてすとさくひん",
+        authors: [],
+        publisher: "",
+        label: "",
+        tags: [],
+        synopsis: "",
+        publicationStatus: "unknown",
+        knownTotalVolumes: null,
+        externalIds: {},
+        metadataStatus: "pending",
+        sourceTitleKeys: ["自動補完テスト作品"],
+        metadataLocked: false,
+        representativeVolumeId: "vol-meta-1",
+        readerPresetJson: null,
+        lastReadAt: null,
+        addedAt: 1,
+        updatedAt: 1,
+        deletedAt: null,
+      });
+      await db.volumes.put({
+        id: "vol-meta-1",
+        seriesId: "series-meta-1",
+        volumeNumber: 1,
+        volumeLabel: "第01巻",
+        rawFileName: "auto_01.zip",
+        driveFileId: "drive-meta-1",
+        parentFolderId: "root-meta",
+        rootFolderId: "root-meta",
+        fileSize: 1024,
+        md5Checksum: "md5-meta-1",
+        driveModifiedTime: 1,
+        coverBlob: null,
+        coverStatus: "ready",
+        coverCropMode: "auto",
+        coverPageIndex: 0,
+        coverUpdatedAt: 1,
+        isTrashed: 0,
+        addedAt: 1,
+        updatedAt: 1,
+      });
+    };
+
+    // 1. 通常 Web 環境 (!isNative && !webdriver): StrictMode 再生成後に自動実行され、アンマウント時に dispose() されること
+    vi.spyOn(Capacitor, "isNativePlatform").mockReturnValue(false);
+    vi.stubGlobal("navigator", { webdriver: false });
+    await seedPendingSeries();
+
+    const capturedWeb: ServiceContextValue[] = [];
+    const { unmount: unmountWeb } = render(
+      <StrictMode>
+        <ServiceProvider>
+          <ServicesProbe onCapture={(s) => capturedWeb.push(s)} />
+        </ServiceProvider>
+      </StrictMode>,
+    );
+
+    const webScheduler = capturedWeb.at(-1)!.metadataEnrichmentScheduler;
+    expect(webScheduler).toBeInstanceOf(MetadataEnrichmentSchedulerCore);
+    await vi.waitFor(async () => {
+      const updated = await db.series.get("series-meta-1");
+      expect(updated?.metadataStatus).toBe("not_found");
+    });
+
+    const disposeSpy = vi.spyOn(webScheduler, "dispose");
+    unmountWeb();
+    expect(disposeSpy).toHaveBeenCalledTimes(1);
+
+    // 2. WebDriver 環境 (!isNative && webdriver=true): 初期 pause("test-harness") -> setTestMetadataEnrichmentAutoRun(true/false) -> reload 継続 -> resetTestDb 再適用
+    await resetTestDb();
+    await seedPendingSeries();
+    vi.stubGlobal("navigator", { webdriver: true });
+
+    const capturedWd: ServiceContextValue[] = [];
+    const { unmount: unmountWd } = render(
+      <ServiceProvider>
+        <ServicesProbe onCapture={(s) => capturedWd.push(s)} />
+      </ServiceProvider>,
+    );
+
+    const wdScheduler = capturedWd[0]!.metadataEnrichmentScheduler;
+    expect(wdScheduler).toBeInstanceOf(MetadataEnrichmentSchedulerCore);
+    await vi.waitFor(() => {
+      expect(wdScheduler.getSnapshot().pauseReasons).toContain("test-harness");
+    });
+    expect((await db.series.get("series-meta-1"))?.metadataStatus).toBe(
+      "pending",
+    );
+
+    act(() => {
+      window.__exLibrisServices!.setTestMetadataEnrichmentAutoRun!(true);
+    });
+    expect(
+      window.sessionStorage.getItem("exLibris:test:metadataEnrichmentAutoRun"),
+    ).toBe("1");
+    await vi.waitFor(async () => {
+      const updated = await db.series.get("series-meta-1");
+      expect(updated?.metadataStatus).toBe("not_found");
+    });
+
+    // reload 相当の再マウント時は sessionStorage="1" により test-harness なしで起動すること
+    unmountWd();
+    const capturedReload: ServiceContextValue[] = [];
+    const { unmount: unmountReload } = render(
+      <ServiceProvider>
+        <ServicesProbe onCapture={(s) => capturedReload.push(s)} />
+      </ServiceProvider>,
+    );
+    expect(
+      capturedReload[0]!.metadataEnrichmentScheduler.getSnapshot().pauseReasons,
+    ).not.toContain("test-harness");
+
+    act(() => {
+      window.__exLibrisServices!.setTestMetadataEnrichmentAutoRun!(false);
+    });
+    expect(
+      window.sessionStorage.getItem("exLibris:test:metadataEnrichmentAutoRun"),
+    ).toBeNull();
+    expect(
+      capturedReload[0]!.metadataEnrichmentScheduler.getSnapshot().pauseReasons,
+    ).toContain("test-harness");
+
+    window.sessionStorage.setItem(
+      "exLibris:test:metadataEnrichmentAutoRun",
+      "1",
+    );
+    await window.__exLibrisServices!.resetTestDb!();
+    expect(
+      window.sessionStorage.getItem("exLibris:test:metadataEnrichmentAutoRun"),
+    ).toBeNull();
+    expect(
+      capturedReload[0]!.metadataEnrichmentScheduler.getSnapshot().pauseReasons,
+    ).toContain("test-harness");
+    unmountReload();
+
+    // 3. sessionStorage 例外時も安全にフォールバックすること
+    const getItemSpy = vi
+      .spyOn(Storage.prototype, "getItem")
+      .mockImplementation(() => {
+        throw new Error("blocked");
+      });
+    const setItemSpy = vi
+      .spyOn(Storage.prototype, "setItem")
+      .mockImplementation(() => {
+        throw new Error("blocked");
+      });
+    const removeItemSpy = vi
+      .spyOn(Storage.prototype, "removeItem")
+      .mockImplementation(() => {
+        throw new Error("blocked");
+      });
+    const { unmount: unmountStorageErr } = render(
+      <ServiceProvider>
+        <div>meta-storage-err</div>
+      </ServiceProvider>,
+    );
+    window.__exLibrisServices!.setTestMetadataEnrichmentAutoRun!(true);
+    window.__exLibrisServices!.setTestMetadataEnrichmentAutoRun!(false);
+    unmountStorageErr();
+    getItemSpy.mockRestore();
+    setItemSpy.mockRestore();
+    removeItemSpy.mockRestore();
+  });
+
+  it("metadataEnrichmentStateStoreとdriveSyncStateStoreの変化をmetadataEnrichmentSchedulerへ自動連携すること (AC-MD-14)", async () => {
+    let progressListener:
+      ((snapshot: MetadataEnrichmentProgressSnapshot) => void) | null = null;
+    const initialSnapshot: MetadataEnrichmentProgressSnapshot = {
+      phase: "paused",
+      totalCount: 4,
+      resolvedCount: 1,
+      pendingCount: 2,
+      notFoundCount: 1,
+      lockedCount: 0,
+      activeSeriesId: null,
+      pauseReasons: ["drive-sync"],
+    };
+    const scheduler: MetadataEnrichmentScheduler = {
+      syncQueue: vi.fn(async () => {}),
+      pause: vi.fn(),
+      resume: vi.fn(),
+      retryNotFoundMetadata: vi.fn(async () => 0),
+      getSnapshot: vi.fn(() => initialSnapshot),
+      subscribeProgress: vi.fn((listener) => {
+        progressListener = listener;
+        return () => {
+          progressListener = null;
+        };
+      }),
+      subscribeSeriesUpdated: vi.fn(() => () => {}),
+      resetForTest: vi.fn(async () => {}),
+      dispose: vi.fn(),
+    };
+
+    useDriveSyncStateStore.setState({ phase: "syncing" });
+
+    const { unmount } = render(
+      <ServiceProvider metadataEnrichmentScheduler={scheduler}>
+        <div>meta-sync-test</div>
+      </ServiceProvider>,
+    );
+
+    expect(scheduler.syncQueue).toHaveBeenCalledTimes(1);
+    expect(useMetadataEnrichmentStateStore.getState()).toMatchObject(
+      initialSnapshot,
+    );
+    act(() => {
+      progressListener?.({
+        phase: "running",
+        totalCount: 4,
+        resolvedCount: 2,
+        pendingCount: 1,
+        notFoundCount: 1,
+        lockedCount: 0,
+        activeSeriesId: "series-2",
+        pauseReasons: [],
+      });
+    });
+    expect(useMetadataEnrichmentStateStore.getState()).toMatchObject({
+      phase: "running",
+      resolvedCount: 2,
+      pendingCount: 1,
+      activeSeriesId: "series-2",
+    });
+
+    // 初期 syncing による pause("drive-sync") -> completed で resume + syncQueue
+    expect(scheduler.pause).toHaveBeenCalledWith("drive-sync");
+    act(() => {
+      useDriveSyncStateStore.setState({ phase: "completed" });
+    });
+    expect(scheduler.resume).toHaveBeenCalledWith("drive-sync");
+    expect(scheduler.syncQueue).toHaveBeenCalledTimes(2);
+
+    // 非 syncing 間の遷移 (completed -> idle) では不要な pause/resume/syncQueue を呼ばない
+    act(() => {
+      useDriveSyncStateStore.setState({ phase: "idle" });
+    });
+    expect(scheduler.syncQueue).toHaveBeenCalledTimes(2);
+
+    // idle -> syncing で再度 pause("drive-sync")
+    act(() => {
+      useDriveSyncStateStore.setState({ phase: "syncing" });
+    });
+    expect(scheduler.pause).toHaveBeenLastCalledWith("drive-sync");
+
+    unmount();
+    expect(progressListener).toBeNull();
+  });
+
+  it("端末オンライン復帰（window online）およびフォアグラウンド復帰（visibilitychange）でmetadataEnrichmentScheduler.syncQueue()が自動再開されること (AC-MD-14)", async () => {
+    const syncQueue = vi.fn(async () => {});
+    let snapshot: MetadataEnrichmentProgressSnapshot = {
+      phase: "idle",
+      totalCount: 2,
+      resolvedCount: 1,
+      pendingCount: 1,
+      notFoundCount: 0,
+      lockedCount: 0,
+      activeSeriesId: null,
+      pauseReasons: [],
+    };
+    const scheduler: MetadataEnrichmentScheduler = {
+      syncQueue,
+      pause: vi.fn(),
+      resume: vi.fn(),
+      retryNotFoundMetadata: vi.fn(async () => 0),
+      getSnapshot: vi.fn(() => snapshot),
+      subscribeProgress: vi.fn(() => () => {}),
+      subscribeSeriesUpdated: vi.fn(() => () => {}),
+      resetForTest: vi.fn(async () => {}),
+      dispose: vi.fn(),
+    };
+
+    const originalVisibility = Object.getOwnPropertyDescriptor(
+      document,
+      "visibilityState",
+    );
+    const setVisibility = (state: DocumentVisibilityState): void => {
+      Object.defineProperty(document, "visibilityState", {
+        configurable: true,
+        get: () => state,
+      });
+    };
+
+    try {
+      const { unmount } = render(
+        <ServiceProvider metadataEnrichmentScheduler={scheduler}>
+          <div>meta-resume</div>
+        </ServiceProvider>,
+      );
+      await act(async () => {
+        await Promise.resolve();
+      });
+      syncQueue.mockClear();
+
+      // online で再開
+      window.dispatchEvent(new Event("online"));
+      expect(syncQueue).toHaveBeenCalledTimes(1);
+
+      // hidden 時は発火しない
+      setVisibility("hidden");
+      document.dispatchEvent(new Event("visibilitychange"));
+      expect(syncQueue).toHaveBeenCalledTimes(1);
+
+      // visible かつ idle・pending > 0・pauseReasons 空なら自動再開
+      setVisibility("visible");
+      document.dispatchEvent(new Event("visibilitychange"));
+      expect(syncQueue).toHaveBeenCalledTimes(2);
+
+      // running 中・pending 0・pause 中は再同期しない
+      snapshot = { ...snapshot, phase: "running" };
+      document.dispatchEvent(new Event("visibilitychange"));
+      snapshot = { ...snapshot, phase: "idle", pendingCount: 0 };
+      document.dispatchEvent(new Event("visibilitychange"));
+      snapshot = {
+        ...snapshot,
+        phase: "idle",
+        pendingCount: 1,
+        pauseReasons: ["reader"],
+      };
+      document.dispatchEvent(new Event("visibilitychange"));
+      expect(syncQueue).toHaveBeenCalledTimes(2);
+
+      // アンマウント後は発火しない
+      snapshot = {
+        ...snapshot,
+        phase: "idle",
+        pendingCount: 1,
+        pauseReasons: [],
+      };
+      unmount();
+      window.dispatchEvent(new Event("online"));
+      document.dispatchEvent(new Event("visibilitychange"));
+      expect(syncQueue).toHaveBeenCalledTimes(2);
+    } finally {
+      if (originalVisibility) {
+        Object.defineProperty(document, "visibilityState", originalVisibility);
+      } else {
+        delete (document as unknown as { visibilityState?: unknown })
+          .visibilityState;
+      }
+    }
   });
 });

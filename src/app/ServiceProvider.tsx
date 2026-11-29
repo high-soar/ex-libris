@@ -41,9 +41,13 @@ import type {
 } from "../providers/gdrive/types";
 import { AnilistMetadataClient } from "../providers/metadata/anilistMetadataClient";
 import { GoogleBooksMetadataClient } from "../providers/metadata/googleBooksMetadataClient";
+import { NoopMetadataEnrichmentScheduler } from "../providers/metadata/MetadataEnrichmentSchedulerCore";
 import { MetadataRequestController } from "../providers/metadata/metadataRequestController";
 import { NdlMetadataClient } from "../providers/metadata/ndlMetadataClient";
-import type { MetadataProviderClient } from "../providers/metadata/types";
+import type {
+  MetadataEnrichmentScheduler,
+  MetadataProviderClient,
+} from "../providers/metadata/types";
 import {
   resetCoverExtractionState,
   useCoverExtractionStateStore,
@@ -115,6 +119,7 @@ export interface ServiceProviderProps {
   readonly ndlMetadataClient?: MetadataProviderClient;
   readonly anilistMetadataClient?: MetadataProviderClient;
   readonly googleBooksMetadataClient?: MetadataProviderClient;
+  readonly metadataEnrichmentScheduler?: MetadataEnrichmentScheduler;
 }
 
 export interface ResetTestDbExposureOptions {
@@ -462,6 +467,7 @@ export function ServiceProvider({
   ndlMetadataClient,
   anilistMetadataClient,
   googleBooksMetadataClient,
+  metadataEnrichmentScheduler,
 }: ServiceProviderProps) {
   const resolvedAppBridge = useStableService(appBridge, createDefaultAppBridge);
   const resolvedZipIndexCacheRepo = useStableService(
@@ -822,6 +828,11 @@ export function ServiceProvider({
     });
   }, [resolvedGoogleAuthBridge, resolvedMockGoogleAuthAdapter]);
 
+  const resolvedMetadataEnrichmentScheduler = useStableService(
+    metadataEnrichmentScheduler,
+    () => new NoopMetadataEnrichmentScheduler(),
+  );
+
   const contextValue = useMemo<ServiceContextValue>(
     () => ({
       appBridge: resolvedAppBridge,
@@ -844,6 +855,7 @@ export function ServiceProvider({
       ndlMetadataClient: resolvedNdlMetadataClient,
       anilistMetadataClient: resolvedAnilistMetadataClient,
       googleBooksMetadataClient: resolvedGoogleBooksMetadataClient,
+      metadataEnrichmentScheduler: resolvedMetadataEnrichmentScheduler,
     }),
     [
       resolvedAppBridge,
@@ -866,6 +878,7 @@ export function ServiceProvider({
       resolvedNdlMetadataClient,
       resolvedAnilistMetadataClient,
       resolvedGoogleBooksMetadataClient,
+      resolvedMetadataEnrichmentScheduler,
     ],
   );
 
