@@ -727,7 +727,7 @@ describe("DexieSeriesRepository", () => {
     expect(replaced).toMatchObject({
       id: "s-cand",
       title: "ダンジョン飯",
-      titleReading: "だんじょんめし",
+      titleReading: "だんじょん飯",
       authors: ["九井諒子"],
       publisher: "",
       label: "",

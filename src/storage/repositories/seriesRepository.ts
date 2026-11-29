@@ -1,9 +1,13 @@
+import {
+  generateInitialTitleReading,
+  normalizeSeriesTitleKey,
+} from "../../providers/filename/textNormalization";
 import type { MergedMetadataCandidate } from "../../providers/metadata/types";
-import { normalizeSeriesTitleKey } from "../../providers/filename/textNormalization";
 import { ExLibrisDatabase, db } from "../db";
 import type {
   PublicationStatus,
   SeriesExternalIds,
+  SeriesMetadataStatus,
   SeriesRecord,
 } from "../types";
 
@@ -130,6 +134,38 @@ export function isValidSeriesRecord(record: SeriesRecord): boolean {
   );
 }
 
+function normalizeSeriesRecordOnRead(record: SeriesRecord): SeriesRecord {
+  const raw = record as SeriesRecord & {
+    metadataStatus?: unknown;
+    sourceTitleKeys?: unknown;
+  };
+  const hasMetadataStatus = raw.metadataStatus !== undefined;
+  const hasSourceTitleKeys = raw.sourceTitleKeys !== undefined;
+  if (hasMetadataStatus && hasSourceTitleKeys) {
+    return record;
+  }
+
+  const inferredStatus: SeriesMetadataStatus =
+    (isPlainObject(raw.externalIds) &&
+      Object.keys(raw.externalIds).length > 0) ||
+    raw.metadataLocked === true
+      ? "resolved"
+      : "pending";
+  const inferredTitleKeys = isNonEmptyString(raw.title)
+    ? [normalizeSeriesTitleKey(raw.title)]
+    : [];
+
+  return {
+    ...record,
+    metadataStatus: hasMetadataStatus
+      ? (raw.metadataStatus as SeriesMetadataStatus)
+      : inferredStatus,
+    sourceTitleKeys: hasSourceTitleKeys
+      ? (raw.sourceTitleKeys as string[])
+      : inferredTitleKeys,
+  };
+}
+
 function compareStringsAsc(a: string, b: string): number {
   if (a < b) {
     return -1;
@@ -175,6 +211,51 @@ function mergeUniqueStrings(
   return merged;
 }
 
+function normalizeExternalIds(
+  externalIds: SeriesExternalIds,
+): SeriesExternalIds {
+  const result: SeriesExternalIds = {};
+  if (isNonEmptyString(externalIds.ndlId)) {
+    result.ndlId = externalIds.ndlId.trim();
+  }
+  if (isNonEmptyString(externalIds.anilistId)) {
+    result.anilistId = externalIds.anilistId.trim();
+  }
+  if (isNonEmptyString(externalIds.googleBooksId)) {
+    result.googleBooksId = externalIds.googleBooksId.trim();
+  }
+  return result;
+}
+
+function normalizePositiveIntOrNull(value: number | null): number | null {
+  return value !== null && Number.isSafeInteger(value) && value > 0
+    ? value
+    : null;
+}
+
+function mergeSourceTitleKeys(
+  existingKeys: readonly string[],
+  ...titles: readonly string[]
+): string[] {
+  const incomingKeys = titles
+    .map((title) => normalizeSeriesTitleKey(title))
+    .filter((key) => key.length > 0);
+  return mergeUniqueStrings(existingKeys, incomingKeys);
+}
+
+function resolveNormalizedTitleReading(
+  rawReading: string | null,
+  fallbackTitle: string,
+): string {
+  const normalizedReading = rawReading
+    ? generateInitialTitleReading(rawReading)
+    : "";
+  if (normalizedReading.length > 0) {
+    return normalizedReading;
+  }
+  return generateInitialTitleReading(fallbackTitle) || fallbackTitle;
+}
+
 export class DexieSeriesRepository implements SeriesRepository {
   private readonly database: ExLibrisDatabase;
   private readonly now: () => number;
@@ -204,11 +285,12 @@ export class DexieSeriesRepository implements SeriesRepository {
     const corruptKeys: string[] = [];
     const valid: SeriesRecord[] = [];
     for (const record of records) {
-      if (!isValidSeriesRecord(record)) {
+      const normalized = normalizeSeriesRecordOnRead(record);
+      if (!isValidSeriesRecord(normalized)) {
         corruptKeys.push(record.id);
         continue;
       }
-      valid.push(record);
+      valid.push(normalized);
     }
     if (corruptKeys.length > 0) {
       await this.database.series.bulkDelete(corruptKeys);
@@ -216,18 +298,26 @@ export class DexieSeriesRepository implements SeriesRepository {
     return valid;
   }
 
-  private async findActiveMutableSeries(
+  private async loadValidSeriesById(
     normalizedId: string,
   ): Promise<SeriesRecord | null> {
     const existing = await this.database.series.get(normalizedId);
     if (!existing) {
       return null;
     }
-    if (!isValidSeriesRecord(existing)) {
+    const normalized = normalizeSeriesRecordOnRead(existing);
+    if (!isValidSeriesRecord(normalized)) {
       await this.database.series.delete(normalizedId);
       return null;
     }
-    if (existing.deletedAt !== null) {
+    return normalized;
+  }
+
+  private async findActiveMutableSeries(
+    normalizedId: string,
+  ): Promise<SeriesRecord | null> {
+    const existing = await this.loadValidSeriesById(normalizedId);
+    if (existing === null || existing.deletedAt !== null) {
       return null;
     }
     return existing;
@@ -239,15 +329,7 @@ export class DexieSeriesRepository implements SeriesRepository {
       if (normalizedId.length === 0) {
         return null;
       }
-      const existing = await this.database.series.get(normalizedId);
-      if (!existing) {
-        return null;
-      }
-      if (!isValidSeriesRecord(existing)) {
-        await this.database.series.delete(normalizedId);
-        return null;
-      }
-      return existing;
+      return this.loadValidSeriesById(normalizedId);
     });
   }
 
@@ -279,7 +361,9 @@ export class DexieSeriesRepository implements SeriesRepository {
           .sort(compareSeriesAsc);
 
         const matched = activeSorted.find(
-          (record) => normalizeSeriesTitleKey(record.title) === targetKey,
+          (record) =>
+            normalizeSeriesTitleKey(record.title) === targetKey ||
+            record.sourceTitleKeys.includes(targetKey),
         );
         if (matched) {
           if (!matched.metadataLocked && incomingAuthors.length > 0) {
@@ -390,36 +474,228 @@ export class DexieSeriesRepository implements SeriesRepository {
   }
 
   applyAutoEnrichedMetadata(
-    _seriesId: string,
-    _patch: ApplyAutoEnrichedMetadataInput,
+    seriesId: string,
+    patch: ApplyAutoEnrichedMetadataInput,
   ): Promise<SeriesRecord | null> {
-    return Promise.resolve(null);
+    return this.enqueue(async () => {
+      const normalizedId = seriesId.trim();
+      if (normalizedId.length === 0) {
+        return null;
+      }
+
+      return this.database.transaction("rw", this.database.series, async () => {
+        const existing = await this.findActiveMutableSeries(normalizedId);
+        if (existing === null || existing.metadataLocked) {
+          return null;
+        }
+
+        const nextTitleReading =
+          patch.titleReading !== undefined &&
+          patch.titleReading.trim().length > 0
+            ? patch.titleReading.trim()
+            : existing.titleReading;
+
+        const updated: SeriesRecord = {
+          ...existing,
+          titleReading: nextTitleReading,
+          authors:
+            patch.authors !== undefined
+              ? normalizeUniqueStrings(patch.authors)
+              : existing.authors,
+          publisher:
+            patch.publisher !== undefined
+              ? patch.publisher.trim()
+              : existing.publisher,
+          label:
+            patch.label !== undefined ? patch.label.trim() : existing.label,
+          tags:
+            patch.tags !== undefined
+              ? normalizeUniqueStrings(patch.tags)
+              : existing.tags,
+          synopsis:
+            patch.synopsis !== undefined
+              ? patch.synopsis.trim()
+              : existing.synopsis,
+          publicationStatus:
+            patch.publicationStatus ?? existing.publicationStatus,
+          knownTotalVolumes:
+            patch.knownTotalVolumes !== undefined
+              ? normalizePositiveIntOrNull(patch.knownTotalVolumes)
+              : existing.knownTotalVolumes,
+          externalIds:
+            patch.externalIds !== undefined
+              ? normalizeExternalIds(patch.externalIds)
+              : existing.externalIds,
+          metadataStatus: patch.metadataStatus,
+        };
+        await this.database.series.put(updated);
+        return updated;
+      });
+    });
   }
 
   applyMetadataCandidate(
-    _seriesId: string,
-    _candidate: MergedMetadataCandidate,
+    seriesId: string,
+    candidate: MergedMetadataCandidate,
   ): Promise<SeriesRecord | null> {
-    return Promise.resolve(null);
+    return this.enqueue(async () => {
+      const title = candidate.title.trim();
+      if (title.length === 0) {
+        throw new Error("title must not be empty");
+      }
+      const normalizedId = seriesId.trim();
+      if (normalizedId.length === 0) {
+        return null;
+      }
+
+      return this.database.transaction("rw", this.database.series, async () => {
+        const existing = await this.findActiveMutableSeries(normalizedId);
+        if (existing === null) {
+          return null;
+        }
+
+        const updated: SeriesRecord = {
+          ...existing,
+          title,
+          titleReading: resolveNormalizedTitleReading(
+            candidate.titleReading,
+            title,
+          ),
+          authors: normalizeUniqueStrings(candidate.authors),
+          publisher: candidate.publisher?.trim() ?? "",
+          label: candidate.label?.trim() ?? "",
+          tags: normalizeUniqueStrings(candidate.tags),
+          synopsis: candidate.synopsis?.trim() ?? "",
+          publicationStatus: candidate.publicationStatus,
+          knownTotalVolumes: normalizePositiveIntOrNull(
+            candidate.knownTotalVolumes,
+          ),
+          externalIds: normalizeExternalIds(candidate.externalIds),
+          metadataStatus: "resolved",
+          sourceTitleKeys: mergeSourceTitleKeys(
+            existing.sourceTitleKeys,
+            existing.title,
+            title,
+          ),
+          metadataLocked: true,
+          updatedAt: this.now(),
+        };
+        await this.database.series.put(updated);
+        return updated;
+      });
+    });
   }
 
   updateManualMetadata(
-    _seriesId: string,
-    _input: UpdateManualMetadataInput,
+    seriesId: string,
+    input: UpdateManualMetadataInput,
   ): Promise<SeriesRecord | null> {
-    return Promise.resolve(null);
+    return this.enqueue(async () => {
+      const title = input.title.trim();
+      if (title.length === 0) {
+        throw new Error("title must not be empty");
+      }
+      if (
+        input.knownTotalVolumes !== null &&
+        (!Number.isSafeInteger(input.knownTotalVolumes) ||
+          input.knownTotalVolumes <= 0)
+      ) {
+        throw new Error("knownTotalVolumes must be a positive integer or null");
+      }
+      const normalizedId = seriesId.trim();
+      if (normalizedId.length === 0) {
+        return null;
+      }
+
+      return this.database.transaction("rw", this.database.series, async () => {
+        const existing = await this.findActiveMutableSeries(normalizedId);
+        if (existing === null) {
+          return null;
+        }
+
+        const updated: SeriesRecord = {
+          ...existing,
+          title,
+          titleReading: resolveNormalizedTitleReading(
+            input.titleReading,
+            title,
+          ),
+          authors: normalizeUniqueStrings(input.authors),
+          publisher: input.publisher.trim(),
+          label: input.label.trim(),
+          tags: normalizeUniqueStrings(input.tags),
+          synopsis: input.synopsis.trim(),
+          publicationStatus: input.publicationStatus,
+          knownTotalVolumes: input.knownTotalVolumes,
+          metadataStatus: "resolved",
+          sourceTitleKeys: mergeSourceTitleKeys(
+            existing.sourceTitleKeys,
+            existing.title,
+            title,
+          ),
+          metadataLocked: input.metadataLocked,
+          updatedAt: this.now(),
+        };
+        await this.database.series.put(updated);
+        return updated;
+      });
+    });
   }
 
   setMetadataLocked(
-    _seriesId: string,
-    _locked: boolean,
+    seriesId: string,
+    locked: boolean,
   ): Promise<SeriesRecord | null> {
-    return Promise.resolve(null);
+    return this.enqueue(async () => {
+      const normalizedId = seriesId.trim();
+      if (normalizedId.length === 0) {
+        return null;
+      }
+
+      return this.database.transaction("rw", this.database.series, async () => {
+        const existing = await this.findActiveMutableSeries(normalizedId);
+        if (existing === null) {
+          return null;
+        }
+        const updated: SeriesRecord = {
+          ...existing,
+          metadataLocked: locked,
+          updatedAt: this.now(),
+        };
+        await this.database.series.put(updated);
+        return updated;
+      });
+    });
   }
 
   resetNotFoundMetadataToPending(
-    _eligibleSeriesIds: ReadonlySet<string>,
+    eligibleSeriesIds: ReadonlySet<string>,
   ): Promise<number> {
-    return Promise.resolve(0);
+    return this.enqueue(async () => {
+      if (eligibleSeriesIds.size === 0) {
+        return 0;
+      }
+
+      return this.database.transaction("rw", this.database.series, async () => {
+        const valid = await this.loadValidRecords();
+        const targets = valid.filter(
+          (record) =>
+            eligibleSeriesIds.has(record.id) &&
+            record.deletedAt === null &&
+            !record.metadataLocked &&
+            record.metadataStatus === "not_found",
+        );
+        if (targets.length === 0) {
+          return 0;
+        }
+        await this.database.series.bulkPut(
+          targets.map((record) => ({
+            ...record,
+            metadataStatus: "pending",
+          })),
+        );
+        return targets.length;
+      });
+    });
   }
 }
