@@ -108,6 +108,7 @@ export function BookshelfPage({
     driveSyncMetaRepo,
     driveSyncEngine,
     coverExtractionScheduler,
+    metadataRequestController,
   } = useServices();
   const { navigate } = useRouter();
   const openLocalFile = useLocalReaderSessionStore(
@@ -533,12 +534,18 @@ export function BookshelfPage({
     (seriesId: string, volumeId: string) => {
       saveScrollY(window.scrollY);
       coverExtractionScheduler.pause("reader");
+      metadataRequestController.pause("reader");
       navigate(buildReaderVolumePath(volumeId), {
         readerOrigin: "bookshelf",
         seriesId,
       });
     },
-    [coverExtractionScheduler, navigate, saveScrollY],
+    [
+      coverExtractionScheduler,
+      metadataRequestController,
+      navigate,
+      saveScrollY,
+    ],
   );
 
   const handleOpenLocalZip = useCallback(() => {
@@ -565,9 +572,16 @@ export function BookshelfPage({
       clearScrollY();
       openLocalFile(file);
       coverExtractionScheduler.pause("reader");
+      metadataRequestController.pause("reader");
       navigate("/read/local");
     },
-    [clearScrollY, coverExtractionScheduler, navigate, openLocalFile],
+    [
+      clearScrollY,
+      coverExtractionScheduler,
+      metadataRequestController,
+      navigate,
+      openLocalFile,
+    ],
   );
 
   const handleFileChange = useCallback(

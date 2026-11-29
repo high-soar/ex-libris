@@ -54,7 +54,8 @@ function AppShell({
   initialSettingsSnapshot,
   settingsLogger,
 }: AppShellProps) {
-  const { appBridge, coverExtractionScheduler } = useServices();
+  const { appBridge, coverExtractionScheduler, metadataRequestController } =
+    useServices();
   const { route, back, isBackBlocked } = useRouter();
   const readerExitRef = useRef<(() => void) | null>(null);
   const settingsModalBackRef = useRef<(() => void) | null>(null);
@@ -68,10 +69,12 @@ function AppShell({
   useLayoutEffect(() => {
     if (route.name === "reader-local" || route.name === "reader-volume") {
       coverExtractionScheduler.pause("reader");
+      metadataRequestController.pause("reader");
       return;
     }
     coverExtractionScheduler.resume("reader");
-  }, [coverExtractionScheduler, route.name]);
+    metadataRequestController.resume("reader");
+  }, [coverExtractionScheduler, metadataRequestController, route.name]);
 
   useEffect(() => {
     diagnosticLogger.info("app", "ExLibris shell initialized");

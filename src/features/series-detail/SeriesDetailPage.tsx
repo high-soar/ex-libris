@@ -44,6 +44,7 @@ export function SeriesDetailPage({
     driveSyncRootsRepo,
     readingProgressRepo,
     coverExtractionScheduler,
+    metadataRequestController,
   } = useServices();
   const { navigate, back } = useRouter();
   const saveSeriesDetailScroll = useBookshelfUiStateStore(
@@ -290,12 +291,19 @@ export function SeriesDetailPage({
     (volumeId: string) => {
       saveSeriesDetailScroll(seriesId, window.scrollY);
       coverExtractionScheduler.pause("reader");
+      metadataRequestController.pause("reader");
       navigate(buildReaderVolumePath(volumeId), {
         readerOrigin: "series-detail",
         seriesId,
       });
     },
-    [coverExtractionScheduler, navigate, saveSeriesDetailScroll, seriesId],
+    [
+      coverExtractionScheduler,
+      metadataRequestController,
+      navigate,
+      saveSeriesDetailScroll,
+      seriesId,
+    ],
   );
 
   const handleRetryFailedCovers = useCallback(() => {
