@@ -65,7 +65,7 @@ related_tests:
    - 構造化フィルタは `#126` スマートコレクションと共有可能な純粋型 `BookshelfFilterCriteria` として定義し、ルートフォルダ（`driveSyncRoots`・複数ルート跨ぎシリーズは指定ルートに有効巻を 1 冊以上持つ場合に一致）、読書状態（`all` / `unread` / `reading` / `completed`）、タグ複数選択（**AND 結合**）をサポートする。
 5. **`HO-14`（5,000 冊・50ms 以内）ベンチマーク＆結果表示上限（Q5）**:
    - 500 シリーズ × 10 巻 = 5,000 冊の決定論合成蔵書データに対し、UT で事前構築検索インデックスによる検索＋五十音ソートの **`< 50ms`（目標 10ms 台）を厳格アサート** し、Playwright IT で 5,000 冊 IndexedDB 環境におけるネットワーク通信ゼロ（0 リクエスト）確認＋実測応答時間の `test.info().annotations` 記録（CI 健全性上限 `< 500ms` アサート）を行う。
-   - 検索ダイアログ内プレビューは DOM 負荷対策として **上位 50 件上限**（`SEARCH_MODAL_MAX_PREVIEW_ITEMS = 50`）とし、超過時は「他 N 件の結果があります。『本棚に適用』で全件表示できます」と案内する。
+   - 検索ダイアログ内プレビューは DOM 負荷対策として **上位 50 件上限**（`SEARCH_MODAL_MAX_PREVIEW_ITEMS = 50`）とし、超過時は「他 N 件の結果があります。『本棚に適用』で全件確認できます」と案内する。
 6. **Android 実機検証タイミング（Q6）**:
    - ネイティブ層や外部通信の変更を含まないため **区分 B（`v0.3 Milestone 完了前`）** とし、`HO-17` として実機確認観点（モバイル縦画面での検索ダイアログ＋ソフトウェアキーボード併用操作、Android ハードウェア戻る優先度 2 閉鎖）を登録の上、`#126` 完了後の `v0.3` Milestone Step 2 で一括実施する。
 
@@ -83,7 +83,7 @@ related_tests:
 | :------: | :--------------------------------------------------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **更新** | [requirements.md](../requirements.md)                            | §4 機能カタログの「発売日/作者ソート」を「作者/多軸ソート」へ同期修正（Q1 反映）                                                                                                                                                                 |
 | **更新** | [bookshelf.md](../features/bookshelf.md)                         | §1 ヘッダー 🔍 ボタン・6 軸五十音/多軸ソート・ツールバー絞り込みチップ・`BookshelfSearchModal`（ハイブリッド型）・フィルタ 0 件空状態、§2 状態復元・インプレース反映拡張、§3 モジュール構成・親子分離、§4 `AC-BS-10` 更新＆`AC-BS-14`〜`17` 追加 |
-| **更新** | [screen-transitions.md](../screen-transitions.md)                | §3 `TR-01`/`TR-02b`/`TR-03`/`TR-05`/`TR-08`/`TR-09` の検索/フィルタ復元・ダイアログ経由遷移追記、§4 優先度 2 に `SCR-01` `BookshelfSearchModal` 追記、§5 `SCN-08` 追加                                                                           |
+| **更新** | [screen-transitions.md](../screen-transitions.md)                | §3 `TR-01`/`TR-02b`/`TR-03`/`TR-05`/`TR-08`/`TR-09` の検索/フィルタ復元・ダイアログ経由遷移追記、§4 優先度 2 に `SCR-01` `BookshelfSearchModal` 追記、§5 `SCN-05` 同期＆`SCN-08` 追加                                                            |
 | **更新** | [architecture.md](../architecture.md)                            | §1.1 Layer 4 に `bookshelfSearchEngine`・`BookshelfSearchModal`・`AppShell` `SCR-01` 優先度 2 戻る・`bookshelfUiStateStore` 検索/フィルタ保持を追記                                                                                              |
 | **更新** | [bug-and-handover-log.md](../../quality/bug-and-handover-log.md) | `R1-05` に従い No. 18・19 の `PR #150` を `PR #150 @ 32fc8fd` へ正規化し、`HO-17`（`#125` Android 実機検証・区分 B）を新規登録                                                                                                                   |
 
@@ -98,7 +98,7 @@ related_tests:
    - 日本語五十音コレーター `new Intl.Collator("ja", { sensitivity: "base", numeric: true })` による比較関数 `compareJapaneseAsc(a, b)` を導入し、以下を決定論的に実装する：
      - `titleAsc`: `compareJapaneseAsc(a.titleReading, b.titleReading)` → `compareJapaneseAsc(a.title, b.title)` → コードポイント `seriesId` 昇順。
      - `titleDesc`: `compareJapaneseAsc(b.titleReading, a.titleReading)` → `compareJapaneseAsc(b.title, a.title)` → コードポイント `seriesId` 昇順。
-     - `authorAsc`: 先頭非空著者（`authors[0]?.trim() ?? ""`）が空のシリーズは常に末尾へ配置し、両者非空なら `compareJapaneseAsc(aAuthor, bAuthor)` → `titleAsc` タイブレーク。
+     - `authorAsc`: 先頭非空著者（`authors.find((author) => author.trim().length > 0)?.trim() ?? ""`）が空のシリーズは常に末尾へ配置し、両者非空なら `compareJapaneseAsc(aAuthor, bAuthor)` → `titleAsc` タイブレーク。
      - `lastReadDesc` / `addedDesc` / `volumeCountDesc`: 既存優先順位を維持しつつタイブレークを `titleAsc`（五十音コレーター）へ統一。
 2. **`src/shared/bookshelf/bookshelfSearchEngine.ts`（新設・Layer 4 純粋検索モジュール）**:
    - `#126` スマートコレクション（`smartFilterJson`）とそのまま共有可能なシリアライズ可能型を定義する：
@@ -147,10 +147,13 @@ related_tests:
 1. **`src/App.tsx`（`AppShell`）**:
    - `bookshelfModalBackRef` を追加し、`BookshelfPage` へ `onRegisterModalBack` を渡す。`routeName === "bookshelf"` 時にハードウェア戻るボタンが押された際、`bookshelfModalBackRef.current` が登録されていれば優先度 2 で検索ダイアログのみを閉じ、未登録なら従来通り優先度 5 で `appBridge.minimizeApp()` を呼ぶ。
 2. **`src/features/bookshelf/BookshelfPage.tsx`**:
-   - `loadShelfData()` で有効な `DriveSyncRootRecord` 一覧（`activeRoots: readonly { folderId: string; folderName: string }[]`）も state に保持する。
+   - `loadShelfData()` で有効な `DriveSyncRootRecord` 一覧（`activeRoots: readonly { folderId: string; folderName: string }[]`）も state に保持する。あわせて、`SCR-04` でのルート無効化・削除後に `TR-09` 復帰した場合などの失効整合性を保つため、`appliedFilter.rootFolderId` または `searchDraftFilter.rootFolderId` が `activeRoots` に存在しない場合は該当側の `rootFolderId` のみを `null`（全ルート）へ自動リセットする（他の条件 `query`/`readStatus`/`tags` は維持）。
    - `subscribeSeriesUpdated` のインプレース更新対象に `publisher`, `label`, `tags` を追加し、自動書誌補完の完了結果が即座に検索インデックスへ反映されるようにする。
    - `useMemo` で `searchIndex = buildSeriesSearchIndex(seriesItems)`・`availableTags = collectAvailableTags(seriesItems)`・メイングリッド表示用 `displayedSeriesItems = searchAndSortSeries(searchIndex, appliedFilter, sortOrder)`・ダイアログプレビュー用 `previewSeriesItems = searchAndSortSeries(searchIndex, searchDraftFilter, sortOrder)` を算出する。
-   - ダイアログ起動時に `appliedFilter` が設定済みかつ `searchDraftFilter` が未変更の場合は直感的に同期し、背面コンテンツ全体を `<div inert={isSearchModalOpen}>` でラップ、`onRegisterModalBack` へダイアログ閉鎖ハンドラを登録する。
+   - **フィルタ同期・解除ルール**:
+     - ダイアログ起動時：`!hasActiveBookshelfFilter(searchDraftFilter) && hasActiveBookshelfFilter(appliedFilter)` の場合は `setSearchDraftFilter(appliedFilter)` で同期する（ダイアログ内で編集済みの下書き条件がある場合はそのまま再開）。
+     - ツールバーまたはフィルタ 0 件案内からの「絞り込み解除」実行時：`resetSearchFilters()` を呼び出し、`appliedFilter` と `searchDraftFilter` の双方を `EMPTY_BOOKSHELF_FILTER_CRITERIA` へリセットする（解除直後に 🔍 を開き直して旧条件が復活する混乱を防止）。
+   - 背面コンテンツ全体を `<div inert={isSearchModalOpen}>` でラップし、`onRegisterModalBack` へダイアログ閉鎖ハンドラを登録する。
    - 「本棚に適用」実行時は `setAppliedFilter(searchDraftFilter)`・ダイアログ閉鎖・`window.scrollTo(0, 0)` を行う。ダイアログ内からの詳細遷移（`TR-01`）・クイック起動（`TR-02b`）時はダイアログを閉じつつ `scrollY`・`appliedFilter`・`searchDraftFilter`・`sortOrder` を保持して遷移する。
    - 有効シリーズが 1 件以上あるが `displayedSeriesItems.length === 0` の場合は、`SeriesGridSection` の代わりに絞り込み結果 0 件案内（`data-testid="bookshelf-filter-empty-state"`＋「絞り込みを解除」ボタン）を表示する。
    - `BookshelfPageInitialSnapshot` にオプショナルな `activeRoots`・`appliedFilter`・`searchModalOpen`・`searchDraftFilter` を追加し、1280px / 375px VRT を決定論化する。

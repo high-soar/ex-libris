@@ -52,9 +52,11 @@ related_tests:
   - src/features/bookshelf/bookshelfUiStateStore.test.ts
   - src/features/bookshelf/bookshelfViewModel.test.ts
   - src/features/reader/localReaderSessionStore.test.ts
+  - src/shared/bookshelf/seriesOrdering.test.ts
   - src/shared/sync/coverExtractionStateStore.test.ts
   - src/shared/sync/driveSyncStateStore.test.ts
   - src/shared/ui/CoverThumbnail.test.tsx
+  - src/shared/ui/useModalFocusTrap.test.ts
   - src/shared/ui/useViewportVolumeObserver.test.ts
   - src/storage/repositories/readingProgressRepository.test.ts
   - src/storage/repositories/seriesRepository.test.ts
@@ -124,7 +126,7 @@ related_tests:
        2. **`"addedDesc"`（追加日順）**: 所属有効巻の最大 `addedAt`（同値時 `series.addedAt`）降順 → `titleAsc` タイブレーク。
        3. **`"titleAsc"`（五十音順（あ→ん））**: `series.titleReading` 五十音昇順 → `series.title` 五十音昇順 → `seriesId` 昇順。
        4. **`"titleDesc"`（五十音逆順（ん→あ））**: `series.titleReading` 五十音降順 → `series.title` 五十音降順 → `seriesId` 昇順。
-       5. **`"authorAsc"`（作者順（あ→ん））**: 先頭非空著者（`authors[0]?.trim()`）の五十音昇順（著者未設定シリーズは常に末尾） → `titleAsc` タイブレーク。
+       5. **`"authorAsc"`（作者順（あ→ん））**: 先頭非空著者（`authors.find((author) => author.trim().length > 0)?.trim() ?? ""`）の五十音昇順（著者未設定シリーズは常に末尾） → `titleAsc` タイブレーク。
        6. **`"volumeCountDesc"`（巻数が多い順）**: 所属有効巻数（`visibleVolumes.length`）降順 → `titleAsc` タイブレーク。
    - **`SeriesCard`（`data-testid="series-card"`, `data-series-id={item.seriesId}`）とビューポート優先抽出・インプレース反映**:
      - **代表表紙サムネイル（`CoverThumbnail`）**: `series.representativeVolumeId` が所属有効巻内に存在する場合はその巻、なければ所属有効巻の先頭巻（`visibleVolumes[0]`）を採用する。`coverStatus === "ready" && coverBlob !== null` の場合は `URL.createObjectURL(coverBlob)` 画像（`loading="lazy"`, `decoding="async"`）を表示し（アンマウント・Blob 変化時に `URL.revokeObjectURL` 必須）、それ以外はタイトル・巻数バッジ付きのプレースホルダ（`coverStatus === "error"` 時は `"取得失敗"` バッジ `data-testid="cover-thumbnail-error-badge"` 付き）を表示する。
@@ -146,8 +148,12 @@ related_tests:
    - **ハイブリッド型検索ダイアログ（`BookshelfSearchModal`）**:
      - `role="dialog"`, `aria-modal="true"`, `useModalFocusTrap`（`useLayoutEffect`＋`fallbackFocusRef`）を備え、表示中は `BookshelfPage` の背面コンテンツラッパーへ `inert={isSearchModalOpen}` を設定し、`AppShell` の `onRegisterModalBack` へ閉鎖ハンドラを登録する（`Escape`・バックドロップクリック・Android ハードウェア戻る優先度 2 で閉鎖）。
      - キーワード入力（`data-testid="bookshelf-search-input"`＋クリアボタン）、ルートフォルダ切替（`data-testid="bookshelf-search-root-select"`）、読書状態チップ、利用可能タグ複数選択チップ（`availableTags` が 1 件以上のとき表示）を提供する。
-     - インクリメンタル結果リストは DOM 負荷対策として **上位 50 件上限**（`SEARCH_MODAL_MAX_PREVIEW_ITEMS = 50`）とし、各結果行（`data-testid="bookshelf-search-result-item"`）から直接 **シリーズ詳細遷移（`TR-01`）** および **クイックリーダー起動（`TR-02b`）** を実行できる。50 件超過時は `data-testid="bookshelf-search-overflow-notice"` で残件数と「本棚に適用」を案内し、0 件時は `data-testid="bookshelf-search-empty"` を表示する。
+     - インクリメンタル結果リストは DOM 負荷対策として **上位 50 件上限**（`SEARCH_MODAL_MAX_PREVIEW_ITEMS = 50`）とし、各結果行（`data-testid="bookshelf-search-result-item"`）から直接 **シリーズ詳細遷移（`TR-01`）** および **クイックリーダー起動（`TR-02b`）** を実行できる。50 件超過時は `data-testid="bookshelf-search-overflow-notice"` で「他 ${totalCount - 50} 件の結果があります。『本棚に適用』で全件確認できます」と案内し、0 件時は `data-testid="bookshelf-search-empty"` を表示する。
      - フッターの **「条件をリセット」** でダイアログ条件を初期化し、**「本棚に適用」** でメイン本棚グリッドへ絞り込みを反映してダイアログを閉じ（`window.scrollTo(0, 0)`）、`bookshelfUiStateStore` に `appliedFilter` と `searchDraftFilter` を保持する。
+   - **フィルタ同期・解除および失効ルート正規化ルール**:
+     - ダイアログ起動時：`!hasActiveBookshelfFilter(searchDraftFilter) && hasActiveBookshelfFilter(appliedFilter)` の場合は `setSearchDraftFilter(appliedFilter)` で同期する（ダイアログ内で編集済みの下書き条件がある場合はそのまま再開）。
+     - ツールバーまたはフィルタ 0 件案内からの「絞り込み解除」実行時：`resetSearchFilters()` を呼び出し、`appliedFilter` と `searchDraftFilter` の双方を `EMPTY_BOOKSHELF_FILTER_CRITERIA` へリセットする。
+     - `SCR-04` でのルート無効化・削除後に `TR-09` 復帰した場合などの整合性維持のため、`loadShelfData()` 完了時に `activeRoots` に存在しない `rootFolderId` が `appliedFilter` または `searchDraftFilter` に設定されていた場合は、該当側の `rootFolderId` のみを `null`（全ルート）へ自動リセットする（他条件 `query`/`readStatus`/`tags` は維持）。
 7. **最近のローカル閲覧履歴セクション（`data-testid="recent-local-history-section"` / `v0.1`〜）**:
    - `BookshelfPage` マウント時に `ReadingProgressRepository.listRecentLocal(10)` を取得し、**有効な `local:*` 履歴が 1 件以上存在する場合のみ** メイン領域の下部に最新 10 件（`lastReadAt` 降順）を表示する（**0 件時はセクション自体を非表示** とする）。
    - ヘッダーに見出し「最近のローカル閲覧履歴」、案内文「同じ `.zip` / `.cbz` ファイルを再選択すると、前回のページから自動レジュームします」、および `local:*` レコードのみを一括消去する **「履歴をクリア」ボタン**（`data-testid="clear-local-history-button"`）を配置する。
@@ -198,7 +204,7 @@ related_tests:
 | `RecentLocalHistorySection` | `src/features/bookshelf/RecentLocalHistorySection.tsx` | 直近ローカル閲覧履歴（最大10件、0件時 `null`、進捗バー、再選択導線、個別削除・一括クリア）                                                                           |
 
 - **親子分離 UT**: 親 `BookshelfPage` の単体テストでは直下の子コンポーネント（`BookshelfHeader`, `DriveSetupBanner`, `BookshelfToolbar`, `BookshelfSearchModal`, `SeriesGridSection`, `DriveSyncEmptyState`, `LocalArchiveEmptyState`, `RecentLocalHistorySection`）をすべて `vi.spyOn(...).mockImplementation(() => null)` で完全分離する。`SeriesGridSection` の単体テストでは `SeriesCard` を、`SeriesCard` の単体テストでは `CoverThumbnail` をそれぞれ `vi.spyOn` で分離する。
-- **Storybook / VRT 決定論性保証**: `BookshelfPage.stories.tsx`（および `AppProps.initialBookshelfSnapshot` 経由の `App.stories.tsx` ホーム表示ストーリー）では、非同期 IndexedDB / Auth / 表紙抽出スケジューラによる VRT フレークを防ぐため、`BookshelfPageInitialSnapshot`（固定 `lastSyncedAt`・シリーズ配列・`activeRoots`・ソート順・`appliedFilter`・`searchModalOpen`・同期状態・オプショナル `coverExtractionState` を同期注入し初期非同期フェッチおよびスケジューラ購読をスキップする Prop）を設け、1280px / 375px VRT を 100% 決定論的に描画する。
+- **Storybook / VRT 決定論性保証**: `BookshelfPage.stories.tsx`（および `AppProps.initialBookshelfSnapshot` 経由の `App.stories.tsx` ホーム表示ストーリー）では、非同期 IndexedDB / Auth / 表紙抽出スケジューラによる VRT フレークを防ぐため、`BookshelfPageInitialSnapshot`（固定 `lastSyncedAt`・シリーズ配列・`activeRoots`・ソート順・`appliedFilter`・`searchModalOpen`・`searchDraftFilter`・同期状態・オプショナル `coverExtractionState` を同期注入し初期非同期フェッチおよびスケジューラ購読をスキップする Prop）を設け、1280px / 375px VRT を 100% 決定論的に描画する。
 
 ---
 
