@@ -2,7 +2,13 @@ import Dexie, { type Table } from "dexie";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { ZipPageEntry } from "../engine/types";
 import { ExLibrisDatabase, db, resetTestDb } from "./db";
-import type { DriveSyncRootRecord, SeriesRecord, VolumeRecord } from "./types";
+import type {
+  CollectionRecord,
+  DriveSyncRootRecord,
+  SeriesCollectionRecord,
+  SeriesRecord,
+  VolumeRecord,
+} from "./types";
 
 interface TestExtraNoteRecord {
   id: string;
@@ -14,15 +20,18 @@ class MultiTableTestDatabase extends ExLibrisDatabase {
 
   constructor(databaseName: string) {
     super(databaseName);
-    this.version(4).stores({
+    this.version(5).stores({
       syncMeta: "key",
       zipIndexCache: "cacheKey, cachedAt",
       readingProgress: "targetKey, volumeId, readStatus, lastReadAt, updatedAt",
-      driveSyncRoots: "folderId, enabled, updatedAt, deletedAt",
+      driveSyncRoots:
+        "folderId, enabled, metadataFetchEnabled, updatedAt, deletedAt",
       series:
         "id, title, titleReading, *authors, publisher, label, *tags, publicationStatus, lastReadAt, addedAt, updatedAt, deletedAt",
       volumes:
         "id, seriesId, [seriesId+volumeNumber], &driveFileId, rootFolderId, md5Checksum, coverStatus, isTrashed, addedAt, updatedAt",
+      collections: "id, kind, sortOrder, updatedAt, deletedAt",
+      seriesCollections: "id, collectionId, seriesId, updatedAt, deletedAt",
       extraNotes: "id",
     });
   }
@@ -47,6 +56,34 @@ function createSampleRoot(folderId = "folder-1"): DriveSyncRootRecord {
     folderId,
     folderName: "Comics",
     enabled: 1,
+    metadataFetchEnabled: 1,
+    addedAt: 1000,
+    updatedAt: 1000,
+    deletedAt: null,
+  };
+}
+
+function createSampleCollection(id = "col-1"): CollectionRecord {
+  return {
+    id,
+    name: "お気に入り",
+    kind: "manual",
+    smartFilterJson: null,
+    sortOrder: 0,
+    createdAt: 1000,
+    updatedAt: 1000,
+    deletedAt: null,
+  };
+}
+
+function createSampleSeriesCollection(
+  collectionId = "col-1",
+  seriesId = "series-1",
+): SeriesCollectionRecord {
+  return {
+    id: `${collectionId}:${seriesId}`,
+    collectionId,
+    seriesId,
     addedAt: 1000,
     updatedAt: 1000,
     deletedAt: null,
@@ -162,11 +199,13 @@ describe("ExLibrisDatabase", () => {
     expect(await db.readingProgress.count()).toBe(0);
   });
 
-  it("version(3)でdriveSyncRoots/series/volumesの計6テーブルが生成されインデックス検索とresetTestDbが動作すること", async () => {
+  it("version(4)でcollections/seriesCollectionsを含む計8テーブルが生成されインデックス検索とresetTestDbが動作すること (AC-MD-07)", async () => {
     expect(db.tables.map((t) => t.name).sort()).toEqual([
+      "collections",
       "driveSyncRoots",
       "readingProgress",
       "series",
+      "seriesCollections",
       "syncMeta",
       "volumes",
       "zipIndexCache",
@@ -175,6 +214,8 @@ describe("ExLibrisDatabase", () => {
     const root = createSampleRoot();
     const series = createSampleSeries();
     const volume = createSampleVolume();
+    const collection = createSampleCollection();
+    const seriesCollection = createSampleSeriesCollection();
 
     await db.syncMeta.put({ key: "k1", value: "v1" });
     await db.zipIndexCache.put({
@@ -196,9 +237,14 @@ describe("ExLibrisDatabase", () => {
     await db.driveSyncRoots.put(root);
     await db.series.put(series);
     await db.volumes.put(volume);
+    await db.collections.put(collection);
+    await db.seriesCollections.put(seriesCollection);
 
     expect(
       await db.driveSyncRoots.where("enabled").equals(1).toArray(),
+    ).toEqual([root]);
+    expect(
+      await db.driveSyncRoots.where("metadataFetchEnabled").equals(1).toArray(),
     ).toEqual([root]);
     expect(await db.series.where("authors").equals("著者B").toArray()).toEqual([
       series,
@@ -212,6 +258,15 @@ describe("ExLibrisDatabase", () => {
         .equals(["series-1", 1])
         .toArray(),
     ).toEqual([volume]);
+    expect(
+      await db.collections.where("kind").equals("manual").toArray(),
+    ).toEqual([collection]);
+    expect(
+      await db.seriesCollections
+        .where("collectionId")
+        .equals("col-1")
+        .toArray(),
+    ).toEqual([seriesCollection]);
     await expect(
       db.volumes.add(createSampleVolume("vol-dup", "series-1", "drive-file-1")),
     ).rejects.toThrow();
@@ -224,6 +279,106 @@ describe("ExLibrisDatabase", () => {
     expect(await db.driveSyncRoots.count()).toBe(0);
     expect(await db.series.count()).toBe(0);
     expect(await db.volumes.count()).toBe(0);
+    expect(await db.collections.count()).toBe(0);
+    expect(await db.seriesCollections.count()).toBe(0);
+  });
+
+  it("version(3)既存DBからversion(4)へアップグレード時にmetadataFetchEnabled未設定行へ1が補完されupdatedAtが変更されず既存0値が保持されcollections/seriesCollectionsが利用可能になること (AC-MD-07)", async () => {
+    const dbNameV3 = "ExLibrisUpgradeV3ToV4TestDB";
+    const legacyV3Db = new Dexie(dbNameV3);
+    legacyV3Db.version(1).stores({ syncMeta: "key" });
+    legacyV3Db.version(2).stores({
+      syncMeta: "key",
+      zipIndexCache: "cacheKey, cachedAt",
+      readingProgress: "targetKey, volumeId, readStatus, lastReadAt, updatedAt",
+    });
+    legacyV3Db.version(3).stores({
+      syncMeta: "key",
+      zipIndexCache: "cacheKey, cachedAt",
+      readingProgress: "targetKey, volumeId, readStatus, lastReadAt, updatedAt",
+      driveSyncRoots: "folderId, enabled, updatedAt, deletedAt",
+      series:
+        "id, title, titleReading, *authors, publisher, label, *tags, publicationStatus, lastReadAt, addedAt, updatedAt, deletedAt",
+      volumes:
+        "id, seriesId, [seriesId+volumeNumber], &driveFileId, rootFolderId, md5Checksum, coverStatus, isTrashed, addedAt, updatedAt",
+    });
+
+    await legacyV3Db.table("driveSyncRoots").bulkPut([
+      {
+        folderId: "legacy-root-undef",
+        folderName: "既存マンガ",
+        enabled: 1,
+        addedAt: 10_000,
+        updatedAt: 12_345,
+        deletedAt: null,
+      },
+      {
+        folderId: "legacy-root-zero",
+        folderName: "同人CG集",
+        enabled: 1,
+        metadataFetchEnabled: 0,
+        addedAt: 20_000,
+        updatedAt: 23_456,
+        deletedAt: null,
+      },
+      {
+        folderId: "legacy-root-one",
+        folderName: "商業コミック",
+        enabled: 0,
+        metadataFetchEnabled: 1,
+        addedAt: 30_000,
+        updatedAt: 34_567,
+        deletedAt: null,
+      },
+    ]);
+    legacyV3Db.close();
+
+    const upgraded = new ExLibrisDatabase(dbNameV3);
+    try {
+      expect(await upgraded.driveSyncRoots.get("legacy-root-undef")).toEqual({
+        folderId: "legacy-root-undef",
+        folderName: "既存マンガ",
+        enabled: 1,
+        metadataFetchEnabled: 1,
+        addedAt: 10_000,
+        updatedAt: 12_345,
+        deletedAt: null,
+      });
+      expect(await upgraded.driveSyncRoots.get("legacy-root-zero")).toEqual({
+        folderId: "legacy-root-zero",
+        folderName: "同人CG集",
+        enabled: 1,
+        metadataFetchEnabled: 0,
+        addedAt: 20_000,
+        updatedAt: 23_456,
+        deletedAt: null,
+      });
+      expect(await upgraded.driveSyncRoots.get("legacy-root-one")).toEqual({
+        folderId: "legacy-root-one",
+        folderName: "商業コミック",
+        enabled: 0,
+        metadataFetchEnabled: 1,
+        addedAt: 30_000,
+        updatedAt: 34_567,
+        deletedAt: null,
+      });
+
+      expect(
+        await upgraded.driveSyncRoots
+          .where("metadataFetchEnabled")
+          .equals(0)
+          .toArray(),
+      ).toHaveLength(1);
+
+      await upgraded.collections.put(createSampleCollection("col-v4"));
+      await upgraded.seriesCollections.put(
+        createSampleSeriesCollection("col-v4", "series-v4"),
+      );
+      expect(await upgraded.collections.count()).toBe(1);
+      expect(await upgraded.seriesCollections.count()).toBe(1);
+    } finally {
+      await upgraded.delete();
+    }
   });
 
   it("version(1)およびversion(2)既存DBからversion(3)へ既存データを保持したままアップグレードできること", async () => {
@@ -313,7 +468,7 @@ describe("ExLibrisDatabase", () => {
     }
   });
 
-  it("version(4)拡張したExLibrisDatabase派生インスタンスでもresetTestDbが全テーブルを空にすること", async () => {
+  it("version(5)拡張したExLibrisDatabase派生インスタンスでもresetTestDbが全テーブルを空にすること", async () => {
     const multiDb = new MultiTableTestDatabase("ExLibrisMultiTableTestDB");
     try {
       await multiDb.syncMeta.put({ key: "k1", value: "v1" });
@@ -336,11 +491,15 @@ describe("ExLibrisDatabase", () => {
       await multiDb.driveSyncRoots.put(createSampleRoot());
       await multiDb.series.put(createSampleSeries());
       await multiDb.volumes.put(createSampleVolume());
+      await multiDb.collections.put(createSampleCollection());
+      await multiDb.seriesCollections.put(createSampleSeriesCollection());
       await multiDb.extraNotes.put({ id: "n1", note: "test" });
 
       expect(await multiDb.driveSyncRoots.count()).toBe(1);
       expect(await multiDb.series.count()).toBe(1);
       expect(await multiDb.volumes.count()).toBe(1);
+      expect(await multiDb.collections.count()).toBe(1);
+      expect(await multiDb.seriesCollections.count()).toBe(1);
       expect(await multiDb.extraNotes.count()).toBe(1);
 
       await resetTestDb(multiDb);
@@ -351,6 +510,8 @@ describe("ExLibrisDatabase", () => {
       expect(await multiDb.driveSyncRoots.count()).toBe(0);
       expect(await multiDb.series.count()).toBe(0);
       expect(await multiDb.volumes.count()).toBe(0);
+      expect(await multiDb.collections.count()).toBe(0);
+      expect(await multiDb.seriesCollections.count()).toBe(0);
       expect(await multiDb.extraNotes.count()).toBe(0);
     } finally {
       await multiDb.delete();

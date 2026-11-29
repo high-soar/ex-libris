@@ -155,6 +155,7 @@ describe("CoverExtractionSchedulerCore", () => {
       folderId,
       folderName: "Comics",
       enabled: 1,
+      metadataFetchEnabled: 1,
       addedAt: 1000,
       updatedAt: 1000,
       deletedAt: null,

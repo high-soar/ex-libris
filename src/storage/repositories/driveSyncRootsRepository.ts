@@ -4,6 +4,7 @@ import type { DriveSyncRootRecord } from "../types";
 export interface UpsertDriveSyncRootInput {
   readonly folderId: string;
   readonly folderName: string;
+  readonly metadataFetchEnabled?: 0 | 1;
 }
 
 export interface DriveSyncRootsRepository {
@@ -11,6 +12,10 @@ export interface DriveSyncRootsRepository {
   countEnabled(): Promise<number>;
   upsertRoot(input: UpsertDriveSyncRootInput): Promise<DriveSyncRootRecord>;
   setEnabled(
+    folderId: string,
+    enabled: boolean,
+  ): Promise<DriveSyncRootRecord | null>;
+  setMetadataFetchEnabled(
     folderId: string,
     enabled: boolean,
   ): Promise<DriveSyncRootRecord | null>;
@@ -150,6 +155,7 @@ export class DexieDriveSyncRootsRepository implements DriveSyncRootsRepository {
             folderId,
             folderName,
             enabled: 1,
+            metadataFetchEnabled: 1,
             addedAt: validExisting !== null ? validExisting.addedAt : timestamp,
             updatedAt: timestamp,
             deletedAt: null,
@@ -189,6 +195,13 @@ export class DexieDriveSyncRootsRepository implements DriveSyncRootsRepository {
         },
       );
     });
+  }
+
+  setMetadataFetchEnabled(
+    _folderId: string,
+    _enabled: boolean,
+  ): Promise<DriveSyncRootRecord | null> {
+    return Promise.resolve(null);
   }
 
   removeRoot(folderId: string): Promise<void> {

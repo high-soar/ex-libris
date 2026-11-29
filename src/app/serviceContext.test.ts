@@ -41,6 +41,7 @@ describe("serviceContext", () => {
       countEnabled: vi.fn(async () => 0),
       upsertRoot: vi.fn(),
       setEnabled: vi.fn(async () => null),
+      setMetadataFetchEnabled: vi.fn(async () => null),
       removeRoot: vi.fn(async () => {}),
     };
     const driveFolderClient: DriveFolderClient = {

@@ -53,6 +53,7 @@ describe("DexieDriveSyncRootsRepository", () => {
       folderId: "folder-b",
       folderName: "マンガB",
       enabled: 1,
+      metadataFetchEnabled: 1,
       addedAt: 2000,
       updatedAt: 2000,
       deletedAt: null,
@@ -91,6 +92,7 @@ describe("DexieDriveSyncRootsRepository", () => {
       folderId: "folder-a",
       folderName: "マンガA改",
       enabled: 1,
+      metadataFetchEnabled: 1,
       addedAt: 2000,
       updatedAt: 2500,
       deletedAt: null,
@@ -108,6 +110,7 @@ describe("DexieDriveSyncRootsRepository", () => {
       folderId: "folder-a",
       folderName: "マンガA",
       enabled: 0,
+      metadataFetchEnabled: 1,
       addedAt: 2000,
       updatedAt: 3000,
       deletedAt: null,
@@ -135,6 +138,7 @@ describe("DexieDriveSyncRootsRepository", () => {
       folderId: "folder-b",
       folderName: "マンガB",
       enabled: 0,
+      metadataFetchEnabled: 1,
       addedAt: 2000,
       updatedAt: 4000,
       deletedAt: 4000,
@@ -161,6 +165,7 @@ describe("DexieDriveSyncRootsRepository", () => {
       folderId: "folder-b",
       folderName: "マンガB（再登録）",
       enabled: 1,
+      metadataFetchEnabled: 1,
       addedAt: 2000,
       updatedAt: 5000,
       deletedAt: null,
@@ -173,7 +178,97 @@ describe("DexieDriveSyncRootsRepository", () => {
     expect(await repo.countEnabled()).toBe(3);
   });
 
-  it("破損レコードをlistActive/countEnabled/setEnabled/removeRoot/upsertRootで除外・自動削除し、deletedAt!==nullかつenabled===1の不整合行をcountEnabledから除外すること", async () => {
+  it("setMetadataFetchEnabledとupsertRootのmetadataFetchEnabled既定・保持・明示指定が正しく動作すること (AC-MD-07)", async () => {
+    let clock = 1000;
+    const repo = new DexieDriveSyncRootsRepository(db, {
+      now: () => clock,
+    });
+
+    // 新規登録時: 省略時は 1、明示指定時はその値
+    const defaultRoot = await repo.upsertRoot({
+      folderId: "root-default",
+      folderName: "商業マンガ",
+    });
+    expect(defaultRoot.metadataFetchEnabled).toBe(1);
+
+    clock = 1500;
+    const explicitOffRoot = await repo.upsertRoot({
+      folderId: "root-cg",
+      folderName: "CG集",
+      metadataFetchEnabled: 0,
+    });
+    expect(explicitOffRoot.metadataFetchEnabled).toBe(0);
+
+    // setMetadataFetchEnabled で ON/OFF 切替・updatedAt 更新・前後空白トリム
+    clock = 2000;
+    const toggledOff = await repo.setMetadataFetchEnabled(
+      " root-default ",
+      false,
+    );
+    expect(toggledOff).toEqual({
+      folderId: "root-default",
+      folderName: "商業マンガ",
+      enabled: 1,
+      metadataFetchEnabled: 0,
+      addedAt: 1000,
+      updatedAt: 2000,
+      deletedAt: null,
+    });
+
+    clock = 2500;
+    const toggledOn = await repo.setMetadataFetchEnabled("root-cg", true);
+    expect(toggledOn).toMatchObject({
+      folderId: "root-cg",
+      metadataFetchEnabled: 1,
+      updatedAt: 2500,
+    });
+
+    // 未存在・空IDは null を返すこと
+    expect(
+      await repo.setMetadataFetchEnabled("missing-root", false),
+    ).toBeNull();
+    expect(await repo.setMetadataFetchEnabled("   ", false)).toBeNull();
+
+    // upsertRoot でリネーム再登録しても既存の metadataFetchEnabled=0 を維持すること
+    clock = 3000;
+    const renamedKeepOff = await repo.upsertRoot({
+      folderId: "root-default",
+      folderName: "商業マンガ改",
+    });
+    expect(renamedKeepOff.metadataFetchEnabled).toBe(0);
+
+    // 論理削除後の Tombstone 行への setMetadataFetchEnabled は null を返すこと
+    clock = 3500;
+    await repo.removeRoot("root-default");
+    expect(await repo.setMetadataFetchEnabled("root-default", true)).toBeNull();
+
+    // Tombstone 済み行を省略指定で再登録復活させても既存の metadataFetchEnabled=0 を維持すること
+    clock = 4000;
+    const revivedKeepOff = await repo.upsertRoot({
+      folderId: "root-default",
+      folderName: "商業マンガ復活",
+    });
+    expect(revivedKeepOff).toEqual({
+      folderId: "root-default",
+      folderName: "商業マンガ復活",
+      enabled: 1,
+      metadataFetchEnabled: 0,
+      addedAt: 1000,
+      updatedAt: 4000,
+      deletedAt: null,
+    });
+
+    // upsertRoot で明示的に metadataFetchEnabled=1 を渡した場合は上書き適用すること
+    clock = 4500;
+    const overriddenOn = await repo.upsertRoot({
+      folderId: "root-default",
+      folderName: "商業マンガ復活",
+      metadataFetchEnabled: 1,
+    });
+    expect(overriddenOn.metadataFetchEnabled).toBe(1);
+  });
+
+  it("破損レコードをlistActive/countEnabled/setEnabled/setMetadataFetchEnabled/removeRoot/upsertRootで除外・自動削除し、deletedAt!==nullかつenabled===1の不整合行をcountEnabledから除外すること", async () => {
     let clock = 9000;
     const repo = new DexieDriveSyncRootsRepository(undefined, {
       now: () => clock,
@@ -184,6 +279,7 @@ describe("DexieDriveSyncRootsRepository", () => {
         folderId: "   ",
         folderName: "BlankId",
         enabled: 1,
+        metadataFetchEnabled: 1,
         addedAt: 100,
         updatedAt: 100,
         deletedAt: null,
@@ -192,6 +288,7 @@ describe("DexieDriveSyncRootsRepository", () => {
         folderId: "bad-name",
         folderName: "   ",
         enabled: 1,
+        metadataFetchEnabled: 1,
         addedAt: 100,
         updatedAt: 100,
         deletedAt: null,
@@ -200,6 +297,16 @@ describe("DexieDriveSyncRootsRepository", () => {
         folderId: "bad-enabled",
         folderName: "BadEnabled",
         enabled: 2 as 0 | 1,
+        metadataFetchEnabled: 1,
+        addedAt: 100,
+        updatedAt: 100,
+        deletedAt: null,
+      },
+      {
+        folderId: "bad-metadata-fetch",
+        folderName: "BadMetadataFetch",
+        enabled: 1,
+        metadataFetchEnabled: 2 as 0 | 1,
         addedAt: 100,
         updatedAt: 100,
         deletedAt: null,
@@ -208,6 +315,7 @@ describe("DexieDriveSyncRootsRepository", () => {
         folderId: "bad-addedAt",
         folderName: "BadAdded",
         enabled: 1,
+        metadataFetchEnabled: 1,
         addedAt: Number.NaN,
         updatedAt: 100,
         deletedAt: null,
@@ -216,6 +324,7 @@ describe("DexieDriveSyncRootsRepository", () => {
         folderId: "bad-updatedAt",
         folderName: "BadUpdated",
         enabled: 1,
+        metadataFetchEnabled: 1,
         addedAt: 100,
         updatedAt: Number.POSITIVE_INFINITY,
         deletedAt: null,
@@ -224,6 +333,7 @@ describe("DexieDriveSyncRootsRepository", () => {
         folderId: "bad-deletedAt",
         folderName: "BadDeleted",
         enabled: 1,
+        metadataFetchEnabled: 1,
         addedAt: 100,
         updatedAt: 100,
         deletedAt: Number.NaN,
@@ -232,6 +342,7 @@ describe("DexieDriveSyncRootsRepository", () => {
         folderId: 123 as unknown as string,
         folderName: "NumericId",
         enabled: 1,
+        metadataFetchEnabled: 1,
         addedAt: 100,
         updatedAt: 100,
         deletedAt: null,
@@ -240,6 +351,7 @@ describe("DexieDriveSyncRootsRepository", () => {
         folderId: "bad-nonstring-name",
         folderName: 456 as unknown as string,
         enabled: 1,
+        metadataFetchEnabled: 1,
         addedAt: 100,
         updatedAt: 100,
         deletedAt: null,
@@ -252,6 +364,7 @@ describe("DexieDriveSyncRootsRepository", () => {
       folderId: "tombstone-enabled-1",
       folderName: "DeletedButOne",
       enabled: 1,
+      metadataFetchEnabled: 1,
       addedAt: 100,
       updatedAt: 200,
       deletedAt: 200,
@@ -260,6 +373,7 @@ describe("DexieDriveSyncRootsRepository", () => {
       folderId: "valid-enabled",
       folderName: "ValidEnabled",
       enabled: 1,
+      metadataFetchEnabled: 1,
       addedAt: 300,
       updatedAt: 300,
       deletedAt: null,
@@ -268,6 +382,7 @@ describe("DexieDriveSyncRootsRepository", () => {
       folderId: "valid-disabled",
       folderName: "ValidDisabled",
       enabled: 0,
+      metadataFetchEnabled: 0,
       addedAt: 400,
       updatedAt: 400,
       deletedAt: null,
@@ -276,6 +391,7 @@ describe("DexieDriveSyncRootsRepository", () => {
     // countEnabled は deletedAt === null && enabled === 1 のみカウントし破損行を削除する
     expect(await repo.countEnabled()).toBe(1);
     expect(await db.driveSyncRoots.get("bad-name")).toBeUndefined();
+    expect(await db.driveSyncRoots.get("bad-metadata-fetch")).toBeUndefined();
     expect(await db.driveSyncRoots.get("tombstone-enabled-1")).toBeDefined();
 
     // listActive でも破損行が混在していた場合に除外・自動削除する
@@ -286,16 +402,22 @@ describe("DexieDriveSyncRootsRepository", () => {
     ]);
     expect(await db.driveSyncRoots.get("bad-name")).toBeUndefined();
 
-    // 個別 setEnabled / removeRoot / upsertRoot も破損レコードを安全処理する
+    // 個別 setEnabled / setMetadataFetchEnabled / removeRoot / upsertRoot も破損レコードを安全処理する
     await db.driveSyncRoots.put(corruptedRows[2]!);
     expect(await repo.setEnabled("bad-enabled", true)).toBeNull();
     expect(await db.driveSyncRoots.get("bad-enabled")).toBeUndefined();
 
     await db.driveSyncRoots.put(corruptedRows[3]!);
+    expect(
+      await repo.setMetadataFetchEnabled("bad-metadata-fetch", false),
+    ).toBeNull();
+    expect(await db.driveSyncRoots.get("bad-metadata-fetch")).toBeUndefined();
+
+    await db.driveSyncRoots.put(corruptedRows[4]!);
     await repo.removeRoot("bad-addedAt");
     expect(await db.driveSyncRoots.get("bad-addedAt")).toBeUndefined();
 
-    await db.driveSyncRoots.put(corruptedRows[4]!);
+    await db.driveSyncRoots.put(corruptedRows[5]!);
     clock = 9500;
     const fixedUpsert = await repo.upsertRoot({
       folderId: "bad-updatedAt",
@@ -305,6 +427,7 @@ describe("DexieDriveSyncRootsRepository", () => {
       folderId: "bad-updatedAt",
       folderName: "RepairedFolder",
       enabled: 1,
+      metadataFetchEnabled: 1,
       addedAt: 9500,
       updatedAt: 9500,
       deletedAt: null,

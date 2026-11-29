@@ -437,6 +437,7 @@ describe("ServiceProvider", () => {
       countEnabled: vi.fn(async () => 0),
       upsertRoot: vi.fn(),
       setEnabled: vi.fn(async () => null),
+      setMetadataFetchEnabled: vi.fn(async () => null),
       removeRoot: vi.fn(async () => {}),
     };
     const customSyncRootsRepo2: DriveSyncRootsRepository = {
@@ -444,6 +445,7 @@ describe("ServiceProvider", () => {
       countEnabled: vi.fn(async () => 1),
       upsertRoot: vi.fn(),
       setEnabled: vi.fn(async () => null),
+      setMetadataFetchEnabled: vi.fn(async () => null),
       removeRoot: vi.fn(async () => {}),
     };
     const customFolderClient1: DriveFolderClient = {
@@ -1020,6 +1022,7 @@ describe("ServiceProvider", () => {
         folderId: "root-1",
         folderName: "Comics",
         enabled: 1,
+        metadataFetchEnabled: 1,
         addedAt: 1,
         updatedAt: 1,
         deletedAt: null,

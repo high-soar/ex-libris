@@ -29,6 +29,7 @@ export interface DriveSyncRootRecord {
   folderId: string;
   folderName: string;
   enabled: 0 | 1;
+  metadataFetchEnabled: 0 | 1;
   addedAt: number;
   updatedAt: number;
   deletedAt: number | null;
@@ -86,4 +87,26 @@ export interface VolumeRecord {
   isTrashed: 0 | 1;
   addedAt: number;
   updatedAt: number;
+}
+
+export type CollectionKind = "manual" | "smart";
+
+export interface CollectionRecord {
+  id: string;
+  name: string;
+  kind: CollectionKind;
+  smartFilterJson: string | null;
+  sortOrder: number;
+  createdAt: number;
+  updatedAt: number;
+  deletedAt: number | null;
+}
+
+export interface SeriesCollectionRecord {
+  id: string;
+  collectionId: string;
+  seriesId: string;
+  addedAt: number;
+  updatedAt: number;
+  deletedAt: number | null;
 }

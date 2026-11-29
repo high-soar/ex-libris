@@ -109,6 +109,7 @@ function createRoot(
     folderId: "root-1",
     folderName: "Comics",
     enabled: 1,
+    metadataFetchEnabled: 1,
     addedAt: 1_730_000_000_000,
     updatedAt: 1_730_000_000_000,
     deletedAt: null,
@@ -228,6 +229,7 @@ function createMockServices(
       countEnabled: vi.fn().mockResolvedValue(1),
       upsertRoot: vi.fn(),
       setEnabled: vi.fn(),
+      setMetadataFetchEnabled: vi.fn(),
       removeRoot: vi.fn(),
     },
     readingProgressRepo: {
@@ -478,6 +480,7 @@ describe("SeriesDetailPage", () => {
         countEnabled: vi.fn().mockResolvedValue(0),
         upsertRoot: vi.fn(),
         setEnabled: vi.fn(),
+        setMetadataFetchEnabled: vi.fn(),
         removeRoot: vi.fn(),
       },
     });
