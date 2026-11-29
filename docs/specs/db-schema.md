@@ -29,6 +29,7 @@ related_tests:
   - src/storage/repositories/readerSettingsRepository.test.ts
   - src/storage/repositories/driveSyncRootsRepository.test.ts
   - src/storage/repositories/driveSyncMetaRepository.test.ts
+  - src/storage/repositories/metadataSettingsRepository.test.ts
   - src/storage/repositories/seriesRepository.test.ts
   - src/storage/repositories/volumesRepository.test.ts
   - src/engine/zip/zipIndexValidation.test.ts
