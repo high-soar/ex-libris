@@ -63,11 +63,11 @@ related_tests:
 本ドキュメントは、ExLibris のストレージ連携・設定画面 **`SCR-04`（ルートパス `/settings`）** に関する機能仕様・UI コンポーネント構成・遷移および戻る制御・受け入れ条件（`AC-ST-xx`）の正本（Single Source of Truth）です。
 
 > [!NOTE]
-> `v0.2`（`#23` / `#25` / `#26`）で構築した Google アカウント連携・マンガ保管ルートフォルダ管理・手動 Drive 同期・表紙抽出進捗・診断ログの上に、`v0.3 [1/4]`（`#123`）で **ルートフォルダ単位の「書誌連携: ON/OFF」トグル** および **公開書誌 API 設定セクション（`MetadataProviderSection`：Google Books 任意 API キー端末ローカル保存）** を統合します。
+> `v0.2`（`#23` / `#25` / `#26`）で構築した Google アカウント連携・マンガ保管ルートフォルダ管理・手動 Drive 同期・表紙抽出進捗・診断ログの上に、`v0.3 [1/4]`〜`[2/4]`（`#123` / `#124`）で **ルートフォルダ単位の「書誌連携: ON/OFF」トグル** および **公開書誌 API 設定 ＆ 書誌自動補完進捗セクション（`MetadataProviderSection`：進捗表示・「該当なし作品を再照会」・Google Books 任意 API キー端末ローカル保存）** を統合します。
 
 ---
 
-## 1. 画面責務とレイアウト構成（`v0.2` 〜 `v0.3 [1/4]`）
+## 1. 画面責務とレイアウト構成（`v0.2` 〜 `v0.3 [2/4]`）
 
 1. **テーマ・シェル・セーフエリア保護**:
    - スレート系ダークテーマ統一（背景 `bg-slate-950`、セクションカード `bg-slate-900`、境界 `border-slate-800`）。
@@ -87,7 +87,7 @@ related_tests:
      - **連携済み かつ 非同期実行中**:
        1. **アプリ内フォルダ選択モーダル起動ボタン**（`data-testid="open-folder-picker-button"`：「Drive からフォルダを選択」）。
        2. **フォルダ URL / ID 直接登録フォーム**: テキスト入力（`data-testid="folder-input"`）＋ **「URL / ID で追加」ボタン**（`data-testid="add-folder-by-input-button"`）。`parseDriveFolderInput` で ID を抽出し（予約エイリアス `"root"` や不正 URL/ID はこの段階で拒否）、`DriveFolderClient.resolveFolderById` で実在かつフォルダ（非ゴミ箱）であることを検証して `DriveSyncRootsRepository.upsertRoot` へ保存する（検証・保存失敗時は `role="alert"` `data-testid="sync-roots-error"` を表示）。
-   - **登録済みフォルダ行（`data-testid="sync-root-item"`）と表紙キュー再同期**:
+   - **登録済みフォルダ行（`data-testid="sync-root-item"`）と表紙・書誌キュー再同期**:
      - `folderName`・`folderId`・**同期対象トグルボタン**（`data-testid="toggle-sync-root-button"`, `aria-pressed={root.enabled === 1}`：表示 `"同期: 有効"` ↔ `"同期: 無効"`）・**書誌連携トグルボタン**（`data-testid="toggle-metadata-fetch-button"`, `aria-pressed={root.metadataFetchEnabled === 1}`：表示 `"書誌連携: ON"` ↔ `"書誌連携: OFF"`、`aria-label="${root.folderName} の書誌自動取得を${isMetadataEnabled ? 'OFF' : 'ON'}にする"`）・登録解除ボタン（`data-testid="remove-sync-root-button"`：`DriveSyncRootsRepository.removeRoot` による `deletedAt` Tombstone 論理削除）を表示する（375px モバイル縦画面でも `flex-wrap` で崩れず操作可能とする）。
      - フォルダの追加・同期有効/無効トグル・登録解除が成功した際は、即座に `void coverExtractionScheduler.syncQueue()` および `void metadataEnrichmentScheduler.syncQueue()` を呼び出し（書誌連携 ON/OFF トグル成功時も `void metadataEnrichmentScheduler.syncQueue()` を呼び出し）、対象ルートの変更をバックグラウンドキューへ即時反映する。
      - 非同期 DB 更新失敗時は直前の表示状態へロールバックし `role="alert"` で通知する（[testing.md §3.4](../../guidelines/testing.md#3-単体テストvrt結合テストitの衛生非同期規律継承-kaizen)）。

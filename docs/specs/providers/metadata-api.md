@@ -413,11 +413,12 @@ export interface MetadataEnrichmentScheduler {
 ### 7.2 起動トリガー・対象抽出・一過性障害分離・テスト分離
 
 1. **起動・再同期トリガー**:
-   - ①`ServiceProvider` 初期マウント時、②手動 Drive 同期完了時（同期中は `pause("drive-sync")`）、③`SCR-04` でのルートフォルダ追加・同期有効/無効・書誌連携 ON/OFF・登録解除時、④`retryNotFoundMetadata()` 実行時、⑤`window` `online` イベントおよび `document` `visibilitychange`（`visible` かつ `phase === "idle" && pendingCount > 0 && pauseReasons.length === 0`）復帰時。
+   - ①`ServiceProvider` 初期マウント時、②手動 Drive 同期完了時（同期中は `pause("drive-sync")`）、③`SCR-04` でのルートフォルダ追加・同期有効/無効・書誌連携 ON/OFF・登録解除時、④`SCR-02` での書誌候補適用（`applyMetadataCandidate`）・手動編集保存（`updateManualMetadata`）・ロック切替（`setMetadataLocked`）成功時、⑤`retryNotFoundMetadata()` 実行時、⑥`window` `online` イベントおよび `document` `visibilitychange`（`visible` かつ `phase === "idle" && pendingCount > 0 && pauseReasons.length === 0`）復帰時。
    - 並列 `syncQueue()` 呼び出しは最新世代直列化で保護し、実行中シリーズがルート無効化・書誌連携 OFF 化・ロック化により対象外になった場合は即座に `schedulerEpoch` を進めて進行中 `AbortController.abort()` を発火する。
-2. **ルートフォルダ別 `metadataFetchEnabled` 対象抽出契約**:
+2. **ルートフォルダ別 `metadataFetchEnabled` 対象抽出 ＆ 排他 4 分類集計契約**:
    - 有効ルート集合 `enabledRootIds`（`deletedAt === null && enabled === 1`）と書誌連携 ON ルート集合 `metadataEnabledRootIds`（`deletedAt === null && enabled === 1 && metadataFetchEnabled === 1`）を算出する。
    - 有効巻（`enabledRootIds.has(v.rootFolderId) && v.isTrashed === 0`）のうち **1 冊以上が `metadataEnabledRootIds` に属する** アクティブシリーズのみを集計・自動補完対象（`eligible`）とする。全有効巻が OFF ルートに属するシリーズは `metadataStatus: "pending"` を維持したまま自動照会をスキップし、後日 ON へ切り替えた時点で自動的にキュー対象となる。
+   - **排他 4 分類集計（`totalCount === resolvedCount + pendingCount + notFoundCount + lockedCount`）**: `eligible` シリーズは **`metadataLocked === true` を最優先で `lockedCount` へ排他計上** し、`metadataLocked === false` のシリーズのみ `metadataStatus` に応じて `resolvedCount`（`"resolved"`）・`pendingCount`（`"pending"`）・`notFoundCount`（`"not_found"`）へ振り分ける（ロック済みかつ `not_found` のシリーズが `notFoundCount` に重複計上されて `SCR-04`「該当なし作品を再照会」ボタンが空振りするのを防止する）。
    - `eligible` シリーズのうち **`metadataLocked === false && metadataStatus === "pending"`** のみを自動照会キューへ投入する（`locked` / `resolved` / `not_found` は投入しない）。
 3. **1 シリーズ処理・一過性エラー分離・LWW 非汚染**:
    - 同時実行数は `1`（直列ループ）とし、1 シリーズにつき 3 API（NDL / AniList / Google Books）を並列照会して各プロバイダの厳格一致最良候補を選出する。

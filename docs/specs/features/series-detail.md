@@ -104,7 +104,7 @@ related_tests:
      - **プライマリ CTA（クイック起動ボタン：`data-testid="series-detail-primary-read-button"`, `TR-04`）**: [bookshelf.md §1.5](bookshelf.md#1-画面責務とレイアウト構成v01--v02-44) と同一の決定論ルール（`resolveQuickLaunchVolume`）で対象巻を決定し起動する。
      - **「書誌を再検索」ボタン**（`data-testid="series-open-metadata-search-button"`）：`MetadataSearchModal` を開く（書誌連携 OFF ルート所属シリーズでも利用可）。
      - **「手動で編集」ボタン**（`data-testid="series-open-metadata-edit-button"`）：`SeriesMetadataEditModal` を開く。
-     - **書誌ロック切替トグルボタン**（`data-testid="series-toggle-metadata-lock-button"`, `aria-pressed={metadataLocked}`）：表示 `"ロック中（解除）"` ↔ `"自動更新をロック"`。押下時に `SeriesRepository.setMetadataLocked(seriesId, !metadataLocked)` を実行（保存中は `disabled`・優先度 1 ブロック、失敗時はロールバック＋`role="alert"` 通知）。
+     - **書誌ロック切替トグルボタン**（`data-testid="series-toggle-metadata-lock-button"`, `aria-pressed={metadataLocked}`）：表示 `"ロック中（解除）"` ↔ `"自動更新をロック"`。押下時に `SeriesRepository.setMetadataLocked(seriesId, !metadataLocked)` を実行し、成功時に `void metadataEnrichmentScheduler.syncQueue()` を呼び出して進捗・対象キューを即時再同期する（保存中は `disabled`・優先度 1 ブロック、失敗時はロールバック＋`role="alert"` 通知）。
 5. **モーダル①：書誌候補再検索モーダル（`MetadataSearchModal` / `v0.3 [2/4]` 新設）**:
    - `isOpen === false` 時は `null` を返す（閉鎖 Story のみ `tags: ["skip-vrt"]` 許可）。
    - `isOpen === true` 時は背面メインコンテンツを `inert` 化し、`role="dialog"`, `aria-modal="true"`, `aria-label="書誌候補を再検索"` で表示し、`useModalFocusTrap`（`useLayoutEffect` フォーカス捕捉＋`fallbackFocusRef` 復帰）を適用する。
@@ -112,7 +112,7 @@ related_tests:
    - **結果表示・部分エラー・適用**:
      - 3 API を `searchMergedMetadataCandidates` で並列検索し、統合候補カード一覧（`data-testid="metadata-search-candidate-item"`）を表示する：取得元バッジ（`NDL` / `AniList` / `Google Books`）、タイトル、読み仮名、著者、出版社/レーベル、連載状況・既刊巻数、タグ、あらすじ抜粋、および **「この候補を適用」ボタン**（`data-testid="metadata-search-apply-button"`）。
      - 一部プロバイダが失敗した場合も取得済み候補を表示しつつ、控えめな部分警告（`data-testid="metadata-search-partial-warning"`）を表示する。0 件時は空案内（`data-testid="metadata-search-empty"`）を表示する。
-     - 「この候補を適用」押下時は `isSavingMetadata = true`（優先度 1 ブロック）として `SeriesRepository.applyMetadataCandidate(seriesId, candidate)` を実行（一括置換・`metadataLocked = true`・`updatedAt` 更新）し、成功時にモーダルを閉じて `SCR-02` 表示を即時反映する（失敗時は `role="alert"` `data-testid="metadata-search-error"` を表示）。
+     - 「この候補を適用」押下時は `isSavingMetadata = true`（優先度 1 ブロック）として `SeriesRepository.applyMetadataCandidate(seriesId, candidate)` を実行（一括置換・`metadataLocked = true`・`updatedAt` 更新）し、成功時に `void metadataEnrichmentScheduler.syncQueue()` を呼び出した上でモーダルを閉じて `SCR-02` 表示を即時反映する（失敗時は `role="alert"` `data-testid="metadata-search-error"` を表示）。
 6. **モーダル②：書誌手動編集モーダル（`SeriesMetadataEditModal` / `v0.3 [2/4]` 新設）**:
    - `isOpen === false` 時は `null` を返す（閉鎖 Story のみ `tags: ["skip-vrt"]` 許可）。
    - `isOpen === true` 時は背面 `inert` 化、`role="dialog"`, `aria-modal="true"`, `aria-label="書誌情報を手動編集"`、`useModalFocusTrap` を適用する。
@@ -126,7 +126,7 @@ related_tests:
      - ジャンル・タグ（カンマ／読点／改行区切り：`data-testid="metadata-edit-tags-input"`）
      - あらすじ（複数行テキスト：`data-testid="metadata-edit-synopsis-input"`）
      - 自動上書き防止ロックチェックボックス（`data-testid="metadata-edit-lock-checkbox"`：フォーム起動時の初期値は `true` を提案し、手動で `false` に戻すことも可能）
-   - **バリデーション ＆ 保存**: タイトル空文字または既刊巻数が正整数でない場合はインラインエラー（`role="alert"`, `data-testid="metadata-edit-error"`）で送信を抑止する。保存時は `isSavingMetadata = true`（優先度 1 ブロック）で `SeriesRepository.updateManualMetadata(seriesId, input)` を実行し、成功時にモーダルを閉じて即時反映する。
+   - **バリデーション ＆ 保存**: タイトル空文字または既刊巻数が正整数でない場合はインラインエラー（`role="alert"`, `data-testid="metadata-edit-error"`）で送信を抑止する。保存時は `isSavingMetadata = true`（優先度 1 ブロック）で `SeriesRepository.updateManualMetadata(seriesId, input)` を実行し、成功時に `void metadataEnrichmentScheduler.syncQueue()` を呼び出した上でモーダルを閉じて即時反映する。
 7. **シリーズ内表紙エラー再試行バー ＆ 所属有効巻一覧セクション（`SeriesVolumeListSection`：`data-testid="series-volume-list"`）**:
    - 所属有効巻（`visibleVolumes`）のうち `coverStatus === "error"` の巻が 1 冊以上存在する場合、コンパクトな案内バー（`data-testid="series-cover-error-banner"`）と当該シリーズ限定の **「表紙を再試行」ボタン**（`data-testid="series-retry-failed-covers-button"`）を表示する。
    - `visibleVolumes` を決定論昇順で一覧表示し、各巻行はタップ可能なボタン（`data-testid="open-volume-reader-button"`）とする。

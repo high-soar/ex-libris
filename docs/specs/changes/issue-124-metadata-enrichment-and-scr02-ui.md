@@ -144,9 +144,9 @@ related_tests:
 2. **`MetadataSearchModal.tsx` 新設（1 対 1 `.stories.tsx` / `.test.tsx`）**:
    - `useModalFocusTrap`（`useLayoutEffect`＋`fallbackFocusRef`）・`role="dialog"`・`aria-modal="true"`・保存/検索中制御・統合候補カード一覧（取得元バッジ・メタデータプレビュー・「この候補を適用」ボタン）・一部プロバイダ失敗警告・0 件表示を提供する。
 3. **`SeriesMetadataEditModal.tsx` 新設（1 対 1 `.stories.tsx` / `.test.tsx`）**:
-   - タイトル（必須）・読み仮名（ひらがな自動正規化）・著者（カンマ/読点/改行区切り）・出版社・レーベル・連載状況セレクト・既刊巻数（正整数または空）・タグ（カンマ/読点区切り）・あらすじ（textarea）・`metadataLocked` チェックボックス・バリデーションエラー・保存中 `disabled`・失敗時 `role="alert"` を提供する。
+   - タイトル（必須）・読み仮名（ひらがな自動正規化）・著者（カンマ/読点/改行区切り）・出版社・レーベル・連載状況セレクト・既刊巻数（正整数または空）・タグ（カンマ/読点/改行区切り）・あらすじ（textarea）・`metadataLocked` チェックボックス・バリデーションエラー・保存中 `disabled`・失敗時 `role="alert"` を提供する。
 4. **`SeriesDetailPage.tsx` 統合**:
-   - 背面コンテンツラッパーへの `inert={isAnyModalOpen}`、保存中 `setBackBlocked(true)`（優先度 1）、モーダル表示中 `onRegisterModalBack` / `Escape` 閉鎖（優先度 2）、`metadataEnrichmentScheduler.subscribeSeriesUpdated` インプレース反映、`TR-04` 時の `metadataEnrichmentScheduler.pause("reader")` 同期呼び出し、および `SeriesDetailPageInitialSnapshot` 拡張による 1280px/375px VRT 決定論化を実装する。
+   - 背面コンテンツラッパーへの `inert={isAnyModalOpen}`、保存中 `setBackBlocked(true)`（優先度 1）、モーダル表示中 `onRegisterModalBack` / `Escape` 閉鎖（優先度 2）、`metadataEnrichmentScheduler.subscribeSeriesUpdated` インプレース反映、候補適用・手動編集保存・ロック切替成功時の `void metadataEnrichmentScheduler.syncQueue()` 呼び出し、`TR-04` 時の `metadataEnrichmentScheduler.pause("reader")` 同期呼び出し、および `SeriesDetailPageInitialSnapshot` 拡張による 1280px/375px VRT 決定論化を実装する。
 
 ### 3.4 Playwright IT `SCN-07` 新設・全シナリオ回帰・実機検証（`HO-16`）・差分仕様アーカイブ（Step 4 IT）
 
