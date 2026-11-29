@@ -7,6 +7,43 @@ import {
   trackPageErrors,
   waitForServicesReady,
 } from "./helpers";
+import type { Page } from "@playwright/test";
+
+async function readDriveSyncRootRecord(
+  page: Page,
+  folderId: string,
+): Promise<{ enabled: number; metadataFetchEnabled: number } | null> {
+  return page.evaluate(async (targetFolderId) => {
+    return await new Promise<{
+      enabled: number;
+      metadataFetchEnabled: number;
+    } | null>((resolve, reject) => {
+      const request = indexedDB.open("ExLibrisDB");
+      request.onerror = () => reject(request.error);
+      request.onsuccess = () => {
+        const idb = request.result;
+        if (!idb.objectStoreNames.contains("driveSyncRoots")) {
+          idb.close();
+          resolve(null);
+          return;
+        }
+        const tx = idb.transaction("driveSyncRoots", "readonly");
+        const store = tx.objectStore("driveSyncRoots");
+        const getReq = store.get(targetFolderId);
+        getReq.onerror = () => {
+          idb.close();
+          reject(getReq.error);
+        };
+        getReq.onsuccess = () => {
+          const raw = getReq.result as
+            { enabled: number; metadataFetchEnabled: number } | undefined;
+          idb.close();
+          resolve(raw ?? null);
+        };
+      };
+    });
+  }, folderId);
+}
 
 test.describe("SCN-03: Google OAuth連携・Driveフォルダ設定・診断ログ・戻る優先度結合検証", () => {
   test("(1) SCR-01設定導線(TR-03)・AUTH_CANCELLEDサイレント・OAuthログイン・リロード後復元・ログアウト時ルート保持", async ({
@@ -236,6 +273,12 @@ test.describe("SCN-03: Google OAuth連携・Driveフォルダ設定・診断ロ�
       name: "自炊マンガ の同期を有効にする",
     });
     await expect(mangaEnableToggle).toHaveAttribute("aria-pressed", "false");
+    await expect
+      .poll(
+        async () =>
+          (await readDriveSyncRootRecord(page, "mock-folder-manga"))?.enabled,
+      )
+      .toBe(0);
 
     await page.reload();
     await waitForServicesReady(page);
@@ -629,6 +672,13 @@ test.describe("SCN-03: Google OAuth連携・Driveフォルダ設定・診断ロ�
     await expect(
       page.getByRole("button", { name: "同人画集 の同期を無効にする" }),
     ).toHaveAttribute("aria-pressed", "true");
+    await expect
+      .poll(
+        async () =>
+          (await readDriveSyncRootRecord(page, "mock-folder-doujin"))
+            ?.metadataFetchEnabled,
+      )
+      .toBe(0);
 
     // リロード後も IndexedDB (driveSyncRoots.metadataFetchEnabled) が永続化されていること
     await page.reload();
@@ -713,6 +763,13 @@ test.describe("SCN-03: Google OAuth連携・Driveフォルダ設定・診断ロ�
     await expect(
       page.getByRole("button", { name: "同人画集 の書誌自動取得をONにする" }),
     ).toHaveAttribute("aria-pressed", "false");
+    await expect
+      .poll(
+        async () =>
+          (await readDriveSyncRootRecord(page, "mock-folder-doujin"))
+            ?.metadataFetchEnabled,
+      )
+      .toBe(0);
 
     await page.reload();
     await waitForServicesReady(page);
