@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import type { FormEvent, ReactNode } from "react";
 
 export interface MetadataProviderSectionProps {
   readonly hasGoogleBooksApiKey: boolean;
@@ -11,8 +11,119 @@ export interface MetadataProviderSectionProps {
   readonly onClearApiKey: () => void;
 }
 
-export function MetadataProviderSection(
-  _props: MetadataProviderSectionProps,
-): ReactNode {
-  return null;
+export function MetadataProviderSection({
+  hasGoogleBooksApiKey,
+  apiKeyInput,
+  isSaving,
+  feedbackMessage,
+  errorMessage,
+  onChangeApiKeyInput,
+  onSaveApiKey,
+  onClearApiKey,
+}: MetadataProviderSectionProps): ReactNode {
+  const isSaveDisabled = isSaving || apiKeyInput.trim().length === 0;
+  const hasFeedback = feedbackMessage !== null && feedbackMessage.length > 0;
+  const hasError = errorMessage !== null && errorMessage.length > 0;
+
+  const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (isSaveDisabled) {
+      return;
+    }
+    onSaveApiKey();
+  };
+
+  return (
+    <section
+      data-testid="metadata-provider-section"
+      aria-labelledby="metadata-provider-heading"
+      className="rounded-2xl border border-slate-800 bg-slate-900 p-5 shadow-lg sm:p-6"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h2
+          id="metadata-provider-heading"
+          className="text-base font-bold text-white sm:text-lg"
+        >
+          公開書誌 API 設定
+        </h2>
+        <span
+          data-testid="google-books-api-key-status"
+          className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium ${
+            hasGoogleBooksApiKey
+              ? "border border-emerald-500/40 bg-emerald-500/20 text-emerald-300"
+              : "border border-slate-600/60 bg-slate-800 text-slate-300"
+          }`}
+        >
+          {hasGoogleBooksApiKey
+            ? "設定済み（マスク保護）"
+            : "未設定（キーレス）"}
+        </span>
+      </div>
+
+      <p className="mt-2 text-xs leading-relaxed text-slate-400 sm:text-sm">
+        NDL サーチ・AniList・Google Books の公開書誌 API は、いずれも API
+        キー未設定のまま利用できます。Google Books
+        の共有クォータ制限（429）を回避したい場合のみ、任意の API
+        キーを端末ローカルへ保存してください（保存済みキーは画面へ再表示されません）。
+      </p>
+
+      <form
+        onSubmit={handleSubmit}
+        className="mt-4 flex flex-col gap-2 sm:flex-row"
+      >
+        <input
+          type="password"
+          autoComplete="off"
+          data-testid="google-books-api-key-input"
+          aria-label="Google Books API キー（任意）"
+          placeholder="Google Books API キーを入力（任意）"
+          value={apiKeyInput}
+          disabled={isSaving}
+          onChange={(event) => onChangeApiKeyInput(event.currentTarget.value)}
+          className="min-w-0 flex-1 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-100 placeholder:text-slate-500 focus:border-indigo-400 focus:outline-none disabled:cursor-not-allowed disabled:opacity-50 sm:text-sm"
+        />
+        <div className="flex shrink-0 flex-wrap items-center gap-2">
+          <button
+            type="submit"
+            data-testid="save-google-books-api-key-button"
+            disabled={isSaveDisabled}
+            className="touch-manipulation rounded-lg bg-indigo-500 px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-indigo-400 disabled:cursor-not-allowed disabled:opacity-40 sm:text-sm"
+          >
+            {isSaving ? "保存中..." : "キーを保存"}
+          </button>
+          {hasGoogleBooksApiKey && (
+            <button
+              type="button"
+              data-testid="clear-google-books-api-key-button"
+              disabled={isSaving}
+              onClick={onClearApiKey}
+              className="touch-manipulation rounded-lg border border-slate-700 bg-slate-800 px-3.5 py-2 text-xs font-medium text-slate-200 transition-colors hover:border-rose-500/50 hover:bg-rose-950/50 hover:text-rose-200 disabled:cursor-not-allowed disabled:opacity-40 sm:text-sm"
+            >
+              キーを削除
+            </button>
+          )}
+        </div>
+      </form>
+
+      {hasFeedback && (
+        <p
+          role="status"
+          data-testid="metadata-settings-feedback"
+          className="mt-3 rounded-lg border border-emerald-500/40 bg-emerald-950/40 px-3 py-2 text-xs font-medium text-emerald-300"
+        >
+          {feedbackMessage}
+        </p>
+      )}
+
+      {hasError && (
+        <p
+          role="alert"
+          data-testid="metadata-settings-error"
+          className="mt-3 rounded-lg border border-rose-500/40 bg-rose-950/50 px-3 py-2 text-xs font-medium text-rose-300"
+        >
+          {errorMessage}
+        </p>
+      )}
+    </section>
+  );
 }
