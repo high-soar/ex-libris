@@ -41,7 +41,7 @@ import type {
 } from "../providers/gdrive/types";
 import { AnilistMetadataClient } from "../providers/metadata/anilistMetadataClient";
 import { GoogleBooksMetadataClient } from "../providers/metadata/googleBooksMetadataClient";
-import { NoopMetadataEnrichmentScheduler } from "../providers/metadata/MetadataEnrichmentSchedulerCore";
+import { MetadataEnrichmentSchedulerCore } from "../providers/metadata/MetadataEnrichmentSchedulerCore";
 import { MetadataRequestController } from "../providers/metadata/metadataRequestController";
 import { NdlMetadataClient } from "../providers/metadata/ndlMetadataClient";
 import type {
@@ -56,6 +56,10 @@ import {
   resetDriveSyncState,
   useDriveSyncStateStore,
 } from "../shared/sync/driveSyncStateStore";
+import {
+  resetMetadataEnrichmentState,
+  useMetadataEnrichmentStateStore,
+} from "../shared/sync/metadataEnrichmentStateStore";
 import { db, resetTestDb } from "../storage/db";
 import {
   DexieDriveSyncMetaRepository,
@@ -147,11 +151,14 @@ interface GlobalServicesBuildParams {
   readonly mockMetadataHttpClient?: MockMetadataHttpClient;
   readonly metadataRequestController: MetadataRequestController;
   readonly googleBooksMetadataClient: MetadataProviderClient;
+  readonly metadataEnrichmentScheduler: MetadataEnrichmentScheduler;
 }
 
 const TEST_MOCK_AUTH_STORAGE_KEY = "exLibris:test:mockGoogleAuthSession";
 const TEST_COVER_EXTRACTION_AUTO_RUN_KEY =
   "exLibris:test:coverExtractionAutoRun";
+const TEST_METADATA_ENRICHMENT_AUTO_RUN_KEY =
+  "exLibris:test:metadataEnrichmentAutoRun";
 
 interface PersistedMockGoogleAuthSession {
   readonly email: string;
@@ -241,6 +248,29 @@ function writeTestCoverExtractionAutoRun(enabled: boolean): void {
   }
 }
 
+function readTestMetadataEnrichmentAutoRun(): boolean {
+  try {
+    return (
+      window.sessionStorage.getItem(TEST_METADATA_ENRICHMENT_AUTO_RUN_KEY) ===
+      "1"
+    );
+  } catch {
+    return false;
+  }
+}
+
+function writeTestMetadataEnrichmentAutoRun(enabled: boolean): void {
+  try {
+    if (enabled) {
+      window.sessionStorage.setItem(TEST_METADATA_ENRICHMENT_AUTO_RUN_KEY, "1");
+      return;
+    }
+    window.sessionStorage.removeItem(TEST_METADATA_ENRICHMENT_AUTO_RUN_KEY);
+  } catch {
+    // ストレージアクセスが制限された環境では永続化をスキップする
+  }
+}
+
 function buildGlobalServicesState(
   params: GlobalServicesBuildParams,
 ): ExLibrisServicesState {
@@ -257,12 +287,16 @@ function buildGlobalServicesState(
     resetTestDb: async () => {
       writePersistedMockAuthSession(null);
       writeTestCoverExtractionAutoRun(false);
+      writeTestMetadataEnrichmentAutoRun(false);
       await params.coverExtractionScheduler.resetForTest();
+      await params.metadataEnrichmentScheduler.resetForTest();
       if (isWebDriverEnvironment()) {
         params.coverExtractionScheduler.pause("test-harness");
+        params.metadataEnrichmentScheduler.pause("test-harness");
       }
       params.metadataRequestController.resetForTest();
       resetCoverExtractionState();
+      resetMetadataEnrichmentState();
       resetBookshelfUiState();
       resetDriveSyncState();
       params.mockGoogleAuthAdapter?.reset();
@@ -297,6 +331,16 @@ function buildGlobalServicesState(
         void params.coverExtractionScheduler.syncQueue();
       } else {
         params.coverExtractionScheduler.pause("test-harness");
+      }
+    },
+    metadataEnrichmentScheduler: params.metadataEnrichmentScheduler,
+    setTestMetadataEnrichmentAutoRun: (enabled: boolean) => {
+      writeTestMetadataEnrichmentAutoRun(enabled);
+      if (enabled) {
+        params.metadataEnrichmentScheduler.resume("test-harness");
+        void params.metadataEnrichmentScheduler.syncQueue();
+      } else {
+        params.metadataEnrichmentScheduler.pause("test-harness");
       }
     },
   };
@@ -427,6 +471,34 @@ function createDefaultMetadataHttpClient(): MetadataHttpClient {
   return Capacitor.isNativePlatform()
     ? new CapacitorMetadataHttpClient()
     : new MockMetadataHttpClient();
+}
+
+function createDefaultMetadataEnrichmentScheduler(params: {
+  readonly driveSyncRootsRepo: DriveSyncRootsRepository;
+  readonly seriesRepo: SeriesRepository;
+  readonly volumesRepo: VolumesRepository;
+  readonly ndlClient: MetadataProviderClient;
+  readonly anilistClient: MetadataProviderClient;
+  readonly googleBooksClient: MetadataProviderClient;
+}): MetadataEnrichmentScheduler {
+  const scheduler = new MetadataEnrichmentSchedulerCore({
+    driveSyncRootsRepo: params.driveSyncRootsRepo,
+    seriesRepo: params.seriesRepo,
+    volumesRepo: params.volumesRepo,
+    ndlClient: params.ndlClient,
+    anilistClient: params.anilistClient,
+    googleBooksClient: params.googleBooksClient,
+  });
+
+  if (
+    !Capacitor.isNativePlatform() &&
+    isWebDriverEnvironment() &&
+    !readTestMetadataEnrichmentAutoRun()
+  ) {
+    scheduler.pause("test-harness");
+  }
+
+  return scheduler;
 }
 
 function useStableService<T>(
@@ -782,6 +854,121 @@ export function ServiceProvider({
     createDefaultGoogleBooksMetadataClient,
   );
 
+  const createDefaultEnrichmentScheduler = useCallback(
+    () =>
+      createDefaultMetadataEnrichmentScheduler({
+        driveSyncRootsRepo: resolvedDriveSyncRootsRepo,
+        seriesRepo: resolvedSeriesRepo,
+        volumesRepo: resolvedVolumesRepo,
+        ndlClient: resolvedNdlMetadataClient,
+        anilistClient: resolvedAnilistMetadataClient,
+        googleBooksClient: resolvedGoogleBooksMetadataClient,
+      }),
+    [
+      resolvedDriveSyncRootsRepo,
+      resolvedSeriesRepo,
+      resolvedVolumesRepo,
+      resolvedNdlMetadataClient,
+      resolvedAnilistMetadataClient,
+      resolvedGoogleBooksMetadataClient,
+    ],
+  );
+
+  const defaultEnrichmentSchedulerRef =
+    useRef<MetadataEnrichmentScheduler | null>(null);
+  const [
+    defaultEnrichmentSchedulerVersion,
+    setDefaultEnrichmentSchedulerVersion,
+  ] = useState(0);
+
+  const resolvedMetadataEnrichmentScheduler =
+    useMemo<MetadataEnrichmentScheduler>(() => {
+      void defaultEnrichmentSchedulerVersion;
+      if (metadataEnrichmentScheduler) {
+        return metadataEnrichmentScheduler;
+      }
+      if (!defaultEnrichmentSchedulerRef.current) {
+        defaultEnrichmentSchedulerRef.current =
+          createDefaultEnrichmentScheduler();
+      }
+      return defaultEnrichmentSchedulerRef.current;
+    }, [
+      createDefaultEnrichmentScheduler,
+      defaultEnrichmentSchedulerVersion,
+      metadataEnrichmentScheduler,
+    ]);
+
+  useEffect(() => {
+    if (metadataEnrichmentScheduler !== undefined) {
+      return undefined;
+    }
+    if (defaultEnrichmentSchedulerRef.current === null) {
+      defaultEnrichmentSchedulerRef.current =
+        createDefaultEnrichmentScheduler();
+      setDefaultEnrichmentSchedulerVersion((version) => version + 1);
+    }
+    return () => {
+      defaultEnrichmentSchedulerRef.current?.dispose();
+      defaultEnrichmentSchedulerRef.current = null;
+    };
+  }, [createDefaultEnrichmentScheduler, metadataEnrichmentScheduler]);
+
+  useEffect(() => {
+    const applySnapshot =
+      useMetadataEnrichmentStateStore.getState().applySnapshot;
+    applySnapshot(resolvedMetadataEnrichmentScheduler.getSnapshot());
+    const unsubscribe =
+      resolvedMetadataEnrichmentScheduler.subscribeProgress(applySnapshot);
+    void resolvedMetadataEnrichmentScheduler.syncQueue();
+    return unsubscribe;
+  }, [resolvedMetadataEnrichmentScheduler]);
+
+  useEffect(() => {
+    let prevPhase = useDriveSyncStateStore.getState().phase;
+    if (prevPhase === "syncing") {
+      resolvedMetadataEnrichmentScheduler.pause("drive-sync");
+    }
+    return useDriveSyncStateStore.subscribe((state) => {
+      const nextPhase = state.phase;
+      if (nextPhase === prevPhase) {
+        return;
+      }
+      const wasSyncing = prevPhase === "syncing";
+      prevPhase = nextPhase;
+      if (nextPhase === "syncing") {
+        resolvedMetadataEnrichmentScheduler.pause("drive-sync");
+      } else if (wasSyncing) {
+        resolvedMetadataEnrichmentScheduler.resume("drive-sync");
+        void resolvedMetadataEnrichmentScheduler.syncQueue();
+      }
+    });
+  }, [resolvedMetadataEnrichmentScheduler]);
+
+  useEffect(() => {
+    const handleOnline = (): void => {
+      void resolvedMetadataEnrichmentScheduler.syncQueue();
+    };
+    const handleVisibilityChange = (): void => {
+      if (document.visibilityState !== "visible") {
+        return;
+      }
+      const snapshot = resolvedMetadataEnrichmentScheduler.getSnapshot();
+      if (
+        snapshot.phase === "idle" &&
+        snapshot.pendingCount > 0 &&
+        snapshot.pauseReasons.length === 0
+      ) {
+        void resolvedMetadataEnrichmentScheduler.syncQueue();
+      }
+    };
+    window.addEventListener("online", handleOnline);
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    return () => {
+      window.removeEventListener("online", handleOnline);
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+    };
+  }, [resolvedMetadataEnrichmentScheduler]);
+
   useEffect(() => {
     window.__exLibrisServices = buildGlobalServicesState({
       appBridge: resolvedAppBridge,
@@ -796,6 +983,7 @@ export function ServiceProvider({
       mockMetadataHttpClient: resolvedMockMetadataHttpClient,
       metadataRequestController: resolvedMetadataRequestController,
       googleBooksMetadataClient: resolvedGoogleBooksMetadataClient,
+      metadataEnrichmentScheduler: resolvedMetadataEnrichmentScheduler,
     });
   }, [
     resolvedAppBridge,
@@ -810,6 +998,7 @@ export function ServiceProvider({
     resolvedMockMetadataHttpClient,
     resolvedMetadataRequestController,
     resolvedGoogleBooksMetadataClient,
+    resolvedMetadataEnrichmentScheduler,
   ]);
 
   useEffect(() => {
@@ -827,11 +1016,6 @@ export function ServiceProvider({
       );
     });
   }, [resolvedGoogleAuthBridge, resolvedMockGoogleAuthAdapter]);
-
-  const resolvedMetadataEnrichmentScheduler = useStableService(
-    metadataEnrichmentScheduler,
-    () => new NoopMetadataEnrichmentScheduler(),
-  );
 
   const contextValue = useMemo<ServiceContextValue>(
     () => ({
