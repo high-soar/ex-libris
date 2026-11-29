@@ -43,6 +43,7 @@ related_tests:
   - src/features/settings/DriveSyncExecutionSection.test.tsx
   - src/features/settings/DriveSyncRootsSection.test.tsx
   - src/features/settings/GoogleAccountSection.test.tsx
+  - src/features/settings/MetadataProviderSection.test.tsx
   - src/features/settings/SettingsHeader.test.tsx
   - src/features/settings/SettingsPage.test.tsx
   - src/providers/gdrive/driveSyncEngine.test.ts
