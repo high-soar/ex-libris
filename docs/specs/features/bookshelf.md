@@ -1,8 +1,8 @@
 ---
 type: spec-feature
 title: "仮想本棚ホーム画面仕様書（SCR-01: Bookshelf）"
-description: "SCR-01（/）のダークテーマシェル、手動Drive同期トリガー、4軸基本ソート対応シリーズカードグリッド、「続きを読む」クイック起動（TR-02b）、ビューポート優先の表紙WebP自動抽出・進捗/再試行表示、設定導線・段階別ガイドバナー、ローカルZIP/CBZ選択導線・閲覧履歴、診断ログコピー、およびTR-01/TR-02a/TR-02b/TR-03/TR-05/TR-08/TR-09仕様の正本"
-status: "Review (#124)"
+description: "SCR-01（/）のダークテーマシェル、手動Drive同期トリガー、6軸五十音/多軸ソート＆10msインクリメンタル複合検索（HO-14）、ハイブリッド型ヘッダー🔍検索ダイアログ（優先度2戻る・useModalFocusTrap・背面inert）、シリーズカードグリッド、「続きを読む」クイック起動（TR-02b）、ビューポート優先の表紙WebP自動抽出、設定導線・段階別ガイドバナー、ローカルZIP/CBZ選択導線・閲覧履歴、診断ログコピー、およびTR-01/TR-02a/TR-02b/TR-03/TR-05/TR-08/TR-09仕様の正本"
+status: "Review (#125)"
 updated: "2026-11-29"
 tags:
   [
@@ -11,6 +11,8 @@ tags:
     scr-01,
     series-grid,
     sorting,
+    search,
+    modal,
     cover,
     webp,
     local-zip,
@@ -50,9 +52,11 @@ related_tests:
   - src/features/bookshelf/bookshelfUiStateStore.test.ts
   - src/features/bookshelf/bookshelfViewModel.test.ts
   - src/features/reader/localReaderSessionStore.test.ts
+  - src/shared/bookshelf/seriesOrdering.test.ts
   - src/shared/sync/coverExtractionStateStore.test.ts
   - src/shared/sync/driveSyncStateStore.test.ts
   - src/shared/ui/CoverThumbnail.test.tsx
+  - src/shared/ui/useModalFocusTrap.test.ts
   - src/shared/ui/useViewportVolumeObserver.test.ts
   - src/storage/repositories/readingProgressRepository.test.ts
   - src/storage/repositories/seriesRepository.test.ts
@@ -70,20 +74,21 @@ related_tests:
 
 # 仮想本棚ホーム画面仕様書（`SCR-01`: Bookshelf）
 
-本ドキュメントは、ExLibris のホーム画面 **`SCR-01`（ルートパス `/`）** に関する機能仕様・UI コンポーネント構成・受け入れ条件（`AC-BS-xx`）の正本（Single Source of Truth）です。Phase 3〜`v0.1` の「ローカル ZIP オープン導線 ＋ 最近のローカル閲覧履歴 ＋ 診断ログコピー」および `v0.2 [1/4]`（`#23`）の設定導線・Google Drive 段階別連携バナー、`v0.2 [3/4]`（`#25`）のシリーズカードグリッド・4軸基本ソート・「続きを読む」クイック起動（`TR-02b`）・手動 Drive 同期トリガーの上に、`v0.2 [4/4]`（`#26`）で **ビューポート即時優先の表紙 WebP 自動抽出連携・インプレース差分反映・コンパクト進捗／エラー再試行導線・リーダー遷移時プリエンプション** を統合します。
+本ドキュメントは、ExLibris のホーム画面 **`SCR-01`（ルートパス `/`）** に関する機能仕様・UI コンポーネント構成・受け入れ条件（`AC-BS-xx`）の正本（Single Source of Truth）です。Phase 3〜`v0.1` の「ローカル ZIP オープン導線 ＋ 最近のローカル閲覧履歴 ＋ 診断ログコピー」、`v0.2`（`#23`・`#25`・`#26`）の設定導線・Google Drive 段階別連携バナー・シリーズカードグリッド・「続きを読む」クイック起動（`TR-02b`）・手動 Drive 同期トリガー・ビューポート優先の表紙 WebP 自動抽出の上に、`v0.3 [3/4]`（`#125`）で **6 軸五十音/作者ソート・10ms インクリメンタル複合検索エンジン（`HO-14`）・ハイブリッド型ヘッダー 🔍 検索ダイアログ（優先度 2 戻る・`useModalFocusTrap`・背面 `inert`）** を統合します。
 
 > [!NOTE]
-> `v0.2`（日常実用 MVP）では全有効シリーズのフラットグリッド＋4軸ソート構成とし、`v0.3` で五十音ソート・10ms 複合検索＆ヘッダー検索ダイアログ・カスタム/スマートコレクション基盤を整備した上で、`v0.4` で個人用「高速図書館」本棚 UX（第 0 層書庫エントランス・90°回転集密書架・左右 2 分割ナビ・階層ダイブ・棚板上下スクロール＆仮想化）へ刷新します（[requirements.md §4](../requirements.md#4-全機能カタログとマイルストーン割当マトリクス)）。
+> `v0.3 [3/4]`（`#125`）で五十音/多軸ソート・10ms 複合検索＆ヘッダー検索ダイアログを実装し、続く `v0.3 [4/4]`（`#126`）で `BookshelfFilterCriteria` 契約を共有するカスタム/スマートコレクション基盤を整備した上で、`v0.4` で個人用「高速図書館」本棚 UX（第 0 層書庫エントランス・90°回転集密書架・左右 2 分割ナビ・階層ダイブ・棚板上下スクロール＆仮想化）へ刷新します（[requirements.md §4](../requirements.md#4-全機能カタログとマイルストーン割当マトリクス)）。
 
 ---
 
-## 1. 画面責務とレイアウト構成（`v0.1` 〜 `v0.2 [4/4]`）
+## 1. 画面責務とレイアウト構成（`v0.1` 〜 `v0.3 [3/4]`）
 
 1. **テーマ・シェル**:
    - ダークテーマ統一（背景 `bg-slate-950`、ヘッダー/カード `bg-slate-900`、境界 `border-slate-800`）。下部タブバーは配置しない。
 2. **上部ヘッダー領域（`BookshelfHeader`）**:
    - 左側: アプリ名（`ExLibris`）＋ バージョンバッジ（`vX.Y.Z`：`package.json` 由来の `APP_VERSION`）。
    - 右側アクション群:
+     - **検索ボタン（🔍）**（`data-testid="header-search-button"`, `aria-label="蔵書を検索"` / `v0.3 [3/4]`〜）：タップでモーダル型の蔵書検索ダイアログ（`BookshelfSearchModal`）を開く。有効な Drive シリーズが 1 件以上存在するとき活性（`canSearch === true`）、0 件時は `disabled` とする。メイン本棚へフィルタ適用中（`hasActiveFilter === true`）は視覚的なアクティブインジケータを表示する。
      - **「同期」ボタン**（`data-testid="header-sync-drive-button"`）：手動で `DriveSyncEngine.sync()`（初回または未同期ルート追加時は自動フルスキャン、2 回目以降は `changes.list` 増分差分同期）を起動する。`driveSetupState.kind === "ready" && syncPhase !== "syncing"` のとき活性とし、未連携・有効ルート 0 件・初期確認中・同期実行中は `disabled` とする（同期実行中はスピナーおよび `"同期中..."` ラベルを表示）。**アプリ起動時や画面遷移時の自動バックグラウンド同期は行わず、明示操作時のみ Drive API 通信を実行する（`NFR-03`）**。
      - **「ローカル ZIP を開く」ボタン**（`data-testid="header-open-local-zip-button"`）
      - **「診断ログをコピー」ボタン**（`data-testid="copy-diagnostics-button"`）＋ コピー結果ステータス表示（`data-testid="copy-diagnostics-status"`）
@@ -96,30 +101,33 @@ related_tests:
      - **② 連携済み・有効ルートフォルダ 0 件状態（`"no-roots"`）**: 連携中メールアドレスと「マンガ保管ルートフォルダが未設定です」の案内および **「フォルダを設定する」ボタン**（`data-testid="drive-setup-banner-cta"`, `TR-03`）を表示する。
      - **③ 準備完了状態（`"ready"`：連携済み かつ 有効ルートフォルダ 1 件以上）**: バナーを非表示（`null`）とする。
 4. **仮想本棚データ解決・初回ローディング境界・メイン領域の 3 分岐レイアウト（`NFR-03` ローカル IndexedDB 完結）**:
-   - マウント時および共有同期ストア（`driveSyncStateStore.completedSyncCount`）の更新時に、ネットワーク通信ゼロで `DriveSyncRootsRepository.listActive()`（`enabled === 1` の集合 `enabledRootIds`）→ `VolumesRepository.listVisibleByEnabledRoots(enabledRootIds)` → `SeriesRepository.listActive()` → `ReadingProgressRepository.listByVolumeIds(...)` を結合し、有効巻を 1 冊以上持つシリーズ一覧 `visibleSeries` を構築する。
+   - マウント時および共有同期ストア（`driveSyncStateStore.completedSyncCount`）の更新時に、ネットワーク通信ゼロで `DriveSyncRootsRepository.listActive()`（`enabled === 1` の有効ルート一覧 `activeRoots` および集合 `enabledRootIds`）→ `VolumesRepository.listVisibleByEnabledRoots(enabledRootIds)` → `SeriesRepository.listActive()` → `ReadingProgressRepository.listByVolumeIds(...)` を結合し、有効巻を 1 冊以上持つシリーズ一覧 `visibleSeries`（`publisher`・`label`・`tags`・`rootFolderIds` 含む）を構築する。
    - **初回読込中ローディング境界（エンプティ画面チラつき防止）**: `initialSnapshot === undefined` での通常マウント直後、初回 IndexedDB 本棚読込または Drive 連携状態解決が未完了の間（`!isShelfDataSettled || driveSetupState.kind === "loading"`）は `DriveSyncEmptyState` や `LocalArchiveEmptyState` を先行表示せず、控えめなローディング表示（`data-testid="bookshelf-loading"`）を描画し、解決完了後に以下の 3 分岐へ遷移する（`initialSnapshot` 指定時や `initialDriveSetupState` のみ指定時のテスト・Storybook 決定論注入もサポートする）。
    - **全分岐共通の Web D&D フィードバック ＆ アラート表示**:
      - `<main data-drag-active={String(isDragActive)}>` 領域全体は常時 Web ドラッグ＆ドロップ対応ドロップゾーンとし、ファイルドラッグ中（`isDragActive === true`）は分岐 A / B / C いずれにおいても視覚的ハイライト枠（および分岐 B / C では各エンプティカードのドラッグ強調）を表示する。
      - 対応外拡張子（`.zip` / `.cbz` 以外）が選択またはドロップされた場合は遷移せず、`diagnosticLogger.warn("bookshelf", ...)` へ記録した上でインライン警告メッセージ（`role="alert"`, `data-testid="local-zip-error"`）を表示する（`LocalArchiveEmptyState` 非表示の分岐 A / B でも `<main>` 上部に同 `data-testid="local-zip-error"` アラートを表示する）。
      - 手動同期が失敗して `driveSyncStateStore.errorMessage !== null` となった場合の同期エラーアラート（`role="alert"`, `data-testid="bookshelf-sync-error"`）も、分岐 A では `BookshelfToolbar` 内、分岐 B・分岐 C（同期中の `401 UNAUTHORIZED` 等で `driveSetupState.kind` が `"ready"` → `"unauthenticated"` へ遷移した場合を含む）では `<main>` 上部またはカード内に継続表示し、認証失効に伴う画面分岐変化でエラー通知が消失しないようにする。
    - **分岐 A：有効な Drive シリーズが 1 件以上存在する場合（`isShelfDataSettled && visibleSeries.length > 0`）**:
-     - `LocalArchiveEmptyState`（大きな初期空本棚カード）は非表示（折りたたみ）とし、**`BookshelfToolbar` ＋ `SeriesGridSection`** をメイン表示する（下部に `local:*` 履歴が 1 件以上あれば `RecentLocalHistorySection` を並置する）。
+     - `LocalArchiveEmptyState`（大きな初期空本棚カード）は非表示（折りたたみ）とし、**`BookshelfToolbar` ＋ `SeriesGridSection`** をメイン表示する（フィルタ適用後の該当シリーズが 0 件のときは、`SeriesGridSection` の代わりに絞り込み 0 件案内 `data-testid="bookshelf-filter-empty-state"` と「絞り込みを解除」ボタンを表示する）。下部に `local:*` 履歴が 1 件以上あれば `RecentLocalHistorySection` を並置する。
    - **分岐 B：有効な Drive シリーズが 0 件 かつ Drive 準備完了状態（`isShelfDataSettled && visibleSeries.length === 0 && driveSetupState.kind === "ready"`）**:
      - **`DriveSyncEmptyState`**（`data-testid="drive-sync-empty-state"`）を表示する：「マンガ保管フォルダが設定されています。同期を実行して本棚を作成してください」の案内、プライマリ **「今すぐ同期」ボタン**（`data-testid="empty-state-sync-drive-button"`、同期中はスピナー＆`disabled`）、およびサブ導線の **「ローカル ZIP を開く（.zip / .cbz）」ボタン**（`data-testid="open-local-zip-button"`）を配置する（下部に `local:*` 履歴が 1 件以上あれば `RecentLocalHistorySection` を表示する）。
    - **分岐 C：有効な Drive シリーズが 0 件 かつ 未連携／ルート未設定（`isShelfDataSettled && visibleSeries.length === 0 && driveSetupState.kind !== "ready" && driveSetupState.kind !== "loading"`）**:
      - 従来通り `LocalArchiveEmptyState`（`data-testid="bookshelf-empty"`、目立つ **「ローカル ZIP を開く（.zip / .cbz）」ボタン** `data-testid="open-local-zip-button"` 付き）＋ `RecentLocalHistorySection`（1 件以上時）を表示する。
-5. **本棚ツールバー・4軸基本ソート・シリーズカードグリッド・表紙自動抽出連携（`BookshelfToolbar` / `SeriesGridSection` / `SeriesCard`）**:
+5. **本棚ツールバー・6 軸五十音/作者ソート・アクティブフィルタ表示・シリーズカードグリッド・表紙自動抽出連携（`BookshelfToolbar` / `SeriesGridSection` / `SeriesCard`）**:
    - **`BookshelfToolbar`（`data-testid="bookshelf-toolbar"`）**:
-     - 蔵書件数表示（`data-testid="bookshelf-series-count"`：全 `${visibleSeries.length} 作品 / ${totalVisibleVolumes} 冊`）
+     - 蔵書件数表示（`data-testid="bookshelf-series-count"`）：通常時は `全 ${totalSeriesCount} 作品 / ${totalVolumeCount} 冊`、フィルタ適用時は `絞り込み中: ${filteredSeriesCount} / 全 ${totalSeriesCount} 作品（${filteredVolumeCount} / ${totalVolumeCount} 冊）` を表示する。
+     - **アクティブフィルタ条件チップ ＆ 解除導線**（`hasActiveFilter === true` 時のみ表示）：`data-testid="bookshelf-active-filters"` 内に適用中の条件チップ（キーワード、ルートフォルダ名、読書状態、選択タグ）および **「絞り込み解除」ボタン**（`data-testid="bookshelf-clear-filter-button"`）を表示する。
      - 最終同期日時表示（`data-testid="bookshelf-last-synced"`：`driveSyncStateStore.lastSyncedAt` が存在する場合は `Asia/Tokyo` 固定タイムゾーン `YYYY/MM/DD HH:mm` 形式で表示、未実行時は `"未同期"`、同期完了直後は結果件数サマリを併記、同期失敗時は `role="alert"` `data-testid="bookshelf-sync-error"` を表示）
      - **表紙抽出コンパクトステータス＆再試行導線**（`v0.2 [4/4]`〜）：
        - 全有効巻の表紙抽出が完了かつエラー 0 件（`pendingCount === 0 && errorCount === 0`）の通常時は非表示とし、ツールバーをスッキリ保つ。
        - `pendingCount > 0` または `errorCount > 0` のときのみ、ステータス行（`data-testid="bookshelf-cover-status"`）を表示する：`pendingCount > 0` 時は進捗テキスト（例: `表紙抽出中: ${readyCount} / ${totalCount} 冊`、バックオフ・一時停止中は状態併記）、`errorCount > 0` 時はエラー件数（`表紙未取得: ${errorCount} 冊`）と **「再試行」ボタン**（`data-testid="bookshelf-retry-failed-covers-button"`：Google 連携済み かつ 非同期実行中のとき活性、`coverExtractionScheduler.retryFailedCovers()` を実行）を並置する。
-     - **基本ソート切替セレクト**（`<select data-testid="bookshelf-sort-select" aria-label="並び順">`）：選択状態は `bookshelfUiStateStore.sortOrder`（オンメモリ）で保持し、以下の 4 軸を決定論的タイブレーク付きで提供する：
-       1. **`"lastReadDesc"`（最終読書順：初期値）**: `series.lastReadAt` が非 `null` のシリーズを先に `lastReadAt` 降順で並べ、未読シリーズ（`lastReadAt === null`）は後ろに回して最新追加日時（所属有効巻の最大 `addedAt`、同値時 `series.addedAt`）降順 → `titleReading` 昇順 → `title` 昇順 → `id` 昇順で並べる。
-       2. **`"addedDesc"`（追加順）**: 所属有効巻の最大 `addedAt`（同値時 `series.addedAt`）降順 → `titleReading` 昇順 → `title` 昇順 → `id` 昇順。
-       3. **`"titleAsc"`（タイトル順）**: `series.titleReading` 昇順 → `series.title` 昇順 → `id` 昇順。
-       4. **`"volumeCountDesc"`（巻数順）**: 所属有効巻数（`visibleVolumes.length`）降順 → `titleReading` 昇順 → `title` 昇順 → `id` 昇順。
+     - **6 軸五十音/多軸ソート切替セレクト**（`<select data-testid="bookshelf-sort-select" aria-label="並び順">` / `v0.3 [3/4]`〜）：選択状態は `bookshelfUiStateStore.sortOrder`（オンメモリ）で保持する。日本語五十音比較は `Intl.Collator("ja", { sensitivity: "base", numeric: true })`（清音/濁音/半濁音/小書き仮名・数値自然順対応）に統一し、以下の 6 軸を決定論的タイブレーク付きで提供する（`publishedDate` 発売日ソートは現行スキーマ対象外）：
+       1. **`"lastReadDesc"`（最近読んだ順：初期値）**: `series.lastReadAt` が非 `null` のシリーズを先に `lastReadAt` 降順で並べ、未読シリーズ（`lastReadAt === null`）は後ろに回して最新追加日時（所属有効巻の最大 `addedAt`、同値時 `series.addedAt`）降順 → `titleAsc` タイブレーク。
+       2. **`"addedDesc"`（追加日順）**: 所属有効巻の最大 `addedAt`（同値時 `series.addedAt`）降順 → `titleAsc` タイブレーク。
+       3. **`"titleAsc"`（五十音順（あ→ん））**: `series.titleReading` 五十音昇順 → `series.title` 五十音昇順 → `seriesId` 昇順。
+       4. **`"titleDesc"`（五十音逆順（ん→あ））**: `series.titleReading` 五十音降順 → `series.title` 五十音降順 → `seriesId` 昇順。
+       5. **`"authorAsc"`（作者順（あ→ん））**: 先頭非空著者（`authors.find((author) => author.trim().length > 0)?.trim() ?? ""`）の五十音昇順（著者未設定シリーズは常に末尾） → `titleAsc` タイブレーク。
+       6. **`"volumeCountDesc"`（巻数が多い順）**: 所属有効巻数（`visibleVolumes.length`）降順 → `titleAsc` タイブレーク。
    - **`SeriesCard`（`data-testid="series-card"`, `data-series-id={item.seriesId}`）とビューポート優先抽出・インプレース反映**:
      - **代表表紙サムネイル（`CoverThumbnail`）**: `series.representativeVolumeId` が所属有効巻内に存在する場合はその巻、なければ所属有効巻の先頭巻（`visibleVolumes[0]`）を採用する。`coverStatus === "ready" && coverBlob !== null` の場合は `URL.createObjectURL(coverBlob)` 画像（`loading="lazy"`, `decoding="async"`）を表示し（アンマウント・Blob 変化時に `URL.revokeObjectURL` 必須）、それ以外はタイトル・巻数バッジ付きのプレースホルダ（`coverStatus === "error"` 時は `"取得失敗"` バッジ `data-testid="cover-thumbnail-error-badge"` 付き）を表示する。
      - **`IntersectionObserver` 昇格とインプレース差分反映（再試行時の `"pending"` 復帰含む）**: 代表表紙巻が `coverStatus === "pending"` のカードには `data-cover-volume-id={representativeVolume.id}` を付与し、`useViewportVolumeObserver`（`IntersectionObserver` `rootMargin: "200px 0px"`、未定義環境は no-op、`pending` 対象集合の変化に追従して監視要素を再走査・完了 ID を除外）で可視集合を `coverExtractionScheduler.setViewportVolumeIds("bookshelf", visibleIds)` へ通知して `viewport-high` で即時優先抽出させる。`BookshelfPage` は `subscribeVolumeUpdated` で `"pending" | "ready" | "error"` の更新通知を受け取り、IndexedDB 全件再取得を行わず該当 `representativeVolume.id` を持つカードのみインプレース更新する（再試行時は即座に `"pending"` 表示＋`data-cover-volume-id` 付与へ復帰して画面内カードが `viewport-high` へ再昇格し、かつ他カードの `Blob` 参照変化による `ObjectURL` 再生成チラつきを防ぐ）。
@@ -129,7 +137,24 @@ related_tests:
        1. 所属有効巻のうち `readStatus === "reading"` が 1 冊以上ある場合：`lastReadAt` が最大の巻（同値時は巻順先頭）、ラベル **`「続きを読む (${volumeLabel})」`**。
        2. `"reading"` が無く未読了（`"unread"` または進捗未保存）の巻がある場合：巻順先頭の未読了巻、ラベルは既読了巻 0 冊なら **`「読む (${volumeLabel})」`**、1 冊以上なら **`「次を読む (${volumeLabel})」`**。
        3. 全有効巻が `"completed"` の場合：巻順先頭巻（`visibleVolumes[0]`）、ラベル **`「最初から読む」`**。
-6. **最近のローカル閲覧履歴セクション（`data-testid="recent-local-history-section"` / `v0.1`〜）**:
+6. **10ms インクリメンタル複合検索エンジン ＆ ハイブリッド型ヘッダー 🔍 検索ダイアログ（`bookshelfSearchEngine` / `BookshelfSearchModal` / `v0.3 [3/4]`〜）**:
+   - **複合検索条件契約（`BookshelfFilterCriteria`：`#126` スマートコレクション共有型）**:
+     - `query: string`：NFKC・カタカナ→ひらがな統一・小文字化・空白正規化（`textNormalization.ts` 基盤）の上、スペース区切り全トークン **AND 一致**。検索対象フィールドは `title`・`titleReading`・`authors`・`publisher`・`label`・`tags`（`synopsis`・`rawFileName` はノイズ防止および高速化のため除外）。
+     - `rootFolderId: string | null`：`null` で全有効ルート対象、個別 `folderId` 指定時は当該ルートに有効巻を 1 冊以上持つシリーズ（複数ルート跨ぎ含む）を一致とする（`v0.4` の「館」スコープへそのまま連動）。
+     - `readStatus: "all" | ReadStatus`：`"all"` / `"unread"` / `"reading"` / `"completed"`。
+     - `tags: readonly string[]`：選択した全タグを含むシリーズのみ一致（**複数選択 AND 結合**）。
+   - **事前構築検索インデックス（`SeriesSearchIndex` / `NFR-03`・`HO-14`）**:
+     - `BookshelfPage` は `useMemo` で `buildSeriesSearchIndex(seriesItems)` を構築し、各シリーズの正規化済み単一検索文字列 `searchableText`・`rootFolderIdSet`・`tagSet` を保持する。入力キーストロークごとの検索＋6 軸ソート（`searchAndSortSeries`）はネットワーク通信ゼロかつ 5,000 冊（500 シリーズ × 10 巻）規模でも **50ms 以内（目標 10ms 台）** で完了する。
+   - **ハイブリッド型検索ダイアログ（`BookshelfSearchModal`）**:
+     - `role="dialog"`, `aria-modal="true"`, `useModalFocusTrap`（`useLayoutEffect`＋`fallbackFocusRef`）を備え、表示中は `BookshelfPage` の背面コンテンツラッパーへ `inert={isSearchModalOpen}` を設定し、`AppShell` の `onRegisterModalBack` へ閉鎖ハンドラを登録する（`Escape`・バックドロップクリック・Android ハードウェア戻る優先度 2 で閉鎖）。
+     - キーワード入力（`data-testid="bookshelf-search-input"`＋クリアボタン）、ルートフォルダ切替（`data-testid="bookshelf-search-root-select"`）、読書状態チップ、利用可能タグ複数選択チップ（`availableTags` が 1 件以上のとき表示）を提供する。
+     - インクリメンタル結果リストは DOM 負荷対策として **上位 50 件上限**（`SEARCH_MODAL_MAX_PREVIEW_ITEMS = 50`）とし、各結果行（`data-testid="bookshelf-search-result-item"`）から直接 **シリーズ詳細遷移（`TR-01`）** および **クイックリーダー起動（`TR-02b`）** を実行できる。50 件超過時は `data-testid="bookshelf-search-overflow-notice"` で「他 ${totalCount - 50} 件の結果があります。『本棚に適用』で全件確認できます」と案内し、0 件時は `data-testid="bookshelf-search-empty"` を表示する。
+     - フッターの **「条件をリセット」** でダイアログ条件を初期化し、**「本棚に適用」** でメイン本棚グリッドへ絞り込みを反映してダイアログを閉じ（`window.scrollTo(0, 0)`）、`bookshelfUiStateStore` に `appliedFilter` と `searchDraftFilter` を保持する。
+   - **フィルタ同期・解除および失効ルート正規化ルール**:
+     - ダイアログ起動時：`!hasActiveBookshelfFilter(searchDraftFilter) && hasActiveBookshelfFilter(appliedFilter)` の場合は `setSearchDraftFilter(appliedFilter)` で同期する（ダイアログ内で編集済みの下書き条件がある場合はそのまま再開）。
+     - ツールバーまたはフィルタ 0 件案内からの「絞り込み解除」実行時：`resetSearchFilters()` を呼び出し、`appliedFilter` と `searchDraftFilter` の双方を `EMPTY_BOOKSHELF_FILTER_CRITERIA` へリセットする。
+     - `SCR-04` でのルート無効化・削除後に `TR-09` 復帰した場合などの整合性維持のため、`loadShelfData()` 完了時に `activeRoots` に存在しない `rootFolderId` が `appliedFilter` または `searchDraftFilter` に設定されていた場合は、該当側の `rootFolderId` のみを `null`（全ルート）へ自動リセットする（他条件 `query`/`readStatus`/`tags` は維持）。
+7. **最近のローカル閲覧履歴セクション（`data-testid="recent-local-history-section"` / `v0.1`〜）**:
    - `BookshelfPage` マウント時に `ReadingProgressRepository.listRecentLocal(10)` を取得し、**有効な `local:*` 履歴が 1 件以上存在する場合のみ** メイン領域の下部に最新 10 件（`lastReadAt` 降順）を表示する（**0 件時はセクション自体を非表示** とする）。
    - ヘッダーに見出し「最近のローカル閲覧履歴」、案内文「同じ `.zip` / `.cbz` ファイルを再選択すると、前回のページから自動レジュームします」、および `local:*` レコードのみを一括消去する **「履歴をクリア」ボタン**（`data-testid="clear-local-history-button"`）を配置する。
    - 各履歴行（`data-testid="recent-local-history-item"`）には以下を配置する：
@@ -148,52 +173,59 @@ related_tests:
 2. **ローカル一時 ZIP セッション保持と即時プリエンプション遷移（`TR-02a`）**:
    - 有効な `.zip` / `.cbz` `File` が選択されたら、オンメモリセッションストア（`useLocalReaderSessionStore`）へ `{ file, fileName: file.name, fileSize: file.size }` を格納し、`coverExtractionScheduler.pause("reader")`・`metadataRequestController.pause("reader")`・`metadataEnrichmentScheduler.pause("reader")` を同期呼び出ししてバックグラウンド表紙・書誌通信を即座に中断した上で、直ちに `/read/local` へ遷移（`router.navigate("/read/local")`）する。
    - 遷移先の `ReaderPage` にて `local:${file.name}:${file.size}` をキーに `zipIndexCache`（0 RTT 目次復元）および `readingProgress`（保存済み `currentPageIndex` と `spreadPageOffset` の自動レジューム）を参照・更新する。
-3. **サブ画面・リーダー遷移、書誌インプレース反映とソート順・スクロール位置復元（`TR-01` / `TR-02b` / `TR-03` ↔ `TR-05` / `TR-08` / `TR-09`）**:
-   - `BookshelfPage` は `metadataEnrichmentScheduler.subscribeSeriesUpdated` を購読し、バックグラウンド書誌自動補完完了時に該当シリーズの `authors` / `titleReading` 等をインプレース反映する（他カードの `Blob` 参照同一性とスクロール位置を保護）。
-   - `SCR-01` からシリーズ詳細（`TR-01`：あわせて `clearSeriesDetailScroll()` を実行）、クイック起動リーダー（`TR-02b`：あわせて `coverExtractionScheduler.pause("reader")`・`metadataRequestController.pause("reader")`・`metadataEnrichmentScheduler.pause("reader")` を実行）、または設定画面（`TR-03`）へ遷移する際、オンメモリ UI 状態ストア（`bookshelfUiStateStore`）に現在の `window.scrollY` を保存する（選択中の `sortOrder` も同ストアで継続保持される）。
+3. **サブ画面・リーダー遷移、書誌インプレース反映とソート順・検索/フィルタ・スクロール位置復元（`TR-01` / `TR-02b` / `TR-03` ↔ `TR-05` / `TR-08` / `TR-09`）**:
+   - `BookshelfPage` は `metadataEnrichmentScheduler.subscribeSeriesUpdated` を購読し、バックグラウンド書誌自動補完完了時に該当シリーズの `title` / `titleReading` / `authors` / `publisher` / `label` / `tags` をインプレース反映する（他カードの `Blob` 参照同一性とスクロール位置を保護しつつ検索インデックスを最新化）。
+   - `SCR-01` からシリーズ詳細（`TR-01`：あわせて `clearSeriesDetailScroll()` を実行）、クイック起動リーダー（`TR-02b`：あわせて `coverExtractionScheduler.pause("reader")`・`metadataRequestController.pause("reader")`・`metadataEnrichmentScheduler.pause("reader")` を実行）、または設定画面（`TR-03`）へ遷移する際、オンメモリ UI 状態ストア（`bookshelfUiStateStore`）に現在の `window.scrollY` を保存する（選択中の `sortOrder`・`appliedFilter`・`searchDraftFilter` も同ストアで継続保持される。検索ダイアログ経由の遷移時はダイアログ自体は閉じた状態へ戻す）。
    - `SCR-02`（`TR-05`）・`SCR-03`（`TR-08`：`AppShell` で `coverExtractionScheduler.resume("reader")`・`metadataRequestController.resume("reader")`・`metadataEnrichmentScheduler.resume("reader")` が連動実行）・`SCR-04`（`TR-09`）から `/` へ復帰した際、`BookshelfPage` は **Drive 連携状態確認（`isDriveSetupSettled`）・ローカル履歴取得（`isRecentHistorySettled`）・仮想本棚データ取得（`isShelfDataSettled`）の 3 つすべてが完了した時点** で `window.scrollTo(0, savedScrollY)` を実行し、`clearScrollY()` で消費クリアする（グリッド描画完了前の高さ不足によるスクロール位置ロストを防止する）。
 
 ---
 
 ## 3. コンポーネント構成と親子分離（1対1 Story / UT 対象）
 
-| モジュール / コンポーネント | ファイルパス                                           | 責務（テスト分離方針）                                                                                                       |
-| :-------------------------- | :----------------------------------------------------- | :--------------------------------------------------------------------------------------------------------------------------- |
-| `bookshelfViewModel`        | `src/features/bookshelf/bookshelfViewModel.ts`         | シリーズカード集約、代表表紙解決、`resolveQuickLaunchVolume`、4軸決定論ソート、同期日時/バイトサイズ整形純関数群             |
-| `bookshelfUiStateStore`     | `src/features/bookshelf/bookshelfUiStateStore.ts`      | `SCR-01` `scrollY`・`sortOrder` および `SCR-02` `seriesDetailScroll` を保持するオンメモリ Zustand ストア                     |
-| `driveSyncStateStore`       | `src/shared/sync/driveSyncStateStore.ts`               | `SCR-01` / `SCR-04` 横断の Drive 手動同期状態（実行中・最終同期日時・結果・エラー・完了カウンタ）を管理する Zustand ストア   |
-| `coverExtractionStateStore` | `src/shared/sync/coverExtractionStateStore.ts`         | `SCR-01` / `SCR-02` / `SCR-04` 横断の表紙 WebP 自動抽出進捗・待機/エラー冊数スナップショットを保持する Zustand ストア        |
-| `CoverThumbnail`            | `src/shared/ui/CoverThumbnail.tsx`                     | `coverBlob` の `URL.createObjectURL` / `URL.revokeObjectURL` 厳格管理、`error` 識別バッジ、未抽出時プレースホルダ描画        |
-| `useViewportVolumeObserver` | `src/shared/ui/useViewportVolumeObserver.ts`           | `data-cover-volume-id` 要素の `IntersectionObserver` 監視による `viewport-high` 表紙抽出優先度同期フック                     |
-| `BookshelfPage`             | `src/features/bookshelf/BookshelfPage.tsx`             | ローカル ZIP 検証、`TR-01`〜`TR-03` スクロール保持＆プリエンプション、表紙インプレース更新・`IntersectionObserver` 統合      |
-| `BookshelfHeader`           | `src/features/bookshelf/BookshelfHeader.tsx`           | タイトル、バージョン、手動「同期」ボタン、「ローカル ZIP を開く」、診断ログコピー、「設定」ボタン（Pure Presentational）     |
-| `DriveSetupBanner`          | `src/features/bookshelf/DriveSetupBanner.tsx`          | Google 未連携／有効ルートフォルダ 0 件時の段階別ガイドバナー（準備完了・初期確認中は `null`、Pure Presentational）           |
-| `BookshelfToolbar`          | `src/features/bookshelf/BookshelfToolbar.tsx`          | 作品・冊数サマリ、最終同期日時・同期エラー表示、表紙抽出進捗／エラー再試行導線、4軸ソート切替セレクト（Pure Presentational） |
-| `SeriesGridSection`         | `src/features/bookshelf/SeriesGridSection.tsx`         | レスポンシブシリーズカードグリッド描画（Pure Presentational）                                                                |
-| `SeriesCard`                | `src/features/bookshelf/SeriesCard.tsx`                | 代表表紙、作品名・著者・巻数・進捗バッジ、詳細遷移（`TR-01`）＆クイック起動ボタン（`TR-02b`）（Pure Presentational）         |
-| `DriveSyncEmptyState`       | `src/features/bookshelf/DriveSyncEmptyState.tsx`       | Drive 準備完了かつ有効蔵書 0 件時の「今すぐ同期」CTA カード＋ローカル ZIP サブ導線（Pure Presentational）                    |
-| `LocalArchiveEmptyState`    | `src/features/bookshelf/LocalArchiveEmptyState.tsx`    | 未連携/未設定時の空本棚カード、目立つ「ローカル ZIP を開く」CTA、D&D ガイド、不正拡張子エラー表示                            |
-| `RecentLocalHistorySection` | `src/features/bookshelf/RecentLocalHistorySection.tsx` | 直近ローカル閲覧履歴（最大10件、0件時 `null`、進捗バー、再選択導線、個別削除・一括クリア）                                   |
+| モジュール / コンポーネント | ファイルパス                                           | 責務（テスト分離方針）                                                                                                                                               |
+| :-------------------------- | :----------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `seriesOrdering`            | `src/shared/bookshelf/seriesOrdering.ts`               | `Intl.Collator("ja", { sensitivity: "base", numeric: true })` による 6 軸五十音/多軸決定論ソート・代表表紙解決純関数群                                               |
+| `bookshelfSearchEngine`     | `src/shared/bookshelf/bookshelfSearchEngine.ts`        | `BookshelfFilterCriteria` 契約、検索テキスト正規化、事前正規化 `SeriesSearchIndex`、複合フィルタ＋ソート、利用可能タグ集約、5,000 冊 UT ベンチマーク                 |
+| `bookshelfViewModel`        | `src/features/bookshelf/bookshelfViewModel.ts`         | シリーズカード集約（`publisher`/`label`/`tags`/`rootFolderIds` 含む）、代表表紙解決、`resolveQuickLaunchVolume`、同期日時/バイトサイズ整形純関数群                   |
+| `bookshelfUiStateStore`     | `src/features/bookshelf/bookshelfUiStateStore.ts`      | `SCR-01` `scrollY`・`sortOrder`・`appliedFilter`・`searchDraftFilter` および `SCR-02` `seriesDetailScroll` を保持するオンメモリ Zustand ストア                       |
+| `driveSyncStateStore`       | `src/shared/sync/driveSyncStateStore.ts`               | `SCR-01` / `SCR-04` 横断の Drive 手動同期状態（実行中・最終同期日時・結果・エラー・完了カウンタ）を管理する Zustand ストア                                           |
+| `coverExtractionStateStore` | `src/shared/sync/coverExtractionStateStore.ts`         | `SCR-01` / `SCR-02` / `SCR-04` 横断の表紙 WebP 自動抽出進捗・待機/エラー冊数スナップショットを保持する Zustand ストア                                                |
+| `CoverThumbnail`            | `src/shared/ui/CoverThumbnail.tsx`                     | `coverBlob` の `URL.createObjectURL` / `URL.revokeObjectURL` 厳格管理、`error` 識別バッジ、未抽出時プレースホルダ描画                                                |
+| `useViewportVolumeObserver` | `src/shared/ui/useViewportVolumeObserver.ts`           | `data-cover-volume-id` 要素の `IntersectionObserver` 監視による `viewport-high` 表紙抽出優先度同期フック                                                             |
+| `BookshelfPage`             | `src/features/bookshelf/BookshelfPage.tsx`             | ローカル ZIP 検証、`TR-01`〜`TR-03` スクロール/検索状態保持＆プリエンプション、検索インデックス＆モーダル統合（`inert`・優先度 2 戻る）、表紙/書誌インプレース更新   |
+| `BookshelfHeader`           | `src/features/bookshelf/BookshelfHeader.tsx`           | タイトル、バージョン、🔍 検索ボタン（活性/非活性・フィルタ適用中強調）、手動「同期」、「ローカル ZIP を開く」、診断ログコピー、「設定」ボタン（Pure Presentational） |
+| `DriveSetupBanner`          | `src/features/bookshelf/DriveSetupBanner.tsx`          | Google 未連携／有効ルートフォルダ 0 件時の段階別ガイドバナー（準備完了・初期確認中は `null`、Pure Presentational）                                                   |
+| `BookshelfToolbar`          | `src/features/bookshelf/BookshelfToolbar.tsx`          | 作品・冊数サマリ（絞り込み中件数対応）、アクティブフィルタ条件チップ＆解除ボタン、最終同期日時・同期エラー、表紙抽出進捗／再試行、6 軸ソート切替セレクト             |
+| `BookshelfSearchModal`      | `src/features/bookshelf/BookshelfSearchModal.tsx`      | ハイブリッド型蔵書検索ダイアログ（キーワード・ルート・状態・タグ複数 AND、上位 50 件プレビュー＆直接起動/詳細遷移、「本棚に適用」、`useModalFocusTrap`）             |
+| `SeriesGridSection`         | `src/features/bookshelf/SeriesGridSection.tsx`         | レスポンシブシリーズカードグリッド描画（Pure Presentational）                                                                                                        |
+| `SeriesCard`                | `src/features/bookshelf/SeriesCard.tsx`                | 代表表紙、作品名・著者・巻数・進捗バッジ、詳細遷移（`TR-01`）＆クイック起動ボタン（`TR-02b`）（Pure Presentational）                                                 |
+| `DriveSyncEmptyState`       | `src/features/bookshelf/DriveSyncEmptyState.tsx`       | Drive 準備完了かつ有効蔵書 0 件時の「今すぐ同期」CTA カード＋ローカル ZIP サブ導線（Pure Presentational）                                                            |
+| `LocalArchiveEmptyState`    | `src/features/bookshelf/LocalArchiveEmptyState.tsx`    | 未連携/未設定時の空本棚カード、目立つ「ローカル ZIP を開く」CTA、D&D ガイド、不正拡張子エラー表示                                                                    |
+| `RecentLocalHistorySection` | `src/features/bookshelf/RecentLocalHistorySection.tsx` | 直近ローカル閲覧履歴（最大10件、0件時 `null`、進捗バー、再選択導線、個別削除・一括クリア）                                                                           |
 
-- **親子分離 UT**: 親 `BookshelfPage` の単体テストでは直下の子コンポーネント（`BookshelfHeader`, `DriveSetupBanner`, `BookshelfToolbar`, `SeriesGridSection`, `DriveSyncEmptyState`, `LocalArchiveEmptyState`, `RecentLocalHistorySection`）をすべて `vi.spyOn(...).mockImplementation(() => null)` で完全分離する。`SeriesGridSection` の単体テストでは `SeriesCard` を、`SeriesCard` の単体テストでは `CoverThumbnail` をそれぞれ `vi.spyOn` で分離する。
-- **Storybook / VRT 決定論性保証**: `BookshelfPage.stories.tsx`（および `AppProps.initialBookshelfSnapshot` 経由の `App.stories.tsx` ホーム表示ストーリー）では、非同期 IndexedDB / Auth / 表紙抽出スケジューラによる VRT フレークを防ぐため、`BookshelfPageInitialSnapshot`（固定 `lastSyncedAt`・シリーズ配列・ソート順・同期状態・オプショナル `coverExtractionState` を同期注入し初期非同期フェッチおよびスケジューラ購読をスキップする Prop）を設け、1280px / 375px VRT を 100% 決定論的に描画する。
+- **親子分離 UT**: 親 `BookshelfPage` の単体テストでは直下の子コンポーネント（`BookshelfHeader`, `DriveSetupBanner`, `BookshelfToolbar`, `BookshelfSearchModal`, `SeriesGridSection`, `DriveSyncEmptyState`, `LocalArchiveEmptyState`, `RecentLocalHistorySection`）をすべて `vi.spyOn(...).mockImplementation(() => null)` で完全分離する。`SeriesGridSection` の単体テストでは `SeriesCard` を、`SeriesCard` の単体テストでは `CoverThumbnail` をそれぞれ `vi.spyOn` で分離する。
+- **Storybook / VRT 決定論性保証**: `BookshelfPage.stories.tsx`（および `AppProps.initialBookshelfSnapshot` 経由の `App.stories.tsx` ホーム表示ストーリー）では、非同期 IndexedDB / Auth / 表紙抽出スケジューラによる VRT フレークを防ぐため、`BookshelfPageInitialSnapshot`（固定 `lastSyncedAt`・シリーズ配列・`activeRoots`・ソート順・`appliedFilter`・`searchModalOpen`・`searchDraftFilter`・同期状態・オプショナル `coverExtractionState` を同期注入し初期非同期フェッチおよびスケジューラ購読をスキップする Prop）を設け、1280px / 375px VRT を 100% 決定論的に描画する。
 
 ---
 
 ## 4. 受け入れ条件（`AC-BS-xx`）
 
-|   AC ID    | 受け入れ条件                                                                                                                                                                                                                                                                                 |
-| :--------: | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `AC-BS-01` | `SCR-01`（`/`）のヘッダー（および蔵書 0 件時のメインカード）から「ローカル ZIP を開く」操作で `.zip` / `.cbz` ファイルを選択できる。                                                                                                                                                         |
-| `AC-BS-02` | Web ブラウザ上で `.zip` / `.cbz` ファイルをドロップゾーンへドラッグ＆ドロップして開くことができる（Drive 蔵書表示中も有効）。                                                                                                                                                                |
-| `AC-BS-03` | `.zip` / `.cbz` 以外のファイルが選択・ドロップされた場合は遷移せず、画面状態にかかわらずインラインエラー（`role="alert"`, `data-testid="local-zip-error"`）を表示する。                                                                                                                      |
-| `AC-BS-04` | 有効な `.zip` / `.cbz` ファイル選択時にオンメモリセッションが更新され、表紙抽出キューを一時停止した上で `/read/local`（`SCR-03`）へ遷移する（`TR-02a`）。                                                                                                                                    |
-| `AC-BS-05` | 診断ログコピー機能（`data-testid="copy-diagnostics-button"`）および VRT（1280px / 375px）が引き続き 100% 正常動作する。                                                                                                                                                                      |
-| `AC-BS-06` | `local:*` の閲覧履歴が 1 件以上ある場合のみ最新 10 件（`lastReadAt` 降順）の進捗・ステータス一覧を表示し、行選択でのピッカー起動・個別履歴削除・一括クリアが動作する（0件時は非表示）。                                                                                                      |
-| `AC-BS-07` | ヘッダー「設定」ボタンおよび段階別ガイドバナー（① Google 未連携、② 連携済み・有効ルートフォルダ 0 件、両方充足時は非表示）から `/settings` へ遷移（`TR-03`）でき、復帰時（`TR-09`）に `SCR-01` のスクロール位置が復元される。                                                                |
-| `AC-BS-08` | アプリ起動時・画面遷移時は自動フォルダ同期を行わず（`NFR-03`）、Google 連携済み かつ 有効ルート 1 件以上のときヘッダー「同期」ボタン（蔵書 0 件時は `DriveSyncEmptyState` の「今すぐ同期」CTA も含む）から手動同期を実行・状態共有できる。                                                   |
-| `AC-BS-09` | 有効な同期ルート所属かつ `isTrashed === 0` の巻を 1 冊以上持つシリーズのみがローカル IndexedDB から高速表示され、大きな初期空本棚カードは自動的に折りたたまれる（ルート一時無効化時は該当巻・空シリーズが即座に表示対象から除外される）。                                                    |
-| `AC-BS-10` | 「最終読書順（初期値・未読は後ろで追加順）」「追加順」「タイトル順」「巻数順」の 4 軸でシリーズ一覧を即時ソートでき、`SCR-02` / `SCR-03` / `SCR-04` との往復遷移（`TR-05` / `TR-08` / `TR-09`）後もソート順とスクロール位置が復元される。                                                    |
-| `AC-BS-11` | 各シリーズカードの本体選択で `/series/:seriesId` へ遷移（`TR-01`）でき、カード上のクイック起動ボタン（`TR-02b`）で表紙抽出キューを一時停止しつつ「①最新読書中巻 → ②最小未読巻 → ③全巻読了時は先頭巻」を決定論的に `/read/volume/:volumeId` で直接起動できる。                                |
-| `AC-BS-12` | 代表表紙（`representativeVolumeId` 優先、なければ先頭巻）について、`coverBlob` 準備完了時は `ObjectURL` 画像（厳格 `revokeObjectURL` 付き）、未抽出時はプレースホルダ（`error` 時は「取得失敗」バッジ付き）を表示し、全 TSX/TS が 1対1 Story/UT・100% カバレッジ・VRT を PASS する。         |
-| `AC-BS-13` | `SCR-01` で可視領域の `pending` 代表表紙が `IntersectionObserver` により `viewport-high` へ昇格して他カードの `ObjectURL` を再生成することなくインプレース反映され、抽出中またはエラー存在時のみ `BookshelfToolbar` に進捗／エラー件数と「再試行」ボタンが表示される（全件完了時は非表示）。 |
+|   AC ID    | 受け入れ条件                                                                                                                                                                                                                                                                                                                                                                               |
+| :--------: | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `AC-BS-01` | `SCR-01`（`/`）のヘッダー（および蔵書 0 件時のメインカード）から「ローカル ZIP を開く」操作で `.zip` / `.cbz` ファイルを選択できる。                                                                                                                                                                                                                                                       |
+| `AC-BS-02` | Web ブラウザ上で `.zip` / `.cbz` ファイルをドロップゾーンへドラッグ＆ドロップして開くことができる（Drive 蔵書表示中も有効）。                                                                                                                                                                                                                                                              |
+| `AC-BS-03` | `.zip` / `.cbz` 以外のファイルが選択・ドロップされた場合は遷移せず、画面状態にかかわらずインラインエラー（`role="alert"`, `data-testid="local-zip-error"`）を表示する。                                                                                                                                                                                                                    |
+| `AC-BS-04` | 有効な `.zip` / `.cbz` ファイル選択時にオンメモリセッションが更新され、表紙抽出キューを一時停止した上で `/read/local`（`SCR-03`）へ遷移する（`TR-02a`）。                                                                                                                                                                                                                                  |
+| `AC-BS-05` | 診断ログコピー機能（`data-testid="copy-diagnostics-button"`）および VRT（1280px / 375px）が引き続き 100% 正常動作する。                                                                                                                                                                                                                                                                    |
+| `AC-BS-06` | `local:*` の閲覧履歴が 1 件以上ある場合のみ最新 10 件（`lastReadAt` 降順）の進捗・ステータス一覧を表示し、行選択でのピッカー起動・個別履歴削除・一括クリアが動作する（0件時は非表示）。                                                                                                                                                                                                    |
+| `AC-BS-07` | ヘッダー「設定」ボタンおよび段階別ガイドバナー（① Google 未連携、② 連携済み・有効ルートフォルダ 0 件、両方充足時は非表示）から `/settings` へ遷移（`TR-03`）でき、復帰時（`TR-09`）に `SCR-01` のスクロール位置が復元される。                                                                                                                                                              |
+| `AC-BS-08` | アプリ起動時・画面遷移時は自動フォルダ同期を行わず（`NFR-03`）、Google 連携済み かつ 有効ルート 1 件以上のときヘッダー「同期」ボタン（蔵書 0 件時は `DriveSyncEmptyState` の「今すぐ同期」CTA も含む）から手動同期を実行・状態共有できる。                                                                                                                                                 |
+| `AC-BS-09` | 有効な同期ルート所属かつ `isTrashed === 0` の巻を 1 冊以上持つシリーズのみがローカル IndexedDB から高速表示され、大きな初期空本棚カードは自動的に折りたたまれる（ルート一時無効化時は該当巻・空シリーズが即座に表示対象から除外される）。                                                                                                                                                  |
+| `AC-BS-10` | `Intl.Collator("ja", { sensitivity: "base", numeric: true })` を用いた 6 軸（最近読んだ順［初期値・未読は後ろで追加順］・追加日順・五十音順［あ→ん］・五十音逆順［ん→あ］・作者順［あ→ん・著者未設定は末尾］・巻数が多い順）で決定論的に即時ソートでき、`SCR-02` / `SCR-03` / `SCR-04` との往復遷移（`TR-05` / `TR-08` / `TR-09`）後もソート順・適用フィルタ・スクロール位置が復元される。 |
+| `AC-BS-11` | 各シリーズカードの本体選択で `/series/:seriesId` へ遷移（`TR-01`）でき、カード上のクイック起動ボタン（`TR-02b`）で表紙抽出キューを一時停止しつつ「①最新読書中巻 → ②最小未読巻 → ③全巻読了時は先頭巻」を決定論的に `/read/volume/:volumeId` で直接起動できる。                                                                                                                              |
+| `AC-BS-12` | 代表表紙（`representativeVolumeId` 優先、なければ先頭巻）について、`coverBlob` 準備完了時は `ObjectURL` 画像（厳格 `revokeObjectURL` 付き）、未抽出時はプレースホルダ（`error` 時は「取得失敗」バッジ付き）を表示し、全 TSX/TS が 1対1 Story/UT・100% カバレッジ・VRT を PASS する。                                                                                                       |
+| `AC-BS-13` | `SCR-01` で可視領域の `pending` 代表表紙が `IntersectionObserver` により `viewport-high` へ昇格して他カードの `ObjectURL` を再生成することなくインプレース反映され、抽出中またはエラー存在時のみ `BookshelfToolbar` に進捗／エラー件数と「再試行」ボタンが表示される（全件完了時は非表示）。                                                                                               |
+| `AC-BS-14` | ヘッダー 🔍 検索ボタン（有効 Drive シリーズ 1 件以上で活性、0 件時は `disabled`）から `BookshelfSearchModal` を開き、タイトル・読み・著者・出版社・レーベル・タグ（NFKC＋ひらがな統一・スペース区切り AND）＋ルートフォルダ＋読書状態＋タグ複数選択（AND 結合）によるインクリメンタル複合検索を 100% ローカル完結で実行できる。                                                            |
+| `AC-BS-15` | 検索ダイアログ内のインクリメンタル結果リスト（上位 50 件上限・超過時案内・0 件案内付き）から直接シリーズ詳細（`TR-01`）およびクイックリーダー起動（`TR-02b`）へ遷移でき、「本棚に適用」でメイングリッドへ絞り込みを反映（ツールバー条件チップ表示・フィルタ 0 件案内・一括解除対応）できる。                                                                                               |
+| `AC-BS-16` | 検索ダイアログ表示中は `useModalFocusTrap`（`useLayoutEffect`）および背面 `inert` が適用され、`Escape` キー・バックドロップクリック・Android ハードウェア戻る優先度 2 でダイアログのみが安全に閉じる（閉鎖後の再戻るで優先度 5 `minimizeApp()` が動作する）。                                                                                                                              |
+| `AC-BS-17` | 5,000 冊（500 シリーズ × 10 巻）規模の合成 IndexedDB 蔵書に対してネットワーク通信ゼロかつ **50ms 以内（目標 10ms 台 / `NFR-03`・`HO-14`）** で検索・複合フィルタ・五十音ソートが応答することを UT（`< 50ms` 厳格アサート）および Playwright IT（通信ゼロ＋`annotations` 実測記録）で検証できる。                                                                                           |
