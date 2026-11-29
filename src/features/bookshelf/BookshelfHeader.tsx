@@ -42,6 +42,24 @@ function SyncSpinner(): ReactNode {
   );
 }
 
+function SearchIcon(): ReactNode {
+  return (
+    <svg
+      aria-hidden="true"
+      className="h-3.5 w-3.5"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <circle cx="11" cy="11" r="7" />
+      <path d="m20 20-3.5-3.5" />
+    </svg>
+  );
+}
+
 export function BookshelfHeader({
   copyStatus,
   onCopyDiagnostics,
@@ -50,6 +68,9 @@ export function BookshelfHeader({
   canSync = false,
   isSyncing = false,
   onSyncDrive,
+  canSearch = false,
+  hasActiveFilter = false,
+  onOpenSearch,
 }: BookshelfHeaderProps): ReactNode {
   const isSyncDisabled = !canSync || isSyncing;
 
@@ -88,6 +109,28 @@ export function BookshelfHeader({
             クリップボードへコピーできませんでした
           </span>
         )}
+        <button
+          type="button"
+          data-testid="header-search-button"
+          aria-label="蔵書を検索"
+          disabled={!canSearch}
+          onClick={onOpenSearch}
+          className={`inline-flex items-center gap-1.5 touch-manipulation rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
+            hasActiveFilter
+              ? "border-amber-400/70 bg-amber-500/20 text-amber-200 hover:bg-amber-500/30"
+              : "border-slate-700 bg-slate-800 text-slate-200 hover:bg-slate-700"
+          }`}
+        >
+          <SearchIcon />
+          <span>検索</span>
+          {hasActiveFilter && (
+            <span
+              data-testid="header-search-active-indicator"
+              aria-hidden="true"
+              className="h-2 w-2 rounded-full bg-amber-400"
+            />
+          )}
+        </button>
         <button
           type="button"
           data-testid="header-sync-drive-button"
