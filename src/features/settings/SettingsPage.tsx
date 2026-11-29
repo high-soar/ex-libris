@@ -642,6 +642,11 @@ export function SettingsPage({
     setSyncRootsErrorMessage(null);
   }, []);
 
+  const syncBackgroundQueues = useCallback(() => {
+    void coverExtractionScheduler.syncQueue();
+    void metadataEnrichmentScheduler.syncQueue();
+  }, [coverExtractionScheduler, metadataEnrichmentScheduler]);
+
   const handleAddFolderByInput = useCallback(async () => {
     if (
       isSubmittingRootRef.current ||
@@ -693,8 +698,7 @@ export function SettingsPage({
       }
       setSyncRoots(nextRoots);
       setFolderInput("");
-      void coverExtractionScheduler.syncQueue();
-      void metadataEnrichmentScheduler.syncQueue();
+      syncBackgroundQueues();
     } catch (error: unknown) {
       if (!isMountedRef.current || isAbortError(error)) {
         return;
@@ -716,11 +720,10 @@ export function SettingsPage({
       }
     }
   }, [
-    coverExtractionScheduler,
     driveFolderClient,
     driveSyncRootsRepo,
     logger,
-    metadataEnrichmentScheduler,
+    syncBackgroundQueues,
     syncDiagnosticsFromLogger,
   ]);
 
@@ -758,8 +761,7 @@ export function SettingsPage({
           return;
         }
         setSyncRoots(nextRoots);
-        void coverExtractionScheduler.syncQueue();
-        void metadataEnrichmentScheduler.syncQueue();
+        syncBackgroundQueues();
       } catch (error: unknown) {
         if (
           !isMountedRef.current ||
@@ -780,10 +782,9 @@ export function SettingsPage({
       }
     },
     [
-      coverExtractionScheduler,
       driveSyncRootsRepo,
       logger,
-      metadataEnrichmentScheduler,
+      syncBackgroundQueues,
       syncDiagnosticsFromLogger,
     ],
   );
@@ -878,8 +879,7 @@ export function SettingsPage({
           return;
         }
         setSyncRoots(nextRoots);
-        void coverExtractionScheduler.syncQueue();
-        void metadataEnrichmentScheduler.syncQueue();
+        syncBackgroundQueues();
       } catch (error: unknown) {
         if (
           !isMountedRef.current ||
@@ -898,10 +898,9 @@ export function SettingsPage({
       }
     },
     [
-      coverExtractionScheduler,
       driveSyncRootsRepo,
       logger,
-      metadataEnrichmentScheduler,
+      syncBackgroundQueues,
       syncDiagnosticsFromLogger,
     ],
   );
@@ -1053,8 +1052,7 @@ export function SettingsPage({
           return;
         }
         setSyncRoots(nextRoots);
-        void coverExtractionScheduler.syncQueue();
-        void metadataEnrichmentScheduler.syncQueue();
+        syncBackgroundQueues();
         pickerEpochRef.current += 1;
         pickerAbortRef.current?.abort();
         pickerAbortRef.current = null;
@@ -1081,10 +1079,9 @@ export function SettingsPage({
       }
     },
     [
-      coverExtractionScheduler,
       driveSyncRootsRepo,
       logger,
-      metadataEnrichmentScheduler,
+      syncBackgroundQueues,
       syncDiagnosticsFromLogger,
     ],
   );
