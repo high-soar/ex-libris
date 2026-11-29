@@ -65,6 +65,7 @@ related_tests:
   - test/it/drive-sync.spec.ts
   - test/it/bookshelf-drive-reader.spec.ts
   - test/it/cover-extraction.spec.ts
+  - test/it/metadata-enrichment.spec.ts
 ---
 
 # 仮想本棚ホーム画面仕様書（`SCR-01`: Bookshelf）
