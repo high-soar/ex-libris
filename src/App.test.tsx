@@ -25,6 +25,7 @@ import type { CoordinatorWorkerApi } from "./engine/types";
 import * as BookshelfPageModule from "./features/bookshelf/BookshelfPage";
 import * as ReaderPageModule from "./features/reader/ReaderPage";
 import { MetadataRequestController } from "./providers/metadata/metadataRequestController";
+import type { MetadataEnrichmentScheduler } from "./providers/metadata/types";
 import * as SeriesDetailPageModule from "./features/series-detail/SeriesDetailPage";
 import * as SettingsPageModule from "./features/settings/SettingsPage";
 import { useRouter } from "./shared/router/routerContext";
@@ -192,6 +193,7 @@ describe("App", () => {
     expect(seriesDetailSpy).toHaveBeenCalledTimes(1);
     expect(getLatestSeriesDetailProps()).toEqual({
       seriesId: "series-dungeon",
+      onRegisterModalBack: expect.any(Function),
       initialSnapshot: expect.objectContaining({ kind: "ready" }),
     });
     expect(bookshelfSpy).not.toHaveBeenCalled();
@@ -416,6 +418,8 @@ describe("App", () => {
     let triggerNavigate: ((to: string) => void) | null = null;
     let currentRoutePath = "/";
 
+    let setSeriesDetailBackBlockedRef: ((blocked: boolean) => void) | null =
+      null;
     bookshelfSpy.mockImplementation(() => {
       const router = useRouter();
       triggerNavigate = router.navigate;
@@ -425,6 +429,7 @@ describe("App", () => {
     seriesDetailSpy.mockImplementation(() => {
       const router = useRouter();
       triggerNavigate = router.navigate;
+      setSeriesDetailBackBlockedRef = router.setBackBlocked;
       currentRoutePath = router.route.path;
       return null;
     });
@@ -443,7 +448,37 @@ describe("App", () => {
     });
     expect(currentRoutePath).toBe("/series/s-1");
     expect(seriesDetailSpy).toHaveBeenCalledTimes(1);
-    expect(getLatestSeriesDetailProps()).toEqual({ seriesId: "s-1" });
+    expect(getLatestSeriesDetailProps()).toEqual({
+      seriesId: "s-1",
+      onRegisterModalBack: expect.any(Function),
+    });
+
+    // 優先度 1 & 2: SCR-02 でモーダル登録時は isBackBlocked でブロック、解除時はモーダルのみ閉鎖
+    const seriesModalBackSpy = vi.fn();
+    act(() => {
+      getLatestSeriesDetailProps().onRegisterModalBack?.(seriesModalBackSpy);
+      setSeriesDetailBackBlockedRef?.(true);
+    });
+    await act(async () => {
+      await bridge.triggerBackButton();
+    });
+    expect(seriesModalBackSpy).not.toHaveBeenCalled();
+    expect(currentRoutePath).toBe("/series/s-1");
+
+    act(() => {
+      setSeriesDetailBackBlockedRef?.(false);
+    });
+    await act(async () => {
+      await bridge.triggerBackButton();
+    });
+    expect(seriesModalBackSpy).toHaveBeenCalledTimes(1);
+    expect(currentRoutePath).toBe("/series/s-1");
+    expect(bridge.getMinimizeAppCallCount()).toBe(0);
+
+    // モーダル登録解除 (null) 後に通常遷移へ進む
+    act(() => {
+      getLatestSeriesDetailProps().onRegisterModalBack?.(null);
+    });
 
     // SCR-02 -> SCR-03 Drive 巻 (/read/volume/v-1)
     act(() => {
@@ -689,6 +724,120 @@ describe("App", () => {
       window.dispatchEvent(new PopStateEvent("popstate"));
     });
     expect(events).toContain("metadata-resume:reader");
+    unmount();
+  });
+
+  it("AppShellのuseLayoutEffectでルート変更に応じてmetadataEnrichmentScheduler.pause/resume('reader')が同期連動すること (AC-MD-14)", () => {
+    const events: string[] = [];
+    const enrichmentScheduler: MetadataEnrichmentScheduler = {
+      syncQueue: vi.fn(async () => {}),
+      pause: vi.fn((reason) => {
+        events.push(`enrichment-pause:${reason}`);
+      }),
+      resume: vi.fn((reason) => {
+        events.push(`enrichment-resume:${reason}`);
+      }),
+      retryNotFoundMetadata: vi.fn(async () => 0),
+      getSnapshot: vi.fn(() => ({
+        phase: "idle" as const,
+        totalCount: 0,
+        resolvedCount: 0,
+        pendingCount: 0,
+        notFoundCount: 0,
+        lockedCount: 0,
+        activeSeriesId: null,
+        pauseReasons: [],
+      })),
+      subscribeProgress: vi.fn(() => () => {}),
+      subscribeSeriesUpdated: vi.fn(() => () => {}),
+      resetForTest: vi.fn(async () => {}),
+      dispose: vi.fn(),
+    };
+
+    readerSpy.mockImplementation(() => {
+      useEffect(() => {
+        events.push("reader-effect");
+      }, []);
+      return null;
+    });
+
+    // 1. 直接 URL (/read/volume/v-1) で ReaderPage useEffect より前に pause("reader") が同期発火
+    const { unmount: unmountDirectVolume } = render(
+      <App
+        initialPath="/read/volume/v-1"
+        metadataEnrichmentScheduler={enrichmentScheduler}
+      />,
+    );
+    expect(events.indexOf("enrichment-pause:reader")).toBeGreaterThanOrEqual(0);
+    expect(events.indexOf("reader-effect")).toBeGreaterThan(
+      events.indexOf("enrichment-pause:reader"),
+    );
+    unmountDirectVolume();
+
+    // 2. 直接 URL (/read/local) でも同様に pause("reader") が同期発火
+    events.length = 0;
+    const { unmount: unmountDirectLocal } = render(
+      <App
+        initialPath="/read/local"
+        metadataEnrichmentScheduler={enrichmentScheduler}
+      />,
+    );
+    expect(events.indexOf("enrichment-pause:reader")).toBeGreaterThanOrEqual(0);
+    expect(events.indexOf("reader-effect")).toBeGreaterThan(
+      events.indexOf("enrichment-pause:reader"),
+    );
+    unmountDirectLocal();
+
+    // 3. SCR-01 -> navigate(/read/volume/v-1) -> navigate(/series/s-1) -> popstate(/read/local) -> popstate(/)
+    events.length = 0;
+    let triggerNavigate: ((to: string) => void) | null = null;
+    bookshelfSpy.mockImplementation(() => {
+      const router = useRouter();
+      triggerNavigate = router.navigate;
+      return null as unknown as ReactElement;
+    });
+    seriesDetailSpy.mockImplementation(() => {
+      const router = useRouter();
+      triggerNavigate = router.navigate;
+      return null;
+    });
+
+    const { unmount } = render(
+      <App initialPath="/" metadataEnrichmentScheduler={enrichmentScheduler} />,
+    );
+    expect(events).toContain("enrichment-resume:reader");
+
+    events.length = 0;
+    act(() => {
+      triggerNavigate?.("/read/volume/v-1");
+    });
+    expect(events.indexOf("enrichment-pause:reader")).toBeGreaterThanOrEqual(0);
+    expect(events.indexOf("reader-effect")).toBeGreaterThan(
+      events.indexOf("enrichment-pause:reader"),
+    );
+
+    events.length = 0;
+    act(() => {
+      triggerNavigate?.("/series/s-1");
+    });
+    expect(events).toContain("enrichment-resume:reader");
+
+    events.length = 0;
+    act(() => {
+      window.history.pushState(null, "", "/read/local");
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+    expect(events.indexOf("enrichment-pause:reader")).toBeGreaterThanOrEqual(0);
+    expect(events.indexOf("reader-effect")).toBeGreaterThan(
+      events.indexOf("enrichment-pause:reader"),
+    );
+
+    events.length = 0;
+    act(() => {
+      window.history.pushState(null, "", "/");
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+    expect(events).toContain("enrichment-resume:reader");
     unmount();
   });
 });

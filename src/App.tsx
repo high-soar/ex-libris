@@ -7,6 +7,7 @@ import { diagnosticLogger } from "./diagnostics/diagnosticLogger";
 import type { DiagnosticLogger } from "./diagnostics/types";
 import type { CoverExtractionScheduler } from "./engine/cover/types";
 import type { MetadataRequestController } from "./providers/metadata/metadataRequestController";
+import type { MetadataEnrichmentScheduler } from "./providers/metadata/types";
 import type { CopyStatus as BookshelfCopyStatus } from "./features/bookshelf/BookshelfHeader";
 import {
   BookshelfPage,
@@ -29,6 +30,7 @@ export interface AppProps {
   readonly createCoordinatorSession?: () => CoordinatorSessionHandle;
   readonly coverExtractionScheduler?: CoverExtractionScheduler;
   readonly metadataRequestController?: MetadataRequestController;
+  readonly metadataEnrichmentScheduler?: MetadataEnrichmentScheduler;
   readonly initialCopyStatus?: CopyStatus;
   readonly initialDriveSetupState?: DriveSetupBannerState;
   readonly initialBookshelfSnapshot?: BookshelfPageInitialSnapshot;
@@ -169,6 +171,7 @@ export function App({
   createCoordinatorSession,
   coverExtractionScheduler,
   metadataRequestController,
+  metadataEnrichmentScheduler,
   initialCopyStatus = "idle",
   initialDriveSetupState,
   initialBookshelfSnapshot,
@@ -182,6 +185,7 @@ export function App({
       createCoordinatorSession={createCoordinatorSession}
       coverExtractionScheduler={coverExtractionScheduler}
       metadataRequestController={metadataRequestController}
+      metadataEnrichmentScheduler={metadataEnrichmentScheduler}
     >
       <RouterProvider initialPath={initialPath}>
         <AppShell
