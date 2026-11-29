@@ -56,6 +56,7 @@ related_tests:
   - src/features/settings/DriveSyncRootsSection.test.tsx
   - src/features/settings/MetadataProviderSection.test.tsx
   - test/it/settings-oauth.spec.ts
+  - test/it/metadata-enrichment.spec.ts
 ---
 
 # 公開書誌 API クライアント ＆ CORS 回避 HTTP ブリッジ仕様書（NDLサーチ / AniList / Google Books）

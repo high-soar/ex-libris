@@ -2,7 +2,7 @@
 type: spec-delta
 title: "Issue #124 差分仕様: 書誌自動名寄せ・候補再検索・手動編集 ＆ フィールドロック UI（SCR-02）"
 description: "独立バックグラウンド書誌補完スケジューラ（MetadataEnrichmentSchedulerCore）・厳格タイトル照合/3 API 優先マージ（metadataMatcher）・SeriesRecord metadataStatus/sourceTitleKeys 後方互換拡張・SCR-02 書誌表示/候補再検索モーダル/手動編集モーダル（優先度 1/2 戻る＆useModalFocusTrap）・SCR-04 進捗/該当なし再照会・SCN-07 IT 計画を定義する差分仕様"
-status: "Review (#124)"
+status: "Completed (Archived)"
 updated: "2026-11-29"
 issue: "#124"
 tags:
@@ -51,6 +51,7 @@ related_tests:
   - src/features/settings/MetadataProviderSection.test.tsx
   - src/features/settings/SettingsPage.test.tsx
   - test/vrt/vrt.spec.ts
+  - test/it/metadata-enrichment.spec.ts
 ---
 
 # Issue #124 差分仕様: 書誌自動名寄せ・候補再検索・手動編集 ＆ フィールドロック UI（SCR-02）
@@ -75,7 +76,7 @@ related_tests:
    - 自動補完では `series.title` を書き換えずファイル名由来タイトルを維持する（`SCR-02` の候補手動適用・手動編集時のみ変更）。
    - `SeriesRecord` に名寄せ用エイリアスキー配列 `sourceTitleKeys: string[]` を保持し、`SCR-02` でタイトルを変更した後も新刊の Drive 同期が同一シリーズへ合流するようにする。
 5. **書誌ロックの粒度と連動ルール（Q5）**:
-   - [db-schema.md §3.5](../db-schema.md#35-series作品シリーズ--v02) 通りシリーズ一括の `metadataLocked: boolean` に統一する。手動編集保存時・候補手動適用時に自動で `metadataLocked = true`（手動でのロック解除トグルも提供）とし、ロック中はバックグラウンド自動補完・Drive 同期の名寄せ上書きを抑止しつつ、`SCR-02` での明示的な候補再適用・手動編集は許可する。ユーザー明示操作時のみ `series.updatedAt` を更新する。
+   - [db-schema.md §3.5](../../db-schema.md#35-series作品シリーズ--v02) 通りシリーズ一括の `metadataLocked: boolean` に統一する。手動編集保存時・候補手動適用時に自動で `metadataLocked = true`（手動でのロック解除トグルも提供）とし、ロック中はバックグラウンド自動補完・Drive 同期の名寄せ上書きを抑止しつつ、`SCR-02` での明示的な候補再適用・手動編集は許可する。ユーザー明示操作時のみ `series.updatedAt` を更新する。
 6. **`SCR-02` 候補再検索モーダルの表示と適用挙動（Q6）**:
    - タイトル（＋任意で著者）で 3 API を並列検索し、正規化タイトルキーで束ねた「統合候補カード（取得元バッジ `NDL` / `AniList` / `Google Books` 付き）」を一覧表示する。
    - 選択適用時は旧誤マッチの残骸を残さないよう当該統合候補で一括置換（読み未取得時は初期読み生成、`metadataLocked = true`・`updatedAt` 更新）し、一部 API 失敗時は取得できた候補を表示しつつ控えめな部分警告を表示する。
@@ -96,16 +97,16 @@ related_tests:
 
 ## 2. 新規作成・変更対象の App 全体正本一覧
 
-|   種別   | 正本ファイル                                                     | 変更概要                                                                                                                                                                         |
-| :------: | :--------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **更新** | [metadata-api.md](../providers/metadata-api.md)                  | §1 モジュール追加、§6 厳格タイトル照合＆3 API 優先マージ・統合候補グルーピング契約（`metadataMatcher`）、§7 `MetadataEnrichmentSchedulerCore` 仕様、および `AC-MD-11`〜`15` 追加 |
-| **更新** | [db-schema.md](../db-schema.md)                                  | §3.5 `series` に `metadataStatus` / `sourceTitleKeys`（`version(4)` 後方互換）および `SeriesRepository` 書誌更新/ロック/再照会メソッド契約を追記、§4 `resetTestDb()` 拡張        |
-| **更新** | [series-detail.md](../features/series-detail.md)                 | `SeriesSummaryCard` 書誌表示＆操作導線拡張、`MetadataSearchModal`・`SeriesMetadataEditModal` 新設、`onRegisterModalBack` 優先度 1/2 制御、`AC-SD-08`〜`12` 追加                  |
-| **更新** | [settings.md](../features/settings.md)                           | `MetadataProviderSection` へ書誌自動補完進捗＆「該当なし作品を再照会」ボタン統合、ルート変更時の `metadataEnrichmentScheduler.syncQueue()` 連動、`AC-ST-11` 追加                 |
-| **更新** | [bookshelf.md](../features/bookshelf.md)                         | `metadataEnrichmentScheduler.pause("reader")` 同期停止・`subscribeSeriesUpdated` インプレース反映・双方向 `related_specs` を追記                                                 |
-| **更新** | [screen-transitions.md](../screen-transitions.md)                | §4 戻る優先度 1（「書誌保存」）・優先度 2（`SCR-02` 書誌 2 モーダル＋`AppShell` 連携）、§5 `SCN-07`（`test/it/metadata-enrichment.spec.ts`）トレーサビリティ追加                 |
-| **更新** | [architecture.md](../architecture.md)                            | §1.1 Layer 1/3/4 および §5 プリエンプションに `metadataMatcher`・`MetadataEnrichmentSchedulerCore`・`metadataEnrichmentStateStore`・`SCR-02` モーダル群を追記                    |
-| **更新** | [bug-and-handover-log.md](../../quality/bug-and-handover-log.md) | `R1-05` に従い No. 11（`PR #141 @ a6c0344`）を正規化し、`HO-16` の実機検証観点へ `#124` `SCR-02` 書誌再検索・手動編集・ロック・戻る優先度 1/2 を統合明記                         |
+|   種別   | 正本ファイル                                                        | 変更概要                                                                                                                                                                         |
+| :------: | :------------------------------------------------------------------ | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **更新** | [metadata-api.md](../../providers/metadata-api.md)                  | §1 モジュール追加、§6 厳格タイトル照合＆3 API 優先マージ・統合候補グルーピング契約（`metadataMatcher`）、§7 `MetadataEnrichmentSchedulerCore` 仕様、および `AC-MD-11`〜`15` 追加 |
+| **更新** | [db-schema.md](../../db-schema.md)                                  | §3.5 `series` に `metadataStatus` / `sourceTitleKeys`（`version(4)` 後方互換）および `SeriesRepository` 書誌更新/ロック/再照会メソッド契約を追記、§4 `resetTestDb()` 拡張        |
+| **更新** | [series-detail.md](../../features/series-detail.md)                 | `SeriesSummaryCard` 書誌表示＆操作導線拡張、`MetadataSearchModal`・`SeriesMetadataEditModal` 新設、`onRegisterModalBack` 優先度 1/2 制御、`AC-SD-08`〜`12` 追加                  |
+| **更新** | [settings.md](../../features/settings.md)                           | `MetadataProviderSection` へ書誌自動補完進捗＆「該当なし作品を再照会」ボタン統合、ルート変更時の `metadataEnrichmentScheduler.syncQueue()` 連動、`AC-ST-11` 追加                 |
+| **更新** | [bookshelf.md](../../features/bookshelf.md)                         | `metadataEnrichmentScheduler.pause("reader")` 同期停止・`subscribeSeriesUpdated` インプレース反映・双方向 `related_specs` を追記                                                 |
+| **更新** | [screen-transitions.md](../../screen-transitions.md)                | §4 戻る優先度 1（「書誌保存」）・優先度 2（`SCR-02` 書誌 2 モーダル＋`AppShell` 連携）、§5 `SCN-07`（`test/it/metadata-enrichment.spec.ts`）トレーサビリティ追加                 |
+| **更新** | [architecture.md](../../architecture.md)                            | §1.1 Layer 1/3/4 および §5 プリエンプションに `metadataMatcher`・`MetadataEnrichmentSchedulerCore`・`metadataEnrichmentStateStore`・`SCR-02` モーダル群を追記                    |
+| **更新** | [bug-and-handover-log.md](../../../quality/bug-and-handover-log.md) | `R1-05` に従い No. 11（`PR #141 @ a6c0344`）を正規化し、`HO-16` の実機検証観点へ `#124` `SCR-02` 書誌再検索・手動編集・ロック・戻る優先度 1/2 を統合明記                         |
 
 ---
 
@@ -182,7 +183,7 @@ related_tests:
 
 ### 5.1 Android 実機検証の実施判断（区分 A：`HO-16` 統合・親 Issue `#124` 完了前に実施）
 
-- [workflow.md §2.2](../../guidelines/workflow.md#22-android-実機検証の実施判断基準と試験項目表フォーマット) の基準および `#123` から引き継いだ **`HO-16`（完了ゲート: `親 Issue #124 完了前`）** に基づき、**区分 A（親 Issue `#124` 完了前に実機検証を実施）** とする。
+- [workflow.md §2.2](../../../guidelines/workflow.md#22-android-実機検証の実施判断基準と試験項目表フォーマット) の基準および `#123` から引き継いだ **`HO-16`（完了ゲート: `親 Issue #124 完了前`）** に基づき、**区分 A（親 Issue `#124` 完了前に実機検証を実施）** とする。
 - Step 4 最終 IT PR（`Closes #124`）が Gate 1〜6 を通過した直後に `build-android.yml`（`debug`）を起動・展開して Google Drive `app-debug.apk` へ自動配置し、以下の実機観点を一括検証する：
   1. **3 API CORS 回避実通信（`HO-16`）**: Android 実機 WebView 上で `CapacitorHttp.enabled: false` のまま、NDL サーチ・AniList・Google Books の 3 API が CORS エラーなく疎通し、Google Drive Range ストリーミング性能も劣化しないこと。
   2. **書誌連携 ON/OFF ＆ API キーマスク（`HO-16`）**: `SCR-04` で書誌連携 OFF にしたルート所属シリーズが自動照会からスキップされること、および Google Books 任意 API キー保存後の診断ログコピーで平文キーが `[REDACTED]` マスクされること。

@@ -3,7 +3,7 @@ type: spec-requirements
 title: "全体要件定義・機能一覧・ミニMilestoneロードマップ"
 description: "ExLibris のプロダクトゴール、前提制約、非機能要件（TTFP・メモリ予算）、全機能カタログ割当、および Phase 3〜v1.0 マイルストーン計画の正本"
 status: "Review (#123)"
-updated: "2026-11-28"
+updated: "2026-11-29"
 tags: [requirements, roadmap, mvp, non-functional, ex-libris, android]
 related_specs:
   - docs/index.md
@@ -33,6 +33,9 @@ related_tests:
   - src/engine/workers/CoordinatorCore.test.ts
   - src/providers/filename/mangaFilenameParser.test.ts
   - src/providers/gdrive/driveSyncEngine.test.ts
+  - src/providers/metadata/metadataMatcher.test.ts
+  - src/providers/metadata/MetadataEnrichmentSchedulerCore.test.ts
+  - src/shared/sync/metadataEnrichmentStateStore.test.ts
   - src/storage/repositories/readingProgressRepository.test.ts
   - src/storage/repositories/readerSettingsRepository.test.ts
   - src/webgl/l1PageCache.test.ts
@@ -43,7 +46,10 @@ related_tests:
   - src/features/reader/ReaderHudOverlay.test.tsx
   - src/features/reader/ReaderShaderSheet.test.tsx
   - src/features/reader/ReaderPage.test.tsx
+  - src/features/series-detail/MetadataSearchModal.test.tsx
   - src/features/series-detail/SeriesDetailPage.test.tsx
+  - src/features/series-detail/SeriesMetadataEditModal.test.tsx
+  - src/features/series-detail/metadataDisplay.test.ts
   - src/features/settings/SettingsPage.test.tsx
   - test/vrt/vrt.spec.ts
   - test/it/smoke.spec.ts
@@ -52,6 +58,7 @@ related_tests:
   - test/it/drive-sync.spec.ts
   - test/it/bookshelf-drive-reader.spec.ts
   - test/it/cover-extraction.spec.ts
+  - test/it/metadata-enrichment.spec.ts
 ---
 
 # ExLibris 全体要件定義・機能一覧・ミニMilestoneロードマップ
