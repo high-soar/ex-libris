@@ -73,6 +73,7 @@ export class MetadataRequestController implements MetadataRequestGate {
   private readonly lastCompletedAt = new Map<MetadataProviderId, number>();
   private readonly activeControllers = new Set<AbortController>();
   private readonly pauseReasons = new Set<MetadataPauseReason>();
+  private resetGeneration = 0;
 
   constructor(options: MetadataRequestControllerOptions) {
     this.httpClient = options.httpClient;
@@ -97,6 +98,7 @@ export class MetadataRequestController implements MetadataRequestGate {
   }
 
   resetForTest(): void {
+    this.resetGeneration += 1;
     this.abortAllActive();
     this.pauseReasons.clear();
     this.lastCompletedAt.clear();
@@ -113,6 +115,7 @@ export class MetadataRequestController implements MetadataRequestGate {
       throw createAbortedError(request.url);
     }
 
+    const generation = this.resetGeneration;
     const internalController = new AbortController();
     this.activeControllers.add(internalController);
 
@@ -129,6 +132,7 @@ export class MetadataRequestController implements MetadataRequestGate {
         providerId,
         request,
         internalController.signal,
+        generation,
         options,
       ),
     );
@@ -149,6 +153,15 @@ export class MetadataRequestController implements MetadataRequestGate {
     }
   }
 
+  private recordCompletion(
+    providerId: MetadataProviderId,
+    generation: number,
+  ): void {
+    if (generation === this.resetGeneration) {
+      this.lastCompletedAt.set(providerId, this.now());
+    }
+  }
+
   private abortAllActive(): void {
     for (const controller of this.activeControllers) {
       controller.abort();
@@ -160,6 +173,7 @@ export class MetadataRequestController implements MetadataRequestGate {
     providerId: MetadataProviderId,
     request: MetadataHttpRequest,
     signal: AbortSignal,
+    generation: number,
     options?: MetadataExecuteOptions,
   ): Promise<MetadataHttpResponse> {
     if (signal.aborted) {
@@ -189,10 +203,10 @@ export class MetadataRequestController implements MetadataRequestGate {
           timeoutMs,
           signal,
         });
-        this.lastCompletedAt.set(providerId, this.now());
+        this.recordCompletion(providerId, generation);
         return response;
       } catch (error) {
-        this.lastCompletedAt.set(providerId, this.now());
+        this.recordCompletion(providerId, generation);
 
         if (signal.aborted) {
           throw createAbortedError(request.url);

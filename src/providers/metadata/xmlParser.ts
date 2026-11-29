@@ -12,7 +12,8 @@ const NAMED_ENTITIES: Readonly<Record<string, string>> = {
   nbsp: " ",
 };
 
-const ENTITY_PATTERN = /&(#x[0-9a-fA-F]+|#\d+|amp|lt|gt|quot|apos|nbsp);/g;
+const ENTITY_PATTERN =
+  /&(#(?:x|X)[0-9a-fA-F]+|#\d+|amp|lt|gt|quot|apos|nbsp);/g;
 const CDATA_SEGMENT_PATTERN = /<!\[CDATA\[([\s\S]*?)\]\]>/g;
 const ATTRIBUTE_PATTERN = /([A-Za-z_][\w:.-]*)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
 const HTML_BREAK_PATTERN = /<(?:br\s*\/?|\/(?:p|div|li))>/gi;
@@ -73,7 +74,7 @@ function parseAttributes(rawAttrs: string): Record<string, string> {
 export function extractXmlBlocks(xml: string, tagName: string): string[] {
   const escaped = escapeRegex(tagName);
   const pattern = new RegExp(
-    `<${escaped}(?:\\s[^>]*)?>([\\s\\S]*?)<\\/${escaped}>`,
+    `<${escaped}(?:\\s[^>]*)?(?<!\\/)>([\\s\\S]*?)<\\/${escaped}>`,
     "g",
   );
   const blocks: string[] = [];
@@ -90,7 +91,7 @@ export function extractXmlElements(
 ): XmlElementMatch[] {
   const escaped = escapeRegex(tagName);
   const pattern = new RegExp(
-    `<${escaped}((?:\\s[^>]*)?)>([\\s\\S]*?)<\\/${escaped}>`,
+    `<${escaped}((?:\\s[^>]*)?)(?<!\\/)>([\\s\\S]*?)<\\/${escaped}>`,
     "g",
   );
   const elements: XmlElementMatch[] = [];

@@ -322,4 +322,45 @@ describe("MetadataRequestController", () => {
       }),
     ).resolves.toMatchObject({ bodyText: "ok" });
   });
+
+  it("通信進行中の resetForTest() 後に同一プロバイダの新規リクエストが古い lastCompletedAt で遅延されない (AC-MD-05)", async () => {
+    vi.useFakeTimers();
+    let currentTime = 10_000;
+    const httpClient = new MockMetadataHttpClient();
+    httpClient.setResponse("https://example.com/slow-ndl", {
+      status: 200,
+      bodyText: "slow",
+      delayMs: 500,
+    });
+    httpClient.setResponse("https://example.com/fast-ndl", {
+      status: 200,
+      bodyText: "fast",
+    });
+
+    const controller = new MetadataRequestController({
+      httpClient,
+      now: () => currentTime,
+    });
+
+    const inFlight = controller.request("ndl", {
+      url: "https://example.com/slow-ndl",
+      method: "GET",
+    });
+    const inFlightExpect = expect(inFlight).rejects.toMatchObject({
+      code: "ABORTED",
+    });
+
+    await vi.advanceTimersByTimeAsync(50);
+    currentTime += 50;
+    controller.resetForTest();
+    await inFlightExpect;
+
+    // 同一プロバイダ（ndl）への直後リクエストがタイマー進行なしで即時完了すること
+    await expect(
+      controller.request("ndl", {
+        url: "https://example.com/fast-ndl",
+        method: "GET",
+      }),
+    ).resolves.toMatchObject({ bodyText: "fast" });
+  });
 });

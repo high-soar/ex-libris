@@ -9,12 +9,12 @@ import {
 
 describe("xmlParser", () => {
   describe("decodeXmlEntities", () => {
-    it("標準 XML 実体参照・&nbsp;・10進/16進数値文字参照を安全にデコードする (AC-MD-02)", () => {
+    it("標準 XML 実体参照・&nbsp;・10進/16進数値文字参照（#x/#X）を安全にデコードする (AC-MD-02)", () => {
       expect(
         decodeXmlEntities(
-          "A &amp; B &lt;C&gt; &quot;D&quot; &apos;E&apos;&nbsp;&#65;&#x3042;",
+          "A &amp; B &lt;C&gt; &quot;D&quot; &apos;E&apos;&nbsp;&#65;&#x3042;&#X3044;",
         ),
-      ).toBe(`A & B <C> "D" 'E' Aあ`);
+      ).toBe(`A & B <C> "D" 'E' Aあい`);
     });
 
     it("範囲外の数値文字参照や未知の実体参照は破損させずそのまま保持する (AC-MD-02)", () => {
@@ -79,6 +79,30 @@ describe("xmlParser", () => {
         {
           attributes: { "xsi:type": "dcndl:ISBN" },
           text: "978-4-09-850180-9",
+        },
+      ]);
+    });
+
+    it("属性付き自己終了タグが直後の同名ブロック・要素を巻き込まない (AC-MD-02)", () => {
+      const xmlWithSelfClosing = `
+        <channel>
+          <item attr="empty" />
+          <item attr="valid">
+            <dc:identifier xsi:type="dcndl:ISBN" />
+            <dc:identifier xsi:type="dcndl:NDLBibID">030999888</dc:identifier>
+          </item>
+        </channel>
+      `;
+
+      const blocks = extractXmlBlocks(xmlWithSelfClosing, "item");
+      expect(blocks).toHaveLength(1);
+      expect(blocks[0]).toContain("030999888");
+
+      const identifiers = extractXmlElements(blocks[0], "dc:identifier");
+      expect(identifiers).toEqual([
+        {
+          attributes: { "xsi:type": "dcndl:NDLBibID" },
+          text: "030999888",
         },
       ]);
     });
