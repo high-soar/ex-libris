@@ -24,6 +24,11 @@ export interface QuickLaunchTarget {
   readonly seriesDetailLabel: string;
 }
 
+export interface BookshelfRootOption {
+  readonly folderId: string;
+  readonly folderName: string;
+}
+
 export interface BookshelfSeriesCardItem extends SearchableSeriesItem {
   readonly completedCount: number;
   readonly representativeVolume: VolumeRecord;

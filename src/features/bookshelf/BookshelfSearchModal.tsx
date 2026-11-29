@@ -5,19 +5,17 @@ import {
   type BookshelfReadStatusFilter,
 } from "../../shared/bookshelf/bookshelfSearchEngine";
 import { useModalFocusTrap } from "../../shared/ui/useModalFocusTrap";
-import type { BookshelfSeriesCardItem } from "./bookshelfViewModel";
+import type {
+  BookshelfRootOption,
+  BookshelfSeriesCardItem,
+} from "./bookshelfViewModel";
 
 export const SEARCH_MODAL_MAX_PREVIEW_ITEMS = 50;
-
-export interface BookshelfSearchRootOption {
-  readonly folderId: string;
-  readonly folderName: string;
-}
 
 export interface BookshelfSearchModalProps {
   readonly isOpen: boolean;
   readonly criteria: BookshelfFilterCriteria;
-  readonly activeRoots: readonly BookshelfSearchRootOption[];
+  readonly activeRoots: readonly BookshelfRootOption[];
   readonly availableTags: readonly string[];
   readonly matchedItems: readonly BookshelfSeriesCardItem[];
   readonly totalSeriesCount: number;
@@ -79,6 +77,60 @@ function getReadStatusMeta(item: BookshelfSeriesCardItem): {
     label: "未読",
     className: "border-slate-700 bg-slate-800/80 text-slate-300",
   };
+}
+
+function SearchResultRow({
+  item,
+  onOpenDetail,
+  onQuickRead,
+}: {
+  readonly item: BookshelfSeriesCardItem;
+  readonly onOpenDetail: (seriesId: string) => void;
+  readonly onQuickRead: (seriesId: string, volumeId: string) => void;
+}): ReactNode {
+  const statusMeta = getReadStatusMeta(item);
+  const authorsLabel = item.authors.join(" / ");
+
+  return (
+    <li
+      data-testid="bookshelf-search-result-item"
+      data-series-id={item.seriesId}
+      className="flex flex-col gap-2 rounded-xl border border-slate-800 bg-slate-950/60 p-3 sm:flex-row sm:items-center sm:justify-between"
+    >
+      <div className="min-w-0 flex-1">
+        <p className="truncate text-sm font-bold text-white">{item.title}</p>
+        <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-slate-400">
+          {authorsLabel.length > 0 && (
+            <span className="truncate">{authorsLabel}</span>
+          )}
+          <span>全 {item.volumeCount} 巻</span>
+          <span
+            className={`rounded-full border px-2 py-0.5 text-[10px] font-medium ${statusMeta.className}`}
+          >
+            {statusMeta.label}
+          </span>
+        </div>
+      </div>
+      <div className="flex shrink-0 items-center gap-1.5">
+        <button
+          type="button"
+          data-testid="bookshelf-search-open-detail"
+          onClick={() => onOpenDetail(item.seriesId)}
+          className="touch-manipulation rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs font-medium text-slate-200 transition-colors hover:bg-slate-700"
+        >
+          詳細
+        </button>
+        <button
+          type="button"
+          data-testid="bookshelf-search-quick-read"
+          onClick={() => onQuickRead(item.seriesId, item.quickLaunchVolumeId)}
+          className="touch-manipulation rounded-lg bg-indigo-500 px-2.5 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-indigo-400"
+        >
+          {item.quickLaunchLabel}
+        </button>
+      </div>
+    </li>
+  );
 }
 
 export function BookshelfSearchModal({
@@ -299,55 +351,14 @@ export function BookshelfSearchModal({
           ) : (
             <div className="space-y-2">
               <ul className="space-y-2">
-                {previewItems.map((item) => {
-                  const statusMeta = getReadStatusMeta(item);
-                  const authorsLabel = item.authors.join(" / ");
-                  return (
-                    <li
-                      key={item.seriesId}
-                      data-testid="bookshelf-search-result-item"
-                      data-series-id={item.seriesId}
-                      className="flex flex-col gap-2 rounded-xl border border-slate-800 bg-slate-950/60 p-3 sm:flex-row sm:items-center sm:justify-between"
-                    >
-                      <div className="min-w-0 flex-1">
-                        <p className="truncate text-sm font-bold text-white">
-                          {item.title}
-                        </p>
-                        <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-slate-400">
-                          {authorsLabel.length > 0 && (
-                            <span className="truncate">{authorsLabel}</span>
-                          )}
-                          <span>全 {item.volumeCount} 巻</span>
-                          <span
-                            className={`rounded-full border px-2 py-0.5 text-[10px] font-medium ${statusMeta.className}`}
-                          >
-                            {statusMeta.label}
-                          </span>
-                        </div>
-                      </div>
-                      <div className="flex shrink-0 items-center gap-1.5">
-                        <button
-                          type="button"
-                          data-testid="bookshelf-search-open-detail"
-                          onClick={() => onOpenDetail(item.seriesId)}
-                          className="touch-manipulation rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs font-medium text-slate-200 transition-colors hover:bg-slate-700"
-                        >
-                          詳細
-                        </button>
-                        <button
-                          type="button"
-                          data-testid="bookshelf-search-quick-read"
-                          onClick={() =>
-                            onQuickRead(item.seriesId, item.quickLaunchVolumeId)
-                          }
-                          className="touch-manipulation rounded-lg bg-indigo-500 px-2.5 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-indigo-400"
-                        >
-                          {item.quickLaunchLabel}
-                        </button>
-                      </div>
-                    </li>
-                  );
-                })}
+                {previewItems.map((item) => (
+                  <SearchResultRow
+                    key={item.seriesId}
+                    item={item}
+                    onOpenDetail={onOpenDetail}
+                    onQuickRead={onQuickRead}
+                  />
+                ))}
               </ul>
               {overflowCount > 0 && (
                 <p

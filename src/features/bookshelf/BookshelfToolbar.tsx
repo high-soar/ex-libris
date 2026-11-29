@@ -9,14 +9,10 @@ import {
 import { INITIAL_COVER_EXTRACTION_SNAPSHOT } from "../../shared/sync/coverExtractionStateStore";
 import type { ReadStatus } from "../../storage/types";
 import {
+  type BookshelfRootOption,
   type BookshelfSortOrder,
   formatSyncTimestamp,
 } from "./bookshelfViewModel";
-
-export interface BookshelfToolbarRootOption {
-  readonly folderId: string;
-  readonly folderName: string;
-}
 
 export interface BookshelfToolbarProps {
   readonly seriesCount: number;
@@ -24,7 +20,7 @@ export interface BookshelfToolbarProps {
   readonly filteredSeriesCount?: number;
   readonly filteredVolumeCount?: number;
   readonly appliedFilter?: BookshelfFilterCriteria;
-  readonly activeRoots?: readonly BookshelfToolbarRootOption[];
+  readonly activeRoots?: readonly BookshelfRootOption[];
   readonly onClearFilter?: () => void;
   readonly sortOrder: BookshelfSortOrder;
   readonly lastSyncedAt: number | null;
@@ -66,6 +62,65 @@ function formatCoverProgressLabel(
   return `表紙抽出中${statusSuffix}: ${state.readyCount} / ${state.totalCount} 冊`;
 }
 
+function ActiveFilterChipsBar({
+  appliedFilter,
+  activeRoots,
+  onClearFilter,
+}: {
+  readonly appliedFilter: BookshelfFilterCriteria;
+  readonly activeRoots: readonly BookshelfRootOption[];
+  readonly onClearFilter?: () => void;
+}): ReactNode {
+  const trimmedQuery = appliedFilter.query.trim();
+  const activeRootLabel =
+    appliedFilter.rootFolderId !== null
+      ? (activeRoots.find(
+          (root) => root.folderId === appliedFilter.rootFolderId,
+        )?.folderName ?? appliedFilter.rootFolderId)
+      : null;
+
+  return (
+    <div
+      data-testid="bookshelf-active-filters"
+      className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-800/80 pt-2.5 text-xs"
+    >
+      <div className="flex flex-wrap items-center gap-1.5">
+        {trimmedQuery.length > 0 && (
+          <span className="rounded-full border border-indigo-400/40 bg-indigo-500/15 px-2.5 py-0.5 text-indigo-200">
+            キーワード: {trimmedQuery}
+          </span>
+        )}
+        {activeRootLabel !== null && (
+          <span className="rounded-full border border-sky-400/40 bg-sky-500/15 px-2.5 py-0.5 text-sky-200">
+            フォルダ: {activeRootLabel}
+          </span>
+        )}
+        {appliedFilter.readStatus !== "all" && (
+          <span className="rounded-full border border-emerald-400/40 bg-emerald-500/15 px-2.5 py-0.5 text-emerald-200">
+            状態: {READ_STATUS_LABELS[appliedFilter.readStatus]}
+          </span>
+        )}
+        {appliedFilter.tags.map((tag) => (
+          <span
+            key={tag}
+            className="rounded-full border border-amber-400/40 bg-amber-500/15 px-2.5 py-0.5 text-amber-200"
+          >
+            #{tag}
+          </span>
+        ))}
+      </div>
+      <button
+        type="button"
+        data-testid="bookshelf-clear-filter-button"
+        onClick={onClearFilter}
+        className="shrink-0 touch-manipulation rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs font-medium text-slate-200 transition-colors hover:bg-slate-700"
+      >
+        絞り込み解除
+      </button>
+    </div>
+  );
+}
+
 export function BookshelfToolbar({
   seriesCount,
   totalVolumeCount,
@@ -96,13 +151,6 @@ export function BookshelfToolbar({
     coverExtractionState.pendingCount > 0 ||
     coverExtractionState.errorCount > 0;
   const hasActiveFilter = hasActiveBookshelfFilter(appliedFilter);
-  const trimmedQuery = appliedFilter.query.trim();
-  const activeRootLabel =
-    appliedFilter.rootFolderId !== null
-      ? (activeRoots.find(
-          (root) => root.folderId === appliedFilter.rootFolderId,
-        )?.folderName ?? appliedFilter.rootFolderId)
-      : null;
 
   return (
     <section
@@ -149,44 +197,11 @@ export function BookshelfToolbar({
       </div>
 
       {hasActiveFilter && (
-        <div
-          data-testid="bookshelf-active-filters"
-          className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-800/80 pt-2.5 text-xs"
-        >
-          <div className="flex flex-wrap items-center gap-1.5">
-            {trimmedQuery.length > 0 && (
-              <span className="rounded-full border border-indigo-400/40 bg-indigo-500/15 px-2.5 py-0.5 text-indigo-200">
-                キーワード: {trimmedQuery}
-              </span>
-            )}
-            {activeRootLabel !== null && (
-              <span className="rounded-full border border-sky-400/40 bg-sky-500/15 px-2.5 py-0.5 text-sky-200">
-                フォルダ: {activeRootLabel}
-              </span>
-            )}
-            {appliedFilter.readStatus !== "all" && (
-              <span className="rounded-full border border-emerald-400/40 bg-emerald-500/15 px-2.5 py-0.5 text-emerald-200">
-                状態: {READ_STATUS_LABELS[appliedFilter.readStatus]}
-              </span>
-            )}
-            {appliedFilter.tags.map((tag) => (
-              <span
-                key={tag}
-                className="rounded-full border border-amber-400/40 bg-amber-500/15 px-2.5 py-0.5 text-amber-200"
-              >
-                #{tag}
-              </span>
-            ))}
-          </div>
-          <button
-            type="button"
-            data-testid="bookshelf-clear-filter-button"
-            onClick={onClearFilter}
-            className="shrink-0 touch-manipulation rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs font-medium text-slate-200 transition-colors hover:bg-slate-700"
-          >
-            絞り込み解除
-          </button>
-        </div>
+        <ActiveFilterChipsBar
+          appliedFilter={appliedFilter}
+          activeRoots={activeRoots}
+          onClearFilter={onClearFilter}
+        />
       )}
 
       {showCoverStatus && (

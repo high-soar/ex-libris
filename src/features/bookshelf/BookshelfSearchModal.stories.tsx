@@ -1,11 +1,11 @@
 import type { Meta, StoryObj } from "@storybook/react";
 import { EMPTY_BOOKSHELF_FILTER_CRITERIA } from "../../shared/bookshelf/bookshelfSearchEngine";
 import type { ReadStatus, VolumeRecord } from "../../storage/types";
-import {
-  BookshelfSearchModal,
-  type BookshelfSearchRootOption,
-} from "./BookshelfSearchModal";
-import type { BookshelfSeriesCardItem } from "./bookshelfViewModel";
+import { BookshelfSearchModal } from "./BookshelfSearchModal";
+import type {
+  BookshelfRootOption,
+  BookshelfSeriesCardItem,
+} from "./bookshelfViewModel";
 
 const FIXED_TIMESTAMP = Date.UTC(2026, 10, 25, 12, 0, 0);
 
@@ -78,7 +78,7 @@ function createSampleSeriesItem(params: {
   };
 }
 
-const SAMPLE_ROOTS: readonly BookshelfSearchRootOption[] = [
+const SAMPLE_ROOTS: readonly BookshelfRootOption[] = [
   { folderId: "root-main", folderName: "メイン書庫" },
   { folderId: "root-fantasy", folderName: "ファンタジー書庫" },
 ];
