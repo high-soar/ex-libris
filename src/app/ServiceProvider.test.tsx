@@ -217,6 +217,7 @@ describe("ServiceProvider", () => {
       coverExtractionScheduler: captured[0]?.coverExtractionScheduler,
       mockMetadataHttpClient: captured[0]?.metadataHttpClient,
       metadataRequestController: captured[0]?.metadataRequestController,
+      googleBooksMetadataClient: captured[0]?.googleBooksMetadataClient,
       setTestCoverExtractionAutoRun: expect.any(Function),
     });
 
@@ -616,6 +617,7 @@ describe("ServiceProvider", () => {
       coverExtractionScheduler: customCoverScheduler1,
       mockMetadataHttpClient: captured[0]?.metadataHttpClient,
       metadataRequestController: captured[0]?.metadataRequestController,
+      googleBooksMetadataClient: captured[0]?.googleBooksMetadataClient,
       setTestCoverExtractionAutoRun: expect.any(Function),
     });
     expect("mockGoogleAuthAdapter" in window.__exLibrisServices!).toBe(false);
@@ -669,6 +671,7 @@ describe("ServiceProvider", () => {
       coverExtractionScheduler: customCoverScheduler2,
       mockMetadataHttpClient: captured[1]?.metadataHttpClient,
       metadataRequestController: captured[1]?.metadataRequestController,
+      googleBooksMetadataClient: captured[1]?.googleBooksMetadataClient,
       setTestCoverExtractionAutoRun: expect.any(Function),
     });
     expect("mockGoogleAuthAdapter" in window.__exLibrisServices!).toBe(false);
@@ -1656,6 +1659,9 @@ describe("ServiceProvider", () => {
     expect(window.__exLibrisServices?.metadataRequestController).toBe(
       services.metadataRequestController,
     );
+    expect(window.__exLibrisServices?.googleBooksMetadataClient).toBe(
+      services.googleBooksMetadataClient,
+    );
 
     // metadataSettingsRepo へ保存した Google Books API キーが googleBooksMetadataClient へ自動伝播すること
     const mockHttp = services.metadataHttpClient as MockMetadataHttpClient;
@@ -1699,6 +1705,9 @@ describe("ServiceProvider", () => {
     expect(window.__exLibrisServices?.mockMetadataHttpClient).toBeUndefined();
     expect(
       window.__exLibrisServices?.metadataRequestController,
+    ).toBeUndefined();
+    expect(
+      window.__exLibrisServices?.googleBooksMetadataClient,
     ).toBeUndefined();
     unmount();
 
@@ -1753,6 +1762,9 @@ describe("ServiceProvider", () => {
     expect(window.__exLibrisServices?.mockMetadataHttpClient).toBeUndefined();
     expect(window.__exLibrisServices?.metadataRequestController).toBe(
       customController,
+    );
+    expect(window.__exLibrisServices?.googleBooksMetadataClient).toBe(
+      customGoogleBooks,
     );
   });
 });

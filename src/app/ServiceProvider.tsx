@@ -141,6 +141,7 @@ interface GlobalServicesBuildParams {
   readonly coverExtractionScheduler: CoverExtractionScheduler;
   readonly mockMetadataHttpClient?: MockMetadataHttpClient;
   readonly metadataRequestController: MetadataRequestController;
+  readonly googleBooksMetadataClient: MetadataProviderClient;
 }
 
 const TEST_MOCK_AUTH_STORAGE_KEY = "exLibris:test:mockGoogleAuthSession";
@@ -283,6 +284,7 @@ function buildGlobalServicesState(
       ? { mockMetadataHttpClient: params.mockMetadataHttpClient }
       : {}),
     metadataRequestController: params.metadataRequestController,
+    googleBooksMetadataClient: params.googleBooksMetadataClient,
     setTestCoverExtractionAutoRun: (enabled: boolean) => {
       writeTestCoverExtractionAutoRun(enabled);
       if (enabled) {
@@ -787,6 +789,7 @@ export function ServiceProvider({
       coverExtractionScheduler: resolvedCoverExtractionScheduler,
       mockMetadataHttpClient: resolvedMockMetadataHttpClient,
       metadataRequestController: resolvedMetadataRequestController,
+      googleBooksMetadataClient: resolvedGoogleBooksMetadataClient,
     });
   }, [
     resolvedAppBridge,
@@ -800,6 +803,7 @@ export function ServiceProvider({
     resolvedCoverExtractionScheduler,
     resolvedMockMetadataHttpClient,
     resolvedMetadataRequestController,
+    resolvedGoogleBooksMetadataClient,
   ]);
 
   useEffect(() => {
