@@ -592,14 +592,23 @@ describe("DexieSeriesRepository", () => {
     });
 
     // not_found への更新（省略フィールド保持、updatedAt 非変更）
-    const notFound = await repo.applyAutoEnrichedMetadata("s-unlocked", {
+    const notFoundOmitted = await repo.applyAutoEnrichedMetadata("s-unlocked", {
       metadataStatus: "not_found",
       titleReading: "   ",
-      knownTotalVolumes: 0,
     });
-    expect(notFound).toMatchObject({
+    expect(notFoundOmitted).toMatchObject({
       metadataStatus: "not_found",
       titleReading: "しんよみ",
+      knownTotalVolumes: 12,
+      updatedAt: 1_234,
+    });
+
+    const notFoundZero = await repo.applyAutoEnrichedMetadata("s-unlocked", {
+      metadataStatus: "not_found",
+      knownTotalVolumes: 0,
+    });
+    expect(notFoundZero).toMatchObject({
+      metadataStatus: "not_found",
       knownTotalVolumes: null,
       updatedAt: 1_234,
     });

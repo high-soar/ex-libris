@@ -250,10 +250,9 @@ function resolveNormalizedTitleReading(
   const normalizedReading = rawReading
     ? generateInitialTitleReading(rawReading)
     : "";
-  if (normalizedReading.length > 0) {
-    return normalizedReading;
-  }
-  return generateInitialTitleReading(fallbackTitle) || fallbackTitle;
+  return normalizedReading.length > 0
+    ? normalizedReading
+    : generateInitialTitleReading(fallbackTitle);
 }
 
 export class DexieSeriesRepository implements SeriesRepository {
