@@ -54,7 +54,7 @@ const SAMPLE_SYNC_ROOTS: readonly DriveSyncRootRecord[] = [
     folderId: "2ZyXwVuTsRqPoNmLkJiHgFeDcBa",
     folderName: "週刊誌・定期購読フォルダ",
     enabled: 0,
-    metadataFetchEnabled: 1,
+    metadataFetchEnabled: 0,
     addedAt: 1_730_000_100_000,
     updatedAt: 1_730_000_200_000,
     deletedAt: null,
@@ -211,6 +211,10 @@ export const ConnectedWithRoots: Story = {
         activeVolumeId: "vol-9",
         pauseReasons: [],
       },
+      metadataSettingsState: {
+        hasGoogleBooksApiKey: true,
+        feedbackMessage: "Google Books API キーを端末ローカルに保存しました。",
+      },
       diagnosticEntries: FIXED_DIAGNOSTIC_ENTRIES,
       copyStatus: "copied",
     },
@@ -283,6 +287,10 @@ export const ErrorState: Story = {
       folderInput: "https://drive.google.com/drive/folders/root",
       syncRootsErrorMessage:
         "マイドライブ直下（root）や無効なフォルダ URL / ID は登録できません。",
+      metadataSettingsState: {
+        hasGoogleBooksApiKey: false,
+        errorMessage: "Google Books API キーの保存に失敗しました。",
+      },
       diagnosticEntries: FIXED_DIAGNOSTIC_ENTRIES,
       copyStatus: "failed",
     },
