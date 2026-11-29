@@ -35,6 +35,7 @@ export function isValidDriveSyncRootRecord(
     typeof record.folderName === "string" &&
     record.folderName.trim().length > 0 &&
     (record.enabled === 0 || record.enabled === 1) &&
+    (record.metadataFetchEnabled === 0 || record.metadataFetchEnabled === 1) &&
     Number.isFinite(record.addedAt) &&
     Number.isFinite(record.updatedAt) &&
     (record.deletedAt === null || Number.isFinite(record.deletedAt))
@@ -151,11 +152,17 @@ export class DexieDriveSyncRootsRepository implements DriveSyncRootsRepository {
           const validExisting =
             existing && isValidDriveSyncRootRecord(existing) ? existing : null;
           const timestamp = this.now();
+          const resolvedMetadataFetchEnabled: 0 | 1 =
+            input.metadataFetchEnabled === 0 || input.metadataFetchEnabled === 1
+              ? input.metadataFetchEnabled
+              : validExisting !== null
+                ? validExisting.metadataFetchEnabled
+                : 1;
           const nextRecord: DriveSyncRootRecord = {
             folderId,
             folderName,
             enabled: 1,
-            metadataFetchEnabled: 1,
+            metadataFetchEnabled: resolvedMetadataFetchEnabled,
             addedAt: validExisting !== null ? validExisting.addedAt : timestamp,
             updatedAt: timestamp,
             deletedAt: null,
@@ -198,10 +205,33 @@ export class DexieDriveSyncRootsRepository implements DriveSyncRootsRepository {
   }
 
   setMetadataFetchEnabled(
-    _folderId: string,
-    _enabled: boolean,
+    folderId: string,
+    enabled: boolean,
   ): Promise<DriveSyncRootRecord | null> {
-    return Promise.resolve(null);
+    return this.enqueue(async () => {
+      const normalizedId = folderId.trim();
+      if (normalizedId.length === 0) {
+        return null;
+      }
+
+      return this.database.transaction(
+        "rw",
+        this.database.driveSyncRoots,
+        async () => {
+          const existing = await this.findActiveMutableRoot(normalizedId);
+          if (existing === null) {
+            return null;
+          }
+          const updated: DriveSyncRootRecord = {
+            ...existing,
+            metadataFetchEnabled: enabled ? 1 : 0,
+            updatedAt: this.now(),
+          };
+          await this.database.driveSyncRoots.put(updated);
+          return updated;
+        },
+      );
+    });
   }
 
   removeRoot(folderId: string): Promise<void> {
