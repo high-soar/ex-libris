@@ -139,6 +139,8 @@ function createSampleSeriesRecord(
     publicationStatus: "unknown",
     knownTotalVolumes: null,
     externalIds: {},
+    metadataStatus: "pending",
+    sourceTitleKeys: ["葬送のフリーレン"],
     metadataLocked: false,
     representativeVolumeId: null,
     readerPresetJson: null,
@@ -241,6 +243,11 @@ function createMockSeriesRepo(
     findOrCreateByParsedTitle: vi.fn(),
     mergeAuthorsIfUnlocked: vi.fn(async () => null),
     updateLastReadAt: vi.fn(async () => null),
+    applyAutoEnrichedMetadata: vi.fn(async () => null),
+    applyMetadataCandidate: vi.fn(async () => null),
+    updateManualMetadata: vi.fn(async () => null),
+    setMetadataLocked: vi.fn(async () => null),
+    resetNotFoundMetadataToPending: vi.fn(async () => 0),
     ...overrides,
   };
 }

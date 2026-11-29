@@ -1,11 +1,42 @@
+import type { MergedMetadataCandidate } from "../../providers/metadata/types";
 import { normalizeSeriesTitleKey } from "../../providers/filename/textNormalization";
 import { ExLibrisDatabase, db } from "../db";
-import type { SeriesRecord } from "../types";
+import type {
+  PublicationStatus,
+  SeriesExternalIds,
+  SeriesRecord,
+} from "../types";
 
 export interface FindOrCreateSeriesInput {
   readonly title: string;
   readonly titleReading: string;
   readonly authors: readonly string[];
+}
+
+export interface ApplyAutoEnrichedMetadataInput {
+  readonly metadataStatus: "resolved" | "not_found";
+  readonly titleReading?: string;
+  readonly authors?: readonly string[];
+  readonly publisher?: string;
+  readonly label?: string;
+  readonly tags?: readonly string[];
+  readonly synopsis?: string;
+  readonly publicationStatus?: PublicationStatus;
+  readonly knownTotalVolumes?: number | null;
+  readonly externalIds?: SeriesExternalIds;
+}
+
+export interface UpdateManualMetadataInput {
+  readonly title: string;
+  readonly titleReading: string;
+  readonly authors: readonly string[];
+  readonly publisher: string;
+  readonly label: string;
+  readonly tags: readonly string[];
+  readonly synopsis: string;
+  readonly publicationStatus: PublicationStatus;
+  readonly knownTotalVolumes: number | null;
+  readonly metadataLocked: boolean;
 }
 
 export interface SeriesRepository {
@@ -22,6 +53,25 @@ export interface SeriesRepository {
     seriesId: string,
     lastReadAt: number,
   ): Promise<SeriesRecord | null>;
+  applyAutoEnrichedMetadata(
+    seriesId: string,
+    patch: ApplyAutoEnrichedMetadataInput,
+  ): Promise<SeriesRecord | null>;
+  applyMetadataCandidate(
+    seriesId: string,
+    candidate: MergedMetadataCandidate,
+  ): Promise<SeriesRecord | null>;
+  updateManualMetadata(
+    seriesId: string,
+    input: UpdateManualMetadataInput,
+  ): Promise<SeriesRecord | null>;
+  setMetadataLocked(
+    seriesId: string,
+    locked: boolean,
+  ): Promise<SeriesRecord | null>;
+  resetNotFoundMetadataToPending(
+    eligibleSeriesIds: ReadonlySet<string>,
+  ): Promise<number>;
 }
 
 export interface DexieSeriesRepositoryOptions {
@@ -64,6 +114,10 @@ export function isValidSeriesRecord(record: SeriesRecord): boolean {
       (Number.isSafeInteger(record.knownTotalVolumes) &&
         record.knownTotalVolumes >= 0)) &&
     isPlainObject(record.externalIds) &&
+    (record.metadataStatus === "pending" ||
+      record.metadataStatus === "resolved" ||
+      record.metadataStatus === "not_found") &&
+    isStringArray(record.sourceTitleKeys) &&
     typeof record.metadataLocked === "boolean" &&
     (record.representativeVolumeId === null ||
       typeof record.representativeVolumeId === "string") &&
@@ -258,6 +312,8 @@ export class DexieSeriesRepository implements SeriesRepository {
           publicationStatus: "unknown",
           knownTotalVolumes: null,
           externalIds: {},
+          metadataStatus: "pending",
+          sourceTitleKeys: [targetKey],
           metadataLocked: false,
           representativeVolumeId: null,
           readerPresetJson: null,
@@ -331,5 +387,39 @@ export class DexieSeriesRepository implements SeriesRepository {
         return updated;
       });
     });
+  }
+
+  applyAutoEnrichedMetadata(
+    _seriesId: string,
+    _patch: ApplyAutoEnrichedMetadataInput,
+  ): Promise<SeriesRecord | null> {
+    return Promise.resolve(null);
+  }
+
+  applyMetadataCandidate(
+    _seriesId: string,
+    _candidate: MergedMetadataCandidate,
+  ): Promise<SeriesRecord | null> {
+    return Promise.resolve(null);
+  }
+
+  updateManualMetadata(
+    _seriesId: string,
+    _input: UpdateManualMetadataInput,
+  ): Promise<SeriesRecord | null> {
+    return Promise.resolve(null);
+  }
+
+  setMetadataLocked(
+    _seriesId: string,
+    _locked: boolean,
+  ): Promise<SeriesRecord | null> {
+    return Promise.resolve(null);
+  }
+
+  resetNotFoundMetadataToPending(
+    _eligibleSeriesIds: ReadonlySet<string>,
+  ): Promise<number> {
+    return Promise.resolve(0);
   }
 }

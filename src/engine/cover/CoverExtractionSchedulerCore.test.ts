@@ -48,6 +48,8 @@ function makeSeries(overrides: Partial<SeriesRecord> = {}): SeriesRecord {
     publicationStatus: "unknown",
     knownTotalVolumes: null,
     externalIds: {},
+    metadataStatus: "pending",
+    sourceTitleKeys: ["作品a"],
     metadataLocked: false,
     representativeVolumeId: null,
     readerPresetJson: null,

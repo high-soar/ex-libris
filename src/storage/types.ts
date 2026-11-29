@@ -37,6 +37,8 @@ export interface DriveSyncRootRecord {
 
 export type PublicationStatus = "ongoing" | "completed" | "unknown";
 
+export type SeriesMetadataStatus = "pending" | "resolved" | "not_found";
+
 export interface SeriesExternalIds {
   ndlId?: string;
   anilistId?: string;
@@ -55,6 +57,8 @@ export interface SeriesRecord {
   publicationStatus: PublicationStatus;
   knownTotalVolumes: number | null;
   externalIds: SeriesExternalIds;
+  metadataStatus: SeriesMetadataStatus;
+  sourceTitleKeys: string[];
   metadataLocked: boolean;
   representativeVolumeId: string | null;
   readerPresetJson: string | null;

@@ -32,6 +32,8 @@ function createValidSeries(
     publicationStatus: "unknown",
     knownTotalVolumes: null,
     externalIds: {},
+    metadataStatus: "pending",
+    sourceTitleKeys: ["ワンピース"],
     metadataLocked: false,
     representativeVolumeId: null,
     readerPresetJson: null,
@@ -91,6 +93,8 @@ describe("DexieSeriesRepository", () => {
       publicationStatus: "unknown",
       knownTotalVolumes: null,
       externalIds: {},
+      metadataStatus: "pending",
+      sourceTitleKeys: ["re:ゼロ~異世界生活"],
       metadataLocked: false,
       representativeVolumeId: null,
       readerPresetJson: null,
@@ -294,6 +298,18 @@ describe("DexieSeriesRepository", () => {
         externalIds: [] as unknown as SeriesRecord["externalIds"],
       }),
       createValidSeries({
+        id: "bad-metadata-status",
+        metadataStatus: "invalid" as SeriesRecord["metadataStatus"],
+      }),
+      createValidSeries({
+        id: "bad-source-keys-nonarray",
+        sourceTitleKeys: "key" as unknown as string[],
+      }),
+      createValidSeries({
+        id: "bad-source-keys-nonstring",
+        sourceTitleKeys: [123 as unknown as string],
+      }),
+      createValidSeries({
         id: "bad-locked",
         metadataLocked: "false" as unknown as boolean,
       }),
@@ -325,6 +341,7 @@ describe("DexieSeriesRepository", () => {
         createValidSeries({
           publicationStatus: "ongoing",
           knownTotalVolumes: 12,
+          metadataStatus: "resolved",
           representativeVolumeId: "vol-1",
           readerPresetJson: "{}",
           lastReadAt: 500,
@@ -334,7 +351,10 @@ describe("DexieSeriesRepository", () => {
     ).toBe(true);
     expect(
       isValidSeriesRecord(
-        createValidSeries({ publicationStatus: "completed" }),
+        createValidSeries({
+          publicationStatus: "completed",
+          metadataStatus: "not_found",
+        }),
       ),
     ).toBe(true);
 
@@ -422,5 +442,555 @@ describe("DexieSeriesRepository", () => {
     failGate.reject(new Error("transient series error"));
     await expect(failingList).rejects.toThrow("transient series error");
     await expect(followingGet).resolves.toMatchObject({ id: "fifo-series" });
+  });
+
+  it("v0.2レガシーレコード読み取り時にmetadataStatusとsourceTitleKeysをupdatedAt非汚染で後方互換補完すること (AC-MD-15)", async () => {
+    const repo = new DexieSeriesRepository(db);
+
+    const makeLegacy = (
+      id: string,
+      overrides: Record<string, unknown>,
+    ): SeriesRecord => {
+      const base = createValidSeries({ id });
+      const { metadataStatus: _ms, sourceTitleKeys: _stk, ...rest } = base;
+      return { ...rest, ...overrides } as unknown as SeriesRecord;
+    };
+
+    await db.series.bulkPut([
+      makeLegacy("legacy-pending", {
+        title: "未補完レガシー",
+        externalIds: {},
+        metadataLocked: false,
+        addedAt: 100,
+        updatedAt: 500,
+      }),
+      makeLegacy("legacy-ext", {
+        title: "外部IDありレガシー",
+        externalIds: { ndlId: "ndl-old" },
+        metadataLocked: false,
+        addedAt: 200,
+        updatedAt: 600,
+      }),
+      makeLegacy("legacy-locked", {
+        title: "ロック済みレガシー",
+        externalIds: {},
+        metadataLocked: true,
+        addedAt: 300,
+        updatedAt: 700,
+      }),
+      makeLegacy("legacy-only-status", {
+        title: "部分欠落1",
+        metadataStatus: "not_found",
+        addedAt: 400,
+        updatedAt: 800,
+      }),
+      makeLegacy("legacy-only-keys", {
+        title: "部分欠落2",
+        sourceTitleKeys: ["部分欠落2"],
+        addedAt: 500,
+        updatedAt: 900,
+      }),
+      makeLegacy("legacy-corrupt", {
+        title: "   ",
+      }),
+    ]);
+
+    const active = await repo.listActive();
+    expect(active.map((s) => s.id)).toEqual([
+      "legacy-pending",
+      "legacy-ext",
+      "legacy-locked",
+      "legacy-only-status",
+      "legacy-only-keys",
+    ]);
+    expect(active[0]).toMatchObject({
+      metadataStatus: "pending",
+      sourceTitleKeys: ["未補完レガシー"],
+      updatedAt: 500,
+    });
+    expect(active[1]).toMatchObject({
+      metadataStatus: "resolved",
+      sourceTitleKeys: ["外部idありレガシー"],
+      updatedAt: 600,
+    });
+    expect(active[2]).toMatchObject({
+      metadataStatus: "resolved",
+      sourceTitleKeys: ["ロック済みレガシー"],
+      updatedAt: 700,
+    });
+    expect(active[3]).toMatchObject({
+      metadataStatus: "not_found",
+      sourceTitleKeys: ["部分欠落1"],
+    });
+    expect(active[4]).toMatchObject({
+      metadataStatus: "pending",
+      sourceTitleKeys: ["部分欠落2"],
+    });
+
+    const got = await repo.getById("legacy-ext");
+    expect(got).toMatchObject({
+      metadataStatus: "resolved",
+      sourceTitleKeys: ["外部idありレガシー"],
+    });
+  });
+
+  it("applyAutoEnrichedMetadataが未ロック行のみtitle/updatedAt非汚染で更新し、ロック済み・削除済み・未存在時はnullを返すこと (AC-MD-12, AC-MD-13)", async () => {
+    const repo = new DexieSeriesRepository(db, { now: () => 9_999 });
+
+    await db.series.bulkPut([
+      createValidSeries({
+        id: "s-unlocked",
+        title: "ファイル由来タイトル",
+        titleReading: "ふぁいるゆらいたいとる",
+        authors: ["初期著者"],
+        metadataStatus: "pending",
+        metadataLocked: false,
+        updatedAt: 1_234,
+      }),
+      createValidSeries({
+        id: "s-locked",
+        metadataStatus: "pending",
+        metadataLocked: true,
+        updatedAt: 2_345,
+      }),
+      createValidSeries({
+        id: "s-deleted",
+        deletedAt: 3_000,
+      }),
+    ]);
+
+    const resolved = await repo.applyAutoEnrichedMetadata(" s-unlocked ", {
+      metadataStatus: "resolved",
+      titleReading: "  しんよみ  ",
+      authors: [" 著者X ", "著者X", ""],
+      publisher: " 講談社 ",
+      label: " ヤンマガKC ",
+      tags: [" アクション ", "アクション"],
+      synopsis: " あらすじ本文 ",
+      publicationStatus: "ongoing",
+      knownTotalVolumes: 12,
+      externalIds: {
+        ndlId: " ndl-1 ",
+        anilistId: "   ",
+        googleBooksId: "gb-1",
+      },
+    });
+    expect(resolved).toMatchObject({
+      id: "s-unlocked",
+      title: "ファイル由来タイトル",
+      titleReading: "しんよみ",
+      authors: ["著者X"],
+      publisher: "講談社",
+      label: "ヤンマガKC",
+      tags: ["アクション"],
+      synopsis: "あらすじ本文",
+      publicationStatus: "ongoing",
+      knownTotalVolumes: 12,
+      externalIds: { ndlId: "ndl-1", googleBooksId: "gb-1" },
+      metadataStatus: "resolved",
+      updatedAt: 1_234,
+    });
+
+    // not_found への更新（省略フィールド保持、updatedAt 非変更）
+    const notFound = await repo.applyAutoEnrichedMetadata("s-unlocked", {
+      metadataStatus: "not_found",
+      titleReading: "   ",
+      knownTotalVolumes: 0,
+    });
+    expect(notFound).toMatchObject({
+      metadataStatus: "not_found",
+      titleReading: "しんよみ",
+      knownTotalVolumes: null,
+      updatedAt: 1_234,
+    });
+
+    // ロック済み・削除済み・未存在・空IDは null
+    expect(
+      await repo.applyAutoEnrichedMetadata("s-locked", {
+        metadataStatus: "resolved",
+        publisher: "上書き不可",
+      }),
+    ).toBeNull();
+    expect((await repo.getById("s-locked"))?.publisher).toBe("");
+    expect(
+      await repo.applyAutoEnrichedMetadata("s-deleted", {
+        metadataStatus: "not_found",
+      }),
+    ).toBeNull();
+    expect(
+      await repo.applyAutoEnrichedMetadata("missing", {
+        metadataStatus: "not_found",
+      }),
+    ).toBeNull();
+    expect(
+      await repo.applyAutoEnrichedMetadata("   ", {
+        metadataStatus: "not_found",
+      }),
+    ).toBeNull();
+  });
+
+  it("applyMetadataCandidateが一括置換・初期読み生成・sourceTitleKeys保持・自動ロック・updatedAt更新を行い、タイトル変更後もfindOrCreateByParsedTitleで分裂しないこと (AC-MD-15)", async () => {
+    let clock = 5_000;
+    const repo = new DexieSeriesRepository(db, {
+      now: () => clock,
+      idGenerator: () => "new-id",
+    });
+
+    await db.series.put(
+      createValidSeries({
+        id: "s-cand",
+        title: "旧タイトル（自炊）",
+        titleReading: "きゅうたいとる",
+        authors: ["旧誤マッチ著者"],
+        publisher: "旧誤マッチ出版",
+        label: "旧レーベル",
+        tags: ["旧タグ"],
+        synopsis: "旧誤マッチあらすじ",
+        publicationStatus: "completed",
+        knownTotalVolumes: 99,
+        externalIds: { ndlId: "old-ndl", anilistId: "old-ani" },
+        metadataStatus: "resolved",
+        sourceTitleKeys: ["旧タイトル(自炊)"],
+        metadataLocked: false,
+        updatedAt: 1_000,
+      }),
+    );
+
+    // 空白タイトル候補は拒否
+    await expect(
+      repo.applyMetadataCandidate("s-cand", {
+        groupKey: "x",
+        sources: ["ndl"],
+        title: "   ",
+        titleReading: null,
+        authors: [],
+        publisher: null,
+        label: null,
+        tags: [],
+        synopsis: null,
+        publicationStatus: "unknown",
+        knownTotalVolumes: null,
+        externalIds: {},
+      }),
+    ).rejects.toThrow();
+
+    expect(
+      await repo.applyMetadataCandidate("  ", {
+        groupKey: "x",
+        sources: ["ndl"],
+        title: "有効タイトル",
+        titleReading: null,
+        authors: [],
+        publisher: null,
+        label: null,
+        tags: [],
+        synopsis: null,
+        publicationStatus: "unknown",
+        knownTotalVolumes: null,
+        externalIds: {},
+      }),
+    ).toBeNull();
+
+    expect(
+      await repo.applyMetadataCandidate("missing", {
+        groupKey: "x",
+        sources: ["ndl"],
+        title: "有効タイトル",
+        titleReading: null,
+        authors: [],
+        publisher: null,
+        label: null,
+        tags: [],
+        synopsis: null,
+        publicationStatus: "unknown",
+        knownTotalVolumes: null,
+        externalIds: {},
+      }),
+    ).toBeNull();
+
+    // titleReading なしの場合は title からひらがな読み生成し、旧誤マッチフィールドを一括置換する
+    const replaced = await repo.applyMetadataCandidate(" s-cand ", {
+      groupKey: "ダンジョン飯",
+      sources: ["anilist", "google-books"],
+      title: "ダンジョン飯",
+      titleReading: null,
+      authors: [" 九井諒子 ", "九井諒子"],
+      publisher: null,
+      label: null,
+      tags: ["ファンタジー"],
+      synopsis: null,
+      publicationStatus: "completed",
+      knownTotalVolumes: 14,
+      externalIds: { anilistId: "ani-14" },
+    });
+
+    expect(replaced).toMatchObject({
+      id: "s-cand",
+      title: "ダンジョン飯",
+      titleReading: "だんじょんめし",
+      authors: ["九井諒子"],
+      publisher: "",
+      label: "",
+      tags: ["ファンタジー"],
+      synopsis: "",
+      publicationStatus: "completed",
+      knownTotalVolumes: 14,
+      externalIds: { anilistId: "ani-14" },
+      metadataStatus: "resolved",
+      sourceTitleKeys: ["旧タイトル(自炊)", "ダンジョン飯"],
+      metadataLocked: true,
+      updatedAt: 5_000,
+    });
+
+    // titleReading 付き候補適用（重複キーは追記しない）
+    clock = 6_000;
+    const withReading = await repo.applyMetadataCandidate("s-cand", {
+      groupKey: "ダンジョン飯",
+      sources: ["ndl"],
+      title: "ダンジョン飯",
+      titleReading: "ダンジョンメシ",
+      authors: ["九井諒子"],
+      publisher: "KADOKAWA",
+      label: "ハルタコミックス",
+      tags: [],
+      synopsis: "あらすじ",
+      publicationStatus: "unknown",
+      knownTotalVolumes: 0,
+      externalIds: { ndlId: "ndl-1" },
+    });
+    expect(withReading).toMatchObject({
+      titleReading: "だんじょんめし",
+      publisher: "KADOKAWA",
+      label: "ハルタコミックス",
+      tags: [],
+      synopsis: "あらすじ",
+      knownTotalVolumes: null,
+      sourceTitleKeys: ["旧タイトル(自炊)", "ダンジョン飯"],
+      updatedAt: 6_000,
+    });
+
+    // タイトル変更後も旧ファイル名由来のタイトルで findOrCreateByParsedTitle が同一シリーズへ合流すること
+    clock = 7_000;
+    const syncedNextVolume = await repo.findOrCreateByParsedTitle({
+      title: "旧タイトル（自炊）",
+      titleReading: "きゅうたいとる",
+      authors: ["別名義著者"],
+    });
+    expect(syncedNextVolume.id).toBe("s-cand");
+    expect(syncedNextVolume.authors).toEqual(["九井諒子"]);
+    expect(syncedNextVolume.updatedAt).toBe(6_000);
+  });
+
+  it("updateManualMetadataとsetMetadataLockedとresetNotFoundMetadataToPendingが仕様通りに動作すること (AC-MD-13, AC-MD-15)", async () => {
+    let clock = 8_000;
+    const repo = new DexieSeriesRepository(db, { now: () => clock });
+
+    await db.series.bulkPut([
+      createValidSeries({
+        id: "s-1",
+        title: "原題",
+        titleReading: "げんだい",
+        externalIds: { ndlId: "keep-ndl" },
+        metadataStatus: "not_found",
+        sourceTitleKeys: ["原題"],
+        metadataLocked: false,
+        updatedAt: 1_000,
+      }),
+      createValidSeries({
+        id: "s-2",
+        metadataStatus: "not_found",
+        metadataLocked: false,
+        updatedAt: 2_000,
+      }),
+      createValidSeries({
+        id: "s-3-locked",
+        metadataStatus: "not_found",
+        metadataLocked: true,
+        updatedAt: 3_000,
+      }),
+      createValidSeries({
+        id: "s-4-resolved",
+        metadataStatus: "resolved",
+        metadataLocked: false,
+        updatedAt: 4_000,
+      }),
+      createValidSeries({
+        id: "s-5-out-of-scope",
+        metadataStatus: "not_found",
+        metadataLocked: false,
+        updatedAt: 5_000,
+      }),
+      createValidSeries({
+        id: "s-6-deleted",
+        metadataStatus: "not_found",
+        metadataLocked: false,
+        deletedAt: 5_500,
+      }),
+    ]);
+
+    // バリデーションエラー
+    await expect(
+      repo.updateManualMetadata("s-1", {
+        title: "   ",
+        titleReading: "",
+        authors: [],
+        publisher: "",
+        label: "",
+        tags: [],
+        synopsis: "",
+        publicationStatus: "unknown",
+        knownTotalVolumes: null,
+        metadataLocked: true,
+      }),
+    ).rejects.toThrow();
+
+    await expect(
+      repo.updateManualMetadata("s-1", {
+        title: "有効",
+        titleReading: "",
+        authors: [],
+        publisher: "",
+        label: "",
+        tags: [],
+        synopsis: "",
+        publicationStatus: "unknown",
+        knownTotalVolumes: 0,
+        metadataLocked: true,
+      }),
+    ).rejects.toThrow();
+
+    await expect(
+      repo.updateManualMetadata("s-1", {
+        title: "有効",
+        titleReading: "",
+        authors: [],
+        publisher: "",
+        label: "",
+        tags: [],
+        synopsis: "",
+        publicationStatus: "unknown",
+        knownTotalVolumes: 1.5,
+        metadataLocked: true,
+      }),
+    ).rejects.toThrow();
+
+    expect(
+      await repo.updateManualMetadata("  ", {
+        title: "有効",
+        titleReading: "",
+        authors: [],
+        publisher: "",
+        label: "",
+        tags: [],
+        synopsis: "",
+        publicationStatus: "unknown",
+        knownTotalVolumes: null,
+        metadataLocked: true,
+      }),
+    ).toBeNull();
+
+    expect(
+      await repo.updateManualMetadata("missing", {
+        title: "有効",
+        titleReading: "",
+        authors: [],
+        publisher: "",
+        label: "",
+        tags: [],
+        synopsis: "",
+        publicationStatus: "unknown",
+        knownTotalVolumes: null,
+        metadataLocked: true,
+      }),
+    ).toBeNull();
+
+    // 手動編集保存（カタカナ読み正規化 + 空読み時はタイトルから自動生成 + sourceTitleKeys 追記）
+    const manual1 = await repo.updateManualMetadata("s-1", {
+      title: " 新タイトル ",
+      titleReading: " シンタイトル ",
+      authors: [" 著者A ", "著者B", "著者A", " "],
+      publisher: " 新出版 ",
+      label: " 新レーベル ",
+      tags: [" タグ1 ", "タグ2", "タグ1"],
+      synopsis: " 手動あらすじ ",
+      publicationStatus: "ongoing",
+      knownTotalVolumes: 7,
+      metadataLocked: true,
+    });
+    expect(manual1).toMatchObject({
+      title: "新タイトル",
+      titleReading: "しんたいとる",
+      authors: ["著者A", "著者B"],
+      publisher: "新出版",
+      label: "新レーベル",
+      tags: ["タグ1", "タグ2"],
+      synopsis: "手動あらすじ",
+      publicationStatus: "ongoing",
+      knownTotalVolumes: 7,
+      externalIds: { ndlId: "keep-ndl" },
+      metadataStatus: "resolved",
+      sourceTitleKeys: ["原題", "新タイトル"],
+      metadataLocked: true,
+      updatedAt: 8_000,
+    });
+
+    clock = 8_500;
+    const manual2 = await repo.updateManualMetadata("s-1", {
+      title: "カタカナタイトル",
+      titleReading: "   ",
+      authors: [],
+      publisher: "",
+      label: "",
+      tags: [],
+      synopsis: "",
+      publicationStatus: "unknown",
+      knownTotalVolumes: null,
+      metadataLocked: false,
+    });
+    expect(manual2).toMatchObject({
+      title: "カタカナタイトル",
+      titleReading: "かたかなたいとる",
+      sourceTitleKeys: ["原題", "新タイトル", "カタカナタイトル"],
+      metadataLocked: false,
+      updatedAt: 8_500,
+    });
+
+    // setMetadataLocked
+    clock = 9_000;
+    expect(await repo.setMetadataLocked("   ", true)).toBeNull();
+    expect(await repo.setMetadataLocked("missing", true)).toBeNull();
+    expect(await repo.setMetadataLocked("s-6-deleted", true)).toBeNull();
+    const locked = await repo.setMetadataLocked(" s-1 ", true);
+    expect(locked).toMatchObject({ metadataLocked: true, updatedAt: 9_000 });
+
+    // resetNotFoundMetadataToPending: empty set は 0、対象のみ pending へ戻し updatedAt 非変更
+    expect(await repo.resetNotFoundMetadataToPending(new Set())).toBe(0);
+    const resetCount = await repo.resetNotFoundMetadataToPending(
+      new Set([
+        "s-1",
+        "s-2",
+        "s-3-locked",
+        "s-4-resolved",
+        "s-6-deleted",
+        "non-existent",
+      ]),
+    );
+    expect(resetCount).toBe(1);
+    expect(await repo.getById("s-2")).toMatchObject({
+      metadataStatus: "pending",
+      updatedAt: 2_000,
+    });
+    expect(await repo.getById("s-3-locked")).toMatchObject({
+      metadataStatus: "not_found",
+      updatedAt: 3_000,
+    });
+    expect(await repo.getById("s-5-out-of-scope")).toMatchObject({
+      metadataStatus: "not_found",
+      updatedAt: 5_000,
+    });
+    // 該当対象が 0 件の場合も 0 を返す
+    expect(
+      await repo.resetNotFoundMetadataToPending(new Set(["s-3-locked"])),
+    ).toBe(0);
   });
 });

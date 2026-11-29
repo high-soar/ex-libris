@@ -32,6 +32,8 @@ function createSeries(
     publicationStatus: "unknown",
     knownTotalVolumes: null,
     externalIds: {},
+    metadataStatus: "pending",
+    sourceTitleKeys: [`作品 ${id}`],
     metadataLocked: false,
     representativeVolumeId: null,
     readerPresetJson: null,

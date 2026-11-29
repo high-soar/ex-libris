@@ -35,6 +35,7 @@ import {
   useDriveSyncStateStore,
 } from "../../shared/sync/driveSyncStateStore";
 import * as ViewportObserverModule from "../../shared/ui/useViewportVolumeObserver";
+import type { SeriesRepository } from "../../storage/repositories/seriesRepository";
 import type { VolumesRepository } from "../../storage/repositories/volumesRepository";
 import type {
   DriveSyncRootRecord,
@@ -68,6 +69,8 @@ function createSeries(overrides: Partial<SeriesRecord> = {}): SeriesRecord {
     publicationStatus: "unknown",
     knownTotalVolumes: null,
     externalIds: {},
+    metadataStatus: "pending",
+    sourceTitleKeys: ["ダンジョン飯"],
     metadataLocked: false,
     representativeVolumeId: "vol-1",
     readerPresetJson: null,
@@ -213,18 +216,30 @@ function createMockVolumesRepository(
   };
 }
 
+function createMockSeriesRepository(
+  overrides: Partial<SeriesRepository> = {},
+): SeriesRepository {
+  return {
+    getById: vi.fn().mockResolvedValue(createSeries()),
+    listActive: vi.fn().mockResolvedValue([]),
+    findOrCreateByParsedTitle: vi.fn(),
+    mergeAuthorsIfUnlocked: vi.fn(),
+    updateLastReadAt: vi.fn(),
+    applyAutoEnrichedMetadata: vi.fn().mockResolvedValue(null),
+    applyMetadataCandidate: vi.fn().mockResolvedValue(null),
+    updateManualMetadata: vi.fn().mockResolvedValue(null),
+    setMetadataLocked: vi.fn().mockResolvedValue(null),
+    resetNotFoundMetadataToPending: vi.fn().mockResolvedValue(0),
+    ...overrides,
+  };
+}
+
 function createMockServices(
   overrides: Partial<ServiceContextValue> = {},
 ): ServiceContextValue {
   return {
     googleAuthBridge: createMockGoogleAuthBridge(),
-    seriesRepo: {
-      getById: vi.fn().mockResolvedValue(createSeries()),
-      listActive: vi.fn().mockResolvedValue([]),
-      findOrCreateByParsedTitle: vi.fn(),
-      mergeAuthorsIfUnlocked: vi.fn(),
-      updateLastReadAt: vi.fn(),
-    },
+    seriesRepo: createMockSeriesRepository(),
     volumesRepo: createMockVolumesRepository(),
     driveSyncRootsRepo: {
       listActive: vi.fn().mockResolvedValue([createRoot()]),
@@ -452,15 +467,11 @@ describe("SeriesDetailPage", () => {
 
     // 1. Tombstone シリーズは除外して empty 扱い（進捗一括取得は呼ばない）
     const tombstoneServices = createMockServices({
-      seriesRepo: {
+      seriesRepo: createMockSeriesRepository({
         getById: vi
           .fn()
           .mockResolvedValue(createSeries({ deletedAt: 1_730_000_999_000 })),
-        listActive: vi.fn(),
-        findOrCreateByParsedTitle: vi.fn(),
-        mergeAuthorsIfUnlocked: vi.fn(),
-        updateLastReadAt: vi.fn(),
-      },
+      }),
     });
     const { unmount: unmountTombstone } = render(
       <ServiceContext.Provider value={tombstoneServices}>
@@ -504,13 +515,9 @@ describe("SeriesDetailPage", () => {
     // 3. IndexedDB 読込例外（Error と非 Error の双方）
     emptyStateSpy.mockClear();
     const errorServices = createMockServices({
-      seriesRepo: {
+      seriesRepo: createMockSeriesRepository({
         getById: vi.fn().mockRejectedValue(new Error("IndexedDB read failed")),
-        listActive: vi.fn(),
-        findOrCreateByParsedTitle: vi.fn(),
-        mergeAuthorsIfUnlocked: vi.fn(),
-        updateLastReadAt: vi.fn(),
-      },
+      }),
     });
     const { unmount: unmountError } = render(
       <ServiceContext.Provider value={errorServices}>
@@ -534,13 +541,9 @@ describe("SeriesDetailPage", () => {
 
     emptyStateSpy.mockClear();
     const stringErrorServices = createMockServices({
-      seriesRepo: {
+      seriesRepo: createMockSeriesRepository({
         getById: vi.fn().mockRejectedValue("plain-db-error"),
-        listActive: vi.fn(),
-        findOrCreateByParsedTitle: vi.fn(),
-        mergeAuthorsIfUnlocked: vi.fn(),
-        updateLastReadAt: vi.fn(),
-      },
+      }),
     });
     render(
       <ServiceContext.Provider value={stringErrorServices}>
@@ -631,13 +634,9 @@ describe("SeriesDetailPage", () => {
       resolveSeries = resolve;
     });
     const delayedServices = createMockServices({
-      seriesRepo: {
+      seriesRepo: createMockSeriesRepository({
         getById: vi.fn().mockReturnValueOnce(delayedSeriesPromise),
-        listActive: vi.fn(),
-        findOrCreateByParsedTitle: vi.fn(),
-        mergeAuthorsIfUnlocked: vi.fn(),
-        updateLastReadAt: vi.fn(),
-      },
+      }),
     });
     const { unmount: unmountDelayed } = render(
       <ServiceContext.Provider value={delayedServices}>
@@ -716,13 +715,9 @@ describe("SeriesDetailPage", () => {
       rejectSeries = reject;
     });
     const rejectDelayServices = createMockServices({
-      seriesRepo: {
+      seriesRepo: createMockSeriesRepository({
         getById: vi.fn().mockReturnValue(rejectPromise),
-        listActive: vi.fn(),
-        findOrCreateByParsedTitle: vi.fn(),
-        mergeAuthorsIfUnlocked: vi.fn(),
-        updateLastReadAt: vi.fn(),
-      },
+      }),
     });
     const { unmount: unmountReject } = render(
       <ServiceContext.Provider value={rejectDelayServices}>
@@ -977,13 +972,9 @@ describe("SeriesDetailPage", () => {
     const emptyServices = createMockServices({
       googleAuthBridge: failingAuth,
       coverExtractionScheduler: emptyScheduler,
-      seriesRepo: {
+      seriesRepo: createMockSeriesRepository({
         getById: vi.fn().mockResolvedValue(null),
-        listActive: vi.fn(),
-        findOrCreateByParsedTitle: vi.fn(),
-        mergeAuthorsIfUnlocked: vi.fn(),
-        updateLastReadAt: vi.fn(),
-      },
+      }),
     });
     const { unmount: unmountEmpty } = render(
       <ServiceContext.Provider value={emptyServices}>
