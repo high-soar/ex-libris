@@ -1,11 +1,13 @@
 /// <reference types="vite/client" />
 
 import type { AppBridge } from "./bridges/app/types";
+import type { MockMetadataHttpClient } from "./bridges/http/mockMetadataHttpClient";
 import type { MockGoogleAuthAdapter } from "./bridges/oauth/mockGoogleAuthAdapter";
 import type { CoverExtractionScheduler } from "./engine/cover/types";
 import type { MockDriveFolderClient } from "./providers/gdrive/mockDriveFolderClient";
 import type { MockDriveSyncClient } from "./providers/gdrive/mockDriveSyncClient";
 import type { DriveSyncEngine } from "./providers/gdrive/types";
+import type { MetadataRequestController } from "./providers/metadata/metadataRequestController";
 import type { DriveSyncMetaRepository } from "./storage/repositories/driveSyncMetaRepository";
 import type { SeriesRepository } from "./storage/repositories/seriesRepository";
 import type { VolumesRepository } from "./storage/repositories/volumesRepository";
@@ -33,6 +35,10 @@ export interface ExLibrisServicesState {
   readonly coverExtractionScheduler?: CoverExtractionScheduler;
   /** 非ネイティブかつ DEV / test / WebDriver 環境でのみ公開される表紙抽出自動実行トグル */
   readonly setTestCoverExtractionAutoRun?: (enabled: boolean) => void;
+  /** 非ネイティブかつ DEV / test / WebDriver 環境でのみ公開される公開書誌モック HTTP クライアント */
+  readonly mockMetadataHttpClient?: MockMetadataHttpClient;
+  /** 非ネイティブかつ DEV / test / WebDriver 環境でのみ公開される公開書誌リクエスト制御コントローラ */
+  readonly metadataRequestController?: MetadataRequestController;
 }
 
 declare global {

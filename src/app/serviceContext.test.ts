@@ -2,6 +2,7 @@ import { renderHook } from "@testing-library/react";
 import { createElement, type ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { MockAppBridge } from "../bridges/app/mockAppBridge";
+import { MockMetadataHttpClient } from "../bridges/http/mockMetadataHttpClient";
 import type { GoogleAuthBridge } from "../bridges/oauth/types";
 import type { CoordinatorWorkerApi } from "../engine/types";
 import type {
@@ -9,8 +10,11 @@ import type {
   DriveSyncClient,
   DriveSyncEngine,
 } from "../providers/gdrive/types";
+import { MetadataRequestController } from "../providers/metadata/metadataRequestController";
+import type { MetadataProviderClient } from "../providers/metadata/types";
 import type { DriveSyncMetaRepository } from "../storage/repositories/driveSyncMetaRepository";
 import type { DriveSyncRootsRepository } from "../storage/repositories/driveSyncRootsRepository";
+import type { MetadataSettingsRepository } from "../storage/repositories/metadataSettingsRepository";
 import type { SeriesRepository } from "../storage/repositories/seriesRepository";
 import type { VolumesRepository } from "../storage/repositories/volumesRepository";
 import { DEFAULT_SHADER_CORRECTION_PARAMS } from "../webgl/shaderParams";
@@ -41,6 +45,7 @@ describe("serviceContext", () => {
       countEnabled: vi.fn(async () => 0),
       upsertRoot: vi.fn(),
       setEnabled: vi.fn(async () => null),
+      setMetadataFetchEnabled: vi.fn(async () => null),
       removeRoot: vi.fn(async () => {}),
     };
     const driveFolderClient: DriveFolderClient = {
@@ -102,6 +107,27 @@ describe("serviceContext", () => {
         syncedAt: 0,
       })),
     };
+    const metadataSettingsRepo: MetadataSettingsRepository = {
+      getSettings: vi.fn(async () => ({ googleBooksApiKey: null })),
+      saveGoogleBooksApiKey: vi.fn(async () => ({ googleBooksApiKey: null })),
+      clearGoogleBooksApiKey: vi.fn(async () => ({ googleBooksApiKey: null })),
+    };
+    const metadataHttpClient = new MockMetadataHttpClient();
+    const metadataRequestController = new MetadataRequestController({
+      httpClient: metadataHttpClient,
+    });
+    const ndlMetadataClient: MetadataProviderClient = {
+      providerId: "ndl",
+      search: vi.fn(async () => []),
+    };
+    const anilistMetadataClient: MetadataProviderClient = {
+      providerId: "anilist",
+      search: vi.fn(async () => []),
+    };
+    const googleBooksMetadataClient: MetadataProviderClient = {
+      providerId: "google-books",
+      search: vi.fn(async () => []),
+    };
 
     const value: ServiceContextValue = {
       appBridge: new MockAppBridge(),
@@ -156,6 +182,12 @@ describe("serviceContext", () => {
         resetForTest: vi.fn(async () => {}),
         dispose: vi.fn(),
       },
+      metadataSettingsRepo,
+      metadataHttpClient,
+      metadataRequestController,
+      ndlMetadataClient,
+      anilistMetadataClient,
+      googleBooksMetadataClient,
     };
 
     const wrapper = ({ children }: { children: ReactNode }) =>

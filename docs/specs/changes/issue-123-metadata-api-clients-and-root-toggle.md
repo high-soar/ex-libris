@@ -47,6 +47,7 @@ related_tests:
   - src/diagnostics/diagnosticLogger.test.ts
   - src/storage/db.test.ts
   - src/storage/repositories/driveSyncRootsRepository.test.ts
+  - src/storage/repositories/metadataSettingsRepository.test.ts
   - src/features/bookshelf/BookshelfPage.test.tsx
   - src/features/series-detail/SeriesDetailPage.test.tsx
   - src/features/settings/DriveSyncRootsSection.test.tsx

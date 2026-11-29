@@ -1,7 +1,9 @@
 import Dexie, { type EntityTable, type Table } from "dexie";
 import type {
+  CollectionRecord,
   DriveSyncRootRecord,
   ReadingProgressRecord,
+  SeriesCollectionRecord,
   SeriesRecord,
   SyncMetaRecord,
   VolumeRecord,
@@ -15,6 +17,8 @@ export class ExLibrisDatabase extends Dexie {
   driveSyncRoots!: Table<DriveSyncRootRecord, string>;
   series!: Table<SeriesRecord, string>;
   volumes!: Table<VolumeRecord, string>;
+  collections!: Table<CollectionRecord, string>;
+  seriesCollections!: Table<SeriesCollectionRecord, string>;
 
   constructor(databaseName = "ExLibrisDB") {
     super(databaseName);
@@ -36,6 +40,34 @@ export class ExLibrisDatabase extends Dexie {
       volumes:
         "id, seriesId, [seriesId+volumeNumber], &driveFileId, rootFolderId, md5Checksum, coverStatus, isTrashed, addedAt, updatedAt",
     });
+    this.version(4)
+      .stores({
+        syncMeta: "key",
+        zipIndexCache: "cacheKey, cachedAt",
+        readingProgress:
+          "targetKey, volumeId, readStatus, lastReadAt, updatedAt",
+        driveSyncRoots:
+          "folderId, enabled, metadataFetchEnabled, updatedAt, deletedAt",
+        series:
+          "id, title, titleReading, *authors, publisher, label, *tags, publicationStatus, lastReadAt, addedAt, updatedAt, deletedAt",
+        volumes:
+          "id, seriesId, [seriesId+volumeNumber], &driveFileId, rootFolderId, md5Checksum, coverStatus, isTrashed, addedAt, updatedAt",
+        collections: "id, kind, sortOrder, updatedAt, deletedAt",
+        seriesCollections: "id, collectionId, seriesId, updatedAt, deletedAt",
+      })
+      .upgrade((tx) =>
+        tx
+          .table("driveSyncRoots")
+          .toCollection()
+          .modify((record: Partial<DriveSyncRootRecord>) => {
+            if (
+              record.metadataFetchEnabled !== 0 &&
+              record.metadataFetchEnabled !== 1
+            ) {
+              record.metadataFetchEnabled = 1;
+            }
+          }),
+      );
   }
 }
 

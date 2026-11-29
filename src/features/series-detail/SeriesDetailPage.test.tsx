@@ -13,11 +13,13 @@ import {
   ServiceContext,
   type ServiceContextValue,
 } from "../../app/serviceContext";
+import { MockMetadataHttpClient } from "../../bridges/http/mockMetadataHttpClient";
 import type {
   AuthSessionListener,
   GoogleAuthBridge,
   GoogleAuthSession,
 } from "../../bridges/oauth/types";
+import { MetadataRequestController } from "../../providers/metadata/metadataRequestController";
 import type {
   CoverExtractionScheduler,
   CoverExtractionVolumeUpdateEvent,
@@ -109,6 +111,7 @@ function createRoot(
     folderId: "root-1",
     folderName: "Comics",
     enabled: 1,
+    metadataFetchEnabled: 1,
     addedAt: 1_730_000_000_000,
     updatedAt: 1_730_000_000_000,
     deletedAt: null,
@@ -228,6 +231,7 @@ function createMockServices(
       countEnabled: vi.fn().mockResolvedValue(1),
       upsertRoot: vi.fn(),
       setEnabled: vi.fn(),
+      setMetadataFetchEnabled: vi.fn(),
       removeRoot: vi.fn(),
     },
     readingProgressRepo: {
@@ -239,6 +243,9 @@ function createMockServices(
       clearLocal: vi.fn().mockResolvedValue(undefined),
     },
     coverExtractionScheduler: createMockCoverExtractionScheduler(),
+    metadataRequestController: new MetadataRequestController({
+      httpClient: new MockMetadataHttpClient(),
+    }),
     ...overrides,
   } as unknown as ServiceContextValue;
 }
@@ -478,6 +485,7 @@ describe("SeriesDetailPage", () => {
         countEnabled: vi.fn().mockResolvedValue(0),
         upsertRoot: vi.fn(),
         setEnabled: vi.fn(),
+        setMetadataFetchEnabled: vi.fn(),
         removeRoot: vi.fn(),
       },
     });
@@ -941,11 +949,16 @@ describe("SeriesDetailPage", () => {
     ).toBe("error");
 
     // TR-04 遷移ハンドラで navigate 直前に同期 pause("reader") が呼ばれること
+    const metadataPauseSpy = vi.spyOn(
+      services.metadataRequestController,
+      "pause",
+    );
     vi.mocked(scheduler.pause).mockClear();
     act(() => {
       afterSummary.onQuickRead("vol-1");
     });
     expect(scheduler.pause).toHaveBeenCalledWith("reader");
+    expect(metadataPauseSpy).toHaveBeenCalledWith("reader");
     expect(router.navigate).toHaveBeenCalledWith("/read/volume/vol-1", {
       readerOrigin: "series-detail",
       seriesId: "series-1",

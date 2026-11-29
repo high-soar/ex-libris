@@ -1,14 +1,18 @@
 import { createContext, useContext } from "react";
 import type { AppBridge } from "../bridges/app/types";
+import type { MetadataHttpClient } from "../bridges/http/types";
 import type { GoogleAuthBridge } from "../bridges/oauth/types";
+import type { CoverExtractionScheduler } from "../engine/cover/types";
 import type {
   DriveFolderClient,
   DriveSyncClient,
   DriveSyncEngine,
 } from "../providers/gdrive/types";
-import type { CoverExtractionScheduler } from "../engine/cover/types";
+import type { MetadataRequestController } from "../providers/metadata/metadataRequestController";
+import type { MetadataProviderClient } from "../providers/metadata/types";
 import type { DriveSyncMetaRepository } from "../storage/repositories/driveSyncMetaRepository";
 import type { DriveSyncRootsRepository } from "../storage/repositories/driveSyncRootsRepository";
+import type { MetadataSettingsRepository } from "../storage/repositories/metadataSettingsRepository";
 import type { ReaderSettingsRepository } from "../storage/repositories/readerSettingsRepository";
 import type { ReadingProgressRepository } from "../storage/repositories/readingProgressRepository";
 import type { SeriesRepository } from "../storage/repositories/seriesRepository";
@@ -31,6 +35,12 @@ export interface ServiceContextValue {
   readonly driveSyncClient: DriveSyncClient;
   readonly driveSyncEngine: DriveSyncEngine;
   readonly coverExtractionScheduler: CoverExtractionScheduler;
+  readonly metadataSettingsRepo: MetadataSettingsRepository;
+  readonly metadataHttpClient: MetadataHttpClient;
+  readonly metadataRequestController: MetadataRequestController;
+  readonly ndlMetadataClient: MetadataProviderClient;
+  readonly anilistMetadataClient: MetadataProviderClient;
+  readonly googleBooksMetadataClient: MetadataProviderClient;
 }
 
 export const ServiceContext = createContext<ServiceContextValue | null>(null);

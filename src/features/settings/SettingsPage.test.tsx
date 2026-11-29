@@ -97,6 +97,7 @@ function createSampleRoot(
     folderId: "folder-comics",
     folderName: "Comics",
     enabled: 1,
+    metadataFetchEnabled: 1,
     addedAt: 1_730_000_000_000,
     updatedAt: 1_730_000_000_000,
     deletedAt: null,
@@ -149,6 +150,9 @@ function createMockSyncRootsRepo(
     ),
     setEnabled: vi.fn(async (folderId, enabled) =>
       createSampleRoot({ folderId, enabled: enabled ? 1 : 0 }),
+    ),
+    setMetadataFetchEnabled: vi.fn(async (folderId, enabled) =>
+      createSampleRoot({ folderId, metadataFetchEnabled: enabled ? 1 : 0 }),
     ),
     removeRoot: vi.fn(async () => undefined),
     ...overrides,

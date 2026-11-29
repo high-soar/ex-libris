@@ -15,6 +15,7 @@ import * as stories from "./App.stories";
 import { useServices } from "./app/serviceContext";
 import type { CoordinatorSessionHandle } from "./app/coordinatorClient";
 import { MockAppBridge } from "./bridges/app/mockAppBridge";
+import { MockMetadataHttpClient } from "./bridges/http/mockMetadataHttpClient";
 import {
   createDiagnosticLogger,
   diagnosticLogger,
@@ -23,6 +24,7 @@ import type { CoverExtractionScheduler } from "./engine/cover/types";
 import type { CoordinatorWorkerApi } from "./engine/types";
 import * as BookshelfPageModule from "./features/bookshelf/BookshelfPage";
 import * as ReaderPageModule from "./features/reader/ReaderPage";
+import { MetadataRequestController } from "./providers/metadata/metadataRequestController";
 import * as SeriesDetailPageModule from "./features/series-detail/SeriesDetailPage";
 import * as SettingsPageModule from "./features/settings/SettingsPage";
 import { useRouter } from "./shared/router/routerContext";
@@ -588,6 +590,105 @@ describe("App", () => {
       window.dispatchEvent(new PopStateEvent("popstate"));
     });
     expect(events).toContain("resume:reader");
+    unmount();
+  });
+
+  it("AppShellのuseLayoutEffectでルート変更に応じてmetadataRequestController.pause/resume('reader')が同期連動すること (AC-MD-05)", () => {
+    const events: string[] = [];
+    const metadataController = new MetadataRequestController({
+      httpClient: new MockMetadataHttpClient(),
+    });
+    vi.spyOn(metadataController, "pause").mockImplementation((reason) => {
+      events.push(`metadata-pause:${reason}`);
+    });
+    vi.spyOn(metadataController, "resume").mockImplementation((reason) => {
+      events.push(`metadata-resume:${reason}`);
+    });
+
+    readerSpy.mockImplementation(() => {
+      useEffect(() => {
+        events.push("reader-effect");
+      }, []);
+      return null;
+    });
+
+    // 1. 直接 URL (/read/volume/v-1) で ReaderPage useEffect より前に pause("reader") が同期発火すること
+    const { unmount: unmountDirectVolume } = render(
+      <App
+        initialPath="/read/volume/v-1"
+        metadataRequestController={metadataController}
+      />,
+    );
+    expect(events.indexOf("metadata-pause:reader")).toBeGreaterThanOrEqual(0);
+    expect(events.indexOf("reader-effect")).toBeGreaterThan(
+      events.indexOf("metadata-pause:reader"),
+    );
+    unmountDirectVolume();
+
+    // 2. 直接 URL (/read/local) でも同様に pause("reader") が同期発火すること
+    events.length = 0;
+    const { unmount: unmountDirectLocal } = render(
+      <App
+        initialPath="/read/local"
+        metadataRequestController={metadataController}
+      />,
+    );
+    expect(events.indexOf("metadata-pause:reader")).toBeGreaterThanOrEqual(0);
+    expect(events.indexOf("reader-effect")).toBeGreaterThan(
+      events.indexOf("metadata-pause:reader"),
+    );
+    unmountDirectLocal();
+
+    // 3. SCR-01 -> navigate(/read/volume/v-1) -> navigate(/series/s-1) -> popstate(/read/local) -> popstate(/)
+    events.length = 0;
+    let triggerNavigate: ((to: string) => void) | null = null;
+    bookshelfSpy.mockImplementation(() => {
+      const router = useRouter();
+      triggerNavigate = router.navigate;
+      return null as unknown as ReactElement;
+    });
+    seriesDetailSpy.mockImplementation(() => {
+      const router = useRouter();
+      triggerNavigate = router.navigate;
+      return null;
+    });
+
+    const { unmount } = render(
+      <App initialPath="/" metadataRequestController={metadataController} />,
+    );
+    expect(events).toContain("metadata-resume:reader");
+
+    events.length = 0;
+    act(() => {
+      triggerNavigate?.("/read/volume/v-1");
+    });
+    expect(events.indexOf("metadata-pause:reader")).toBeGreaterThanOrEqual(0);
+    expect(events.indexOf("reader-effect")).toBeGreaterThan(
+      events.indexOf("metadata-pause:reader"),
+    );
+
+    events.length = 0;
+    act(() => {
+      triggerNavigate?.("/series/s-1");
+    });
+    expect(events).toContain("metadata-resume:reader");
+
+    events.length = 0;
+    act(() => {
+      window.history.pushState(null, "", "/read/local");
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+    expect(events.indexOf("metadata-pause:reader")).toBeGreaterThanOrEqual(0);
+    expect(events.indexOf("reader-effect")).toBeGreaterThan(
+      events.indexOf("metadata-pause:reader"),
+    );
+
+    events.length = 0;
+    act(() => {
+      window.history.pushState(null, "", "/");
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+    expect(events).toContain("metadata-resume:reader");
     unmount();
   });
 });

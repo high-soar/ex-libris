@@ -85,6 +85,7 @@ export const SettingsRoute: Story = {
           folderId: "mock-folder-comics",
           folderName: "Comics",
           enabled: 1,
+          metadataFetchEnabled: 1,
           addedAt: 1_730_000_000_000,
           updatedAt: 1_730_000_000_000,
           deletedAt: null,
