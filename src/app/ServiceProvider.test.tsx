@@ -7,6 +7,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CapacitorAppBridge } from "../bridges/app/capacitorAppBridge";
 import { MockAppBridge } from "../bridges/app/mockAppBridge";
 import type { AppBridge } from "../bridges/app/types";
+import { CapacitorMetadataHttpClient } from "../bridges/http/capacitorMetadataHttpClient";
+import { MockMetadataHttpClient } from "../bridges/http/mockMetadataHttpClient";
+import type { MetadataHttpClient } from "../bridges/http/types";
 import { CapacitorGoogleAuthAdapter } from "../bridges/oauth/capacitorGoogleAuthAdapter";
 import { GoogleAuthTokenManager } from "../bridges/oauth/googleAuthTokenManager";
 import { MockGoogleAuthAdapter } from "../bridges/oauth/mockGoogleAuthAdapter";
@@ -28,6 +31,7 @@ import type {
   CoordinatorHostCallbacks,
   CoordinatorWorkerApi,
 } from "../engine/types";
+import { useBookshelfUiStateStore } from "../features/bookshelf/bookshelfUiStateStore";
 import { DefaultDriveSyncEngine } from "../providers/gdrive/driveSyncEngine";
 import { GoogleDriveFolderClient } from "../providers/gdrive/googleDriveFolderClient";
 import { GoogleDriveSyncClient } from "../providers/gdrive/googleDriveSyncClient";
@@ -38,7 +42,11 @@ import type {
   DriveSyncClient,
   DriveSyncEngine,
 } from "../providers/gdrive/types";
-import { useBookshelfUiStateStore } from "../features/bookshelf/bookshelfUiStateStore";
+import { AnilistMetadataClient } from "../providers/metadata/anilistMetadataClient";
+import { GoogleBooksMetadataClient } from "../providers/metadata/googleBooksMetadataClient";
+import { MetadataRequestController } from "../providers/metadata/metadataRequestController";
+import { NdlMetadataClient } from "../providers/metadata/ndlMetadataClient";
+import type { MetadataProviderClient } from "../providers/metadata/types";
 import {
   resetCoverExtractionState,
   useCoverExtractionStateStore,
@@ -56,6 +64,10 @@ import {
   DexieDriveSyncRootsRepository,
   type DriveSyncRootsRepository,
 } from "../storage/repositories/driveSyncRootsRepository";
+import {
+  DexieMetadataSettingsRepository,
+  type MetadataSettingsRepository,
+} from "../storage/repositories/metadataSettingsRepository";
 import {
   DexieReaderSettingsRepository,
   type ReaderSettingsRepository,
@@ -1604,5 +1616,137 @@ describe("ServiceProvider", () => {
           .visibilityState;
       }
     }
+  });
+
+  it("非ネイティブ環境で書誌APIサービス群・APIキー参照・window.__exLibrisServices・resetTestDb一括初期化が結線されること (AC-MD-01, AC-MD-05, AC-MD-08)", async () => {
+    vi.spyOn(Capacitor, "isNativePlatform").mockReturnValue(false);
+    const captured: ServiceContextValue[] = [];
+
+    render(
+      <ServiceProvider>
+        <ServicesProbe onCapture={(svc) => captured.push(svc)} />
+      </ServiceProvider>,
+    );
+
+    const services = captured[captured.length - 1]!;
+    expect(services.metadataSettingsRepo).toBeInstanceOf(
+      DexieMetadataSettingsRepository,
+    );
+    expect(services.metadataHttpClient).toBeInstanceOf(MockMetadataHttpClient);
+    expect(services.metadataRequestController).toBeInstanceOf(
+      MetadataRequestController,
+    );
+    expect(services.ndlMetadataClient).toBeInstanceOf(NdlMetadataClient);
+    expect(services.anilistMetadataClient).toBeInstanceOf(
+      AnilistMetadataClient,
+    );
+    expect(services.googleBooksMetadataClient).toBeInstanceOf(
+      GoogleBooksMetadataClient,
+    );
+
+    expect(window.__exLibrisServices?.mockMetadataHttpClient).toBe(
+      services.metadataHttpClient,
+    );
+    expect(window.__exLibrisServices?.metadataRequestController).toBe(
+      services.metadataRequestController,
+    );
+
+    // metadataSettingsRepo へ保存した Google Books API キーが googleBooksMetadataClient へ自動伝播すること
+    const mockHttp = services.metadataHttpClient as MockMetadataHttpClient;
+    mockHttp.setResponse(/^https:\/\/www\.googleapis\.com\/books\//, {
+      status: 200,
+      bodyText: JSON.stringify({ items: [] }),
+    });
+    await services.metadataSettingsRepo.saveGoogleBooksApiKey(
+      "AIzaWiredKey999",
+    );
+    await services.googleBooksMetadataClient.search({ title: "テスト作品" });
+    expect(mockHttp.getRequests()).toHaveLength(1);
+    expect(mockHttp.getRequests()[0]?.url).toContain("key=AIzaWiredKey999");
+
+    // pause("reader") 中の状態で resetTestDb() を呼ぶとモック・コントローラ・DBが一括初期化されること
+    services.metadataRequestController.pause("reader");
+    expect(services.metadataRequestController.isPaused()).toBe(true);
+
+    await window.__exLibrisServices?.resetTestDb?.();
+
+    expect(services.metadataRequestController.isPaused()).toBe(false);
+    expect(mockHttp.getRequests()).toHaveLength(0);
+    expect(await services.metadataSettingsRepo.getSettings()).toEqual({
+      googleBooksApiKey: null,
+    });
+  });
+
+  it("ネイティブ環境ではCapacitorMetadataHttpClientが注入されテストフックが非公開になり、カスタムDI差し替えも機能すること (AC-MD-01)", () => {
+    vi.spyOn(Capacitor, "isNativePlatform").mockReturnValue(true);
+    const capturedNative: ServiceContextValue[] = [];
+
+    const { unmount } = render(
+      <ServiceProvider>
+        <ServicesProbe onCapture={(svc) => capturedNative.push(svc)} />
+      </ServiceProvider>,
+    );
+
+    expect(capturedNative[0]?.metadataHttpClient).toBeInstanceOf(
+      CapacitorMetadataHttpClient,
+    );
+    expect(window.__exLibrisServices?.mockMetadataHttpClient).toBeUndefined();
+    expect(
+      window.__exLibrisServices?.metadataRequestController,
+    ).toBeUndefined();
+    unmount();
+
+    // 非ネイティブ環境でカスタム HTTP クライアント（非 MockMetadataHttpClient）や各クライアントを注入できること
+    vi.spyOn(Capacitor, "isNativePlatform").mockReturnValue(false);
+    const customSettingsRepo: MetadataSettingsRepository = {
+      getSettings: vi.fn(async () => ({ googleBooksApiKey: null })),
+      saveGoogleBooksApiKey: vi.fn(async () => ({ googleBooksApiKey: null })),
+      clearGoogleBooksApiKey: vi.fn(async () => ({ googleBooksApiKey: null })),
+    };
+    const customHttpClient: MetadataHttpClient = {
+      request: vi.fn(),
+    };
+    const customController = new MetadataRequestController({
+      httpClient: customHttpClient,
+    });
+    const customNdl: MetadataProviderClient = {
+      providerId: "ndl",
+      search: vi.fn(async () => []),
+    };
+    const customAnilist: MetadataProviderClient = {
+      providerId: "anilist",
+      search: vi.fn(async () => []),
+    };
+    const customGoogleBooks: MetadataProviderClient = {
+      providerId: "google-books",
+      search: vi.fn(async () => []),
+    };
+    const capturedCustom: ServiceContextValue[] = [];
+
+    render(
+      <ServiceProvider
+        metadataSettingsRepo={customSettingsRepo}
+        metadataHttpClient={customHttpClient}
+        metadataRequestController={customController}
+        ndlMetadataClient={customNdl}
+        anilistMetadataClient={customAnilist}
+        googleBooksMetadataClient={customGoogleBooks}
+      >
+        <ServicesProbe onCapture={(svc) => capturedCustom.push(svc)} />
+      </ServiceProvider>,
+    );
+
+    expect(capturedCustom[0]?.metadataSettingsRepo).toBe(customSettingsRepo);
+    expect(capturedCustom[0]?.metadataHttpClient).toBe(customHttpClient);
+    expect(capturedCustom[0]?.metadataRequestController).toBe(customController);
+    expect(capturedCustom[0]?.ndlMetadataClient).toBe(customNdl);
+    expect(capturedCustom[0]?.anilistMetadataClient).toBe(customAnilist);
+    expect(capturedCustom[0]?.googleBooksMetadataClient).toBe(
+      customGoogleBooks,
+    );
+    expect(window.__exLibrisServices?.mockMetadataHttpClient).toBeUndefined();
+    expect(window.__exLibrisServices?.metadataRequestController).toBe(
+      customController,
+    );
   });
 });

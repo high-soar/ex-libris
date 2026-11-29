@@ -10,6 +10,9 @@ import {
 import { CapacitorAppBridge } from "../bridges/app/capacitorAppBridge";
 import { MockAppBridge } from "../bridges/app/mockAppBridge";
 import type { AppBridge } from "../bridges/app/types";
+import { CapacitorMetadataHttpClient } from "../bridges/http/capacitorMetadataHttpClient";
+import { MockMetadataHttpClient } from "../bridges/http/mockMetadataHttpClient";
+import type { MetadataHttpClient } from "../bridges/http/types";
 import { CapacitorGoogleAuthAdapter } from "../bridges/oauth/capacitorGoogleAuthAdapter";
 import { GoogleAuthTokenManager } from "../bridges/oauth/googleAuthTokenManager";
 import { MockGoogleAuthAdapter } from "../bridges/oauth/mockGoogleAuthAdapter";
@@ -36,6 +39,11 @@ import type {
   DriveSyncClient,
   DriveSyncEngine,
 } from "../providers/gdrive/types";
+import { AnilistMetadataClient } from "../providers/metadata/anilistMetadataClient";
+import { GoogleBooksMetadataClient } from "../providers/metadata/googleBooksMetadataClient";
+import { MetadataRequestController } from "../providers/metadata/metadataRequestController";
+import { NdlMetadataClient } from "../providers/metadata/ndlMetadataClient";
+import type { MetadataProviderClient } from "../providers/metadata/types";
 import {
   resetCoverExtractionState,
   useCoverExtractionStateStore,
@@ -53,6 +61,10 @@ import {
   DexieDriveSyncRootsRepository,
   type DriveSyncRootsRepository,
 } from "../storage/repositories/driveSyncRootsRepository";
+import {
+  DexieMetadataSettingsRepository,
+  type MetadataSettingsRepository,
+} from "../storage/repositories/metadataSettingsRepository";
 import {
   DexieReaderSettingsRepository,
   type ReaderSettingsRepository,
@@ -97,6 +109,12 @@ export interface ServiceProviderProps {
   readonly driveSyncClient?: DriveSyncClient;
   readonly driveSyncEngine?: DriveSyncEngine;
   readonly coverExtractionScheduler?: CoverExtractionScheduler;
+  readonly metadataSettingsRepo?: MetadataSettingsRepository;
+  readonly metadataHttpClient?: MetadataHttpClient;
+  readonly metadataRequestController?: MetadataRequestController;
+  readonly ndlMetadataClient?: MetadataProviderClient;
+  readonly anilistMetadataClient?: MetadataProviderClient;
+  readonly googleBooksMetadataClient?: MetadataProviderClient;
 }
 
 export interface ResetTestDbExposureOptions {
@@ -386,6 +404,16 @@ function createDefaultCoverExtractionScheduler(params: {
   return scheduler;
 }
 
+function createDefaultMetadataSettingsRepo(): MetadataSettingsRepository {
+  return new DexieMetadataSettingsRepository(db);
+}
+
+function createDefaultMetadataHttpClient(): MetadataHttpClient {
+  return Capacitor.isNativePlatform()
+    ? new CapacitorMetadataHttpClient()
+    : new MockMetadataHttpClient();
+}
+
 function useStableService<T>(
   provided: T | undefined,
   createDefault: () => T,
@@ -418,6 +446,12 @@ export function ServiceProvider({
   driveSyncClient,
   driveSyncEngine,
   coverExtractionScheduler,
+  metadataSettingsRepo,
+  metadataHttpClient,
+  metadataRequestController,
+  ndlMetadataClient,
+  anilistMetadataClient,
+  googleBooksMetadataClient,
 }: ServiceProviderProps) {
   const resolvedAppBridge = useStableService(appBridge, createDefaultAppBridge);
   const resolvedZipIndexCacheRepo = useStableService(
@@ -713,6 +747,59 @@ export function ServiceProvider({
     });
   }, [resolvedGoogleAuthBridge, resolvedMockGoogleAuthAdapter]);
 
+  const resolvedMetadataSettingsRepo = useStableService(
+    metadataSettingsRepo,
+    createDefaultMetadataSettingsRepo,
+  );
+  const resolvedMetadataHttpClient = useStableService(
+    metadataHttpClient,
+    createDefaultMetadataHttpClient,
+  );
+  const createDefaultMetadataRequestController = useCallback(
+    () =>
+      new MetadataRequestController({
+        httpClient: resolvedMetadataHttpClient,
+      }),
+    [resolvedMetadataHttpClient],
+  );
+  const resolvedMetadataRequestController = useStableService(
+    metadataRequestController,
+    createDefaultMetadataRequestController,
+  );
+  const createDefaultNdlMetadataClient = useCallback(
+    () =>
+      new NdlMetadataClient({
+        requestController: resolvedMetadataRequestController,
+      }),
+    [resolvedMetadataRequestController],
+  );
+  const resolvedNdlMetadataClient = useStableService(
+    ndlMetadataClient,
+    createDefaultNdlMetadataClient,
+  );
+  const createDefaultAnilistMetadataClient = useCallback(
+    () =>
+      new AnilistMetadataClient({
+        requestController: resolvedMetadataRequestController,
+      }),
+    [resolvedMetadataRequestController],
+  );
+  const resolvedAnilistMetadataClient = useStableService(
+    anilistMetadataClient,
+    createDefaultAnilistMetadataClient,
+  );
+  const createDefaultGoogleBooksMetadataClient = useCallback(
+    () =>
+      new GoogleBooksMetadataClient({
+        requestController: resolvedMetadataRequestController,
+      }),
+    [resolvedMetadataRequestController],
+  );
+  const resolvedGoogleBooksMetadataClient = useStableService(
+    googleBooksMetadataClient,
+    createDefaultGoogleBooksMetadataClient,
+  );
+
   const contextValue = useMemo<ServiceContextValue>(
     () => ({
       appBridge: resolvedAppBridge,
@@ -729,6 +816,12 @@ export function ServiceProvider({
       driveSyncClient: resolvedDriveSyncClient,
       driveSyncEngine: resolvedDriveSyncEngine,
       coverExtractionScheduler: resolvedCoverExtractionScheduler,
+      metadataSettingsRepo: resolvedMetadataSettingsRepo,
+      metadataHttpClient: resolvedMetadataHttpClient,
+      metadataRequestController: resolvedMetadataRequestController,
+      ndlMetadataClient: resolvedNdlMetadataClient,
+      anilistMetadataClient: resolvedAnilistMetadataClient,
+      googleBooksMetadataClient: resolvedGoogleBooksMetadataClient,
     }),
     [
       resolvedAppBridge,
@@ -745,6 +838,12 @@ export function ServiceProvider({
       resolvedDriveSyncClient,
       resolvedDriveSyncEngine,
       resolvedCoverExtractionScheduler,
+      resolvedMetadataSettingsRepo,
+      resolvedMetadataHttpClient,
+      resolvedMetadataRequestController,
+      resolvedNdlMetadataClient,
+      resolvedAnilistMetadataClient,
+      resolvedGoogleBooksMetadataClient,
     ],
   );
 
