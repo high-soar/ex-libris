@@ -28,6 +28,7 @@ import {
   INITIAL_COVER_EXTRACTION_SNAPSHOT,
   useCoverExtractionStateStore,
 } from "../../shared/sync/coverExtractionStateStore";
+import { INITIAL_METADATA_ENRICHMENT_SNAPSHOT } from "../../shared/sync/metadataEnrichmentStateStore";
 import { useDriveSyncStateStore } from "../../shared/sync/driveSyncStateStore";
 import type { DriveSyncRootRecord } from "../../storage/types";
 import { CoverExtractionSection } from "./CoverExtractionSection";
@@ -1252,9 +1253,13 @@ export function SettingsPage({
             isSaving={isSavingMetadataSettings}
             feedbackMessage={metadataSettingsFeedbackMessage}
             errorMessage={metadataSettingsErrorMessage}
+            enrichmentState={INITIAL_METADATA_ENRICHMENT_SNAPSHOT}
+            syncPhase="idle"
+            isBackBlocked={false}
             onChangeApiKeyInput={handleChangeGoogleBooksApiKeyInput}
             onSaveApiKey={handleSaveGoogleBooksApiKey}
             onClearApiKey={handleClearGoogleBooksApiKey}
+            onRetryNotFoundMetadata={() => {}}
           />
           <DiagnosticsSection
             entries={diagnosticEntries}

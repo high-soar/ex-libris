@@ -1,4 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/react";
+import { INITIAL_METADATA_ENRICHMENT_SNAPSHOT } from "../../shared/sync/metadataEnrichmentStateStore";
 import { MetadataProviderSection } from "./MetadataProviderSection";
 
 const meta: Meta<typeof MetadataProviderSection> = {
@@ -22,9 +23,13 @@ const meta: Meta<typeof MetadataProviderSection> = {
     isSaving: false,
     feedbackMessage: null,
     errorMessage: null,
+    enrichmentState: INITIAL_METADATA_ENRICHMENT_SNAPSHOT,
+    syncPhase: "idle",
+    isBackBlocked: false,
     onChangeApiKeyInput: () => {},
     onSaveApiKey: () => {},
     onClearApiKey: () => {},
+    onRetryNotFoundMetadata: () => {},
   },
 };
 
@@ -68,5 +73,56 @@ export const ErrorState: Story = {
   name: "エラー表示状態",
   args: {
     errorMessage: "Google Books API キーの保存に失敗しました。",
+  },
+};
+
+/** バックグラウンド書誌自動補完が進行中の状態 */
+export const EnrichmentRunning: Story = {
+  name: "書誌自動補完（取得中）",
+  args: {
+    enrichmentState: {
+      phase: "running",
+      totalCount: 10,
+      resolvedCount: 4,
+      pendingCount: 5,
+      notFoundCount: 1,
+      lockedCount: 0,
+      activeSeriesId: "series-5",
+      pauseReasons: [],
+    },
+  },
+};
+
+/** バックグラウンド書誌自動補完で該当なし作品があり再照会可能な状態 */
+export const EnrichmentWithNotFound: Story = {
+  name: "書誌自動補完（該当なしあり）",
+  args: {
+    enrichmentState: {
+      phase: "idle",
+      totalCount: 10,
+      resolvedCount: 6,
+      pendingCount: 0,
+      notFoundCount: 3,
+      lockedCount: 1,
+      activeSeriesId: null,
+      pauseReasons: [],
+    },
+  },
+};
+
+/** バックグラウンド書誌自動補完が全件完了した状態 */
+export const EnrichmentCompleted: Story = {
+  name: "書誌自動補完（完了）",
+  args: {
+    enrichmentState: {
+      phase: "idle",
+      totalCount: 10,
+      resolvedCount: 8,
+      pendingCount: 0,
+      notFoundCount: 0,
+      lockedCount: 2,
+      activeSeriesId: null,
+      pauseReasons: [],
+    },
   },
 };

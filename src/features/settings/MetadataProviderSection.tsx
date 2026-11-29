@@ -1,4 +1,6 @@
 import type { FormEvent, ReactNode } from "react";
+import type { MetadataEnrichmentProgressSnapshot } from "../../providers/metadata/types";
+import type { DriveSyncUiPhase } from "../../shared/sync/driveSyncStateStore";
 
 export interface MetadataProviderSectionProps {
   readonly hasGoogleBooksApiKey: boolean;
@@ -6,9 +8,13 @@ export interface MetadataProviderSectionProps {
   readonly isSaving: boolean;
   readonly feedbackMessage: string | null;
   readonly errorMessage: string | null;
+  readonly enrichmentState: MetadataEnrichmentProgressSnapshot;
+  readonly syncPhase: DriveSyncUiPhase;
+  readonly isBackBlocked: boolean;
   readonly onChangeApiKeyInput: (value: string) => void;
   readonly onSaveApiKey: () => void;
   readonly onClearApiKey: () => void;
+  readonly onRetryNotFoundMetadata: () => void;
 }
 
 export function MetadataProviderSection({
@@ -17,10 +23,18 @@ export function MetadataProviderSection({
   isSaving,
   feedbackMessage,
   errorMessage,
+  enrichmentState,
+  syncPhase,
+  isBackBlocked,
   onChangeApiKeyInput,
   onSaveApiKey,
   onClearApiKey,
+  onRetryNotFoundMetadata,
 }: MetadataProviderSectionProps): ReactNode {
+  void enrichmentState;
+  void syncPhase;
+  void isBackBlocked;
+  void onRetryNotFoundMetadata;
   const isSaveDisabled = isSaving || apiKeyInput.trim().length === 0;
   const hasFeedback = feedbackMessage !== null && feedbackMessage.length > 0;
   const hasError = errorMessage !== null && errorMessage.length > 0;
