@@ -36,6 +36,7 @@ import { DriveFolderPickerModal } from "./DriveFolderPickerModal";
 import { DriveSyncExecutionSection } from "./DriveSyncExecutionSection";
 import { DriveSyncRootsSection } from "./DriveSyncRootsSection";
 import { GoogleAccountSection } from "./GoogleAccountSection";
+import { MetadataProviderSection } from "./MetadataProviderSection";
 import { SettingsHeader } from "./SettingsHeader";
 import type {
   DiagnosticsCopyStatus,
@@ -104,6 +105,7 @@ export function SettingsPage({
     driveSyncMetaRepo,
     driveSyncEngine,
     coverExtractionScheduler,
+    metadataSettingsRepo,
   } = useServices();
   const { back, setBackBlocked } = useRouter();
 
@@ -212,6 +214,25 @@ export function SettingsPage({
     initialSnapshot?.pickerState?.errorMessage ?? null,
   );
 
+  const [hasGoogleBooksApiKey, setHasGoogleBooksApiKey] = useState<boolean>(
+    initialSnapshot?.metadataSettingsState?.hasGoogleBooksApiKey ?? false,
+  );
+  const [googleBooksApiKeyInput, setGoogleBooksApiKeyInput] = useState<string>(
+    initialSnapshot?.metadataSettingsState?.apiKeyInput ?? "",
+  );
+  const [isSavingMetadataSettings, setIsSavingMetadataSettings] =
+    useState<boolean>(
+      initialSnapshot?.metadataSettingsState?.isSaving ?? false,
+    );
+  const [metadataSettingsFeedbackMessage, setMetadataSettingsFeedbackMessage] =
+    useState<string | null>(
+      initialSnapshot?.metadataSettingsState?.feedbackMessage ?? null,
+    );
+  const [metadataSettingsErrorMessage, setMetadataSettingsErrorMessage] =
+    useState<string | null>(
+      initialSnapshot?.metadataSettingsState?.errorMessage ?? null,
+    );
+
   const hasSnapshot = initialSnapshot !== undefined;
   const effectiveSyncPhase = hasSnapshot
     ? (initialSnapshot.syncState?.phase ?? "idle")
@@ -249,11 +270,13 @@ export function SettingsPage({
   const isAuthBusy =
     authStatus === "signing-in" || authStatus === "signing-out";
   const isSavingSyncRoot = isSubmittingRoot || isPickerSaving;
-  const isBackBlocked = isAuthBusy || isSavingSyncRoot;
+  const isBackBlocked =
+    isAuthBusy || isSavingSyncRoot || isSavingMetadataSettings;
 
   const isMountedRef = useRef<boolean>(true);
   const authFlowEpochRef = useRef<number>(0);
   const rootsMutationSeqRef = useRef<number>(0);
+  const metadataSettingsMutationSeqRef = useRef<number>(0);
   const pickerEpochRef = useRef<number>(0);
   const addInputAbortRef = useRef<AbortController | null>(null);
   const pickerAbortRef = useRef<AbortController | null>(null);
@@ -269,6 +292,8 @@ export function SettingsPage({
   isPickerSavingRef.current = isPickerSaving;
   const isSavingSyncRootRef = useRef<boolean>(isSavingSyncRoot);
   isSavingSyncRootRef.current = isSavingSyncRoot;
+  const isSavingMetadataSettingsRef = useRef<boolean>(isSavingMetadataSettings);
+  isSavingMetadataSettingsRef.current = isSavingMetadataSettings;
 
   const authStatusRef = useRef<GoogleAccountAuthStatus>(authStatus);
   authStatusRef.current = authStatus;
@@ -276,6 +301,8 @@ export function SettingsPage({
   syncRootsRef.current = syncRoots;
   const folderInputRef = useRef<string>(folderInput);
   folderInputRef.current = folderInput;
+  const googleBooksApiKeyInputRef = useRef<string>(googleBooksApiKeyInput);
+  googleBooksApiKeyInputRef.current = googleBooksApiKeyInput;
   const pickerBreadcrumbsRef =
     useRef<readonly DriveFolderBreadcrumbItem[]>(pickerBreadcrumbs);
   pickerBreadcrumbsRef.current = pickerBreadcrumbs;
@@ -384,6 +411,36 @@ export function SettingsPage({
         syncDiagnosticsFromLogger();
       });
 
+    const initialMetadataSeq = metadataSettingsMutationSeqRef.current;
+    void metadataSettingsRepo
+      .getSettings()
+      .then((settings) => {
+        if (
+          !isActive ||
+          metadataSettingsMutationSeqRef.current !== initialMetadataSeq
+        ) {
+          return;
+        }
+        setHasGoogleBooksApiKey(settings.googleBooksApiKey !== null);
+      })
+      .catch((error: unknown) => {
+        if (
+          !isActive ||
+          metadataSettingsMutationSeqRef.current !== initialMetadataSeq
+        ) {
+          return;
+        }
+        logger.warn(
+          "settings",
+          "書誌 API 設定の読み込みに失敗しました",
+          formatErrorMessage(error),
+        );
+        setMetadataSettingsErrorMessage(
+          "書誌 API 設定の読み込みに失敗しました。",
+        );
+        syncDiagnosticsFromLogger();
+      });
+
     return () => {
       isActive = false;
       unsubscribe();
@@ -395,6 +452,7 @@ export function SettingsPage({
     hydrateLastSyncedAt,
     initialSnapshot,
     logger,
+    metadataSettingsRepo,
     syncDiagnosticsFromLogger,
   ]);
 
@@ -681,6 +739,62 @@ export function SettingsPage({
     ],
   );
 
+  const handleToggleRootMetadataFetch = useCallback(
+    async (folderId: string, nextEnabled: boolean) => {
+      if (isSyncingRef.current) {
+        return;
+      }
+      rootsMutationSeqRef.current += 1;
+      const mutationSeq = rootsMutationSeqRef.current;
+      const previousRoots = syncRootsRef.current;
+
+      setSyncRoots((prev) =>
+        prev.map((root) =>
+          root.folderId === folderId
+            ? { ...root, metadataFetchEnabled: nextEnabled ? 1 : 0 }
+            : root,
+        ),
+      );
+      setSyncRootsErrorMessage(null);
+
+      try {
+        await driveSyncRootsRepo.setMetadataFetchEnabled(folderId, nextEnabled);
+        if (
+          !isMountedRef.current ||
+          rootsMutationSeqRef.current !== mutationSeq
+        ) {
+          return;
+        }
+        const nextRoots = await driveSyncRootsRepo.listActive();
+        if (
+          !isMountedRef.current ||
+          rootsMutationSeqRef.current !== mutationSeq
+        ) {
+          return;
+        }
+        setSyncRoots(nextRoots);
+      } catch (error: unknown) {
+        if (
+          !isMountedRef.current ||
+          rootsMutationSeqRef.current !== mutationSeq
+        ) {
+          return;
+        }
+        setSyncRoots(previousRoots);
+        logger.warn(
+          "settings",
+          "ルートフォルダの書誌連携設定更新に失敗しました",
+          formatErrorMessage(error),
+        );
+        setSyncRootsErrorMessage(
+          "ルートフォルダの書誌連携設定更新に失敗しました。",
+        );
+        syncDiagnosticsFromLogger();
+      }
+    },
+    [driveSyncRootsRepo, logger, syncDiagnosticsFromLogger],
+  );
+
   const handleRemoveRoot = useCallback(
     async (folderId: string) => {
       if (isSyncingRef.current) {
@@ -956,6 +1070,102 @@ export function SettingsPage({
     void coverExtractionScheduler.retryFailedCovers();
   }, [coverExtractionScheduler]);
 
+  const handleChangeGoogleBooksApiKeyInput = useCallback((value: string) => {
+    setGoogleBooksApiKeyInput(value);
+    setMetadataSettingsFeedbackMessage(null);
+    setMetadataSettingsErrorMessage(null);
+  }, []);
+
+  const handleSaveGoogleBooksApiKey = useCallback(async () => {
+    if (isSavingMetadataSettingsRef.current) {
+      return;
+    }
+    const trimmed = googleBooksApiKeyInputRef.current.trim();
+    if (trimmed.length === 0) {
+      return;
+    }
+
+    isSavingMetadataSettingsRef.current = true;
+    metadataSettingsMutationSeqRef.current += 1;
+    setIsSavingMetadataSettings(true);
+    setMetadataSettingsFeedbackMessage(null);
+    setMetadataSettingsErrorMessage(null);
+
+    try {
+      const saved = await metadataSettingsRepo.saveGoogleBooksApiKey(trimmed);
+      if (!isMountedRef.current) {
+        return;
+      }
+      setHasGoogleBooksApiKey(saved.googleBooksApiKey !== null);
+      setGoogleBooksApiKeyInput("");
+      setMetadataSettingsFeedbackMessage(
+        "Google Books API キーを端末ローカルに保存しました。",
+      );
+      logger.info("metadata", "Google Books API キーを保存しました");
+    } catch (error: unknown) {
+      if (!isMountedRef.current) {
+        return;
+      }
+      logger.warn(
+        "metadata",
+        "Google Books API キーの保存に失敗しました",
+        formatErrorMessage(error),
+      );
+      setMetadataSettingsErrorMessage(
+        "Google Books API キーの保存に失敗しました。",
+      );
+    } finally {
+      if (isMountedRef.current) {
+        isSavingMetadataSettingsRef.current = false;
+        setIsSavingMetadataSettings(false);
+        syncDiagnosticsFromLogger();
+      }
+    }
+  }, [logger, metadataSettingsRepo, syncDiagnosticsFromLogger]);
+
+  const handleClearGoogleBooksApiKey = useCallback(async () => {
+    if (isSavingMetadataSettingsRef.current) {
+      return;
+    }
+
+    isSavingMetadataSettingsRef.current = true;
+    metadataSettingsMutationSeqRef.current += 1;
+    setIsSavingMetadataSettings(true);
+    setMetadataSettingsFeedbackMessage(null);
+    setMetadataSettingsErrorMessage(null);
+
+    try {
+      await metadataSettingsRepo.clearGoogleBooksApiKey();
+      if (!isMountedRef.current) {
+        return;
+      }
+      setHasGoogleBooksApiKey(false);
+      setGoogleBooksApiKeyInput("");
+      setMetadataSettingsFeedbackMessage(
+        "Google Books API キーを削除しました（キーレスモードへ復帰）。",
+      );
+      logger.info("metadata", "Google Books API キーを削除しました");
+    } catch (error: unknown) {
+      if (!isMountedRef.current) {
+        return;
+      }
+      logger.warn(
+        "metadata",
+        "Google Books API キーの削除に失敗しました",
+        formatErrorMessage(error),
+      );
+      setMetadataSettingsErrorMessage(
+        "Google Books API キーの削除に失敗しました。",
+      );
+    } finally {
+      if (isMountedRef.current) {
+        isSavingMetadataSettingsRef.current = false;
+        setIsSavingMetadataSettings(false);
+        syncDiagnosticsFromLogger();
+      }
+    }
+  }, [logger, metadataSettingsRepo, syncDiagnosticsFromLogger]);
+
   const handleCopyDiagnostics = useCallback(async () => {
     const report = logger.formatReport();
     if (!navigator.clipboard) {
@@ -1013,7 +1223,7 @@ export function SettingsPage({
             onAddFolderByInput={handleAddFolderByInput}
             onOpenFolderPicker={handleOpenFolderPicker}
             onToggleRootEnabled={handleToggleRootEnabled}
-            onToggleRootMetadataFetch={() => {}}
+            onToggleRootMetadataFetch={handleToggleRootMetadataFetch}
             onRemoveRoot={handleRemoveRoot}
           />
           <DriveSyncExecutionSection
@@ -1035,6 +1245,16 @@ export function SettingsPage({
             isBackBlocked={isBackBlocked}
             extractionState={effectiveCoverExtractionState}
             onRetryFailedCovers={handleRetryFailedCovers}
+          />
+          <MetadataProviderSection
+            hasGoogleBooksApiKey={hasGoogleBooksApiKey}
+            apiKeyInput={googleBooksApiKeyInput}
+            isSaving={isSavingMetadataSettings}
+            feedbackMessage={metadataSettingsFeedbackMessage}
+            errorMessage={metadataSettingsErrorMessage}
+            onChangeApiKeyInput={handleChangeGoogleBooksApiKeyInput}
+            onSaveApiKey={handleSaveGoogleBooksApiKey}
+            onClearApiKey={handleClearGoogleBooksApiKey}
           />
           <DiagnosticsSection
             entries={diagnosticEntries}
