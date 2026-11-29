@@ -56,10 +56,15 @@ function AppShell({
   initialSettingsSnapshot,
   settingsLogger,
 }: AppShellProps) {
-  const { appBridge, coverExtractionScheduler, metadataRequestController } =
-    useServices();
+  const {
+    appBridge,
+    coverExtractionScheduler,
+    metadataRequestController,
+    metadataEnrichmentScheduler,
+  } = useServices();
   const { route, back, isBackBlocked } = useRouter();
   const readerExitRef = useRef<(() => void) | null>(null);
+  const seriesDetailModalBackRef = useRef<(() => void) | null>(null);
   const settingsModalBackRef = useRef<(() => void) | null>(null);
   const routeNameRef = useRef(route.name);
   routeNameRef.current = route.name;
@@ -72,11 +77,18 @@ function AppShell({
     if (route.name === "reader-local" || route.name === "reader-volume") {
       coverExtractionScheduler.pause("reader");
       metadataRequestController.pause("reader");
+      metadataEnrichmentScheduler.pause("reader");
       return;
     }
     coverExtractionScheduler.resume("reader");
     metadataRequestController.resume("reader");
-  }, [coverExtractionScheduler, metadataRequestController, route.name]);
+    metadataEnrichmentScheduler.resume("reader");
+  }, [
+    coverExtractionScheduler,
+    metadataEnrichmentScheduler,
+    metadataRequestController,
+    route.name,
+  ]);
 
   useEffect(() => {
     diagnosticLogger.info("app", "ExLibris shell initialized");
@@ -89,6 +101,13 @@ function AppShell({
       }
       if (routeNameRef.current === "settings" && settingsModalBackRef.current) {
         settingsModalBackRef.current();
+        return;
+      }
+      if (
+        routeNameRef.current === "series-detail" &&
+        seriesDetailModalBackRef.current
+      ) {
+        seriesDetailModalBackRef.current();
         return;
       }
       if (
@@ -116,6 +135,13 @@ function AppShell({
     [],
   );
 
+  const handleRegisterSeriesDetailModalBack = useCallback(
+    (closeModalFn: (() => void) | null) => {
+      seriesDetailModalBackRef.current = closeModalFn;
+    },
+    [],
+  );
+
   const handleRegisterSettingsModalBack = useCallback(
     (closeModalFn: (() => void) | null) => {
       settingsModalBackRef.current = closeModalFn;
@@ -138,6 +164,7 @@ function AppShell({
         <SeriesDetailPage
           key={route.seriesId}
           seriesId={route.seriesId}
+          onRegisterModalBack={handleRegisterSeriesDetailModalBack}
           {...(initialSeriesDetailSnapshot !== undefined
             ? { initialSnapshot: initialSeriesDetailSnapshot }
             : {})}

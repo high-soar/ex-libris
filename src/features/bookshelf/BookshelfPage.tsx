@@ -109,6 +109,7 @@ export function BookshelfPage({
     driveSyncEngine,
     coverExtractionScheduler,
     metadataRequestController,
+    metadataEnrichmentScheduler,
   } = useServices();
   const { navigate } = useRouter();
   const openLocalFile = useLocalReaderSessionStore(
@@ -284,6 +285,43 @@ export function BookshelfPage({
       });
     });
   }, [coverExtractionScheduler, hasSnapshot]);
+
+  useEffect(() => {
+    if (hasSnapshot) {
+      return;
+    }
+    return metadataEnrichmentScheduler.subscribeSeriesUpdated((event) => {
+      setSeriesItems((prev) => {
+        let changed = false;
+        const next = prev.map((item) => {
+          if (item.seriesId !== event.series.id) {
+            return item;
+          }
+          const authorsUnchanged =
+            item.authors === event.series.authors ||
+            (item.authors.length === event.series.authors.length &&
+              item.authors.every(
+                (author, index) => author === event.series.authors[index],
+              ));
+          if (
+            item.title === event.series.title &&
+            item.titleReading === event.series.titleReading &&
+            authorsUnchanged
+          ) {
+            return item;
+          }
+          changed = true;
+          return {
+            ...item,
+            title: event.series.title,
+            titleReading: event.series.titleReading,
+            authors: event.series.authors,
+          };
+        });
+        return changed ? next : prev;
+      });
+    });
+  }, [hasSnapshot, metadataEnrichmentScheduler]);
 
   useEffect(() => {
     isMountedRef.current = true;
@@ -535,6 +573,7 @@ export function BookshelfPage({
       saveScrollY(window.scrollY);
       coverExtractionScheduler.pause("reader");
       metadataRequestController.pause("reader");
+      metadataEnrichmentScheduler.pause("reader");
       navigate(buildReaderVolumePath(volumeId), {
         readerOrigin: "bookshelf",
         seriesId,
@@ -542,6 +581,7 @@ export function BookshelfPage({
     },
     [
       coverExtractionScheduler,
+      metadataEnrichmentScheduler,
       metadataRequestController,
       navigate,
       saveScrollY,
@@ -573,11 +613,13 @@ export function BookshelfPage({
       openLocalFile(file);
       coverExtractionScheduler.pause("reader");
       metadataRequestController.pause("reader");
+      metadataEnrichmentScheduler.pause("reader");
       navigate("/read/local");
     },
     [
       clearScrollY,
       coverExtractionScheduler,
+      metadataEnrichmentScheduler,
       metadataRequestController,
       navigate,
       openLocalFile,
