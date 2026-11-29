@@ -226,49 +226,45 @@ function writePersistedMockAuthSession(
   }
 }
 
-function readTestCoverExtractionAutoRun(): boolean {
+function readTestAutoRunFlag(storageKey: string): boolean {
   try {
-    return (
-      window.sessionStorage.getItem(TEST_COVER_EXTRACTION_AUTO_RUN_KEY) === "1"
-    );
+    return window.sessionStorage.getItem(storageKey) === "1";
   } catch {
     return false;
   }
 }
 
-function writeTestCoverExtractionAutoRun(enabled: boolean): void {
+function writeTestAutoRunFlag(storageKey: string, enabled: boolean): void {
   try {
     if (enabled) {
-      window.sessionStorage.setItem(TEST_COVER_EXTRACTION_AUTO_RUN_KEY, "1");
+      window.sessionStorage.setItem(storageKey, "1");
       return;
     }
-    window.sessionStorage.removeItem(TEST_COVER_EXTRACTION_AUTO_RUN_KEY);
+    window.sessionStorage.removeItem(storageKey);
   } catch {
     // ストレージアクセスが制限された環境では永続化をスキップする
   }
 }
 
-function readTestMetadataEnrichmentAutoRun(): boolean {
-  try {
-    return (
-      window.sessionStorage.getItem(TEST_METADATA_ENRICHMENT_AUTO_RUN_KEY) ===
-      "1"
-    );
-  } catch {
-    return false;
-  }
+interface TestHarnessControllableScheduler {
+  pause(reason: "test-harness"): void;
+  resume(reason: "test-harness"): void;
+  syncQueue(): Promise<void>;
 }
 
-function writeTestMetadataEnrichmentAutoRun(enabled: boolean): void {
-  try {
+function createTestAutoRunToggle(
+  storageKey: string,
+  scheduler: TestHarnessControllableScheduler,
+): (enabled: boolean) => void {
+  return (enabled: boolean) => {
+    writeTestAutoRunFlag(storageKey, enabled);
     if (enabled) {
-      window.sessionStorage.setItem(TEST_METADATA_ENRICHMENT_AUTO_RUN_KEY, "1");
-      return;
+      scheduler.resume("test-harness");
+      void scheduler.syncQueue();
+    } else {
+      scheduler.pause("test-harness");
     }
-    window.sessionStorage.removeItem(TEST_METADATA_ENRICHMENT_AUTO_RUN_KEY);
-  } catch {
-    // ストレージアクセスが制限された環境では永続化をスキップする
-  }
+  };
 }
 
 function buildGlobalServicesState(
@@ -286,8 +282,8 @@ function buildGlobalServicesState(
     appBridge: params.appBridge,
     resetTestDb: async () => {
       writePersistedMockAuthSession(null);
-      writeTestCoverExtractionAutoRun(false);
-      writeTestMetadataEnrichmentAutoRun(false);
+      writeTestAutoRunFlag(TEST_COVER_EXTRACTION_AUTO_RUN_KEY, false);
+      writeTestAutoRunFlag(TEST_METADATA_ENRICHMENT_AUTO_RUN_KEY, false);
       await params.coverExtractionScheduler.resetForTest();
       await params.metadataEnrichmentScheduler.resetForTest();
       if (isWebDriverEnvironment()) {
@@ -324,25 +320,15 @@ function buildGlobalServicesState(
       : {}),
     metadataRequestController: params.metadataRequestController,
     googleBooksMetadataClient: params.googleBooksMetadataClient,
-    setTestCoverExtractionAutoRun: (enabled: boolean) => {
-      writeTestCoverExtractionAutoRun(enabled);
-      if (enabled) {
-        params.coverExtractionScheduler.resume("test-harness");
-        void params.coverExtractionScheduler.syncQueue();
-      } else {
-        params.coverExtractionScheduler.pause("test-harness");
-      }
-    },
+    setTestCoverExtractionAutoRun: createTestAutoRunToggle(
+      TEST_COVER_EXTRACTION_AUTO_RUN_KEY,
+      params.coverExtractionScheduler,
+    ),
     metadataEnrichmentScheduler: params.metadataEnrichmentScheduler,
-    setTestMetadataEnrichmentAutoRun: (enabled: boolean) => {
-      writeTestMetadataEnrichmentAutoRun(enabled);
-      if (enabled) {
-        params.metadataEnrichmentScheduler.resume("test-harness");
-        void params.metadataEnrichmentScheduler.syncQueue();
-      } else {
-        params.metadataEnrichmentScheduler.pause("test-harness");
-      }
-    },
+    setTestMetadataEnrichmentAutoRun: createTestAutoRunToggle(
+      TEST_METADATA_ENRICHMENT_AUTO_RUN_KEY,
+      params.metadataEnrichmentScheduler,
+    ),
   };
 }
 
@@ -456,7 +442,11 @@ function createDefaultCoverExtractionScheduler(params: {
     createWorkerClient: () => createCoverWorkerClient(),
   });
 
-  if (!isNative && isWebDriver && !readTestCoverExtractionAutoRun()) {
+  if (
+    !isNative &&
+    isWebDriver &&
+    !readTestAutoRunFlag(TEST_COVER_EXTRACTION_AUTO_RUN_KEY)
+  ) {
     scheduler.pause("test-harness");
   }
 
@@ -493,7 +483,7 @@ function createDefaultMetadataEnrichmentScheduler(params: {
   if (
     !Capacitor.isNativePlatform() &&
     isWebDriverEnvironment() &&
-    !readTestMetadataEnrichmentAutoRun()
+    !readTestAutoRunFlag(TEST_METADATA_ENRICHMENT_AUTO_RUN_KEY)
   ) {
     scheduler.pause("test-harness");
   }
@@ -515,6 +505,102 @@ function useStableService<T>(
     }
     return fallbackRef.current;
   }, [createDefault, provided]);
+}
+
+function useOwnedScheduler<T extends { dispose(): void }>(
+  provided: T | undefined,
+  createDefault: () => T,
+): T {
+  const defaultRef = useRef<T | null>(null);
+  const [version, setVersion] = useState(0);
+
+  const resolved = useMemo<T>(() => {
+    void version;
+    if (provided) {
+      return provided;
+    }
+    if (!defaultRef.current) {
+      defaultRef.current = createDefault();
+    }
+    return defaultRef.current;
+  }, [createDefault, provided, version]);
+
+  useEffect(() => {
+    if (provided !== undefined) {
+      return undefined;
+    }
+    if (defaultRef.current === null) {
+      defaultRef.current = createDefault();
+      setVersion((v) => v + 1);
+    }
+    return () => {
+      defaultRef.current?.dispose();
+      defaultRef.current = null;
+    };
+  }, [createDefault, provided]);
+
+  return resolved;
+}
+
+interface BackgroundResyncScheduler {
+  pause(reason: "drive-sync"): void;
+  resume(reason: "drive-sync"): void;
+  syncQueue(): Promise<void>;
+  getSnapshot(): {
+    readonly phase: string;
+    readonly pendingCount: number;
+    readonly pauseReasons: readonly string[];
+  };
+}
+
+function useBackgroundSchedulerResync(
+  scheduler: BackgroundResyncScheduler,
+): void {
+  useEffect(() => {
+    let prevPhase = useDriveSyncStateStore.getState().phase;
+    if (prevPhase === "syncing") {
+      scheduler.pause("drive-sync");
+    }
+    return useDriveSyncStateStore.subscribe((state) => {
+      const nextPhase = state.phase;
+      if (nextPhase === prevPhase) {
+        return;
+      }
+      const wasSyncing = prevPhase === "syncing";
+      prevPhase = nextPhase;
+      if (nextPhase === "syncing") {
+        scheduler.pause("drive-sync");
+      } else if (wasSyncing) {
+        scheduler.resume("drive-sync");
+        void scheduler.syncQueue();
+      }
+    });
+  }, [scheduler]);
+
+  useEffect(() => {
+    const handleOnline = (): void => {
+      void scheduler.syncQueue();
+    };
+    const handleVisibilityChange = (): void => {
+      if (document.visibilityState !== "visible") {
+        return;
+      }
+      const snapshot = scheduler.getSnapshot();
+      if (
+        snapshot.phase === "idle" &&
+        snapshot.pendingCount > 0 &&
+        snapshot.pauseReasons.length === 0
+      ) {
+        void scheduler.syncQueue();
+      }
+    };
+    window.addEventListener("online", handleOnline);
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    return () => {
+      window.removeEventListener("online", handleOnline);
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+    };
+  }, [scheduler]);
 }
 
 export function ServiceProvider({
@@ -657,41 +743,10 @@ export function ServiceProvider({
     ],
   );
 
-  const defaultCoverSchedulerRef = useRef<CoverExtractionScheduler | null>(
-    null,
+  const resolvedCoverExtractionScheduler = useOwnedScheduler(
+    coverExtractionScheduler,
+    createDefaultCoverScheduler,
   );
-  const [defaultCoverSchedulerVersion, setDefaultCoverSchedulerVersion] =
-    useState(0);
-
-  const resolvedCoverExtractionScheduler =
-    useMemo<CoverExtractionScheduler>(() => {
-      void defaultCoverSchedulerVersion;
-      if (coverExtractionScheduler) {
-        return coverExtractionScheduler;
-      }
-      if (!defaultCoverSchedulerRef.current) {
-        defaultCoverSchedulerRef.current = createDefaultCoverScheduler();
-      }
-      return defaultCoverSchedulerRef.current;
-    }, [
-      coverExtractionScheduler,
-      createDefaultCoverScheduler,
-      defaultCoverSchedulerVersion,
-    ]);
-
-  useEffect(() => {
-    if (coverExtractionScheduler !== undefined) {
-      return undefined;
-    }
-    if (defaultCoverSchedulerRef.current === null) {
-      defaultCoverSchedulerRef.current = createDefaultCoverScheduler();
-      setDefaultCoverSchedulerVersion((version) => version + 1);
-    }
-    return () => {
-      defaultCoverSchedulerRef.current?.dispose();
-      defaultCoverSchedulerRef.current = null;
-    };
-  }, [coverExtractionScheduler, createDefaultCoverScheduler]);
 
   const resolvedCreateCoordinatorSession = useMemo(
     () =>
@@ -749,51 +804,7 @@ export function ServiceProvider({
     };
   }, [resolvedGoogleAuthBridge, resolvedCoverExtractionScheduler]);
 
-  useEffect(() => {
-    let prevPhase = useDriveSyncStateStore.getState().phase;
-    if (prevPhase === "syncing") {
-      resolvedCoverExtractionScheduler.pause("drive-sync");
-    }
-    return useDriveSyncStateStore.subscribe((state) => {
-      const nextPhase = state.phase;
-      if (nextPhase === prevPhase) {
-        return;
-      }
-      const wasSyncing = prevPhase === "syncing";
-      prevPhase = nextPhase;
-      if (nextPhase === "syncing") {
-        resolvedCoverExtractionScheduler.pause("drive-sync");
-      } else if (wasSyncing) {
-        resolvedCoverExtractionScheduler.resume("drive-sync");
-        void resolvedCoverExtractionScheduler.syncQueue();
-      }
-    });
-  }, [resolvedCoverExtractionScheduler]);
-
-  useEffect(() => {
-    const handleOnline = (): void => {
-      void resolvedCoverExtractionScheduler.syncQueue();
-    };
-    const handleVisibilityChange = (): void => {
-      if (document.visibilityState !== "visible") {
-        return;
-      }
-      const snapshot = resolvedCoverExtractionScheduler.getSnapshot();
-      if (
-        snapshot.phase === "idle" &&
-        snapshot.pendingCount > 0 &&
-        snapshot.pauseReasons.length === 0
-      ) {
-        void resolvedCoverExtractionScheduler.syncQueue();
-      }
-    };
-    window.addEventListener("online", handleOnline);
-    document.addEventListener("visibilitychange", handleVisibilityChange);
-    return () => {
-      window.removeEventListener("online", handleOnline);
-      document.removeEventListener("visibilitychange", handleVisibilityChange);
-    };
-  }, [resolvedCoverExtractionScheduler]);
+  useBackgroundSchedulerResync(resolvedCoverExtractionScheduler);
 
   const resolvedMetadataSettingsRepo = useStableService(
     metadataSettingsRepo,
@@ -874,44 +885,10 @@ export function ServiceProvider({
     ],
   );
 
-  const defaultEnrichmentSchedulerRef =
-    useRef<MetadataEnrichmentScheduler | null>(null);
-  const [
-    defaultEnrichmentSchedulerVersion,
-    setDefaultEnrichmentSchedulerVersion,
-  ] = useState(0);
-
-  const resolvedMetadataEnrichmentScheduler =
-    useMemo<MetadataEnrichmentScheduler>(() => {
-      void defaultEnrichmentSchedulerVersion;
-      if (metadataEnrichmentScheduler) {
-        return metadataEnrichmentScheduler;
-      }
-      if (!defaultEnrichmentSchedulerRef.current) {
-        defaultEnrichmentSchedulerRef.current =
-          createDefaultEnrichmentScheduler();
-      }
-      return defaultEnrichmentSchedulerRef.current;
-    }, [
-      createDefaultEnrichmentScheduler,
-      defaultEnrichmentSchedulerVersion,
-      metadataEnrichmentScheduler,
-    ]);
-
-  useEffect(() => {
-    if (metadataEnrichmentScheduler !== undefined) {
-      return undefined;
-    }
-    if (defaultEnrichmentSchedulerRef.current === null) {
-      defaultEnrichmentSchedulerRef.current =
-        createDefaultEnrichmentScheduler();
-      setDefaultEnrichmentSchedulerVersion((version) => version + 1);
-    }
-    return () => {
-      defaultEnrichmentSchedulerRef.current?.dispose();
-      defaultEnrichmentSchedulerRef.current = null;
-    };
-  }, [createDefaultEnrichmentScheduler, metadataEnrichmentScheduler]);
+  const resolvedMetadataEnrichmentScheduler = useOwnedScheduler(
+    metadataEnrichmentScheduler,
+    createDefaultEnrichmentScheduler,
+  );
 
   useEffect(() => {
     const applySnapshot =
@@ -923,51 +900,7 @@ export function ServiceProvider({
     return unsubscribe;
   }, [resolvedMetadataEnrichmentScheduler]);
 
-  useEffect(() => {
-    let prevPhase = useDriveSyncStateStore.getState().phase;
-    if (prevPhase === "syncing") {
-      resolvedMetadataEnrichmentScheduler.pause("drive-sync");
-    }
-    return useDriveSyncStateStore.subscribe((state) => {
-      const nextPhase = state.phase;
-      if (nextPhase === prevPhase) {
-        return;
-      }
-      const wasSyncing = prevPhase === "syncing";
-      prevPhase = nextPhase;
-      if (nextPhase === "syncing") {
-        resolvedMetadataEnrichmentScheduler.pause("drive-sync");
-      } else if (wasSyncing) {
-        resolvedMetadataEnrichmentScheduler.resume("drive-sync");
-        void resolvedMetadataEnrichmentScheduler.syncQueue();
-      }
-    });
-  }, [resolvedMetadataEnrichmentScheduler]);
-
-  useEffect(() => {
-    const handleOnline = (): void => {
-      void resolvedMetadataEnrichmentScheduler.syncQueue();
-    };
-    const handleVisibilityChange = (): void => {
-      if (document.visibilityState !== "visible") {
-        return;
-      }
-      const snapshot = resolvedMetadataEnrichmentScheduler.getSnapshot();
-      if (
-        snapshot.phase === "idle" &&
-        snapshot.pendingCount > 0 &&
-        snapshot.pauseReasons.length === 0
-      ) {
-        void resolvedMetadataEnrichmentScheduler.syncQueue();
-      }
-    };
-    window.addEventListener("online", handleOnline);
-    document.addEventListener("visibilitychange", handleVisibilityChange);
-    return () => {
-      window.removeEventListener("online", handleOnline);
-      document.removeEventListener("visibilitychange", handleVisibilityChange);
-    };
-  }, [resolvedMetadataEnrichmentScheduler]);
+  useBackgroundSchedulerResync(resolvedMetadataEnrichmentScheduler);
 
   useEffect(() => {
     window.__exLibrisServices = buildGlobalServicesState({
