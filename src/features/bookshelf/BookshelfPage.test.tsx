@@ -20,11 +20,13 @@ import {
   ServiceProvider,
   type ServiceProviderProps,
 } from "../../app/ServiceProvider";
+import { MockMetadataHttpClient } from "../../bridges/http/mockMetadataHttpClient";
 import type {
   AuthSessionListener,
   GoogleAuthBridge,
   GoogleAuthSession,
 } from "../../bridges/oauth/types";
+import { MetadataRequestController } from "../../providers/metadata/metadataRequestController";
 import { diagnosticLogger } from "../../diagnostics/diagnosticLogger";
 import type {
   CoverExtractionScheduler,
@@ -1949,6 +1951,11 @@ describe("BookshelfPage", () => {
       })),
     });
 
+    const metadataController = new MetadataRequestController({
+      httpClient: new MockMetadataHttpClient(),
+    });
+    const metadataPauseSpy = vi.spyOn(metadataController, "pause");
+
     const { unmount } = await renderAndFlush(
       <TestServiceProvider
         driveSyncRootsRepo={createMockDriveSyncRootsRepo({
@@ -1971,6 +1978,7 @@ describe("BookshelfPage", () => {
           listVisibleByEnabledRoots: vi.fn(async () => [volA, volB]),
         })}
         coverExtractionScheduler={scheduler}
+        metadataRequestController={metadataController}
       >
         <RouterProvider initialPath="/">
           <BookshelfPage
@@ -2059,14 +2067,17 @@ describe("BookshelfPage", () => {
 
     // TR-02b クイック起動時に同期 pause("reader") が呼ばれること
     vi.mocked(scheduler.pause).mockClear();
+    metadataPauseSpy.mockClear();
     act(() => {
       getLatestSeriesGridProps().onQuickRead("series-a", "vol-a1");
     });
     expect(scheduler.pause).toHaveBeenCalledWith("reader");
+    expect(metadataPauseSpy).toHaveBeenCalledWith("reader");
     expect(window.location.pathname).toBe("/read/volume/vol-a1");
 
     // TR-02a ローカル ZIP 選択時に同期 pause("reader") が呼ばれること
     vi.mocked(scheduler.pause).mockClear();
+    metadataPauseSpy.mockClear();
     window.history.replaceState(null, "", "/");
     const input = screen.getByTestId("local-zip-file-input");
     fireEvent.change(input, {
@@ -2075,6 +2086,7 @@ describe("BookshelfPage", () => {
       },
     });
     expect(scheduler.pause).toHaveBeenCalledWith("reader");
+    expect(metadataPauseSpy).toHaveBeenCalledWith("reader");
     expect(window.location.pathname).toBe("/read/local");
 
     unmount();

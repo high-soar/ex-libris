@@ -6,6 +6,7 @@ import type { AppBridge } from "./bridges/app/types";
 import { diagnosticLogger } from "./diagnostics/diagnosticLogger";
 import type { DiagnosticLogger } from "./diagnostics/types";
 import type { CoverExtractionScheduler } from "./engine/cover/types";
+import type { MetadataRequestController } from "./providers/metadata/metadataRequestController";
 import type { CopyStatus as BookshelfCopyStatus } from "./features/bookshelf/BookshelfHeader";
 import {
   BookshelfPage,
@@ -27,6 +28,7 @@ export interface AppProps {
   readonly appBridge?: AppBridge;
   readonly createCoordinatorSession?: () => CoordinatorSessionHandle;
   readonly coverExtractionScheduler?: CoverExtractionScheduler;
+  readonly metadataRequestController?: MetadataRequestController;
   readonly initialCopyStatus?: CopyStatus;
   readonly initialDriveSetupState?: DriveSetupBannerState;
   readonly initialBookshelfSnapshot?: BookshelfPageInitialSnapshot;
@@ -163,6 +165,7 @@ export function App({
   appBridge,
   createCoordinatorSession,
   coverExtractionScheduler,
+  metadataRequestController,
   initialCopyStatus = "idle",
   initialDriveSetupState,
   initialBookshelfSnapshot,
@@ -175,6 +178,7 @@ export function App({
       appBridge={appBridge}
       createCoordinatorSession={createCoordinatorSession}
       coverExtractionScheduler={coverExtractionScheduler}
+      metadataRequestController={metadataRequestController}
     >
       <RouterProvider initialPath={initialPath}>
         <AppShell
