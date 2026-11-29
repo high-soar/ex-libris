@@ -40,6 +40,9 @@ related_tests:
   - src/providers/metadata/ndlMetadataClient.test.ts
   - src/providers/metadata/anilistMetadataClient.test.ts
   - src/providers/metadata/googleBooksMetadataClient.test.ts
+  - src/providers/metadata/metadataMatcher.test.ts
+  - src/providers/metadata/MetadataEnrichmentSchedulerCore.test.ts
+  - src/shared/sync/metadataEnrichmentStateStore.test.ts
   - src/diagnostics/diagnosticLogger.test.ts
   - src/storage/db.test.ts
   - src/storage/repositories/driveSyncRootsRepository.test.ts
