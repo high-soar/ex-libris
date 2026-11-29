@@ -1,0 +1,1566 @@
+import { expect, test, type BrowserContext, type Page } from "@playwright/test";
+import type { MockAppBridge } from "../../src/bridges/app/mockAppBridge";
+import type { DriveSyncFileItem } from "../../src/providers/gdrive/types";
+import type { SeriesRecord } from "../../src/storage/types";
+import {
+  buildSyntheticThreePageArchive,
+  resetTestDatabase,
+  trackPageErrors,
+  waitForServicesReady,
+} from "./helpers";
+
+interface SeedDriveFileSpec {
+  readonly id: string;
+  readonly name: string;
+  readonly parents: readonly string[];
+  readonly size: number;
+  readonly md5Checksum: string;
+  readonly modifiedTime: number;
+}
+
+interface MockMetadataCatalogEntry {
+  readonly ndlXml?: string;
+  readonly ndlStatus?: number;
+  readonly anilistJson?: string;
+  readonly anilistStatus?: number;
+  readonly googleBooksJson?: string;
+  readonly googleBooksStatus?: number;
+  readonly delayMs?: number;
+}
+
+type MockMetadataCatalog = Record<string, MockMetadataCatalogEntry>;
+
+const NDL_EMPTY_XML = `<?xml version="1.0" encoding="UTF-8"?><rss version="2.0"><channel><title>empty</title></channel></rss>`;
+const ANILIST_EMPTY_JSON = JSON.stringify({ data: { Page: { media: [] } } });
+const GOOGLE_BOOKS_EMPTY_JSON = JSON.stringify({
+  kind: "books#volumes",
+  totalItems: 0,
+});
+
+const CORS_HEADERS = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Methods": "GET, OPTIONS",
+  "Access-Control-Allow-Headers": "Authorization, Range",
+  "Access-Control-Expose-Headers":
+    "Content-Range, Content-Length, Accept-Ranges",
+};
+
+function parseRangeHeader(
+  rangeHeader: string | null,
+  totalLength: number,
+): { readonly start: number; readonly end: number } | null {
+  if (!rangeHeader) {
+    return null;
+  }
+  const match = /^bytes=(\d+)-(\d*)$/.exec(rangeHeader.trim());
+  if (!match) {
+    return null;
+  }
+  const start = Number(match[1]);
+  const end = match[2] === "" ? totalLength - 1 : Number(match[2]);
+  if (
+    !Number.isFinite(start) ||
+    !Number.isFinite(end) ||
+    start < 0 ||
+    end < start ||
+    end >= totalLength
+  ) {
+    return null;
+  }
+  return { start, end };
+}
+
+async function installDriveMediaRangeRoute(
+  context: BrowserContext,
+  archivesByFileId: ReadonlyMap<string, Uint8Array>,
+): Promise<void> {
+  await context.route(
+    "https://www.googleapis.com/drive/v3/files/**",
+    async (route) => {
+      const request = route.request();
+      const method = request.method();
+      if (method === "OPTIONS") {
+        await route
+          .fulfill({ status: 204, headers: CORS_HEADERS })
+          .catch(() => {});
+        return;
+      }
+
+      const parsedUrl = new URL(request.url());
+      const segments = parsedUrl.pathname.split("/").filter(Boolean);
+      const fileId = decodeURIComponent(segments[segments.length - 1] ?? "");
+      const headers = await request.allHeaders();
+      const rangeHeader = headers["range"] ?? null;
+
+      const archive = archivesByFileId.get(fileId);
+      if (!archive) {
+        await route
+          .fulfill({ status: 404, headers: CORS_HEADERS, body: "Not Found" })
+          .catch(() => {});
+        return;
+      }
+
+      const parsedRange = parseRangeHeader(rangeHeader, archive.byteLength);
+      if (!parsedRange) {
+        await route
+          .fulfill({
+            status: 416,
+            headers: {
+              ...CORS_HEADERS,
+              "Content-Range": `bytes */${archive.byteLength}`,
+            },
+          })
+          .catch(() => {});
+        return;
+      }
+
+      const slice = archive.subarray(parsedRange.start, parsedRange.end + 1);
+      await route
+        .fulfill({
+          status: 206,
+          headers: {
+            ...CORS_HEADERS,
+            "Content-Type": "application/octet-stream",
+            "Accept-Ranges": "bytes",
+            "Content-Range": `bytes ${parsedRange.start}-${parsedRange.end}/${archive.byteLength}`,
+            "Content-Length": String(slice.byteLength),
+          },
+          body: Buffer.from(slice),
+        })
+        .catch(() => {});
+    },
+  );
+}
+
+function buildNdlXml(options: {
+  readonly bibId: string;
+  readonly title: string;
+  readonly titleTranscription: string;
+  readonly creators: readonly string[];
+  readonly publisher: string;
+  readonly seriesTitle: string;
+}): string {
+  const creatorElements = options.creators
+    .map((creator) => `<dc:creator>${creator}</dc:creator>`)
+    .join("");
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0"
+  xmlns:dc="http://purl.org/dc/elements/1.1/"
+  xmlns:dcndl="http://ndl.go.jp/dcndl/terms/"
+  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+  <channel>
+    <title>${options.title}</title>
+    <item>
+      <title>${options.title} 1</title>
+      <dc:title>${options.title} 1</dc:title>
+      <dcndl:titleTranscription>${options.titleTranscription} 1</dcndl:titleTranscription>
+      ${creatorElements}
+      <dc:publisher>${options.publisher}</dc:publisher>
+      <dcndl:seriesTitle>${options.seriesTitle} ; 1</dcndl:seriesTitle>
+      <dc:identifier xsi:type="dcndl:NDLBibID">${options.bibId}</dc:identifier>
+    </item>
+  </channel>
+</rss>`;
+}
+
+function buildAnilistJson(options: {
+  readonly id: number;
+  readonly nativeTitle: string;
+  readonly status: "RELEASING" | "FINISHED" | "NOT_YET_RELEASED";
+  readonly volumes: number | null;
+  readonly genres: readonly string[];
+  readonly tags: readonly { readonly name: string; readonly rank: number }[];
+  readonly authors: readonly string[];
+}): string {
+  return JSON.stringify({
+    data: {
+      Page: {
+        media: [
+          {
+            id: options.id,
+            title: {
+              native: options.nativeTitle,
+              romaji: null,
+              english: null,
+            },
+            status: options.status,
+            volumes: options.volumes,
+            genres: [...options.genres],
+            tags: options.tags.map((tag) => ({
+              name: tag.name,
+              rank: tag.rank,
+              isMediaSpoiler: false,
+            })),
+            staff: {
+              edges: options.authors.map((name) => ({
+                role: "Story",
+                node: { name: { native: name, full: name } },
+              })),
+            },
+          },
+        ],
+      },
+    },
+  });
+}
+
+function buildGoogleBooksJson(options: {
+  readonly id: string;
+  readonly title: string;
+  readonly authors: readonly string[];
+  readonly publisher: string;
+  readonly descriptionHtml: string;
+}): string {
+  return JSON.stringify({
+    kind: "books#volumes",
+    totalItems: 1,
+    items: [
+      {
+        id: options.id,
+        volumeInfo: {
+          title: options.title,
+          authors: [...options.authors],
+          publisher: options.publisher,
+          description: options.descriptionHtml,
+          industryIdentifiers: [
+            { type: "ISBN_13", identifier: "978-4-09-850180-9" },
+          ],
+        },
+      },
+    ],
+  });
+}
+
+async function setMetadataEnrichmentAutoRun(
+  page: Page,
+  enabled: boolean,
+): Promise<void> {
+  await page.evaluate((flag) => {
+    const toggle = window.__exLibrisServices?.setTestMetadataEnrichmentAutoRun;
+    if (typeof toggle !== "function") {
+      throw new Error(
+        "window.__exLibrisServices.setTestMetadataEnrichmentAutoRun is not available",
+      );
+    }
+    toggle(flag);
+  }, enabled);
+}
+
+async function installMockMetadataCatalog(
+  page: Page,
+  catalog: MockMetadataCatalog,
+): Promise<void> {
+  await page.evaluate(
+    ({ entries, emptyNdlXml, emptyAnilistJson, emptyGoogleBooksJson }) => {
+      const client = window.__exLibrisServices?.mockMetadataHttpClient;
+      if (!client) {
+        throw new Error("mockMetadataHttpClient is not available");
+      }
+
+      const findEntry = (rawQuery: string): MockMetadataCatalogEntry | null => {
+        for (const [key, entry] of Object.entries(entries)) {
+          if (rawQuery.includes(key)) {
+            return entry;
+          }
+        }
+        return null;
+      };
+
+      client.setResponse(
+        /^https:\/\/ndlsearch\.ndl\.go\.jp\/api\/opensearch/,
+        (req) => {
+          const title = new URL(req.url).searchParams.get("title") ?? "";
+          const entry = findEntry(title);
+          if (entry === null) {
+            return { status: 200, bodyText: emptyNdlXml };
+          }
+          if (
+            entry.ndlStatus !== undefined &&
+            (entry.ndlStatus < 200 || entry.ndlStatus >= 300)
+          ) {
+            return { status: entry.ndlStatus, bodyText: "" };
+          }
+          return {
+            status: entry.ndlStatus ?? 200,
+            bodyText: entry.ndlXml ?? emptyNdlXml,
+            ...(entry.delayMs !== undefined ? { delayMs: entry.delayMs } : {}),
+          };
+        },
+      );
+
+      client.setResponse("https://graphql.anilist.co", (req) => {
+        const parsed = JSON.parse(req.body ?? "{}") as {
+          variables?: { search?: string };
+        };
+        const title = parsed.variables?.search ?? "";
+        const entry = findEntry(title);
+        if (entry === null) {
+          return { status: 200, bodyText: emptyAnilistJson };
+        }
+        if (
+          entry.anilistStatus !== undefined &&
+          (entry.anilistStatus < 200 || entry.anilistStatus >= 300)
+        ) {
+          return { status: entry.anilistStatus, bodyText: "{}" };
+        }
+        return {
+          status: entry.anilistStatus ?? 200,
+          bodyText: entry.anilistJson ?? emptyAnilistJson,
+          ...(entry.delayMs !== undefined ? { delayMs: entry.delayMs } : {}),
+        };
+      });
+
+      client.setResponse(
+        /^https:\/\/www\.googleapis\.com\/books\/v1\/volumes/,
+        (req) => {
+          const q = new URL(req.url).searchParams.get("q") ?? "";
+          const entry = findEntry(q);
+          if (entry === null) {
+            return { status: 200, bodyText: emptyGoogleBooksJson };
+          }
+          if (
+            entry.googleBooksStatus !== undefined &&
+            (entry.googleBooksStatus < 200 || entry.googleBooksStatus >= 300)
+          ) {
+            return { status: entry.googleBooksStatus, bodyText: "{}" };
+          }
+          return {
+            status: entry.googleBooksStatus ?? 200,
+            bodyText: entry.googleBooksJson ?? emptyGoogleBooksJson,
+            ...(entry.delayMs !== undefined ? { delayMs: entry.delayMs } : {}),
+          };
+        },
+      );
+    },
+    {
+      entries: catalog,
+      emptyNdlXml: NDL_EMPTY_XML,
+      emptyAnilistJson: ANILIST_EMPTY_JSON,
+      emptyGoogleBooksJson: GOOGLE_BOOKS_EMPTY_JSON,
+    },
+  );
+}
+
+async function signInAndRegisterRoots(
+  page: Page,
+  folderIds: readonly string[],
+): Promise<void> {
+  await page.getByTestId("header-settings-button").click();
+  await expect(page).toHaveURL(/\/settings$/);
+  await page.getByTestId("google-signin-button").click();
+  await expect(page.getByTestId("google-auth-status-badge")).toHaveText(
+    "連携済み",
+  );
+  for (let i = 0; i < folderIds.length; i += 1) {
+    await page.getByTestId("folder-input").fill(folderIds[i]);
+    await page.getByTestId("add-folder-by-input-button").click();
+    await expect(page.getByTestId("sync-root-item")).toHaveCount(i + 1);
+  }
+}
+
+async function seedCleanDriveFiles(
+  page: Page,
+  files: readonly SeedDriveFileSpec[],
+): Promise<void> {
+  await page.evaluate((specs) => {
+    const client = window.__exLibrisServices?.mockDriveSyncClient;
+    if (!client) {
+      throw new Error("mockDriveSyncClient is not available");
+    }
+    const baseTime = Date.parse("2026-11-25T09:00:00.000Z");
+    const items: DriveSyncFileItem[] = [
+      {
+        id: "mock-folder-comics",
+        name: "Comics",
+        mimeType: "application/vnd.google-apps.folder",
+        parents: ["root"],
+        size: null,
+        md5Checksum: null,
+        modifiedTime: baseTime,
+        trashed: false,
+      },
+      {
+        id: "mock-folder-manga",
+        name: "自炊マンガ",
+        mimeType: "application/vnd.google-apps.folder",
+        parents: ["root"],
+        size: null,
+        md5Checksum: null,
+        modifiedTime: baseTime,
+        trashed: false,
+      },
+      ...specs.map((file) => ({
+        id: file.id,
+        name: file.name,
+        mimeType: "application/zip",
+        parents: [...file.parents],
+        size: file.size,
+        md5Checksum: file.md5Checksum,
+        modifiedTime: file.modifiedTime,
+        trashed: false,
+      })),
+    ];
+    client.setItems(items);
+  }, files);
+}
+
+async function readAllActiveSeries(
+  page: Page,
+): Promise<readonly SeriesRecord[]> {
+  return page.evaluate(async () => {
+    const repo = window.__exLibrisServices?.seriesRepo;
+    if (!repo) {
+      throw new Error("seriesRepo is not available");
+    }
+    return repo.listActive();
+  });
+}
+
+test.describe("SCN-07: 書誌自動名寄せ・SCR-02候補再検索/手動編集/ロック・sourceTitleKeys・戻る/プリエンプション結合検証", () => {
+  test("(1) 書誌連携ONルートのみ3API優先マージ自動補完(title非変更・updatedAt非汚染)、OFFルートスキップと後日ON切替自動補完", async ({
+    page,
+  }) => {
+    const pageErrors = trackPageErrors(page);
+    const baseTime = Date.parse("2026-11-28T09:00:00.000Z");
+
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto("/");
+    await waitForServicesReady(page);
+    await resetTestDatabase(page);
+
+    // Comics = 書誌連携 ON、自炊マンガ = 書誌連携 OFF
+    await signInAndRegisterRoots(page, [
+      "mock-folder-comics",
+      "mock-folder-manga",
+    ]);
+    await page
+      .getByRole("button", { name: "自炊マンガ の書誌自動取得をOFFにする" })
+      .click();
+    await expect(
+      page.getByRole("button", { name: "自炊マンガ の書誌自動取得をONにする" }),
+    ).toHaveAttribute("aria-pressed", "false");
+
+    await seedCleanDriveFiles(page, [
+      {
+        id: "enr-on-vol1",
+        name: "[山田鐘人] 葬送のフリーレン: 旅立ち編 第01巻.cbz",
+        parents: ["mock-folder-comics"],
+        size: 10_000,
+        md5Checksum: "md5-enr-on-1",
+        modifiedTime: baseTime + 1_000,
+      },
+      {
+        id: "enr-off-vol1",
+        name: "[つるまいかだ] メダリスト 第01巻.cbz",
+        parents: ["mock-folder-manga"],
+        size: 12_000,
+        md5Checksum: "md5-enr-off-1",
+        modifiedTime: baseTime + 2_000,
+      },
+    ]);
+
+    // まず autoRun OFF のまま手動同期し、初期 updatedAt / title スナップショットを取得
+    await page.getByTestId("settings-sync-incremental-button").click();
+    await expect(page.getByTestId("settings-sync-status-badge")).toHaveText(
+      "同期完了",
+    );
+
+    const preSeriesList = await readAllActiveSeries(page);
+    expect(preSeriesList).toHaveLength(2);
+    const preOnSeries = preSeriesList.find((s) =>
+      s.title.includes("葬送のフリーレン"),
+    )!;
+    const preOffSeries = preSeriesList.find((s) =>
+      s.title.includes("メダリスト"),
+    )!;
+    expect(preOnSeries.title).toBe("葬送のフリーレン: 旅立ち編");
+    expect(preOnSeries.metadataStatus).toBe("pending");
+    expect(preOffSeries.metadataStatus).toBe("pending");
+
+    // 3 API モック応答を両作品分あらかじめ登録（OFF ルート作品にも応答可能にしてスキップを厳格証明）
+    await installMockMetadataCatalog(page, {
+      葬送のフリーレン: {
+        ndlXml: buildNdlXml({
+          bibId: "ndl-frieren-001",
+          title: "葬送のフリーレン",
+          titleTranscription: "ソウソウ ノ フリーレン",
+          creators: ["山田, 鐘人, 1985- 原作", "アベツカサ 画"],
+          publisher: "小学館",
+          seriesTitle: "少年サンデーコミックス",
+        }),
+        anilistJson: buildAnilistJson({
+          id: 118586,
+          nativeTitle: "葬送のフリーレン",
+          status: "RELEASING",
+          volumes: 13,
+          genres: ["Adventure", "Fantasy"],
+          tags: [{ name: "Magic", rank: 88 }],
+          authors: ["山田鐘人"],
+        }),
+        googleBooksJson: buildGoogleBooksJson({
+          id: "gb-frieren-001",
+          title: "葬送のフリーレン",
+          authors: ["山田鐘人"],
+          publisher: "小学館(別名義)",
+          descriptionHtml:
+            "<p>魔王を倒した勇者一行の<b>その後</b>を描く旅の物語。</p>",
+        }),
+      },
+      メダリスト: {
+        ndlXml: buildNdlXml({
+          bibId: "ndl-medalist-001",
+          title: "メダリスト",
+          titleTranscription: "メダリスト",
+          creators: ["つるまいかだ 著"],
+          publisher: "講談社",
+          seriesTitle: "アフタヌーンKC",
+        }),
+        anilistJson: buildAnilistJson({
+          id: 120001,
+          nativeTitle: "メダリスト",
+          status: "RELEASING",
+          volumes: 11,
+          genres: ["Drama", "Sports"],
+          tags: [],
+          authors: ["Tsurumaikada"],
+        }),
+        googleBooksJson: buildGoogleBooksJson({
+          id: "gb-medalist-001",
+          title: "メダリスト",
+          authors: ["つるまいかだ"],
+          publisher: "講談社",
+          descriptionHtml: "<p>氷上の熱きフィギュアスケート物語。</p>",
+        }),
+      },
+    });
+
+    // SCR-01 へ戻り autoRun を有効化 -> ON ルート作品のみ自動補完され、カードもインプレース更新される
+    await page.getByTestId("settings-back-button").click();
+    await expect(page).toHaveURL(/\/$/);
+    await expect(page.getByTestId("series-card")).toHaveCount(2);
+
+    await setMetadataEnrichmentAutoRun(page, true);
+
+    const onCard = page
+      .getByTestId("series-card")
+      .filter({ hasText: "葬送のフリーレン: 旅立ち編" });
+    await expect(onCard.getByTestId("series-card-authors")).toHaveText(
+      "山田 鐘人 / アベツカサ",
+      { timeout: 15_000 },
+    );
+
+    await expect
+      .poll(
+        async () =>
+          (await readAllActiveSeries(page)).find((s) => s.id === preOnSeries.id)
+            ?.metadataStatus,
+        { timeout: 15_000 },
+      )
+      .toBe("resolved");
+
+    // 3 API 優先マージ・title 非変更・updatedAt 非汚染・OFF ルート作品スキップを IndexedDB 直接検証
+    const midSeriesList = await readAllActiveSeries(page);
+    const enrichedOnSeries = midSeriesList.find(
+      (s) => s.id === preOnSeries.id,
+    )!;
+    const skippedOffSeries = midSeriesList.find(
+      (s) => s.id === preOffSeries.id,
+    )!;
+
+    expect(enrichedOnSeries.title).toBe("葬送のフリーレン: 旅立ち編");
+    expect(enrichedOnSeries.updatedAt).toBe(preOnSeries.updatedAt);
+    expect(enrichedOnSeries.titleReading).toBe("そうそう の ふりーれん");
+    expect(enrichedOnSeries.authors).toEqual(["山田 鐘人", "アベツカサ"]);
+    expect(enrichedOnSeries.publisher).toBe("小学館");
+    expect(enrichedOnSeries.label).toBe("少年サンデーコミックス");
+    expect(enrichedOnSeries.tags).toEqual(["冒険", "ファンタジー", "魔法"]);
+    expect(enrichedOnSeries.publicationStatus).toBe("ongoing");
+    expect(enrichedOnSeries.knownTotalVolumes).toBe(13);
+    expect(enrichedOnSeries.synopsis).toBe(
+      "魔王を倒した勇者一行のその後を描く旅の物語。",
+    );
+    expect(enrichedOnSeries.externalIds).toEqual({
+      ndlId: "ndl-frieren-001",
+      anilistId: "118586",
+      googleBooksId: "gb-frieren-001",
+    });
+
+    expect(skippedOffSeries.metadataStatus).toBe("pending");
+    expect(skippedOffSeries.externalIds).toEqual({});
+    const requestedUrlsBeforeToggle = await page.evaluate(
+      () =>
+        window.__exLibrisServices?.mockMetadataHttpClient
+          ?.getRequests()
+          .map((r) => `${r.url} ${r.body ?? ""}`) ?? [],
+    );
+    expect(
+      requestedUrlsBeforeToggle.some((entry) => entry.includes("メダリスト")),
+    ).toBe(false);
+
+    // SCR-04 へ遷移し、OFF ルートを ON に切り替えると自動補完が起動して完了すること
+    await page.getByTestId("header-settings-button").click();
+    await expect(page).toHaveURL(/\/settings$/);
+    await expect(
+      page.getByTestId("settings-metadata-enrichment-counts"),
+    ).toContainText("取得済み 1 / 1 作品");
+
+    await page
+      .getByRole("button", { name: "自炊マンガ の書誌自動取得をONにする" })
+      .click();
+    await expect(
+      page.getByRole("button", {
+        name: "自炊マンガ の書誌自動取得をOFFにする",
+      }),
+    ).toHaveAttribute("aria-pressed", "true");
+
+    await expect(
+      page.getByTestId("settings-metadata-enrichment-status-badge"),
+    ).toHaveText("完了", { timeout: 15_000 });
+    await expect(
+      page.getByTestId("settings-metadata-enrichment-counts"),
+    ).toContainText("取得済み 2 / 2 作品");
+
+    const finalOffSeries = (await readAllActiveSeries(page)).find(
+      (s) => s.id === preOffSeries.id,
+    )!;
+    expect(finalOffSeries.metadataStatus).toBe("resolved");
+    expect(finalOffSeries.updatedAt).toBe(preOffSeries.updatedAt);
+    expect(finalOffSeries.title).toBe("メダリスト");
+    expect(finalOffSeries.titleReading).toBe("めだりすと");
+    expect(finalOffSeries.publisher).toBe("講談社");
+    expect(finalOffSeries.label).toBe("アフタヌーンKC");
+    expect(finalOffSeries.tags).toEqual(["ドラマ", "スポーツ"]);
+    expect(finalOffSeries.knownTotalVolumes).toBe(11);
+
+    expect(pageErrors).toEqual([]);
+  });
+
+  test("(2) 公開書誌0件時のnot_found収束・リロード後再照会抑止・SCR-04進捗表示と「該当なし作品を再照会」回復", async ({
+    page,
+  }) => {
+    const pageErrors = trackPageErrors(page);
+    const baseTime = Date.parse("2026-11-28T09:00:00.000Z");
+
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto("/");
+    await waitForServicesReady(page);
+    await resetTestDatabase(page);
+
+    await signInAndRegisterRoots(page, ["mock-folder-comics"]);
+    await seedCleanDriveFiles(page, [
+      {
+        id: "nf-vol1",
+        name: "[謎の作者] 公開書誌未登録作品 第01巻.cbz",
+        parents: ["mock-folder-comics"],
+        size: 8_000,
+        md5Checksum: "md5-nf-1",
+        modifiedTime: baseTime + 1_000,
+      },
+    ]);
+
+    // 全 API が 0 件を返す状態で autoRun 有効化 & 同期実行
+    await installMockMetadataCatalog(page, {});
+    await setMetadataEnrichmentAutoRun(page, true);
+    await page.getByTestId("settings-sync-incremental-button").click();
+    await expect(page.getByTestId("settings-sync-status-badge")).toHaveText(
+      "同期完了",
+    );
+
+    await expect(
+      page.getByTestId("settings-metadata-enrichment-status-badge"),
+    ).toHaveText("該当なしあり", { timeout: 15_000 });
+    await expect(
+      page.getByTestId("settings-metadata-enrichment-counts"),
+    ).toContainText("取得済み 0 / 1 作品");
+    await expect(
+      page.getByTestId("settings-metadata-enrichment-counts"),
+    ).toContainText("待機 0 作品");
+    await expect(
+      page.getByTestId("settings-metadata-enrichment-counts"),
+    ).toContainText("該当なし 1 作品");
+    await expect(
+      page.getByTestId("settings-metadata-enrichment-counts"),
+    ).toContainText("ロック 0 作品");
+    await expect(
+      page.getByTestId("settings-retry-not-found-metadata-button"),
+    ).toBeEnabled();
+
+    const seriesAfterNotFound = (await readAllActiveSeries(page))[0]!;
+    expect(seriesAfterNotFound.metadataStatus).toBe("not_found");
+    expect(seriesAfterNotFound.updatedAt).toBe(seriesAfterNotFound.addedAt);
+
+    // リロード後も not_found シリーズが再照会されないこと（HTTP リクエスト 0 件）
+    await page.reload();
+    await waitForServicesReady(page);
+    await expect(page).toHaveURL(/\/settings$/);
+    await expect(
+      page.getByTestId("settings-metadata-enrichment-status-badge"),
+    ).toHaveText("該当なしあり");
+    const requestsAfterReload = await page.evaluate(
+      () =>
+        window.__exLibrisServices?.mockMetadataHttpClient?.getRequests()
+          .length ?? 0,
+    );
+    expect(requestsAfterReload).toBe(0);
+
+    // モック応答を追加した上で「該当なし作品を再照会」を押下 -> 補完完了へ遷移
+    await installMockMetadataCatalog(page, {
+      公開書誌未登録作品: {
+        ndlXml: buildNdlXml({
+          bibId: "ndl-nf-found-1",
+          title: "公開書誌未登録作品",
+          titleTranscription: "コウカイショシミトウロクサクヒン",
+          creators: ["謎の作者 著"],
+          publisher: "テスト出版",
+          seriesTitle: "テストコミックス",
+        }),
+        anilistJson: buildAnilistJson({
+          id: 900123,
+          nativeTitle: "公開書誌未登録作品",
+          status: "FINISHED",
+          volumes: 4,
+          genres: ["Mystery"],
+          tags: [],
+          authors: ["謎の作者"],
+        }),
+        googleBooksJson: buildGoogleBooksJson({
+          id: "gb-nf-found-1",
+          title: "公開書誌未登録作品",
+          authors: ["謎の作者"],
+          publisher: "テスト出版",
+          descriptionHtml: "<p>再照会で見つかったあらすじです。</p>",
+        }),
+      },
+    });
+
+    await page.getByTestId("settings-retry-not-found-metadata-button").click();
+
+    await expect(
+      page.getByTestId("settings-metadata-enrichment-status-badge"),
+    ).toHaveText("完了", { timeout: 15_000 });
+    await expect(
+      page.getByTestId("settings-metadata-enrichment-counts"),
+    ).toContainText("取得済み 1 / 1 作品");
+    await expect(
+      page.getByTestId("settings-metadata-enrichment-counts"),
+    ).toContainText("該当なし 0 作品");
+    await expect(
+      page.getByTestId("settings-retry-not-found-metadata-button"),
+    ).toBeDisabled();
+
+    const seriesAfterRetry = (await readAllActiveSeries(page))[0]!;
+    expect(seriesAfterRetry.metadataStatus).toBe("resolved");
+    expect(seriesAfterRetry.publisher).toBe("テスト出版");
+    expect(seriesAfterRetry.knownTotalVolumes).toBe(4);
+    expect(seriesAfterRetry.synopsis).toBe("再照会で見つかったあらすじです。");
+
+    expect(pageErrors).toEqual([]);
+  });
+
+  test("(3) SCR-02書誌表示(120文字超折りたたみ・ソースバッジ)・MetadataSearchModal部分エラー警告・候補適用の一括置換/自動ロック/リロード永続化", async ({
+    page,
+  }) => {
+    const pageErrors = trackPageErrors(page);
+    const baseTime = Date.parse("2026-11-28T09:00:00.000Z");
+    const longSynopsis =
+      "あいうえおかきくけこさしすせそたちつてとなにぬねのはひふへほまみむめもやゆよらりるれろわをん。" +
+      "これは120文字を超える長いあらすじのテスト文章です。折りたたみ表示と続きを読むボタンおよび閉じるボタンの開閉動作を確認するための十分な長さを確保しています。";
+    expect(longSynopsis.length).toBeGreaterThan(120);
+
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto("/");
+    await waitForServicesReady(page);
+    await resetTestDatabase(page);
+
+    await signInAndRegisterRoots(page, ["mock-folder-comics"]);
+    await seedCleanDriveFiles(page, [
+      {
+        id: "scr02-vol1",
+        name: "[初期著者] テストシリーズ甲 第01巻.cbz",
+        parents: ["mock-folder-comics"],
+        size: 9_000,
+        md5Checksum: "md5-scr02-1",
+        modifiedTime: baseTime + 1_000,
+      },
+    ]);
+
+    // 初回自動補完で 3 API すべてのメタデータと 120 文字超あらすじを付与
+    await installMockMetadataCatalog(page, {
+      テストシリーズ甲: {
+        ndlXml: buildNdlXml({
+          bibId: "ndl-old-01",
+          title: "テストシリーズ甲",
+          titleTranscription: "テストシリーズコウ",
+          creators: ["初期著者 著"],
+          publisher: "旧出版社",
+          seriesTitle: "旧レーベル",
+        }),
+        anilistJson: buildAnilistJson({
+          id: 777001,
+          nativeTitle: "テストシリーズ甲",
+          status: "FINISHED",
+          volumes: 99,
+          genres: ["Comedy"],
+          tags: [{ name: "Parody", rank: 80 }],
+          authors: ["初期著者"],
+        }),
+        googleBooksJson: buildGoogleBooksJson({
+          id: "gb-old-01",
+          title: "テストシリーズ甲",
+          authors: ["初期著者"],
+          publisher: "旧出版社",
+          descriptionHtml: `<p>${longSynopsis}</p>`,
+        }),
+      },
+    });
+    await setMetadataEnrichmentAutoRun(page, true);
+    await page.getByTestId("settings-sync-incremental-button").click();
+    await expect(page.getByTestId("settings-sync-status-badge")).toHaveText(
+      "同期完了",
+    );
+    await expect(
+      page.getByTestId("settings-metadata-enrichment-status-badge"),
+    ).toHaveText("完了", { timeout: 15_000 });
+
+    // SCR-01 -> SCR-02 (TR-01)
+    await page.getByTestId("settings-back-button").click();
+    await expect(page).toHaveURL(/\/$/);
+    await page.getByTestId("series-card-open-detail").click();
+    await expect(page).toHaveURL(/\/series\/.+/);
+
+    // SCR-02 書誌表示検証
+    await expect(page.getByTestId("series-detail-title")).toHaveText(
+      "テストシリーズ甲",
+    );
+    await expect(page.getByTestId("series-detail-reading")).toHaveText(
+      "てすとしりーずこう",
+    );
+    await expect(page.getByTestId("series-detail-authors")).toHaveText(
+      "初期著者",
+    );
+    await expect(page.getByTestId("series-detail-publisher-label")).toHaveText(
+      "旧出版社 / 旧レーベル",
+    );
+    await expect(
+      page.getByTestId("series-publication-status-badge"),
+    ).toHaveText("完結");
+    await expect(
+      page.getByTestId("series-known-total-volumes-badge"),
+    ).toHaveText("既刊 99 巻");
+    await expect(page.getByTestId("series-detail-tags")).toContainText(
+      "コメディ",
+    );
+    await expect(page.getByTestId("series-detail-tags")).toContainText(
+      "パロディ",
+    );
+    await expect(
+      page.getByTestId("series-detail-external-sources"),
+    ).toContainText("NDL");
+    await expect(
+      page.getByTestId("series-detail-external-sources"),
+    ).toContainText("AniList");
+    await expect(
+      page.getByTestId("series-detail-external-sources"),
+    ).toContainText("Google Books");
+    await expect(page.getByTestId("series-metadata-locked-badge")).toHaveCount(
+      0,
+    );
+
+    // 120文字超あらすじ折りたたみトグル検証
+    const synopsisEl = page.getByTestId("series-detail-synopsis");
+    const synopsisToggle = page.getByTestId("series-synopsis-toggle-button");
+    await expect(synopsisToggle).toHaveText("続きを読む");
+    await expect(synopsisToggle).toHaveAttribute("aria-expanded", "false");
+    expect((await synopsisEl.innerText()).endsWith("…")).toBe(true);
+
+    await synopsisToggle.click();
+    await expect(synopsisToggle).toHaveText("閉じる");
+    await expect(synopsisToggle).toHaveAttribute("aria-expanded", "true");
+    await expect(synopsisEl).toHaveText(longSynopsis);
+
+    await synopsisToggle.click();
+    await expect(synopsisToggle).toHaveText("続きを読む");
+
+    const preApplySeries = (await readAllActiveSeries(page))[0]!;
+
+    // 候補再検索モーダル用に、AniList 失敗 (HTTP 400)・NDL & Google Books 成功の検索応答を登録
+    await installMockMetadataCatalog(page, {
+      完全置換タイトル: {
+        ndlXml: buildNdlXml({
+          bibId: "ndl-new-999",
+          title: "完全置換タイトル",
+          titleTranscription: "カンゼンチカンタイトル",
+          creators: ["新著者 著"],
+          publisher: "新出版社",
+          seriesTitle: "新レーベル",
+        }),
+        anilistStatus: 400,
+        googleBooksJson: buildGoogleBooksJson({
+          id: "gb-new-999",
+          title: "完全置換タイトル",
+          authors: ["新著者"],
+          publisher: "新出版社",
+          descriptionHtml: "<p>一括置換された新しいあらすじです。</p>",
+        }),
+      },
+    });
+
+    await page.getByTestId("series-open-metadata-search-button").click();
+    await expect(page.getByTestId("metadata-search-modal")).toBeVisible();
+
+    await page
+      .getByTestId("metadata-search-title-input")
+      .fill("完全置換タイトル");
+    await page.getByTestId("metadata-search-author-input").fill("新著者");
+    await page.getByTestId("metadata-search-submit-button").click();
+
+    // 一部プロバイダ失敗警告と統合候補カード表示
+    await expect(
+      page.getByTestId("metadata-search-partial-warning"),
+    ).toBeVisible({ timeout: 15_000 });
+    await expect(
+      page.getByTestId("metadata-search-partial-warning"),
+    ).toContainText("AniList");
+    const candidateItem = page.getByTestId("metadata-search-candidate-item");
+    await expect(candidateItem).toHaveCount(1);
+    await expect(candidateItem).toContainText("NDL");
+    await expect(candidateItem).toContainText("Google Books");
+    await expect(candidateItem).toContainText("完全置換タイトル");
+
+    // 候補適用 -> 旧残骸（AniList タグ/完結/既刊99巻/anilistId）が残らず一括置換 & 自動ロック
+    await candidateItem.getByTestId("metadata-search-apply-button").click();
+    await expect(page.getByTestId("metadata-search-modal")).toHaveCount(0);
+
+    await expect(page.getByTestId("series-detail-title")).toHaveText(
+      "完全置換タイトル",
+    );
+    await expect(page.getByTestId("series-detail-reading")).toHaveText(
+      "かんぜんちかんたいとる",
+    );
+    await expect(page.getByTestId("series-detail-authors")).toHaveText(
+      "新著者",
+    );
+    await expect(page.getByTestId("series-detail-publisher-label")).toHaveText(
+      "新出版社 / 新レーベル",
+    );
+    await expect(page.getByTestId("series-detail-synopsis")).toHaveText(
+      "一括置換された新しいあらすじです。",
+    );
+    await expect(page.getByTestId("series-detail-tags")).toHaveCount(0);
+    await expect(
+      page.getByTestId("series-publication-status-badge"),
+    ).toHaveCount(0);
+    await expect(
+      page.getByTestId("series-known-total-volumes-badge"),
+    ).toHaveCount(0);
+    await expect(
+      page.getByTestId("series-detail-external-sources"),
+    ).toContainText("NDL");
+    await expect(
+      page.getByTestId("series-detail-external-sources"),
+    ).toContainText("Google Books");
+    await expect(
+      page.getByTestId("series-detail-external-sources"),
+    ).not.toContainText("AniList");
+    await expect(page.getByTestId("series-metadata-locked-badge")).toHaveText(
+      "書誌ロック中",
+    );
+    await expect(
+      page.getByTestId("series-toggle-metadata-lock-button"),
+    ).toHaveAttribute("aria-pressed", "true");
+
+    const appliedSeries = (await readAllActiveSeries(page))[0]!;
+    expect(appliedSeries.metadataLocked).toBe(true);
+    expect(appliedSeries.updatedAt).toBeGreaterThanOrEqual(
+      preApplySeries.updatedAt,
+    );
+    expect(appliedSeries.tags).toEqual([]);
+    expect(appliedSeries.publicationStatus).toBe("unknown");
+    expect(appliedSeries.knownTotalVolumes).toBeNull();
+    expect(appliedSeries.externalIds).toEqual({
+      ndlId: "ndl-new-999",
+      googleBooksId: "gb-new-999",
+    });
+
+    // リロード後も永続化され、自動補完がロック済み書誌を上書きしないこと
+    await page.reload();
+    await waitForServicesReady(page);
+    await expect(page).toHaveURL(/\/series\/.+/);
+    await installMockMetadataCatalog(page, {
+      完全置換タイトル: {
+        ndlXml: buildNdlXml({
+          bibId: "ndl-overwrite-attempt",
+          title: "完全置換タイトル",
+          titleTranscription: "ウワガキサレテハイケナイ",
+          creators: ["別著者 著"],
+          publisher: "別出版社",
+          seriesTitle: "別レーベル",
+        }),
+      },
+    });
+    await page.evaluate(async () => {
+      await window.__exLibrisServices?.metadataEnrichmentScheduler?.syncQueue();
+    });
+
+    await expect(page.getByTestId("series-detail-title")).toHaveText(
+      "完全置換タイトル",
+    );
+    await expect(page.getByTestId("series-detail-authors")).toHaveText(
+      "新著者",
+    );
+    await expect(page.getByTestId("series-metadata-locked-badge")).toHaveText(
+      "書誌ロック中",
+    );
+    expect((await readAllActiveSeries(page))[0]!.externalIds).toEqual({
+      ndlId: "ndl-new-999",
+      googleBooksId: "gb-new-999",
+    });
+
+    expect(pageErrors).toEqual([]);
+  });
+
+  test("(4) SCR-02手動編集モーダル(カタカナ→ひらがな正規化)・ロック解除/再設定・タイトル変更後Drive増分同期でのsourceTitleKeys合流(分裂防止)", async ({
+    page,
+  }) => {
+    const pageErrors = trackPageErrors(page);
+    const baseTime = Date.parse("2026-11-28T09:00:00.000Z");
+
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto("/");
+    await waitForServicesReady(page);
+    await resetTestDatabase(page);
+
+    await signInAndRegisterRoots(page, ["mock-folder-comics"]);
+    await seedCleanDriveFiles(page, [
+      {
+        id: "split-vol1",
+        name: "[初期作者] 元のシリーズ名 第01巻.cbz",
+        parents: ["mock-folder-comics"],
+        size: 11_000,
+        md5Checksum: "md5-split-1",
+        modifiedTime: baseTime + 1_000,
+      },
+    ]);
+
+    await page.getByTestId("settings-sync-incremental-button").click();
+    await expect(page.getByTestId("settings-sync-status-badge")).toHaveText(
+      "同期完了",
+    );
+    await page.getByTestId("settings-back-button").click();
+    await expect(page).toHaveURL(/\/$/);
+    await page.getByTestId("series-card-open-detail").click();
+    await expect(page).toHaveURL(/\/series\/.+/);
+
+    // 手動編集モーダルを開き、バリデーションエラー表示 → 正常入力保存
+    await page.getByTestId("series-open-metadata-edit-button").click();
+    await expect(page.getByTestId("series-metadata-edit-modal")).toBeVisible();
+    await expect(page.getByTestId("metadata-edit-lock-checkbox")).toBeChecked();
+
+    await page.getByTestId("metadata-edit-title-input").fill("   ");
+    await page.getByTestId("metadata-edit-submit-button").click();
+    await expect(page.getByTestId("metadata-edit-error")).toHaveAttribute(
+      "role",
+      "alert",
+    );
+
+    await page.getByTestId("metadata-edit-title-input").fill("改訂版タイトル");
+    const readingInput = page.getByTestId("metadata-edit-reading-input");
+    await readingInput.fill("カイテイバン タイトル");
+    await readingInput.blur();
+    await expect(readingInput).toHaveValue("かいていばん たいとる");
+
+    await page
+      .getByTestId("metadata-edit-authors-input")
+      .fill("編集著者A、編集著者B");
+    await page.getByTestId("metadata-edit-publisher-input").fill("手動出版社");
+    await page.getByTestId("metadata-edit-label-input").fill("手動レーベル");
+    await page
+      .getByTestId("metadata-edit-status-select")
+      .selectOption("completed");
+    await page.getByTestId("metadata-edit-known-volumes-input").fill("15");
+    await page.getByTestId("metadata-edit-tags-input").fill("SF, 歴史");
+    await page
+      .getByTestId("metadata-edit-synopsis-input")
+      .fill("手動編集されたあらすじテキスト");
+    await page.getByTestId("metadata-edit-submit-button").click();
+
+    await expect(page.getByTestId("series-metadata-edit-modal")).toHaveCount(0);
+    await expect(page.getByTestId("series-detail-title")).toHaveText(
+      "改訂版タイトル",
+    );
+    await expect(page.getByTestId("series-detail-reading")).toHaveText(
+      "かいていばん たいとる",
+    );
+    await expect(page.getByTestId("series-detail-authors")).toHaveText(
+      "編集著者A / 編集著者B",
+    );
+    await expect(page.getByTestId("series-detail-publisher-label")).toHaveText(
+      "手動出版社 / 手動レーベル",
+    );
+    await expect(
+      page.getByTestId("series-publication-status-badge"),
+    ).toHaveText("完結");
+    await expect(
+      page.getByTestId("series-known-total-volumes-badge"),
+    ).toHaveText("既刊 15 巻");
+    await expect(page.getByTestId("series-detail-tags")).toContainText("SF");
+    await expect(page.getByTestId("series-detail-tags")).toContainText("歴史");
+    await expect(page.getByTestId("series-detail-synopsis")).toHaveText(
+      "手動編集されたあらすじテキスト",
+    );
+    await expect(page.getByTestId("series-metadata-locked-badge")).toHaveText(
+      "書誌ロック中",
+    );
+
+    // リロード永続化
+    await page.reload();
+    await waitForServicesReady(page);
+    await expect(page.getByTestId("series-detail-title")).toHaveText(
+      "改訂版タイトル",
+    );
+    await expect(page.getByTestId("series-detail-reading")).toHaveText(
+      "かいていばん たいとる",
+    );
+    await expect(page.getByTestId("series-metadata-locked-badge")).toHaveText(
+      "書誌ロック中",
+    );
+
+    // ロック解除トグル -> 再ロックトグル
+    const lockToggle = page.getByTestId("series-toggle-metadata-lock-button");
+    await expect(lockToggle).toHaveAttribute("aria-pressed", "true");
+    await lockToggle.click();
+    await expect(lockToggle).toHaveAttribute("aria-pressed", "false");
+    await expect(lockToggle).toHaveText("自動更新をロック");
+    await expect(page.getByTestId("series-metadata-locked-badge")).toHaveCount(
+      0,
+    );
+    await expect
+      .poll(async () => (await readAllActiveSeries(page))[0]?.metadataLocked)
+      .toBe(false);
+
+    await lockToggle.click();
+    await expect(lockToggle).toHaveAttribute("aria-pressed", "true");
+    await expect(lockToggle).toHaveText("ロック中（解除）");
+    await expect(page.getByTestId("series-metadata-locked-badge")).toHaveText(
+      "書誌ロック中",
+    );
+    await expect
+      .poll(async () => (await readAllActiveSeries(page))[0]?.metadataLocked)
+      .toBe(true);
+
+    // 元のファイル名由来タイトルの第2巻を増分同期 -> sourceTitleKeys 照合で同一シリーズに合流（分裂しない）
+    await page.evaluate((modifiedTime) => {
+      window.__exLibrisServices?.mockDriveSyncClient?.upsertItem(
+        {
+          id: "split-vol2",
+          name: "[初期作者] 元のシリーズ名 第02巻.cbz",
+          mimeType: "application/zip",
+          parents: ["mock-folder-comics"],
+          size: 12_500,
+          md5Checksum: "md5-split-2",
+          modifiedTime,
+          trashed: false,
+        },
+        true,
+      );
+    }, baseTime + 2_000);
+
+    await page.getByTestId("series-detail-back-button").click();
+    await expect(page).toHaveURL(/\/$/);
+    await page.getByTestId("header-sync-drive-button").click();
+    await expect(page.getByTestId("bookshelf-series-count")).toHaveText(
+      "全 1 作品 / 2 冊",
+      { timeout: 15_000 },
+    );
+    await expect(page.getByTestId("series-card")).toHaveCount(1);
+
+    await page.getByTestId("series-card-open-detail").click();
+    await expect(page).toHaveURL(/\/series\/.+/);
+    await expect(page.getByTestId("series-detail-title")).toHaveText(
+      "改訂版タイトル",
+    );
+    await expect(page.getByTestId("series-volume-item")).toHaveCount(2);
+
+    const mergedSeries = await readAllActiveSeries(page);
+    expect(mergedSeries).toHaveLength(1);
+    expect(mergedSeries[0]!.sourceTitleKeys).toEqual(
+      expect.arrayContaining(["元のシリーズ名", "改訂版タイトル"]),
+    );
+
+    expect(pageErrors).toEqual([]);
+  });
+
+  test("(5) モーダル戻る優先度2(Escape/バックドロップ/HW戻る)・保存中優先度1ブロック・SCR-03遷移時自動補完プリエンプション", async ({
+    context,
+    page,
+  }) => {
+    const pageErrors = trackPageErrors(page);
+    const threePageZip = buildSyntheticThreePageArchive();
+    const baseTime = Date.parse("2026-11-28T09:00:00.000Z");
+
+    await installDriveMediaRangeRoute(
+      context,
+      new Map([["preempt-md-vol1", threePageZip]]),
+    );
+
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto("/");
+    await waitForServicesReady(page);
+    await resetTestDatabase(page);
+
+    await signInAndRegisterRoots(page, ["mock-folder-comics"]);
+    await seedCleanDriveFiles(page, [
+      {
+        id: "preempt-md-vol1",
+        name: "[作者A] 閲覧対象シリーズ 第01巻.cbz",
+        parents: ["mock-folder-comics"],
+        size: threePageZip.byteLength,
+        md5Checksum: "md5-preempt-md-1",
+        modifiedTime: baseTime + 1_000,
+      },
+      {
+        id: "preempt-md-vol2",
+        name: "[作者B] 裏方補完シリーズ 第01巻.cbz",
+        parents: ["mock-folder-comics"],
+        size: 10_000,
+        md5Checksum: "md5-preempt-md-2",
+        modifiedTime: baseTime + 2_000,
+      },
+    ]);
+
+    await page.getByTestId("settings-sync-incremental-button").click();
+    await expect(page.getByTestId("settings-sync-status-badge")).toHaveText(
+      "同期完了",
+    );
+
+    // 閲覧対象シリーズだけ先に resolved + locked にしておき、モーダル検証中の不意の更新を避ける
+    const initialSeries = await readAllActiveSeries(page);
+    const readerSeries = initialSeries.find((s) =>
+      s.title.includes("閲覧対象シリーズ"),
+    )!;
+    const bgSeries = initialSeries.find((s) =>
+      s.title.includes("裏方補完シリーズ"),
+    )!;
+
+    await page.getByTestId("settings-back-button").click();
+    await expect(page).toHaveURL(/\/$/);
+    await page
+      .getByTestId("series-card")
+      .filter({ hasText: "閲覧対象シリーズ" })
+      .getByTestId("series-card-open-detail")
+      .click();
+    await expect(page).toHaveURL(new RegExp(`/series/${readerSeries.id}$`));
+
+    // A) 優先度 2: MetadataSearchModal 閉鎖 (Escape / バックドロップ / ハードウェア戻る)
+    const openSearchBtn = page.getByTestId(
+      "series-open-metadata-search-button",
+    );
+    await openSearchBtn.click();
+    await expect(page.getByTestId("metadata-search-modal")).toBeVisible();
+    await expect(
+      page.getByTestId("series-detail-main-content"),
+    ).toHaveAttribute("inert", "");
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("metadata-search-modal")).toHaveCount(0);
+    await expect(page).toHaveURL(new RegExp(`/series/${readerSeries.id}$`));
+    await expect(openSearchBtn).toBeFocused();
+
+    await openSearchBtn.click();
+    await expect(page.getByTestId("metadata-search-modal")).toBeVisible();
+    await page
+      .getByTestId("metadata-search-backdrop")
+      .click({ position: { x: 8, y: 8 } });
+    await expect(page.getByTestId("metadata-search-modal")).toHaveCount(0);
+    await expect(page).toHaveURL(new RegExp(`/series/${readerSeries.id}$`));
+    await expect(openSearchBtn).toBeFocused();
+
+    await openSearchBtn.click();
+    await expect(page.getByTestId("metadata-search-modal")).toBeVisible();
+    await page.evaluate(async () => {
+      const bridge = window.__exLibrisServices?.appBridge as
+        MockAppBridge | undefined;
+      await bridge?.triggerBackButton();
+    });
+    await expect(page.getByTestId("metadata-search-modal")).toHaveCount(0);
+    await expect(page).toHaveURL(new RegExp(`/series/${readerSeries.id}$`));
+    await expect(openSearchBtn).toBeFocused();
+
+    // B) 優先度 2: SeriesMetadataEditModal 閉鎖 (Escape / バックドロップ / ハードウェア戻る)
+    const openEditBtn = page.getByTestId("series-open-metadata-edit-button");
+    await openEditBtn.click();
+    await expect(page.getByTestId("series-metadata-edit-modal")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("series-metadata-edit-modal")).toHaveCount(0);
+    await expect(openEditBtn).toBeFocused();
+
+    await openEditBtn.click();
+    await expect(page.getByTestId("series-metadata-edit-modal")).toBeVisible();
+    await page
+      .getByTestId("metadata-edit-backdrop")
+      .click({ position: { x: 8, y: 8 } });
+    await expect(page.getByTestId("series-metadata-edit-modal")).toHaveCount(0);
+    await expect(openEditBtn).toBeFocused();
+
+    await openEditBtn.click();
+    await expect(page.getByTestId("series-metadata-edit-modal")).toBeVisible();
+    await page.evaluate(async () => {
+      const bridge = window.__exLibrisServices?.appBridge as
+        MockAppBridge | undefined;
+      await bridge?.triggerBackButton();
+    });
+    await expect(page.getByTestId("series-metadata-edit-modal")).toHaveCount(0);
+    await expect(openEditBtn).toBeFocused();
+
+    // C) 優先度 1: 候補適用中 (isApplying) の戻る・モーダル閉鎖ブロック
+    await installMockMetadataCatalog(page, {
+      閲覧対象シリーズ: {
+        ndlXml: buildNdlXml({
+          bibId: "ndl-priority1",
+          title: "閲覧対象シリーズ",
+          titleTranscription: "エツランタイショウシリーズ",
+          creators: ["作者A 著"],
+          publisher: "ブロック出版",
+          seriesTitle: "ブロックレーベル",
+        }),
+      },
+    });
+
+    await openSearchBtn.click();
+    await page.getByTestId("metadata-search-submit-button").click();
+    await expect(
+      page.getByTestId("metadata-search-candidate-item"),
+    ).toHaveCount(1, { timeout: 15_000 });
+
+    await page.evaluate(() => {
+      const repo = window.__exLibrisServices?.seriesRepo;
+      if (!repo) {
+        throw new Error("seriesRepo is not available");
+      }
+      const originalApply = repo.applyMetadataCandidate.bind(repo);
+      let releaseGate: (() => void) | null = null;
+      const gatePromise = new Promise<void>((resolve) => {
+        releaseGate = resolve;
+      });
+      (
+        window as unknown as { __releaseApplyGate?: () => void }
+      ).__releaseApplyGate = () => {
+        releaseGate?.();
+      };
+      repo.applyMetadataCandidate = async (seriesId, candidate) => {
+        await gatePromise;
+        repo.applyMetadataCandidate = originalApply;
+        return originalApply(seriesId, candidate);
+      };
+    });
+
+    await page.getByTestId("metadata-search-apply-button").click();
+    await expect(
+      page.getByTestId("close-metadata-search-button"),
+    ).toBeDisabled();
+    await expect(page.getByTestId("series-detail-back-button")).toBeDisabled();
+
+    await page.keyboard.press("Escape");
+    await page
+      .getByTestId("metadata-search-backdrop")
+      .click({ position: { x: 8, y: 8 }, force: true });
+    await page.evaluate(async () => {
+      const bridge = window.__exLibrisServices?.appBridge as
+        MockAppBridge | undefined;
+      await bridge?.triggerBackButton();
+    });
+    await expect(page.getByTestId("metadata-search-modal")).toBeVisible();
+    await expect(page).toHaveURL(new RegExp(`/series/${readerSeries.id}$`));
+
+    await page.evaluate(() => {
+      (
+        window as unknown as { __releaseApplyGate?: () => void }
+      ).__releaseApplyGate?.();
+    });
+    await expect(page.getByTestId("metadata-search-modal")).toHaveCount(0);
+    await expect(page.getByTestId("series-detail-back-button")).toBeEnabled();
+    await expect(page.getByTestId("series-metadata-locked-badge")).toHaveText(
+      "書誌ロック中",
+    );
+
+    // D) SCR-02 -> SCR-03 (TR-04) 遷移時の書誌自動補完プリエンプション pause("reader") -> TR-07 再開
+    // 残る pending シリーズ（裏方補完シリーズ）の応答を遅延させ、進行中に SCR-03 へ遷移して abort を検証
+    await installMockMetadataCatalog(page, {
+      裏方補完シリーズ: {
+        ndlXml: buildNdlXml({
+          bibId: "ndl-bg-002",
+          title: "裏方補完シリーズ",
+          titleTranscription: "ウラカタホカンシリーズ",
+          creators: ["作者B 著"],
+          publisher: "再開出版",
+          seriesTitle: "再開レーベル",
+        }),
+        anilistJson: buildAnilistJson({
+          id: 888002,
+          nativeTitle: "裏方補完シリーズ",
+          status: "RELEASING",
+          volumes: 7,
+          genres: ["Action"],
+          tags: [],
+          authors: ["作者B"],
+        }),
+        googleBooksJson: buildGoogleBooksJson({
+          id: "gb-bg-002",
+          title: "裏方補完シリーズ",
+          authors: ["作者B"],
+          publisher: "再開出版",
+          descriptionHtml: "<p>TR-07 復帰後に再開補完されたあらすじ。</p>",
+        }),
+        delayMs: 5_000,
+      },
+    });
+
+    await page.evaluate(() => {
+      const client = window.__exLibrisServices?.mockMetadataHttpClient;
+      if (!client) {
+        throw new Error("mockMetadataHttpClient is not available");
+      }
+      const win = window as unknown as {
+        __enrichmentStartedCount?: number;
+        __enrichmentAbortedCount?: number;
+      };
+      win.__enrichmentStartedCount = 0;
+      win.__enrichmentAbortedCount = 0;
+      const originalRequest = client.request.bind(client);
+      client.request = async (options) => {
+        if (options.url.includes("ndlsearch")) {
+          win.__enrichmentStartedCount =
+            (win.__enrichmentStartedCount ?? 0) + 1;
+        }
+        try {
+          return await originalRequest(options);
+        } catch (err) {
+          if (err instanceof Error && err.message.includes("中断されました")) {
+            win.__enrichmentAbortedCount =
+              (win.__enrichmentAbortedCount ?? 0) + 1;
+          }
+          throw err;
+        }
+      };
+    });
+
+    await setMetadataEnrichmentAutoRun(page, true);
+    await expect
+      .poll(() =>
+        page.evaluate(
+          () =>
+            (window as unknown as { __enrichmentStartedCount?: number })
+              .__enrichmentStartedCount ?? 0,
+        ),
+      )
+      .toBeGreaterThanOrEqual(1);
+
+    // TR-04 で SCR-03 (/read/volume/:volumeId) へ遷移 -> pause("reader") & 進行中リクエスト即座中断
+    await page.getByTestId("series-detail-primary-read-button").click();
+    await expect(page).toHaveURL(/\/read\/volume\/.+/);
+
+    await expect
+      .poll(() =>
+        page.evaluate(
+          () =>
+            window.__exLibrisServices?.metadataEnrichmentScheduler?.getSnapshot()
+              .pauseReasons ?? [],
+        ),
+      )
+      .toContain("reader");
+    await expect
+      .poll(() =>
+        page.evaluate(
+          () =>
+            (window as unknown as { __enrichmentAbortedCount?: number })
+              .__enrichmentAbortedCount ?? 0,
+        ),
+      )
+      .toBeGreaterThanOrEqual(1);
+
+    const canvas = page.getByTestId("reader-canvas");
+    await expect(canvas).toHaveAttribute("data-webgl-status", "ready", {
+      timeout: 15_000,
+    });
+    await expect(canvas).toHaveAttribute("data-rendered-page", "0");
+
+    // リーダー閲覧中は pending のままで新規通信が増えないこと
+    const bgWhileReading = (await readAllActiveSeries(page)).find(
+      (s) => s.id === bgSeries.id,
+    )!;
+    expect(bgWhileReading.metadataStatus).toBe("pending");
+    const requestCountWhileReading = await page.evaluate(
+      () =>
+        window.__exLibrisServices?.mockMetadataHttpClient?.getRequests()
+          .length ?? 0,
+    );
+
+    // 再開後の遅延を解除し、TR-07 で SCR-02 へ復帰すると自動補完が再開して完了すること
+    await installMockMetadataCatalog(page, {
+      裏方補完シリーズ: {
+        ndlXml: buildNdlXml({
+          bibId: "ndl-bg-002",
+          title: "裏方補完シリーズ",
+          titleTranscription: "ウラカタホカンシリーズ",
+          creators: ["作者B 著"],
+          publisher: "再開出版",
+          seriesTitle: "再開レーベル",
+        }),
+        anilistJson: buildAnilistJson({
+          id: 888002,
+          nativeTitle: "裏方補完シリーズ",
+          status: "RELEASING",
+          volumes: 7,
+          genres: ["Action"],
+          tags: [],
+          authors: ["作者B"],
+        }),
+        googleBooksJson: buildGoogleBooksJson({
+          id: "gb-bg-002",
+          title: "裏方補完シリーズ",
+          authors: ["作者B"],
+          publisher: "再開出版",
+          descriptionHtml: "<p>TR-07 復帰後に再開補完されたあらすじ。</p>",
+        }),
+      },
+    });
+    const requestCountBeforeExit = await page.evaluate(
+      () =>
+        window.__exLibrisServices?.mockMetadataHttpClient?.getRequests()
+          .length ?? 0,
+    );
+    expect(requestCountBeforeExit).toBe(requestCountWhileReading);
+
+    await page.keyboard.press("Escape");
+    await expect(page).toHaveURL(new RegExp(`/series/${readerSeries.id}$`));
+
+    await expect
+      .poll(() =>
+        page.evaluate(
+          () =>
+            window.__exLibrisServices?.metadataEnrichmentScheduler?.getSnapshot()
+              .pauseReasons ?? [],
+        ),
+      )
+      .not.toContain("reader");
+
+    await expect
+      .poll(
+        async () =>
+          (await readAllActiveSeries(page)).find((s) => s.id === bgSeries.id)
+            ?.metadataStatus,
+        { timeout: 15_000 },
+      )
+      .toBe("resolved");
+
+    const resumedBgSeries = (await readAllActiveSeries(page)).find(
+      (s) => s.id === bgSeries.id,
+    )!;
+    expect(resumedBgSeries.publisher).toBe("再開出版");
+    expect(resumedBgSeries.knownTotalVolumes).toBe(7);
+    expect(resumedBgSeries.synopsis).toBe(
+      "TR-07 復帰後に再開補完されたあらすじ。",
+    );
+
+    expect(pageErrors).toEqual([]);
+  });
+});
