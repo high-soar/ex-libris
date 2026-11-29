@@ -2,8 +2,8 @@
 type: spec-feature
 title: "仮想本棚ホーム画面仕様書（SCR-01: Bookshelf）"
 description: "SCR-01（/）のダークテーマシェル、手動Drive同期トリガー、4軸基本ソート対応シリーズカードグリッド、「続きを読む」クイック起動（TR-02b）、ビューポート優先の表紙WebP自動抽出・進捗/再試行表示、設定導線・段階別ガイドバナー、ローカルZIP/CBZ選択導線・閲覧履歴、診断ログコピー、およびTR-01/TR-02a/TR-02b/TR-03/TR-05/TR-08/TR-09仕様の正本"
-status: "Approved"
-updated: "2026-11-28"
+status: "Review (#124)"
+updated: "2026-11-29"
 tags:
   [
     feature,
@@ -33,6 +33,7 @@ related_specs:
   - docs/specs/features/settings.md
   - docs/specs/providers/google-drive.md
   - docs/specs/providers/filename-parser.md
+  - docs/specs/providers/metadata-api.md
   - docs/guidelines/testing.md
 related_tests:
   - scripts/android-build-config.test.ts
@@ -144,10 +145,11 @@ related_tests:
    - これを防ぐため、隠し `<input type="file" data-testid="local-zip-file-input" />` の `accept` 属性は `.zip,.cbz,application/zip,application/x-zip-compressed,application/x-cbz,application/octet-stream`（または SAF 環境で `.cbz` が選択不能にならない安全な指定）とし、**最終的な拡張子検証は JS 側で `file.name.toLowerCase().endsWith(".zip") || file.name.toLowerCase().endsWith(".cbz")` により厳格判定** する。
    - 連続で同一ファイルを再選択できるよう、選択処理後に `input.value = ""` をリセットする。
 2. **ローカル一時 ZIP セッション保持と即時プリエンプション遷移（`TR-02a`）**:
-   - 有効な `.zip` / `.cbz` `File` が選択されたら、オンメモリセッションストア（`useLocalReaderSessionStore`）へ `{ file, fileName: file.name, fileSize: file.size }` を格納し、`coverExtractionScheduler.pause("reader")` を同期呼び出ししてバックグラウンド表紙通信を即座に中断した上で、直ちに `/read/local` へ遷移（`router.navigate("/read/local")`）する。
+   - 有効な `.zip` / `.cbz` `File` が選択されたら、オンメモリセッションストア（`useLocalReaderSessionStore`）へ `{ file, fileName: file.name, fileSize: file.size }` を格納し、`coverExtractionScheduler.pause("reader")`・`metadataRequestController.pause("reader")`・`metadataEnrichmentScheduler.pause("reader")` を同期呼び出ししてバックグラウンド表紙・書誌通信を即座に中断した上で、直ちに `/read/local` へ遷移（`router.navigate("/read/local")`）する。
    - 遷移先の `ReaderPage` にて `local:${file.name}:${file.size}` をキーに `zipIndexCache`（0 RTT 目次復元）および `readingProgress`（保存済み `currentPageIndex` と `spreadPageOffset` の自動レジューム）を参照・更新する。
-3. **サブ画面・リーダー遷移とソート順・スクロール位置復元（`TR-01` / `TR-02b` / `TR-03` ↔ `TR-05` / `TR-08` / `TR-09`）**:
-   - `SCR-01` からシリーズ詳細（`TR-01`：あわせて `clearSeriesDetailScroll()` を実行）、クイック起動リーダー（`TR-02b`：あわせて `coverExtractionScheduler.pause("reader")` を実行）、または設定画面（`TR-03`）へ遷移する際、オンメモリ UI 状態ストア（`bookshelfUiStateStore`）に現在の `window.scrollY` を保存する（選択中の `sortOrder` も同ストアで継続保持される）。
+3. **サブ画面・リーダー遷移、書誌インプレース反映とソート順・スクロール位置復元（`TR-01` / `TR-02b` / `TR-03` ↔ `TR-05` / `TR-08` / `TR-09`）**:
+   - `BookshelfPage` は `metadataEnrichmentScheduler.subscribeSeriesUpdated` を購読し、バックグラウンド書誌自動補完完了時に該当シリーズの `authors` / `titleReading` 等をインプレース反映する（他カードの `Blob` 参照同一性とスクロール位置を保護）。
+   - `SCR-01` からシリーズ詳細（`TR-01`：あわせて `clearSeriesDetailScroll()` を実行）、クイック起動リーダー（`TR-02b`：あわせて `coverExtractionScheduler.pause("reader")`・`metadataRequestController.pause("reader")`・`metadataEnrichmentScheduler.pause("reader")` を実行）、または設定画面（`TR-03`）へ遷移する際、オンメモリ UI 状態ストア（`bookshelfUiStateStore`）に現在の `window.scrollY` を保存する（選択中の `sortOrder` も同ストアで継続保持される）。
    - `SCR-02`（`TR-05`）・`SCR-03`（`TR-08`：`AppShell` で `coverExtractionScheduler.resume("reader")` が連動実行）・`SCR-04`（`TR-09`）から `/` へ復帰した際、`BookshelfPage` は **Drive 連携状態確認（`isDriveSetupSettled`）・ローカル履歴取得（`isRecentHistorySettled`）・仮想本棚データ取得（`isShelfDataSettled`）の 3 つすべてが完了した時点** で `window.scrollTo(0, savedScrollY)` を実行し、`clearScrollY()` で消費クリアする（グリッド描画完了前の高さ不足によるスクロール位置ロストを防止する）。
 
 ---

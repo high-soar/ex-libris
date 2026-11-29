@@ -2,8 +2,8 @@
 type: spec-feature
 title: "ストレージ連携・設定画面仕様書（SCR-04: Settings）"
 description: "SCR-04（/settings）のGoogleアカウント連携、マンガ保管ルートフォルダ管理、手動Drive差分同期・強制フルスキャン実行UI、表紙WebP抽出キュー進捗・エラー再試行UI、診断ログ閲覧/コピー/クリア、およびTR-03/TR-09・戻る優先度1/2/4仕様の正本"
-status: "Review (#123)"
-updated: "2026-11-28"
+status: "Review (#124)"
+updated: "2026-11-29"
 tags:
   [
     feature,
@@ -89,7 +89,7 @@ related_tests:
        2. **フォルダ URL / ID 直接登録フォーム**: テキスト入力（`data-testid="folder-input"`）＋ **「URL / ID で追加」ボタン**（`data-testid="add-folder-by-input-button"`）。`parseDriveFolderInput` で ID を抽出し（予約エイリアス `"root"` や不正 URL/ID はこの段階で拒否）、`DriveFolderClient.resolveFolderById` で実在かつフォルダ（非ゴミ箱）であることを検証して `DriveSyncRootsRepository.upsertRoot` へ保存する（検証・保存失敗時は `role="alert"` `data-testid="sync-roots-error"` を表示）。
    - **登録済みフォルダ行（`data-testid="sync-root-item"`）と表紙キュー再同期**:
      - `folderName`・`folderId`・**同期対象トグルボタン**（`data-testid="toggle-sync-root-button"`, `aria-pressed={root.enabled === 1}`：表示 `"同期: 有効"` ↔ `"同期: 無効"`）・**書誌連携トグルボタン**（`data-testid="toggle-metadata-fetch-button"`, `aria-pressed={root.metadataFetchEnabled === 1}`：表示 `"書誌連携: ON"` ↔ `"書誌連携: OFF"`、`aria-label="${root.folderName} の書誌自動取得を${isMetadataEnabled ? 'OFF' : 'ON'}にする"`）・登録解除ボタン（`data-testid="remove-sync-root-button"`：`DriveSyncRootsRepository.removeRoot` による `deletedAt` Tombstone 論理削除）を表示する（375px モバイル縦画面でも `flex-wrap` で崩れず操作可能とする）。
-     - フォルダの追加・同期有効/無効トグル・登録解除が成功した際は、即座に `void coverExtractionScheduler.syncQueue()` を呼び出し、無効化・解除されたルートの巻を表紙抽出キューおよび集計対象から即時除外（再有効化時は再投入）する。
+     - フォルダの追加・同期有効/無効トグル・登録解除が成功した際は、即座に `void coverExtractionScheduler.syncQueue()` および `void metadataEnrichmentScheduler.syncQueue()` を呼び出し（書誌連携 ON/OFF トグル成功時も `void metadataEnrichmentScheduler.syncQueue()` を呼び出し）、対象ルートの変更をバックグラウンドキューへ即時反映する。
      - 非同期 DB 更新失敗時は直前の表示状態へロールバックし `role="alert"` で通知する（[testing.md §3.4](../../guidelines/testing.md#3-単体テストvrt結合テストitの衛生非同期規律継承-kaizen)）。
 5. **セクション③：Google Drive 蔵書同期（`DriveSyncExecutionSection` / `v0.2 [3/4]`〜）**:
    - `driveSyncStateStore`（`SCR-01` と状態共有）および `DriveSyncMetaRepository.getSyncState()`（初回 `lastDriveSyncAt` 水和）を参照し、手動同期トリガーと実行ステータスを表示する：
@@ -111,8 +111,13 @@ related_tests:
      - **エラー再試行アクション**:
        - **「エラー分を再試行」ボタン**（`data-testid="settings-retry-failed-covers-button"`）：`coverExtractionScheduler.retryFailedCovers()` を実行し、有効ルート配下の `coverStatus === "error"` の巻を `"pending"` に戻して再キュー投入する。
        - **活性条件**: **`authStatus === "connected" && enabledRootCount > 0 && syncPhase !== "syncing" && !isBackBlocked && errorCount > 0`** のときのみ活性とし、それ以外は `disabled` とする。
-7. **セクション⑤：公開書誌 API 設定（`MetadataProviderSection` / `v0.3 [1/4]`〜）**:
+7. **セクション⑤：公開書誌 API 設定 ＆ 書誌自動補完進捗（`MetadataProviderSection` / `v0.3 [1/4]`〜`v0.3 [2/4]`）**:
    - 公開書誌 API 3 種（NDL サーチ / AniList / Google Books）がいずれも API キー未設定のまま利用可能であること、および Google Books の共有クォータ制限（`429`）を回避したい場合のみ任意の API キーを端末ローカル（`syncMeta['metadataSettingsJson']`）へ保存できることを案内する。
+   - **書誌自動補完進捗＆一括再照会サブパネル（`v0.3 [2/4]` 統合）**:
+     - `metadataEnrichmentStateStore`（`MetadataEnrichmentScheduler` と同期共有）を参照し、書誌連携 ON ルート所属シリーズに対するバックグラウンド自動補完の進捗を表示する：
+       - **状態バッジ**（`data-testid="settings-metadata-enrichment-status-badge"`）：優先順位 ①`totalCount === 0` → `対象なし`、②`pendingCount === 0 && notFoundCount === 0` → `完了`、③`pendingCount === 0 && notFoundCount > 0` → `該当なしあり`、④`phase === "running"` → `取得中`、⑤`phase === "backoff"` → `バックオフ待機`、⑥`phase === "paused"` → `一時停止中`、⑦それ以外 → `待機中`。
+       - **内訳件数**（`data-testid="settings-metadata-enrichment-counts"`）：`取得済み ${resolvedCount} / ${totalCount} 作品`・`待機 ${pendingCount} 作品`・`該当なし ${notFoundCount} 作品`・`ロック ${lockedCount} 作品`。
+       - **「該当なし作品を再照会」ボタン**（`data-testid="settings-retry-not-found-metadata-button"`）：`metadataEnrichmentScheduler.retryNotFoundMetadata()` を実行し、書誌連携 ON ルート所属の未ロック `not_found` シリーズを `pending` に戻して再キュー投入する（`notFoundCount > 0 && syncPhase !== "syncing" && !isBackBlocked` のとき活性、それ以外は `disabled`）。
    - **現在の設定状態バッジ**（`data-testid="google-books-api-key-status"`）：未設定時は `"未設定（キーレス）"`、設定済み時は `"設定済み（マスク保護）"` を表示する（保存済みキーの平文は DOM や入力欄へ再表示しない）。
    - **任意 API キー登録・削除フォーム**:
      - パスワード型テキスト入力（`type="password"`, `autoComplete="off"`, `data-testid="google-books-api-key-input"`）＋ **「キーを保存」ボタン**（`data-testid="save-google-books-api-key-button"`：入力非空かつ保存中でないとき活性。保存成功時は入力欄を即座に空文字へクリアする）。
@@ -137,7 +142,7 @@ related_tests:
    - `SCR-01` のヘッダー「設定」ボタンまたは未連携／フォルダ未設定ガイドバナーの CTA から `/settings` へ遷移する際、現在の `window.scrollY` を `bookshelfUiStateStore` に保存する（`TR-03`）。
    - `SCR-04` から戻る際（ヘッダー「本棚へ戻る」、ブラウザ `popstate`、Android ハードウェア戻る優先度 4）は `/` へ遷移し、`SCR-01` マウント時に保存されていたソート順・スクロール位置を復元する（`TR-09`）。
 2. **Android ハードウェア戻るボタン ＆ `Escape` キー優先度（[screen-transitions.md §4](../screen-transitions.md#4-android-ハードウェア戻るボタンback-button優先制御契約) 準拠）**:
-   - **優先度 1（非同期クリティカル処理中のブロック：`isBackBlocked = isAuthBusy || isSavingSyncRoot || isSavingMetadataSettings`）**: OAuth `signIn` / `signOut` 実行中、フォルダ登録確定保存中（URL/ID 追加処理中・モーダル確定処理中の双方）、または Google Books 任意 API キー保存/削除中は、ヘッダー戻るボタン `disabled`・モーダル閉鎖抑止・ブラウザ `popstate` 抑止・Android `backButton` 無視を一貫適用して状態不整合を防ぐ。なお **Drive 同期実行中（`isSyncing === true`）およびバックグラウンド表紙抽出実行中は画面間共有ストア／スケジューラにより安全に継続されるため、`isBackBlocked` には含めず `TR-09` での本棚復帰を許可する**。
+   - **優先度 1（非同期クリティカル処理中のブロック：`isBackBlocked = isAuthBusy || isSavingSyncRoot || isSavingMetadataSettings`）**: OAuth `signIn` / `signOut` 実行中、フォルダ登録確定保存中（URL/ID 追加処理中・モーダル確定処理中の双方）、または Google Books 任意 API キー保存/削除中は、ヘッダー戻るボタン `disabled`・モーダル閉鎖抑止・ブラウザ `popstate` 抑止・Android `backButton` 無視を一貫適用して状態不整合を防ぐ。なお **Drive 同期実行中（`isSyncing === true`）、バックグラウンド表紙抽出実行中、およびバックグラウンド書誌自動補完実行中は画面間共有ストア／スケジューラにより安全に継続されるため、`isBackBlocked` には含めず `TR-09` での本棚復帰を許可する**。
    - **優先度 2（モーダル閉鎖）**: `DriveFolderPickerModal` が開いており `!isBackBlocked` の状態では、Android `backButton`・キーボード `Escape`・バックドロップクリックのすべてで `/settings` からの離脱を行わずモーダルのみを閉じる。
    - **優先度 4（`SCR-01` への復帰）**: モーダルが閉じており `!isBackBlocked` の場合は `TR-09` で `/` へ戻る。
 
@@ -145,20 +150,20 @@ related_tests:
 
 ## 3. コンポーネント構成・親子分離・Storybook VRT 決定論性契約
 
-| コンポーネント              | ファイルパス                                          | 責務（テスト分離方針）                                                                                                                                              |
-| :-------------------------- | :---------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `SettingsPage`              | `src/features/settings/SettingsPage.tsx`              | `GoogleAuthBridge`・`DriveSyncRootsRepository`・`MetadataSettingsRepository`・`DriveFolderClient`・`driveSyncStateStore`・`coverExtractionScheduler`・`logger` 統合 |
-| `SettingsHeader`            | `src/features/settings/SettingsHeader.tsx`            | セーフエリア対応上部ヘッダー、戻るボタン（`isBackBlocked` 連動 `disabled`）、タイトル、バージョン表示（Pure Presentational）                                        |
-| `GoogleAccountSection`      | `src/features/settings/GoogleAccountSection.tsx`      | 未連携／処理中／連携済み（メール表示）UI、ログイン・ログアウト CTA、エラーアラート（Pure Presentational）                                                           |
-| `DriveSyncRootsSection`     | `src/features/settings/DriveSyncRootsSection.tsx`     | ルートフォルダ一覧、同期有効/無効切替、書誌連携 ON/OFF 切替、削除、URL/ID 追加フォーム、ピッカー起動導線（Pure Presentational）                                     |
-| `DriveSyncExecutionSection` | `src/features/settings/DriveSyncExecutionSection.tsx` | 手動「今すぐ同期（差分）」「強制フルスキャン」ボタン、最終同期日時、同期結果サマリ、エラーアラート（Pure Presentational）                                           |
-| `CoverExtractionSection`    | `src/features/settings/CoverExtractionSection.tsx`    | 表紙 WebP 抽出キュー状態バッジ、進捗バー、抽出済み／待機／エラー冊数、「エラー分を再試行」ボタン（Pure Presentational）                                             |
-| `MetadataProviderSection`   | `src/features/settings/MetadataProviderSection.tsx`   | 公開書誌 API 3 種案内、Google Books 任意 API キー保存状態バッジ（マスク保護）・入力・保存・削除 UI（Pure Presentational）                                           |
-| `DriveFolderPickerModal`    | `src/features/settings/DriveFolderPickerModal.tsx`    | アプリ内 Drive フォルダ階層移動、パンくず、ページネーション、フォルダ選択確定モーダル（Pure Presentational）                                                        |
-| `DiagnosticsSection`        | `src/features/settings/DiagnosticsSection.tsx`        | リングバッファ診断ログ一覧表示、1タップコピー、ログクリア UI（Pure Presentational）                                                                                 |
+| コンポーネント              | ファイルパス                                          | 責務（テスト分離方針）                                                                                                                                                                             |
+| :-------------------------- | :---------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `SettingsPage`              | `src/features/settings/SettingsPage.tsx`              | `GoogleAuthBridge`・`DriveSyncRootsRepository`・`MetadataSettingsRepository`・`DriveFolderClient`・`driveSyncStateStore`・`coverExtractionScheduler`・`metadataEnrichmentScheduler`・`logger` 統合 |
+| `SettingsHeader`            | `src/features/settings/SettingsHeader.tsx`            | セーフエリア対応上部ヘッダー、戻るボタン（`isBackBlocked` 連動 `disabled`）、タイトル、バージョン表示（Pure Presentational）                                                                       |
+| `GoogleAccountSection`      | `src/features/settings/GoogleAccountSection.tsx`      | 未連携／処理中／連携済み（メール表示）UI、ログイン・ログアウト CTA、エラーアラート（Pure Presentational）                                                                                          |
+| `DriveSyncRootsSection`     | `src/features/settings/DriveSyncRootsSection.tsx`     | ルートフォルダ一覧、同期有効/無効切替、書誌連携 ON/OFF 切替、削除、URL/ID 追加フォーム、ピッカー起動導線（Pure Presentational）                                                                    |
+| `DriveSyncExecutionSection` | `src/features/settings/DriveSyncExecutionSection.tsx` | 手動「今すぐ同期（差分）」「強制フルスキャン」ボタン、最終同期日時、同期結果サマリ、エラーアラート（Pure Presentational）                                                                          |
+| `CoverExtractionSection`    | `src/features/settings/CoverExtractionSection.tsx`    | 表紙 WebP 抽出キュー状態バッジ、進捗バー、抽出済み／待機／エラー冊数、「エラー分を再試行」ボタン（Pure Presentational）                                                                            |
+| `MetadataProviderSection`   | `src/features/settings/MetadataProviderSection.tsx`   | 公開書誌 API 3 種案内、書誌自動補完進捗バッジ・内訳・「該当なし作品を再照会」ボタン、Google Books 任意 API キー保存状態バッジ（マスク保護）・入力・保存・削除 UI                                   |
+| `DriveFolderPickerModal`    | `src/features/settings/DriveFolderPickerModal.tsx`    | アプリ内 Drive フォルダ階層移動、パンくず、ページネーション、フォルダ選択確定モーダル（Pure Presentational）                                                                                       |
+| `DiagnosticsSection`        | `src/features/settings/DiagnosticsSection.tsx`        | リングバッファ診断ログ一覧表示、1タップコピー、ログクリア UI（Pure Presentational）                                                                                                                |
 
 - **親子分離 UT**: 親 `SettingsPage` の単体テストでは直下の子コンポーネント（`SettingsHeader`, `GoogleAccountSection`, `DriveSyncRootsSection`, `DriveSyncExecutionSection`, `CoverExtractionSection`, `MetadataProviderSection`, `DriveFolderPickerModal`, `DiagnosticsSection`）をすべて `vi.spyOn(...).mockImplementation(() => null)` で完全分離する。
-- **Storybook / VRT 決定論性保証**: シングルトン `diagnosticLogger`・同期ストア・表紙抽出スケジューラによる VRT フレークを防ぐため、`SettingsPageProps` の `initialSnapshot?: SettingsPageInitialSnapshot`（固定タイムスタンプ付き `diagnosticEntries`・`authState`・`syncRoots`・オプショナル `syncState`・`coverExtractionState`・`metadataSettingsState` を同期注入し初期非同期フェッチ・スケジューラ購読をスキップする Prop）および注入可能 `logger?: DiagnosticLogger` を維持・拡張し、1280px / 375px VRT を 100% 決定論的に描画する。
+- **Storybook / VRT 決定論性保証**: シングルトン `diagnosticLogger`・同期ストア・表紙抽出スケジューラ・書誌補完スケジューラによる VRT フレークを防ぐため、`SettingsPageProps` の `initialSnapshot?: SettingsPageInitialSnapshot`（固定タイムスタンプ付き `diagnosticEntries`・`authState`・`syncRoots`・オプショナル `syncState`・`coverExtractionState`・`metadataEnrichmentState`・`metadataSettingsState` を同期注入し初期非同期フェッチ・スケジューラ購読をスキップする Prop）および注入可能 `logger?: DiagnosticLogger` を維持・拡張し、1280px / 375px VRT を 100% 決定論的に描画する。
 
 ---
 
@@ -169,10 +174,11 @@ related_tests:
 | `AC-ST-01` | `/settings`（`SCR-04`）で Google アカウントの接続状態（未連携／処理中／連携済みメールアドレス）を確認でき、ログインおよびログアウトを実行できる。                                                                                                                                                                          |
 | `AC-ST-02` | 連携済み状態で「Drive からフォルダを選択」モーダルを開き、マイドライブからの階層移動（`nextPageToken` 追加読込含む）によって任意のフォルダを `driveSyncRoots` へ登録できる（マイドライブ直下 `"root"` 自体は誤全件同期防止のため選択不可）。                                                                               |
 | `AC-ST-03` | 連携済み状態で Google Drive フォルダ URL またはフォルダ ID を直接入力して実在フォルダを登録でき、予約語 `"root"`（直接入力・URL 双方）・不正入力・非フォルダ・ゴミ箱内フォルダ時はインライン警告（`role="alert"`）を表示して拒否する。                                                                                     |
-| `AC-ST-04` | 登録済みルートフォルダの一覧表示、`enabled`（同期: 有効 `1` ↔ 無効 `0`）切替、および登録解除（`deletedAt` 論理削除）ができ、変更時に表紙抽出キュー対象が即時再同期され、ログアウトしても登録済みフォルダ設定は消失せず保持される（未連携中は追加導線のみ非活性）。                                                         |
+| `AC-ST-04` | 登録済みルートフォルダの一覧表示、`enabled`（同期: 有効 `1` ↔ 無効 `0`）切替、および登録解除（`deletedAt` 論理削除）ができ、変更時に表紙抽出キュー・書誌自動補完キュー対象が即時再同期され、ログアウトしても登録済みフォルダ設定は消失せず保持される（未連携中は追加導線のみ非活性）。                                     |
 | `AC-ST-05` | オンメモリ診断ログの一覧（マスク済み内容）・件数を画面上で確認でき、1タップでのクリップボードコピーおよびログクリアが動作する。                                                                                                                                                                                            |
 | `AC-ST-06` | OAuth 処理中・フォルダ登録確定保存中・書誌設定保存中（`isBackBlocked === true`）は戻る操作・モーダル閉鎖がブロック（優先度 1）され、フォルダ選択モーダル表示中は `backButton` / `Escape` / バックドロップでモーダルのみが閉じ（優先度 2）、通常時は `SCR-01` のスクロール位置を復元して `/` へ戻る（優先度 4 / `TR-09`）。 |
 | `AC-ST-07` | `SCR-04` の全コンポーネントが 1対1 の `*.stories.tsx`・親子分離 `*.test.tsx`（C0/C1/Functions/Lines 100%）・決定的初期状態注入による 1280px/375px VRT を PASS する。                                                                                                                                                       |
 | `AC-ST-08` | 連携済み かつ 有効ルート 1 件以上のとき `/settings` から「今すぐ同期（差分）」および「強制フルスキャン」を実行でき、最終同期日時・結果サマリ・失敗時エラー（`role="alert"`）が表示される（同期実行中はログアウト・ルート変更を `disabled` で排他保護しつつ、`TR-09` で `SCR-01` へ戻っても同期状態が共有継続される）。     |
 | `AC-ST-09` | `/settings` の `CoverExtractionSection` で表紙抽出キューの状態バッジ・プログレスバー・内訳冊数（抽出済み／待機／エラー）を確認でき、連携済みかつエラー巻が 1 冊以上あるとき「エラー分を再試行」ボタンから再抽出を実行できる。                                                                                              |
-| `AC-ST-10` | `/settings` で登録済みルートフォルダごとに「書誌連携: ON/OFF」（`metadataFetchEnabled: 1 \| 0`）を独立して切り替え・永続化でき（未連携時も操作可・Drive 同期中は `disabled`）、かつ `MetadataProviderSection` で Google Books 任意 API キーの保存・マスク状態表示・削除ができる。                                          |
+| `AC-ST-10` | `/settings` で登録済みルートフォルダごとに「書誌連携: ON/OFF」（`metadataFetchEnabled: 1 \| 0`）を独立して切り替え・永続化でき（未連携時も操作可・Drive 同期中は `disabled`・切替時に書誌自動補完キュー再同期）、かつ `MetadataProviderSection` で Google Books 任意 API キーの保存・マスク状態表示・削除ができる。        |
+| `AC-ST-11` | `/settings` の `MetadataProviderSection` でバックグラウンド書誌自動補完の状態バッジ・内訳件数（取得済み／待機／該当なし／ロック）を確認でき、該当なし作品が 1 件以上あるとき「該当なし作品を再照会」ボタンから対象シリーズを `pending` へ戻して再照会できる。                                                              |
