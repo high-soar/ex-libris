@@ -574,4 +574,254 @@ test.describe("SCN-03: Google OAuth連携・Driveフォルダ設定・診断ロ�
 
     expect(pageErrors).toEqual([]);
   });
+
+  test("(6) ルートフォルダ単位の書誌連携ON/OFFトグル永続化・ルート間独立性・同期無効および未連携時の操作可否 (AC-ST-10)", async ({
+    page,
+  }) => {
+    const pageErrors = trackPageErrors(page);
+    await page.goto("/");
+    await waitForServicesReady(page);
+    await resetTestDatabase(page);
+
+    await page.getByTestId("header-settings-button").click();
+    await expect(page).toHaveURL(/\/settings$/);
+
+    // モックノードを 2 ルート設定してログイン＆登録
+    await page.evaluate(() => {
+      window.__exLibrisServices?.mockDriveFolderClient?.setNodes([
+        { id: "mock-folder-comics", name: "Comics", parentId: "root" },
+        { id: "mock-folder-doujin", name: "同人画集", parentId: "root" },
+      ]);
+    });
+    await page.getByTestId("google-signin-button").click();
+    await expect(page.getByTestId("google-auth-status-badge")).toHaveText(
+      "連携済み",
+    );
+
+    await page.getByTestId("folder-input").fill("mock-folder-comics");
+    await page.getByTestId("add-folder-by-input-button").click();
+    await expect(page.getByTestId("sync-root-item")).toHaveCount(1);
+
+    await page.getByTestId("folder-input").fill("mock-folder-doujin");
+    await page.getByTestId("add-folder-by-input-button").click();
+    await expect(page.getByTestId("sync-root-item")).toHaveCount(2);
+
+    // 新規登録時の既定値は双方とも「書誌連携: ON」
+    const comicsMetadataOffBtn = page.getByRole("button", {
+      name: "Comics の書誌自動取得をOFFにする",
+    });
+    const doujinMetadataOffBtn = page.getByRole("button", {
+      name: "同人画集 の書誌自動取得をOFFにする",
+    });
+    await expect(comicsMetadataOffBtn).toHaveAttribute("aria-pressed", "true");
+    await expect(comicsMetadataOffBtn).toHaveText("書誌連携: ON");
+    await expect(doujinMetadataOffBtn).toHaveAttribute("aria-pressed", "true");
+    await expect(doujinMetadataOffBtn).toHaveText("書誌連携: ON");
+
+    // 同人画集のみ書誌連携を OFF に切替（Comics の書誌連携と同期トグルには影響しない）
+    await doujinMetadataOffBtn.click();
+    const doujinMetadataOnBtn = page.getByRole("button", {
+      name: "同人画集 の書誌自動取得をONにする",
+    });
+    await expect(doujinMetadataOnBtn).toHaveAttribute("aria-pressed", "false");
+    await expect(doujinMetadataOnBtn).toHaveText("書誌連携: OFF");
+    await expect(comicsMetadataOffBtn).toHaveAttribute("aria-pressed", "true");
+    await expect(
+      page.getByRole("button", { name: "同人画集 の同期を無効にする" }),
+    ).toHaveAttribute("aria-pressed", "true");
+
+    // リロード後も IndexedDB (driveSyncRoots.metadataFetchEnabled) が永続化されていること
+    await page.reload();
+    await waitForServicesReady(page);
+    await expect(
+      page.getByRole("button", { name: "同人画集 の書誌自動取得をONにする" }),
+    ).toHaveAttribute("aria-pressed", "false");
+    await expect(
+      page.getByRole("button", { name: "Comics の書誌自動取得をOFFにする" }),
+    ).toHaveAttribute("aria-pressed", "true");
+
+    // 同期無効状態でも書誌連携トグルは独立して操作可能であること
+    await page
+      .getByRole("button", { name: "同人画集 の同期を無効にする" })
+      .click();
+    await expect(
+      page.getByRole("button", { name: "同人画集 の同期を有効にする" }),
+    ).toHaveAttribute("aria-pressed", "false");
+
+    const doujinMetadataWhenSyncDisabled = page.getByRole("button", {
+      name: "同人画集 の書誌自動取得をONにする",
+    });
+    await expect(doujinMetadataWhenSyncDisabled).toBeEnabled();
+    await doujinMetadataWhenSyncDisabled.click();
+    await expect(
+      page.getByRole("button", { name: "同人画集 の書誌自動取得をOFFにする" }),
+    ).toHaveAttribute("aria-pressed", "true");
+
+    // Google 未連携（ログアウト）状態でも書誌連携トグルがローカル設定として操作・永続化可能であること
+    await page.getByTestId("google-signout-button").click();
+    await expect(page.getByTestId("google-auth-status-badge")).toHaveText(
+      "未連携",
+    );
+    await expect(page.getByTestId("folder-input")).toBeDisabled();
+
+    const doujinMetadataWhenUnlinked = page.getByRole("button", {
+      name: "同人画集 の書誌自動取得をOFFにする",
+    });
+    await expect(doujinMetadataWhenUnlinked).toBeEnabled();
+    await doujinMetadataWhenUnlinked.click();
+    await expect(
+      page.getByRole("button", { name: "同人画集 の書誌自動取得をONにする" }),
+    ).toHaveAttribute("aria-pressed", "false");
+
+    await page.reload();
+    await waitForServicesReady(page);
+    await expect(page.getByTestId("google-auth-status-badge")).toHaveText(
+      "未連携",
+    );
+    await expect(
+      page.getByRole("button", { name: "同人画集 の書誌自動取得をONにする" }),
+    ).toHaveAttribute("aria-pressed", "false");
+
+    expect(pageErrors).toEqual([]);
+  });
+
+  test("(7) MetadataProviderSection Google Books任意APIキー保存・マスク保護・永続化・削除と診断ログ[REDACTED]検証 (AC-ST-10 / AC-MD-06)", async ({
+    context,
+    page,
+  }) => {
+    const pageErrors = trackPageErrors(page);
+    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+    await page.goto("/");
+    await waitForServicesReady(page);
+    await resetTestDatabase(page);
+
+    await page.getByTestId("header-settings-button").click();
+    await expect(page).toHaveURL(/\/settings$/);
+
+    const statusBadge = page.getByTestId("google-books-api-key-status");
+    const apiKeyInput = page.getByTestId("google-books-api-key-input");
+    const saveButton = page.getByTestId("save-google-books-api-key-button");
+    const clearButton = page.getByTestId("clear-google-books-api-key-button");
+
+    // 初期状態は未設定（キーレス）
+    await expect(statusBadge).toHaveText("未設定（キーレス）");
+    await expect(saveButton).toBeDisabled();
+    await expect(clearButton).toHaveCount(0);
+
+    // 任意 API キーを保存すると状態バッジが「設定済み（マスク保護）」へ変化し、入力欄がクリアされ平文が DOM に露出しないこと
+    const secretApiKey = "AIzaSyItSecretMaskGuard777888";
+    await apiKeyInput.fill(secretApiKey);
+    await expect(saveButton).toBeEnabled();
+    await saveButton.click();
+
+    await expect(statusBadge).toHaveText("設定済み（マスク保護）");
+    await expect(apiKeyInput).toHaveValue("");
+    await expect(clearButton).toBeVisible();
+    await expect(page.getByTestId("metadata-settings-feedback")).toContainText(
+      "保存しました",
+    );
+    await expect(
+      page.getByTestId("metadata-provider-section"),
+    ).not.toContainText(secretApiKey);
+    await expect(page.getByTestId("diagnostics-section")).not.toContainText(
+      secretApiKey,
+    );
+
+    // リロード後も「設定済み（マスク保護）」が永続化され平文キーが DOM に表示されないこと
+    await page.reload();
+    await waitForServicesReady(page);
+    await expect(statusBadge).toHaveText("設定済み（マスク保護）");
+    await expect(apiKeyInput).toHaveValue("");
+    await expect(clearButton).toBeVisible();
+    const bodyTextAfterReload = await page.evaluate(
+      () => document.body.innerText,
+    );
+    expect(bodyTextAfterReload).not.toContain(secretApiKey);
+
+    // 保存済み API キーを利用した googleBooksMetadataClient 呼び出し（モック応答・外部通信ゼロ）で
+    // エラー・診断ログのいずれも平文キーが露出せず [REDACTED] でマスクされること
+    const searchCheck = await page.evaluate(async () => {
+      const services = window.__exLibrisServices;
+      services?.mockMetadataHttpClient?.setResponse(
+        /^https:\/\/www\.googleapis\.com\/books\/v1\/volumes/,
+        {
+          status: 200,
+          bodyText: "invalid-json-for-redaction-check",
+        },
+      );
+      let thrownMessage = "";
+      let thrownUrl = "";
+      try {
+        await services?.googleBooksMetadataClient?.search({
+          title: "診断マスク検証作品",
+        });
+      } catch (error) {
+        if (error instanceof Error) {
+          thrownMessage = error.message;
+          thrownUrl =
+            "url" in error && typeof error.url === "string" ? error.url : "";
+        }
+      }
+      const recordedUrls =
+        services?.mockMetadataHttpClient?.getRequests().map((req) => req.url) ??
+        [];
+      return { thrownMessage, thrownUrl, recordedUrls };
+    });
+
+    expect(searchCheck.recordedUrls).toHaveLength(1);
+    expect(searchCheck.recordedUrls[0]).toContain(`key=${secretApiKey}`);
+    expect(searchCheck.thrownUrl).toContain("key=[REDACTED]");
+    expect(searchCheck.thrownUrl).not.toContain(secretApiKey);
+    expect(searchCheck.thrownMessage).not.toContain(secretApiKey);
+
+    // 設定画面の診断ログコピーでリングバッファ内容に平文 API キーが含まれず [REDACTED] 化されていること
+    await page.getByTestId("settings-copy-diagnostics-button").click();
+    await expect(
+      page.getByTestId("settings-copy-diagnostics-status"),
+    ).toHaveText("診断ログをコピーしました");
+    const clipboardText = await page.evaluate(() =>
+      navigator.clipboard.readText(),
+    );
+    expect(clipboardText).toContain("# ExLibris Diagnostic Report");
+    expect(clipboardText).toContain("[metadata-google-books]");
+    expect(clipboardText).toContain("key=[REDACTED]");
+    expect(clipboardText).not.toContain(secretApiKey);
+
+    // 削除ボタンで「未設定（キーレス）」へ復帰し、リロード後も維持されること
+    await clearButton.click();
+    await expect(statusBadge).toHaveText("未設定（キーレス）");
+    await expect(clearButton).toHaveCount(0);
+    await expect(page.getByTestId("metadata-settings-feedback")).toContainText(
+      "削除しました",
+    );
+
+    await page.reload();
+    await waitForServicesReady(page);
+    await expect(statusBadge).toHaveText("未設定（キーレス）");
+    await expect(clearButton).toHaveCount(0);
+
+    // 削除後の検索リクエストには key= パラメータが付与されないこと
+    const keylessRequestUrls = await page.evaluate(async () => {
+      const services = window.__exLibrisServices;
+      services?.mockMetadataHttpClient?.reset();
+      services?.mockMetadataHttpClient?.setResponse(
+        /^https:\/\/www\.googleapis\.com\/books\/v1\/volumes/,
+        {
+          status: 200,
+          bodyText: JSON.stringify({ items: [] }),
+        },
+      );
+      await services?.googleBooksMetadataClient?.search({
+        title: "キーレス復帰検証",
+      });
+      return (
+        services?.mockMetadataHttpClient?.getRequests().map((req) => req.url) ??
+        []
+      );
+    });
+    expect(keylessRequestUrls).toHaveLength(1);
+    expect(keylessRequestUrls[0]).not.toContain("key=");
+
+    expect(pageErrors).toEqual([]);
+  });
 });
