@@ -1,0 +1,854 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { MetadataHttpError } from "../../bridges/http/metadataHttpErrors";
+import { createDiagnosticLogger } from "../../diagnostics/diagnosticLogger";
+import { db, resetTestDb } from "../../storage/db";
+import { DexieDriveSyncRootsRepository } from "../../storage/repositories/driveSyncRootsRepository";
+import { DexieSeriesRepository } from "../../storage/repositories/seriesRepository";
+import { DexieVolumesRepository } from "../../storage/repositories/volumesRepository";
+import type {
+  DriveSyncRootRecord,
+  SeriesRecord,
+  VolumeRecord,
+} from "../../storage/types";
+import {
+  MetadataEnrichmentSchedulerCore,
+  NoopMetadataEnrichmentScheduler,
+  defaultAbortableSleep,
+  type MetadataEnrichmentSchedulerDeps,
+} from "./MetadataEnrichmentSchedulerCore";
+import type {
+  MetadataCandidate,
+  MetadataEnrichmentProgressSnapshot,
+  MetadataEnrichmentSeriesUpdateEvent,
+  MetadataProviderClient,
+  MetadataProviderId,
+} from "./types";
+
+function createDeferred<T = void>() {
+  let resolve!: (value: T | PromiseLike<T>) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+function makeRoot(
+  overrides: Partial<DriveSyncRootRecord> = {},
+): DriveSyncRootRecord {
+  return {
+    folderId: "root-on",
+    folderName: "商業コミック",
+    enabled: 1,
+    metadataFetchEnabled: 1,
+    addedAt: 1_000,
+    updatedAt: 1_000,
+    deletedAt: null,
+    ...overrides,
+  };
+}
+
+function makeSeries(overrides: Partial<SeriesRecord> = {}): SeriesRecord {
+  return {
+    id: "s-1",
+    title: "ダンジョン飯",
+    titleReading: "だんじょん飯",
+    authors: ["九井諒子"],
+    publisher: "",
+    label: "",
+    tags: [],
+    synopsis: "",
+    publicationStatus: "unknown",
+    knownTotalVolumes: null,
+    externalIds: {},
+    metadataStatus: "pending",
+    sourceTitleKeys: ["ダンジョン飯"],
+    metadataLocked: false,
+    representativeVolumeId: null,
+    readerPresetJson: null,
+    lastReadAt: null,
+    addedAt: 1_000,
+    updatedAt: 1_000,
+    deletedAt: null,
+    ...overrides,
+  };
+}
+
+function makeVolume(overrides: Partial<VolumeRecord> = {}): VolumeRecord {
+  return {
+    id: "v-1",
+    seriesId: "s-1",
+    volumeNumber: 1,
+    volumeLabel: "第01巻",
+    rawFileName: "ダンジョン飯 第01巻.cbz",
+    driveFileId: "df-1",
+    parentFolderId: "root-on",
+    rootFolderId: "root-on",
+    fileSize: 1_024,
+    md5Checksum: "md5-1",
+    driveModifiedTime: 1_000,
+    coverBlob: null,
+    coverStatus: "pending",
+    coverCropMode: "auto",
+    coverPageIndex: 0,
+    coverUpdatedAt: null,
+    isTrashed: 0,
+    addedAt: 1_000,
+    updatedAt: 1_000,
+    ...overrides,
+  };
+}
+
+function makeCandidate(
+  overrides: Partial<MetadataCandidate> = {},
+): MetadataCandidate {
+  return {
+    provider: "ndl",
+    externalId: "ndl-1",
+    title: "ダンジョン飯",
+    titleReading: "だんじょんめし",
+    authors: ["九井諒子"],
+    publisher: "KADOKAWA",
+    label: "ハルタコミックス",
+    tags: [],
+    synopsis: null,
+    publicationStatus: "unknown",
+    knownTotalVolumes: null,
+    isbn: null,
+    ...overrides,
+  };
+}
+
+function makeClient(
+  providerId: MetadataProviderId,
+  impl: MetadataProviderClient["search"] = async () => [],
+): MetadataProviderClient {
+  return {
+    providerId,
+    search: vi.fn(impl),
+  };
+}
+
+async function waitForSnapshot(
+  scheduler: MetadataEnrichmentSchedulerCore,
+  predicate: (snapshot: MetadataEnrichmentProgressSnapshot) => boolean = (s) =>
+    s.phase === "idle",
+): Promise<MetadataEnrichmentProgressSnapshot> {
+  const current = scheduler.getSnapshot();
+  if (predicate(current)) {
+    return current;
+  }
+  return new Promise((resolve) => {
+    const unsubscribe = scheduler.subscribeProgress((snap) => {
+      if (predicate(snap)) {
+        unsubscribe();
+        resolve(snap);
+      }
+    });
+  });
+}
+
+function createScheduler(
+  overrides: Partial<MetadataEnrichmentSchedulerDeps> = {},
+) {
+  const logger = createDiagnosticLogger(50);
+  const driveSyncRootsRepo = new DexieDriveSyncRootsRepository(db);
+  const seriesRepo = new DexieSeriesRepository(db);
+  const volumesRepo = new DexieVolumesRepository(db);
+  const ndlClient = makeClient("ndl");
+  const anilistClient = makeClient("anilist");
+  const googleBooksClient = makeClient("google-books");
+
+  const scheduler = new MetadataEnrichmentSchedulerCore({
+    driveSyncRootsRepo,
+    seriesRepo,
+    volumesRepo,
+    ndlClient,
+    anilistClient,
+    googleBooksClient,
+    logger,
+    sleep: async () => undefined,
+    ...overrides,
+  });
+
+  return {
+    scheduler,
+    logger,
+    driveSyncRootsRepo,
+    seriesRepo,
+    volumesRepo,
+    ndlClient,
+    anilistClient,
+    googleBooksClient,
+  };
+}
+
+describe("MetadataEnrichmentSchedulerCore", () => {
+  beforeEach(async () => {
+    await resetTestDb();
+  });
+
+  afterEach(async () => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+    await resetTestDb();
+  });
+
+  it("書誌連携ONルート所属の未ロックpendingのみ補完し、OFFルート・ロック済み・ゴミ箱を除外し排他4分類を集計すること (AC-MD-12)", async () => {
+    await db.driveSyncRoots.bulkPut([
+      makeRoot({ folderId: "root-on", enabled: 1, metadataFetchEnabled: 1 }),
+      makeRoot({ folderId: "root-off", enabled: 1, metadataFetchEnabled: 0 }),
+      makeRoot({
+        folderId: "root-disabled",
+        enabled: 0,
+        metadataFetchEnabled: 1,
+      }),
+    ]);
+
+    await db.series.bulkPut([
+      makeSeries({
+        id: "s-pending-on",
+        title: "ダンジョン飯",
+        metadataStatus: "pending",
+        metadataLocked: false,
+        addedAt: 100,
+        updatedAt: 1_111,
+      }),
+      makeSeries({
+        id: "s-off-only",
+        title: "CG画集",
+        metadataStatus: "pending",
+        metadataLocked: false,
+        addedAt: 200,
+        updatedAt: 2_222,
+      }),
+      makeSeries({
+        id: "s-locked-not-found",
+        title: "ロック済み作品",
+        metadataStatus: "not_found",
+        metadataLocked: true,
+        addedAt: 300,
+        updatedAt: 3_333,
+      }),
+      makeSeries({
+        id: "s-resolved",
+        title: "既解決作品",
+        metadataStatus: "resolved",
+        metadataLocked: false,
+        addedAt: 400,
+        updatedAt: 4_444,
+      }),
+      makeSeries({
+        id: "s-not-found",
+        title: "該当なし作品",
+        metadataStatus: "not_found",
+        metadataLocked: false,
+        addedAt: 500,
+        updatedAt: 5_555,
+      }),
+      makeSeries({
+        id: "s-trashed-only",
+        title: "ゴミ箱作品",
+        metadataStatus: "pending",
+        metadataLocked: false,
+        addedAt: 600,
+        updatedAt: 6_666,
+      }),
+    ]);
+
+    await db.volumes.bulkPut([
+      makeVolume({
+        id: "v-1",
+        seriesId: "s-pending-on",
+        driveFileId: "df-1",
+        rootFolderId: "root-on",
+      }),
+      makeVolume({
+        id: "v-2",
+        seriesId: "s-off-only",
+        driveFileId: "df-2",
+        rootFolderId: "root-off",
+      }),
+      makeVolume({
+        id: "v-3",
+        seriesId: "s-locked-not-found",
+        driveFileId: "df-3",
+        rootFolderId: "root-on",
+      }),
+      makeVolume({
+        id: "v-4",
+        seriesId: "s-resolved",
+        driveFileId: "df-4",
+        rootFolderId: "root-on",
+      }),
+      makeVolume({
+        id: "v-5",
+        seriesId: "s-not-found",
+        driveFileId: "df-5",
+        rootFolderId: "root-on",
+      }),
+      makeVolume({
+        id: "v-6",
+        seriesId: "s-trashed-only",
+        driveFileId: "df-6",
+        rootFolderId: "root-on",
+        isTrashed: 1,
+      }),
+    ]);
+
+    const ndlClient = makeClient("ndl", async (q) => [
+      makeCandidate({
+        provider: "ndl",
+        externalId: "ndl-dungeon",
+        title: q.title,
+        titleReading: "だんじょんめし",
+        publisher: "KADOKAWA",
+        label: "ハルタコミックス",
+      }),
+    ]);
+    const anilistClient = makeClient("anilist", async (q) => [
+      makeCandidate({
+        provider: "anilist",
+        externalId: "ani-dungeon",
+        title: q.title,
+        tags: ["ファンタジー"],
+        publicationStatus: "completed",
+        knownTotalVolumes: 14,
+      }),
+    ]);
+    // キーレス Google Books 429 (isRetryable: false) でも他 API 一致なら resolved 保存
+    const googleBooksClient = makeClient("google-books", async () => {
+      throw new MetadataHttpError("RATE_LIMITED", "共有枠429", {
+        httpStatus: 429,
+        isRetryable: false,
+      });
+    });
+
+    const { scheduler, seriesRepo } = createScheduler({
+      ndlClient,
+      anilistClient,
+      googleBooksClient,
+    });
+
+    const updates: MetadataEnrichmentSeriesUpdateEvent[] = [];
+    const unsubUpdate = scheduler.subscribeSeriesUpdated((ev) => {
+      updates.push(ev);
+    });
+
+    await scheduler.syncQueue();
+    const idleSnap = await waitForSnapshot(scheduler);
+
+    expect(idleSnap).toEqual({
+      phase: "idle",
+      totalCount: 4,
+      resolvedCount: 2,
+      pendingCount: 0,
+      notFoundCount: 1,
+      lockedCount: 1,
+      activeSeriesId: null,
+      pauseReasons: [],
+    });
+
+    // title と updatedAt は非汚染で 3 API 優先マージ結果が保存されていること
+    const enriched = await seriesRepo.getById("s-pending-on");
+    expect(enriched).toMatchObject({
+      title: "ダンジョン飯",
+      titleReading: "だんじょんめし",
+      publisher: "KADOKAWA",
+      label: "ハルタコミックス",
+      tags: ["ファンタジー"],
+      publicationStatus: "completed",
+      knownTotalVolumes: 14,
+      externalIds: { ndlId: "ndl-dungeon", anilistId: "ani-dungeon" },
+      metadataStatus: "resolved",
+      updatedAt: 1_111,
+    });
+    expect(updates).toHaveLength(1);
+    expect(updates[0]?.series.id).toBe("s-pending-on");
+
+    // OFF ルート所属シリーズは pending のまま照会スキップ
+    expect(ndlClient.search).toHaveBeenCalledTimes(1);
+    expect(await seriesRepo.getById("s-off-only")).toMatchObject({
+      metadataStatus: "pending",
+      updatedAt: 2_222,
+    });
+
+    // 後日 OFF ルートを ON に切り替えると自動でキュー対象となる
+    await db.driveSyncRoots.update("root-off", { metadataFetchEnabled: 1 });
+    await scheduler.syncQueue();
+    const afterOnSnap = await waitForSnapshot(scheduler);
+    expect(afterOnSnap.totalCount).toBe(5);
+    expect(afterOnSnap.notFoundCount).toBe(2);
+    expect(await seriesRepo.getById("s-off-only")).toMatchObject({
+      metadataStatus: "not_found",
+      updatedAt: 2_222,
+    });
+
+    unsubUpdate();
+    scheduler.dispose();
+  });
+
+  it("キーレスGoogle Books 429単独や全API該当0件でnot_foundへ収束し、retryNotFoundMetadataでpending復帰＆再照会できること (AC-MD-13)", async () => {
+    await db.driveSyncRoots.put(makeRoot());
+    await db.series.put(
+      makeSeries({
+        id: "s-1",
+        title: "無名インディーズ作品",
+        metadataStatus: "pending",
+        updatedAt: 3_000,
+      }),
+    );
+    await db.volumes.put(makeVolume({ seriesId: "s-1" }));
+
+    let shouldMatch = false;
+    const ndlClient = makeClient("ndl", async () =>
+      shouldMatch
+        ? [
+            makeCandidate({
+              provider: "ndl",
+              externalId: "ndl-found",
+              title: "無名インディーズ作品",
+            }),
+          ]
+        : [],
+    );
+    const anilistClient = makeClient("anilist", async () => {
+      // CLIENT_ERROR (404等) も一過性障害ではないため not_found へ収束
+      throw new MetadataHttpError("CLIENT_ERROR", "not found", {
+        httpStatus: 404,
+        isRetryable: false,
+      });
+    });
+    const googleBooksClient = makeClient("google-books", async () => {
+      throw new MetadataHttpError("RATE_LIMITED", "keyless 429", {
+        httpStatus: 429,
+        isRetryable: false,
+      });
+    });
+
+    const { scheduler, seriesRepo } = createScheduler({
+      ndlClient,
+      anilistClient,
+      googleBooksClient,
+    });
+
+    await scheduler.syncQueue();
+    const snap1 = await waitForSnapshot(scheduler);
+    expect(snap1).toMatchObject({
+      phase: "idle",
+      totalCount: 1,
+      notFoundCount: 1,
+      pendingCount: 0,
+    });
+    expect(await seriesRepo.getById("s-1")).toMatchObject({
+      metadataStatus: "not_found",
+      updatedAt: 3_000,
+    });
+
+    // retryNotFoundMetadata で not_found -> pending 復帰＆再照会
+    shouldMatch = true;
+    const resetCount = await scheduler.retryNotFoundMetadata();
+    expect(resetCount).toBe(1);
+    const snap2 = await waitForSnapshot(scheduler);
+    expect(snap2).toMatchObject({
+      phase: "idle",
+      totalCount: 1,
+      resolvedCount: 1,
+      notFoundCount: 0,
+      pendingCount: 0,
+    });
+
+    scheduler.dispose();
+  });
+
+  it("一過性障害時にnot_foundで汚染せず指数バックオフ（1s→2s→4s、最大3回）で保護し、4回目失敗で一時停止後にsyncQueue/resumeで再開すること (AC-MD-13)", async () => {
+    await db.driveSyncRoots.put(makeRoot());
+    await db.series.put(
+      makeSeries({
+        id: "s-1",
+        title: "通信エラーテスト",
+        metadataStatus: "pending",
+        updatedAt: 4_000,
+      }),
+    );
+    await db.volumes.put(makeVolume({ seriesId: "s-1" }));
+
+    const sleepCalls: number[] = [];
+    const phases: string[] = [];
+    let attempt = 0;
+
+    const ndlClient = makeClient("ndl", async () => {
+      attempt += 1;
+      if (attempt === 1) {
+        throw new MetadataHttpError("TIMEOUT", "timeout");
+      }
+      if (attempt === 2) {
+        throw new MetadataHttpError("SERVER_ERROR", "503", { httpStatus: 503 });
+      }
+      if (attempt === 3) {
+        throw new MetadataHttpError("RATE_LIMITED", "429 retryable", {
+          httpStatus: 429,
+          isRetryable: true,
+        });
+      }
+      if (attempt === 4) {
+        throw new Error("unexpected network down");
+      }
+      return [
+        makeCandidate({
+          provider: "ndl",
+          externalId: "ndl-ok",
+          title: "通信エラーテスト",
+        }),
+      ];
+    });
+
+    const { scheduler, logger, seriesRepo } = createScheduler({
+      ndlClient,
+      sleep: async (ms) => {
+        sleepCalls.push(ms);
+      },
+    });
+
+    const unsub = scheduler.subscribeProgress((s) => {
+      phases.push(s.phase);
+    });
+
+    await scheduler.syncQueue();
+    const suspendedSnap = await waitForSnapshot(scheduler);
+
+    expect(sleepCalls).toEqual([1_000, 2_000, 4_000]);
+    expect(phases).toContain("backoff");
+    expect(suspendedSnap).toMatchObject({
+      phase: "idle",
+      pendingCount: 1,
+      notFoundCount: 0,
+    });
+    expect(await seriesRepo.getById("s-1")).toMatchObject({
+      metadataStatus: "pending",
+      updatedAt: 4_000,
+    });
+    expect(logger.getEntries()).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          level: "warn",
+          scope: "metadata-enrichment",
+        }),
+      ]),
+    );
+
+    // syncQueue 再実行で再開し 5 回目で解決すること
+    await scheduler.syncQueue();
+    const recoveredSnap = await waitForSnapshot(scheduler);
+    expect(recoveredSnap).toMatchObject({
+      phase: "idle",
+      resolvedCount: 1,
+      pendingCount: 0,
+    });
+
+    unsub();
+    scheduler.dispose();
+  });
+
+  it("pause(reader/drive-sync/test-harness)・実行中対象外化・resume・resetForTest・disposeでタイマーリークや未ハンドル拒否を残さないこと (AC-MD-14)", async () => {
+    await db.driveSyncRoots.put(makeRoot());
+    await db.series.bulkPut([
+      makeSeries({ id: "s-1", title: "作品1", addedAt: 100 }),
+      makeSeries({ id: "s-2", title: "作品2", addedAt: 200 }),
+    ]);
+    await db.volumes.bulkPut([
+      makeVolume({ id: "v-1", seriesId: "s-1", driveFileId: "df-1" }),
+      makeVolume({ id: "v-2", seriesId: "s-2", driveFileId: "df-2" }),
+    ]);
+
+    const firstSearchStarted = createDeferred<void>();
+    const firstSearchGate = createDeferred<readonly MetadataCandidate[]>();
+    let firstAborted = false;
+
+    const ndlClient = makeClient("ndl", async (query) => {
+      if (query.title === "作品1" && !firstAborted) {
+        firstSearchStarted.resolve();
+        return new Promise((resolve, reject) => {
+          query.signal?.addEventListener("abort", () => {
+            firstAborted = true;
+            reject(new MetadataHttpError("ABORTED", "aborted"));
+          });
+          void firstSearchGate.promise.then(resolve, reject);
+        });
+      }
+      return [
+        makeCandidate({
+          provider: "ndl",
+          externalId: `ndl-${query.title}`,
+          title: query.title,
+        }),
+      ];
+    });
+
+    const { scheduler, seriesRepo } = createScheduler({
+      ndlClient,
+      sleep: defaultAbortableSleep,
+    });
+
+    // 1. test-harness 一時停止中はキュー同期しても起動せず paused を維持
+    scheduler.pause("test-harness");
+    scheduler.pause("test-harness"); // 重複 pause は no-op
+    await scheduler.syncQueue();
+    expect(scheduler.getSnapshot()).toMatchObject({
+      phase: "paused",
+      pendingCount: 2,
+      pauseReasons: ["test-harness"],
+    });
+    expect(ndlClient.search).not.toHaveBeenCalled();
+
+    // 存在しない理由の resume は no-op
+    scheduler.resume("drive-sync");
+    expect(scheduler.getSnapshot().phase).toBe("paused");
+
+    // 2. resume すると s-1 の検索が開始される → reader 一時停止で即座に abort され DB は pending 維持
+    scheduler.resume("test-harness");
+    await firstSearchStarted.promise;
+
+    scheduler.pause("reader");
+    expect(firstAborted).toBe(true);
+    expect(scheduler.getSnapshot()).toMatchObject({
+      phase: "paused",
+      pauseReasons: ["reader"],
+    });
+    expect((await seriesRepo.getById("s-1"))?.metadataStatus).toBe("pending");
+
+    // 3. drive-sync も重複付与し、reader 解除だけでは再開せず drive-sync も解除して完走すること
+    scheduler.pause("drive-sync");
+    scheduler.resume("reader");
+    expect(scheduler.getSnapshot()).toMatchObject({
+      phase: "paused",
+      pauseReasons: ["drive-sync"],
+    });
+    scheduler.resume("drive-sync");
+
+    await waitForSnapshot(
+      scheduler,
+      (s) => s.phase === "idle" && s.resolvedCount === 2,
+    );
+
+    // 4. バックオフ待機中に resetForTest() を呼んでもタイマーリークせず初期状態へ戻ること
+    await db.series.put(
+      makeSeries({
+        id: "s-backoff",
+        title: "バックオフ中断作品",
+        addedAt: 300,
+      }),
+    );
+    await db.volumes.put(
+      makeVolume({ id: "v-3", seriesId: "s-backoff", driveFileId: "df-3" }),
+    );
+    const failOnceClient = makeClient("ndl", async () => {
+      throw new MetadataHttpError("NETWORK_ERROR", "offline");
+    });
+    const backoffScheduler = new MetadataEnrichmentSchedulerCore({
+      driveSyncRootsRepo: new DexieDriveSyncRootsRepository(db),
+      seriesRepo,
+      volumesRepo: new DexieVolumesRepository(db),
+      ndlClient: failOnceClient,
+      anilistClient: makeClient("anilist"),
+      googleBooksClient: makeClient("google-books"),
+      sleep: defaultAbortableSleep,
+    });
+
+    await backoffScheduler.syncQueue();
+    await waitForSnapshot(backoffScheduler, (s) => s.phase === "backoff");
+
+    await backoffScheduler.resetForTest();
+    expect(backoffScheduler.getSnapshot()).toEqual({
+      phase: "idle",
+      totalCount: 0,
+      resolvedCount: 0,
+      pendingCount: 0,
+      notFoundCount: 0,
+      lockedCount: 0,
+      activeSeriesId: null,
+      pauseReasons: [],
+    });
+
+    // 5. dispose 中・重複 dispose 時の安全ガード
+    backoffScheduler.dispose();
+    backoffScheduler.dispose();
+    backoffScheduler.pause("reader");
+    backoffScheduler.resume("reader");
+    await expect(backoffScheduler.syncQueue()).resolves.toBeUndefined();
+    await expect(backoffScheduler.retryNotFoundMetadata()).resolves.toBe(0);
+    scheduler.dispose();
+  });
+
+  it("並列syncQueue再同期・実行中シリーズ対象外化・DB失敗・保存失敗・処理中ロック化を安全に捌くこと", async () => {
+    await db.driveSyncRoots.put(makeRoot());
+    await db.series.put(makeSeries({ id: "s-1", title: "作品1" }));
+    await db.volumes.put(makeVolume({ seriesId: "s-1" }));
+
+    // 1. 実行中に別 syncQueue がシリーズを対象外化（ロック化）して進行中処理を中断すること
+    const searchStarted = createDeferred<void>();
+    const searchGate = createDeferred<readonly MetadataCandidate[]>();
+    const ndlClient = makeClient("ndl", async (query) => {
+      searchStarted.resolve();
+      return new Promise((resolve, reject) => {
+        query.signal?.addEventListener("abort", () => {
+          reject(new DOMException("Aborted", "AbortError"));
+        });
+        void searchGate.promise.then(resolve, reject);
+      });
+    });
+
+    const { scheduler, logger } = createScheduler({ ndlClient });
+    const sync1 = scheduler.syncQueue();
+    await sync1;
+    expect(scheduler.getSnapshot().totalCount).toBe(1);
+    await searchStarted.promise;
+
+    await db.series.update("s-1", { metadataLocked: true });
+    // 2重 syncQueue 呼び出しによる再同期パスも同時に踏む
+    const syncGate = createDeferred<readonly DriveSyncRootRecord[]>();
+    const rootsRepoSpy = vi
+      .spyOn(DexieDriveSyncRootsRepository.prototype, "listActive")
+      .mockImplementationOnce(() => syncGate.promise);
+    const syncA = scheduler.syncQueue();
+    const syncB = scheduler.syncQueue();
+    syncGate.resolve([makeRoot()]);
+    await Promise.all([sync1, syncA, syncB]);
+    rootsRepoSpy.mockRestore();
+
+    const snap = await waitForSnapshot(scheduler);
+    expect(snap).toMatchObject({
+      phase: "idle",
+      totalCount: 1,
+      lockedCount: 1,
+      pendingCount: 0,
+    });
+    scheduler.dispose();
+
+    // 2. syncQueue / retryNotFoundMetadata の DB 例外・保存失敗・処理中削除・getById 失敗
+    await resetTestDb();
+    await db.driveSyncRoots.put(makeRoot());
+    await db.series.put(makeSeries({ id: "s-err", title: "保存失敗作品" }));
+    await db.volumes.put(makeVolume({ seriesId: "s-err" }));
+
+    const failingDbRootsRepo = {
+      listActive: vi.fn(async () => {
+        throw new Error("roots failed");
+      }),
+    };
+    const dbErrorScheduler = new MetadataEnrichmentSchedulerCore({
+      driveSyncRootsRepo: failingDbRootsRepo,
+      seriesRepo: new DexieSeriesRepository(db),
+      volumesRepo: new DexieVolumesRepository(db),
+      ndlClient: makeClient("ndl"),
+      anilistClient: makeClient("anilist"),
+      googleBooksClient: makeClient("google-books"),
+      logger,
+    });
+    await dbErrorScheduler.syncQueue();
+    expect(await dbErrorScheduler.retryNotFoundMetadata()).toBe(0);
+    dbErrorScheduler.dispose();
+
+    // 3. applyAutoEnrichedMetadata 失敗と null 返却（処理中ロック化）
+    const saveFailRepo = {
+      getById: vi.fn(async () => makeSeries({ id: "s-err" })),
+      listActive: vi.fn(async () => [makeSeries({ id: "s-err" })]),
+      applyAutoEnrichedMetadata: vi
+        .fn()
+        .mockRejectedValueOnce("save-string-error")
+        .mockResolvedValueOnce(null),
+      resetNotFoundMetadataToPending: vi.fn(async () => 0),
+    };
+    const saveFailScheduler = new MetadataEnrichmentSchedulerCore({
+      driveSyncRootsRepo: new DexieDriveSyncRootsRepository(db),
+      seriesRepo: saveFailRepo,
+      volumesRepo: new DexieVolumesRepository(db),
+      ndlClient: makeClient("ndl", async () => [
+        makeCandidate({ title: "保存失敗作品" }),
+      ]),
+      anilistClient: makeClient("anilist"),
+      googleBooksClient: makeClient("google-books"),
+      logger,
+    });
+    await saveFailScheduler.syncQueue();
+    await waitForSnapshot(saveFailScheduler);
+    expect(logger.getEntries().some((e) => e.level === "error")).toBe(true);
+
+    // 2回目: null 返却（処理中にロックされた等）
+    await saveFailScheduler.syncQueue();
+    await waitForSnapshot(saveFailScheduler);
+    expect(saveFailScheduler.getSnapshot().resolvedCount).toBe(0);
+    saveFailScheduler.dispose();
+
+    // 4. getById での非 Abort エラーおよび getById が null を返すケース
+    const getFailRepo = {
+      getById: vi
+        .fn()
+        .mockRejectedValueOnce(new Error("getById failed"))
+        .mockResolvedValueOnce(null),
+      listActive: vi.fn(async () => [makeSeries({ id: "s-err" })]),
+      applyAutoEnrichedMetadata: vi.fn(async () => null),
+      resetNotFoundMetadataToPending: vi.fn(async () => 0),
+    };
+    const getFailScheduler = new MetadataEnrichmentSchedulerCore({
+      driveSyncRootsRepo: new DexieDriveSyncRootsRepository(db),
+      seriesRepo: getFailRepo,
+      volumesRepo: new DexieVolumesRepository(db),
+      ndlClient: makeClient("ndl"),
+      anilistClient: makeClient("anilist"),
+      googleBooksClient: makeClient("google-books"),
+      logger,
+    });
+    await getFailScheduler.syncQueue();
+    await waitForSnapshot(getFailScheduler);
+    await getFailScheduler.syncQueue();
+    await waitForSnapshot(getFailScheduler);
+    getFailScheduler.dispose();
+  });
+
+  it("NoopMetadataEnrichmentSchedulerとdefaultAbortableSleepが安全に動作すること", async () => {
+    const noop = new NoopMetadataEnrichmentScheduler();
+    await expect(noop.syncQueue()).resolves.toBeUndefined();
+    noop.pause("reader");
+    noop.resume("reader");
+    await expect(noop.retryNotFoundMetadata()).resolves.toBe(0);
+    expect(noop.getSnapshot()).toEqual({
+      phase: "idle",
+      totalCount: 0,
+      resolvedCount: 0,
+      pendingCount: 0,
+      notFoundCount: 0,
+      lockedCount: 0,
+      activeSeriesId: null,
+      pauseReasons: [],
+    });
+    const unsub1 = noop.subscribeProgress(() => undefined);
+    const unsub2 = noop.subscribeSeriesUpdated(() => undefined);
+    unsub1();
+    unsub2();
+    await expect(noop.resetForTest()).resolves.toBeUndefined();
+    noop.dispose();
+
+    // defaultAbortableSleep: ms <= 0、既に aborted、通常完了、途中 abort
+    const ctrl1 = new AbortController();
+    await expect(
+      defaultAbortableSleep(0, ctrl1.signal),
+    ).resolves.toBeUndefined();
+    ctrl1.abort();
+    await expect(
+      defaultAbortableSleep(100, ctrl1.signal),
+    ).resolves.toBeUndefined();
+
+    vi.useFakeTimers();
+    const ctrl2 = new AbortController();
+    const pDone = defaultAbortableSleep(50, ctrl2.signal);
+    await vi.advanceTimersByTimeAsync(50);
+    await expect(pDone).resolves.toBeUndefined();
+
+    const ctrl3 = new AbortController();
+    const pAbort = defaultAbortableSleep(1_000, ctrl3.signal);
+    ctrl3.abort();
+    await expect(pAbort).resolves.toBeUndefined();
+  });
+});
