@@ -1,4 +1,8 @@
 import { create } from "zustand";
+import {
+  EMPTY_BOOKSHELF_FILTER_CRITERIA,
+  type BookshelfFilterCriteria,
+} from "../../shared/bookshelf/bookshelfSearchEngine";
 import type { BookshelfSortOrder } from "./bookshelfViewModel";
 
 export interface SeriesDetailScrollState {
@@ -10,11 +14,17 @@ export interface BookshelfUiState {
   readonly scrollY: number;
   readonly sortOrder: BookshelfSortOrder;
   readonly seriesDetailScroll: SeriesDetailScrollState | null;
+  readonly appliedFilter: BookshelfFilterCriteria;
+  readonly searchDraftFilter: BookshelfFilterCriteria;
   readonly saveScrollY: (scrollY: number) => void;
   readonly clearScrollY: () => void;
   readonly setSortOrder: (sortOrder: BookshelfSortOrder) => void;
   readonly saveSeriesDetailScroll: (seriesId: string, scrollY: number) => void;
   readonly clearSeriesDetailScroll: () => void;
+  readonly setAppliedFilter: (filter: BookshelfFilterCriteria) => void;
+  readonly clearAppliedFilter: () => void;
+  readonly setSearchDraftFilter: (filter: BookshelfFilterCriteria) => void;
+  readonly resetSearchFilters: () => void;
 }
 
 function normalizeScrollY(scrollY: number): number {
@@ -25,6 +35,8 @@ export const useBookshelfUiStateStore = create<BookshelfUiState>((set) => ({
   scrollY: 0,
   sortOrder: "lastReadDesc",
   seriesDetailScroll: null,
+  appliedFilter: EMPTY_BOOKSHELF_FILTER_CRITERIA,
+  searchDraftFilter: EMPTY_BOOKSHELF_FILTER_CRITERIA,
   saveScrollY: (scrollY: number) => {
     set({ scrollY: normalizeScrollY(scrollY) });
   },
@@ -50,6 +62,10 @@ export const useBookshelfUiStateStore = create<BookshelfUiState>((set) => ({
   clearSeriesDetailScroll: () => {
     set({ seriesDetailScroll: null });
   },
+  setAppliedFilter: () => {},
+  clearAppliedFilter: () => {},
+  setSearchDraftFilter: () => {},
+  resetSearchFilters: () => {},
 }));
 
 export function resetBookshelfUiState(): void {
@@ -57,5 +73,7 @@ export function resetBookshelfUiState(): void {
     scrollY: 0,
     sortOrder: "lastReadDesc",
     seriesDetailScroll: null,
+    appliedFilter: EMPTY_BOOKSHELF_FILTER_CRITERIA,
+    searchDraftFilter: EMPTY_BOOKSHELF_FILTER_CRITERIA,
   });
 }

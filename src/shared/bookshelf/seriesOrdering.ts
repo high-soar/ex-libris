@@ -1,16 +1,26 @@
 import type { SeriesRecord, VolumeRecord } from "../../storage/types";
 
 export type BookshelfSortOrder =
-  "lastReadDesc" | "addedDesc" | "titleAsc" | "volumeCountDesc";
+  | "lastReadDesc"
+  | "addedDesc"
+  | "titleAsc"
+  | "titleDesc"
+  | "authorAsc"
+  | "volumeCountDesc";
 
 export interface SortableSeriesFields {
   readonly seriesId: string;
   readonly title: string;
   readonly titleReading: string;
+  readonly authors: readonly string[];
   readonly volumeCount: number;
   readonly lastReadAt: number | null;
   readonly latestVolumeAddedAt: number;
   readonly seriesAddedAt: number;
+}
+
+export function compareJapaneseAsc(_a: string, _b: string): number {
+  return 0;
 }
 
 function compareStringsAsc(a: string, b: string): number {
@@ -69,6 +79,8 @@ const SERIES_SORT_COMPARATORS: Record<
   },
   addedDesc: compareAddedDesc,
   titleAsc: compareTitleTieBreak,
+  titleDesc: () => 0,
+  authorAsc: () => 0,
   volumeCountDesc: (a, b) => {
     if (a.volumeCount !== b.volumeCount) {
       return b.volumeCount - a.volumeCount;

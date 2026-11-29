@@ -153,6 +153,7 @@ function buildPriorityOrder(
       seriesId: series.id,
       title: series.title,
       titleReading: series.titleReading,
+      authors: series.authors,
       volumeCount: sortedVolumes.length,
       lastReadAt: series.lastReadAt,
       latestVolumeAddedAt,

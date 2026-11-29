@@ -28,6 +28,10 @@ export interface BookshelfSeriesCardItem {
   readonly title: string;
   readonly titleReading: string;
   readonly authors: readonly string[];
+  readonly publisher: string;
+  readonly label: string;
+  readonly tags: readonly string[];
+  readonly rootFolderIds: readonly string[];
   readonly volumeCount: number;
   readonly completedCount: number;
   readonly readStatus: ReadStatus;
@@ -237,6 +241,10 @@ export function buildBookshelfSeriesItems(
       title: series.title,
       titleReading: series.titleReading,
       authors: series.authors,
+      publisher: "",
+      label: "",
+      tags: [],
+      rootFolderIds: [],
       volumeCount: sortedVolumes.length,
       completedCount,
       readStatus,
