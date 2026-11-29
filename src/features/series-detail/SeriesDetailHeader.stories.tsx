@@ -39,3 +39,12 @@ export const LongTitle: Story = {
       "とても長いシリーズタイトルの作品名が入ってもヘッダーが崩れず1行省略される確認テスト",
   },
 };
+
+/** 書誌保存・ロック切替中の戻る抑止状態 */
+export const BackBlocked: Story = {
+  name: "書誌保存中（戻る無効）",
+  args: {
+    title: "ダンジョン飯",
+    isBackBlocked: true,
+  },
+};

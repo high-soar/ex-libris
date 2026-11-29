@@ -40,11 +40,14 @@ related_tests:
   - src/App.test.tsx
   - src/features/bookshelf/bookshelfUiStateStore.test.ts
   - src/features/bookshelf/bookshelfViewModel.test.ts
+  - src/features/series-detail/MetadataSearchModal.test.tsx
   - src/features/series-detail/SeriesDetailEmptyState.test.tsx
   - src/features/series-detail/SeriesDetailHeader.test.tsx
   - src/features/series-detail/SeriesDetailPage.test.tsx
+  - src/features/series-detail/SeriesMetadataEditModal.test.tsx
   - src/features/series-detail/SeriesSummaryCard.test.tsx
   - src/features/series-detail/SeriesVolumeListSection.test.tsx
+  - src/features/series-detail/metadataDisplay.test.ts
   - src/shared/router/RouterProvider.test.tsx
   - src/shared/router/routeMatcher.test.ts
   - src/shared/router/routerContext.test.ts

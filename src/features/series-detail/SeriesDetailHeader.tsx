@@ -3,11 +3,13 @@ import { APP_VERSION } from "../../shared/constants/app";
 
 export interface SeriesDetailHeaderProps {
   readonly title?: string | null;
+  readonly isBackBlocked?: boolean;
   readonly onBack: () => void;
 }
 
 export function SeriesDetailHeader({
   title,
+  isBackBlocked = false,
   onBack,
 }: SeriesDetailHeaderProps): ReactNode {
   const trimmedTitle = title?.trim() ?? "";
@@ -22,8 +24,9 @@ export function SeriesDetailHeader({
         <button
           type="button"
           data-testid="series-detail-back-button"
+          disabled={isBackBlocked}
           onClick={onBack}
-          className="shrink-0 touch-manipulation rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 transition-colors hover:bg-slate-700 sm:text-sm"
+          className="shrink-0 touch-manipulation rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 transition-colors hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-40 sm:text-sm"
         >
           本棚へ戻る
         </button>

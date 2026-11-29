@@ -14,17 +14,26 @@ import {
   type ServiceContextValue,
 } from "../../app/serviceContext";
 import { MockMetadataHttpClient } from "../../bridges/http/mockMetadataHttpClient";
+import { MetadataHttpError } from "../../bridges/http/metadataHttpErrors";
 import type {
   AuthSessionListener,
   GoogleAuthBridge,
   GoogleAuthSession,
 } from "../../bridges/oauth/types";
-import { MetadataRequestController } from "../../providers/metadata/metadataRequestController";
+import { diagnosticLogger } from "../../diagnostics/diagnosticLogger";
 import type {
   CoverExtractionScheduler,
   CoverExtractionVolumeUpdateEvent,
 } from "../../engine/cover/types";
-import { diagnosticLogger } from "../../diagnostics/diagnosticLogger";
+import { MetadataRequestController } from "../../providers/metadata/metadataRequestController";
+import * as MetadataMatcherModule from "../../providers/metadata/metadataMatcher";
+import type {
+  MergedMetadataCandidate,
+  MetadataCandidate,
+  MetadataEnrichmentScheduler,
+  MetadataEnrichmentSeriesUpdateEvent,
+  MetadataProviderClient,
+} from "../../providers/metadata/types";
 import {
   RouterContext,
   type RouterContextValue,
@@ -34,8 +43,12 @@ import {
   resetDriveSyncState,
   useDriveSyncStateStore,
 } from "../../shared/sync/driveSyncStateStore";
+import { INITIAL_METADATA_ENRICHMENT_SNAPSHOT } from "../../shared/sync/metadataEnrichmentStateStore";
 import * as ViewportObserverModule from "../../shared/ui/useViewportVolumeObserver";
-import type { SeriesRepository } from "../../storage/repositories/seriesRepository";
+import type {
+  SeriesRepository,
+  UpdateManualMetadataInput,
+} from "../../storage/repositories/seriesRepository";
 import type { VolumesRepository } from "../../storage/repositories/volumesRepository";
 import type {
   DriveSyncRootRecord,
@@ -47,14 +60,23 @@ import {
   resetBookshelfUiState,
   useBookshelfUiStateStore,
 } from "../bookshelf/bookshelfUiStateStore";
+import * as MetadataSearchModalModule from "./MetadataSearchModal";
 import * as SeriesDetailEmptyStateModule from "./SeriesDetailEmptyState";
 import * as SeriesDetailHeaderModule from "./SeriesDetailHeader";
 import { SeriesDetailPage } from "./SeriesDetailPage";
 import * as stories from "./SeriesDetailPage.stories";
+import * as SeriesMetadataEditModalModule from "./SeriesMetadataEditModal";
 import * as SeriesSummaryCardModule from "./SeriesSummaryCard";
 import * as SeriesVolumeListSectionModule from "./SeriesVolumeListSection";
 
-const { Ready, Loading, Empty, WithCoverErrors } = composeStories(stories);
+const {
+  Ready,
+  Loading,
+  Empty,
+  WithCoverErrors,
+  SearchModalOpen,
+  EditModalOpen,
+} = composeStories(stories);
 
 function createSeries(overrides: Partial<SeriesRecord> = {}): SeriesRecord {
   return {
@@ -182,6 +204,48 @@ function createMockCoverExtractionScheduler(
   };
 }
 
+function createMockMetadataEnrichmentScheduler(
+  overrides: Partial<MetadataEnrichmentScheduler> = {},
+): MetadataEnrichmentScheduler & {
+  emitSeriesUpdated: (event: MetadataEnrichmentSeriesUpdateEvent) => void;
+} {
+  const seriesListeners = new Set<
+    (event: MetadataEnrichmentSeriesUpdateEvent) => void
+  >();
+  return {
+    syncQueue: vi.fn(async () => undefined),
+    pause: vi.fn(),
+    resume: vi.fn(),
+    retryNotFoundMetadata: vi.fn(async () => 0),
+    getSnapshot: vi.fn(() => INITIAL_METADATA_ENRICHMENT_SNAPSHOT),
+    subscribeProgress: vi.fn(() => () => undefined),
+    subscribeSeriesUpdated: vi.fn((listener) => {
+      seriesListeners.add(listener);
+      return () => {
+        seriesListeners.delete(listener);
+      };
+    }),
+    emitSeriesUpdated: (event) => {
+      for (const listener of [...seriesListeners]) {
+        listener(event);
+      }
+    },
+    resetForTest: vi.fn(async () => undefined),
+    dispose: vi.fn(),
+    ...overrides,
+  };
+}
+
+function createMockMetadataProviderClient(
+  providerId: MetadataProviderClient["providerId"],
+  candidates: readonly MetadataCandidate[] = [],
+): MetadataProviderClient {
+  return {
+    providerId,
+    search: vi.fn(async () => candidates),
+  };
+}
+
 function createMockVolumesRepository(
   overrides: Partial<VolumesRepository> = {},
 ): VolumesRepository {
@@ -261,6 +325,10 @@ function createMockServices(
     metadataRequestController: new MetadataRequestController({
       httpClient: new MockMetadataHttpClient(),
     }),
+    ndlMetadataClient: createMockMetadataProviderClient("ndl"),
+    anilistMetadataClient: createMockMetadataProviderClient("anilist"),
+    googleBooksMetadataClient: createMockMetadataProviderClient("google-books"),
+    metadataEnrichmentScheduler: createMockMetadataEnrichmentScheduler(),
     ...overrides,
   } as unknown as ServiceContextValue;
 }
@@ -303,6 +371,12 @@ describe("SeriesDetailPage", () => {
   let emptyStateSpy: MockInstance<
     typeof SeriesDetailEmptyStateModule.SeriesDetailEmptyState
   >;
+  let searchModalSpy: MockInstance<
+    typeof MetadataSearchModalModule.MetadataSearchModal
+  >;
+  let editModalSpy: MockInstance<
+    typeof SeriesMetadataEditModalModule.SeriesMetadataEditModal
+  >;
   let viewportObserverSpy: MockInstance<
     typeof ViewportObserverModule.useViewportVolumeObserver
   >;
@@ -323,6 +397,12 @@ describe("SeriesDetailPage", () => {
     emptyStateSpy = vi
       .spyOn(SeriesDetailEmptyStateModule, "SeriesDetailEmptyState")
       .mockImplementation(() => null);
+    searchModalSpy = vi
+      .spyOn(MetadataSearchModalModule, "MetadataSearchModal")
+      .mockImplementation(() => null);
+    editModalSpy = vi
+      .spyOn(SeriesMetadataEditModalModule, "SeriesMetadataEditModal")
+      .mockImplementation(() => null);
     viewportObserverSpy = vi.spyOn(
       ViewportObserverModule,
       "useViewportVolumeObserver",
@@ -339,20 +419,27 @@ describe("SeriesDetailPage", () => {
   it("全Storybookストーリーを同期initialSnapshotで決定論的に描画し、直下子コンポーネントを分離配線する (AC-SD-06)", () => {
     const { unmount: unmountReady } = render(<Ready />);
     expect(screen.getByTestId("series-detail-page")).toBeInTheDocument();
+    expect(
+      screen.getByTestId("series-detail-main-content"),
+    ).not.toHaveAttribute("inert");
     expect(screen.queryByTestId("series-detail-loading")).toBeNull();
     expect(headerSpy).toHaveBeenCalledWith(
       expect.objectContaining({
         title: "ダンジョン飯",
+        isBackBlocked: false,
         onBack: expect.any(Function),
       }),
       undefined,
     );
     expect(summarySpy).toHaveBeenCalledWith(
       expect.objectContaining({
-        title: "ダンジョン飯",
+        series: expect.objectContaining({ title: "ダンジョン飯" }),
         volumeCount: 3,
         completedCount: 1,
         onQuickRead: expect.any(Function),
+        onOpenMetadataSearch: expect.any(Function),
+        onOpenMetadataEdit: expect.any(Function),
+        onToggleMetadataLock: expect.any(Function),
       }),
       undefined,
     );
@@ -363,6 +450,14 @@ describe("SeriesDetailPage", () => {
         ]),
         onSelectVolume: expect.any(Function),
       }),
+      undefined,
+    );
+    expect(searchModalSpy).toHaveBeenLastCalledWith(
+      expect.objectContaining({ isOpen: false }),
+      undefined,
+    );
+    expect(editModalSpy).toHaveBeenLastCalledWith(
+      expect.objectContaining({ isOpen: false }),
       undefined,
     );
     expect(emptyStateSpy).not.toHaveBeenCalled();
@@ -381,7 +476,7 @@ describe("SeriesDetailPage", () => {
 
     headerSpy.mockClear();
     emptyStateSpy.mockClear();
-    render(<Empty />);
+    const { unmount: unmountEmpty } = render(<Empty />);
     expect(screen.queryByTestId("series-detail-loading")).toBeNull();
     expect(emptyStateSpy).toHaveBeenCalledWith(
       expect.objectContaining({ onBack: expect.any(Function) }),
@@ -389,6 +484,37 @@ describe("SeriesDetailPage", () => {
     );
     expect(summarySpy).not.toHaveBeenCalled();
     expect(volumeListSpy).not.toHaveBeenCalled();
+    unmountEmpty();
+
+    const { unmount: unmountSearchModal } = render(<SearchModalOpen />);
+    expect(screen.getByTestId("series-detail-main-content")).toHaveAttribute(
+      "inert",
+    );
+    expect(searchModalSpy).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        isOpen: true,
+        titleQuery: "ダンジョン飯",
+        authorQuery: "九井諒子",
+        hasSearched: true,
+        candidates: expect.arrayContaining([
+          expect.objectContaining({ groupKey: "ダンジョン飯" }),
+        ]),
+      }),
+      undefined,
+    );
+    unmountSearchModal();
+
+    render(<EditModalOpen />);
+    expect(screen.getByTestId("series-detail-main-content")).toHaveAttribute(
+      "inert",
+    );
+    expect(editModalSpy).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        isOpen: true,
+        series: expect.objectContaining({ title: "ダンジョン飯" }),
+      }),
+      undefined,
+    );
   });
 
   it("初回読込中はローディング表示のみ行い、完了後にIndexedDB結果からサマリ・巻一覧を描画しTR-04/TR-05遷移とスクロール保存を実行する (AC-SD-01, AC-SD-02, AC-SD-03, AC-SD-05)", async () => {
@@ -424,7 +550,6 @@ describe("SeriesDetailPage", () => {
       </ServiceContext.Provider>,
     );
 
-    // 初回解決前はローディング境界（エンプティ誤表示しない）
     expect(screen.getByTestId("series-detail-loading")).toBeInTheDocument();
     expect(emptyStateSpy).not.toHaveBeenCalled();
 
@@ -436,7 +561,6 @@ describe("SeriesDetailPage", () => {
       new Set(["vol-1"]),
     );
 
-    // TR-04: スクロール位置を保存して /read/volume/:volumeId へ遷移
     Object.defineProperty(window, "scrollY", {
       value: 420,
       configurable: true,
@@ -454,7 +578,6 @@ describe("SeriesDetailPage", () => {
       seriesId: "series-1",
     });
 
-    // TR-05: ヘッダー戻るで router.back()
     const headerProps = headerSpy.mock.calls.at(-1)![0];
     act(() => {
       headerProps.onBack();
@@ -465,7 +588,6 @@ describe("SeriesDetailPage", () => {
   it("Tombstone（deletedAt !== null）や有効巻0件・DB読込例外時はエンプティ案内を表示し警告ログを記録する (AC-SD-04)", async () => {
     const router = createMockRouter();
 
-    // 1. Tombstone シリーズは除外して empty 扱い（進捗一括取得は呼ばない）
     const tombstoneServices = createMockServices({
       seriesRepo: createMockSeriesRepository({
         getById: vi
@@ -488,7 +610,6 @@ describe("SeriesDetailPage", () => {
     ).not.toHaveBeenCalled();
     unmountTombstone();
 
-    // 2. 無効ルートのみ（visibleVolumes 0件）
     emptyStateSpy.mockClear();
     const disabledRootServices = createMockServices({
       driveSyncRootsRepo: {
@@ -512,7 +633,6 @@ describe("SeriesDetailPage", () => {
     });
     unmountDisabled();
 
-    // 3. IndexedDB 読込例外（Error と非 Error の双方）
     emptyStateSpy.mockClear();
     const errorServices = createMockServices({
       seriesRepo: createMockSeriesRepository({
@@ -563,7 +683,6 @@ describe("SeriesDetailPage", () => {
       .mockImplementation(() => {});
     const router = createMockRouter();
 
-    // 一致 seriesId かつ scrollY > 0 -> scrollTo 実行＋クリア
     useBookshelfUiStateStore.getState().saveSeriesDetailScroll("series-1", 320);
     const { unmount: unmountMatch } = render(
       <ServiceContext.Provider value={createMockServices()}>
@@ -578,7 +697,6 @@ describe("SeriesDetailPage", () => {
     expect(useBookshelfUiStateStore.getState().seriesDetailScroll).toBeNull();
     unmountMatch();
 
-    // 一致 seriesId かつ scrollY === 0 -> window.scrollTo(0, 0) で復元＋クリア
     scrollToSpy.mockClear();
     useBookshelfUiStateStore.getState().saveSeriesDetailScroll("series-1", 0);
     const { unmount: unmountZero } = render(
@@ -594,7 +712,6 @@ describe("SeriesDetailPage", () => {
     expect(useBookshelfUiStateStore.getState().seriesDetailScroll).toBeNull();
     unmountZero();
 
-    // 不一致 seriesId -> マウント時に window.scrollTo(0, 0) で先頭初期化し、他シリーズの 500 は復元せずクリア
     scrollToSpy.mockClear();
     useBookshelfUiStateStore
       .getState()
@@ -613,7 +730,6 @@ describe("SeriesDetailPage", () => {
     expect(scrollToSpy).not.toHaveBeenCalledWith(0, 500);
     unmountMismatch();
 
-    // 新規遷移（保存値 null） -> 非同期解決前のマウント時点で window.scrollTo(0, 0) を実行
     scrollToSpy.mockClear();
     const { unmount: unmountFresh } = render(
       <ServiceContext.Provider value={createMockServices()}>
@@ -628,7 +744,6 @@ describe("SeriesDetailPage", () => {
     });
     unmountFresh();
 
-    // 同期完了（completedSyncCount増加）で再読込され、アンマウント途中の非同期結果は無視される
     let resolveSeries!: (value: SeriesRecord | null) => void;
     const delayedSeriesPromise = new Promise<SeriesRecord | null>((resolve) => {
       resolveSeries = resolve;
@@ -651,7 +766,6 @@ describe("SeriesDetailPage", () => {
       await Promise.resolve();
     });
 
-    // completedSyncCount 変化による再フェッチ
     const syncServices = createMockServices();
     render(
       <ServiceContext.Provider value={syncServices}>
@@ -734,8 +848,7 @@ describe("SeriesDetailPage", () => {
     expect(diagnosticLogger.getEntries()).toHaveLength(0);
   });
 
-  it("WithCoverErrorsストーリーと表紙抽出ビューポート監視・インプレース差分更新・再試行活性制御・TR-04同期プリエンプションを検証する (AC-SD-03, AC-SD-06, AC-SD-07)", async () => {
-    // 1. WithCoverErrors ストーリー: initialSnapshot 指定時は isGoogleConnected/isSyncing 反映・ビューポート監視無効
+  it("WithCoverErrorsストーリーと表紙/書誌インプレース更新・再試行活性制御・TR-04同期プリエンプションを検証する (AC-SD-03, AC-SD-06, AC-SD-07, AC-SD-08)", async () => {
     const { unmount: unmountStory } = render(<WithCoverErrors />);
     expect(volumeListSpy).toHaveBeenLastCalledWith(
       expect.objectContaining({
@@ -754,7 +867,6 @@ describe("SeriesDetailPage", () => {
     volumeListSpy.mockClear();
     summarySpy.mockClear();
 
-    // 2. 通常マウント時: getSession・subscribeSession・syncPhase・インプレース更新・TR-04 pause("reader")
     const session: GoogleAuthSession = {
       email: "reader@example.com",
       accessToken: "ya29.ok",
@@ -765,6 +877,7 @@ describe("SeriesDetailPage", () => {
       getSession: vi.fn(async () => session),
     });
     const scheduler = createMockCoverExtractionScheduler();
+    const metadataScheduler = createMockMetadataEnrichmentScheduler();
     const router = createMockRouter();
 
     const vol1 = createVolume({
@@ -788,6 +901,7 @@ describe("SeriesDetailPage", () => {
     const services = createMockServices({
       googleAuthBridge: authBridge,
       coverExtractionScheduler: scheduler,
+      metadataEnrichmentScheduler: metadataScheduler,
       volumesRepo: createMockVolumesRepository({
         listBySeriesId: vi
           .fn<VolumesRepository["listBySeriesId"]>()
@@ -813,6 +927,7 @@ describe("SeriesDetailPage", () => {
     });
 
     expect(scheduler.subscribeVolumeUpdated).toHaveBeenCalledTimes(1);
+    expect(metadataScheduler.subscribeSeriesUpdated).toHaveBeenCalledTimes(1);
     expect(viewportObserverSpy).toHaveBeenLastCalledWith(
       expect.objectContaining({
         screenKey: "series-detail",
@@ -822,7 +937,6 @@ describe("SeriesDetailPage", () => {
       }),
     );
 
-    // 再試行コールバックが seriesId 指定で呼ばれること
     const lastVolumeListProps = volumeListSpy.mock.calls.at(
       -1,
     )![0] as SeriesVolumeListSectionModule.SeriesVolumeListSectionProps;
@@ -833,7 +947,6 @@ describe("SeriesDetailPage", () => {
       seriesId: "series-1",
     });
 
-    // 同期中 (syncPhase === "syncing") は canRetryCovers が false になること
     act(() => {
       useDriveSyncStateStore.setState({ phase: "syncing" });
     });
@@ -848,7 +961,6 @@ describe("SeriesDetailPage", () => {
       useDriveSyncStateStore.setState({ phase: "idle" });
     });
 
-    // subscribeSession で未連携になると canRetryCovers が false になること
     act(() => {
       authBridge.emitSession(null);
     });
@@ -867,7 +979,6 @@ describe("SeriesDetailPage", () => {
     ).volumes;
     const beforeVol2Item = beforeVolumes[1]!;
 
-    // 別シリーズのイベントや未一致 volumeId は無視されること
     act(() => {
       scheduler.emitVolumeUpdated({
         volumeId: "vol-1",
@@ -892,7 +1003,6 @@ describe("SeriesDetailPage", () => {
       ).volumes,
     ).toBe(beforeVolumes);
 
-    // 該当巻（代表巻 vol-1）の ready 更新 -> 代表表紙と vol-1 行のみインプレース更新し vol-2 の参照維持
     const newBlob = new Blob(["new-cover"], { type: "image/webp" });
     act(() => {
       scheduler.emitVolumeUpdated({
@@ -918,7 +1028,6 @@ describe("SeriesDetailPage", () => {
     expect(afterVolumes[1]).toBe(beforeVol2Item);
     expect(afterVolumes[1]!.volume.coverBlob).toBe(vol2Blob);
 
-    // 非代表巻（vol-2）の error 更新 -> 代表表紙は変わらず vol-2 行のみインプレース更新
     act(() => {
       scheduler.emitVolumeUpdated({
         volumeId: "vol-2",
@@ -943,17 +1052,62 @@ describe("SeriesDetailPage", () => {
       ).volumes[1]!.volume.coverStatus,
     ).toBe("error");
 
-    // TR-04 遷移ハンドラで navigate 直前に同期 pause("reader") が呼ばれること
+    // metadataEnrichmentScheduler.subscribeSeriesUpdated で別シリーズは無視、自シリーズのみ巻Blob参照を保ってインプレース反映
+    const currentVolumesBeforeEnrich = (
+      volumeListSpy.mock.calls.at(
+        -1,
+      )![0] as SeriesVolumeListSectionModule.SeriesVolumeListSectionProps
+    ).volumes;
+    act(() => {
+      metadataScheduler.emitSeriesUpdated({
+        series: createSeries({ id: "other-series", publisher: "他社" }),
+      });
+    });
+    expect(
+      (
+        summarySpy.mock.calls.at(
+          -1,
+        )![0] as SeriesSummaryCardModule.SeriesSummaryCardProps
+      ).series.publisher,
+    ).toBe("");
+
+    const enrichedSeries = createSeries({
+      publisher: "KADOKAWA",
+      label: "ハルタコミックス",
+      metadataStatus: "resolved",
+    });
+    act(() => {
+      metadataScheduler.emitSeriesUpdated({ series: enrichedSeries });
+      metadataScheduler.emitSeriesUpdated({ series: enrichedSeries });
+    });
+    expect(
+      (
+        summarySpy.mock.calls.at(
+          -1,
+        )![0] as SeriesSummaryCardModule.SeriesSummaryCardProps
+      ).series,
+    ).toBe(enrichedSeries);
+    expect(
+      (
+        volumeListSpy.mock.calls.at(
+          -1,
+        )![0] as SeriesVolumeListSectionModule.SeriesVolumeListSectionProps
+      ).volumes,
+    ).toBe(currentVolumesBeforeEnrich);
+
+    // TR-04 遷移ハンドラで navigate 直前に同期 pause("reader") が3種すべて呼ばれること
     const metadataPauseSpy = vi.spyOn(
       services.metadataRequestController,
       "pause",
     );
     vi.mocked(scheduler.pause).mockClear();
+    vi.mocked(metadataScheduler.pause).mockClear();
     act(() => {
       afterSummary.onQuickRead("vol-1");
     });
     expect(scheduler.pause).toHaveBeenCalledWith("reader");
     expect(metadataPauseSpy).toHaveBeenCalledWith("reader");
+    expect(metadataScheduler.pause).toHaveBeenCalledWith("reader");
     expect(router.navigate).toHaveBeenCalledWith("/read/volume/vol-1", {
       readerOrigin: "series-detail",
       seriesId: "series-1",
@@ -961,7 +1115,6 @@ describe("SeriesDetailPage", () => {
 
     unmount();
 
-    // 3. getSession 失敗・アンマウント後解決・viewModel===null 時のイベント受信でも安全に動作すること
     const failingAuth = createMockGoogleAuthBridge({
       getCachedSession: vi.fn(() => null),
       getSession: vi.fn(async () => {
@@ -969,9 +1122,11 @@ describe("SeriesDetailPage", () => {
       }),
     });
     const emptyScheduler = createMockCoverExtractionScheduler();
+    const emptyMetaScheduler = createMockMetadataEnrichmentScheduler();
     const emptyServices = createMockServices({
       googleAuthBridge: failingAuth,
       coverExtractionScheduler: emptyScheduler,
+      metadataEnrichmentScheduler: emptyMetaScheduler,
       seriesRepo: createMockSeriesRepository({
         getById: vi.fn().mockResolvedValue(null),
       }),
@@ -994,10 +1149,12 @@ describe("SeriesDetailPage", () => {
         coverBlob: null,
         coverUpdatedAt: 3000,
       });
+      emptyMetaScheduler.emitSeriesUpdated({
+        series: createSeries({ id: "series-1", publisher: "KADOKAWA" }),
+      });
     });
     unmountEmpty();
 
-    // getSession 解決/拒否がアンマウント後に届いた場合も安全に無視されること
     let resolveLateSession!: (s: GoogleAuthSession | null) => void;
     const lateSessionAuth = createMockGoogleAuthBridge({
       getCachedSession: vi.fn(() => null),
@@ -1048,7 +1205,6 @@ describe("SeriesDetailPage", () => {
       await Promise.resolve();
     });
 
-    // getCachedSession が既に存在する場合は getSession を呼ばず即座に連携済み扱いとなること
     const cachedAuth = createMockGoogleAuthBridge({
       getCachedSession: vi.fn(() => session),
     });
@@ -1069,5 +1225,765 @@ describe("SeriesDetailPage", () => {
     });
     expect(cachedAuth.getSession).not.toHaveBeenCalled();
     unmountCached();
+  });
+
+  it("MetadataSearchModalの3API検索・中断・部分警告/全失敗・候補適用・syncQueue・優先度1/2戻る制御が動作すること (AC-SD-09, AC-SD-11, AC-SD-12)", async () => {
+    const onRegisterModalBack = vi.fn();
+    const router = createMockRouter();
+    const metadataScheduler = createMockMetadataEnrichmentScheduler();
+
+    let resolveNdlSearch!: (candidates: readonly MetadataCandidate[]) => void;
+    let ndlSearchAborted = false;
+    const ndlClient: MetadataProviderClient = {
+      providerId: "ndl",
+      search: vi.fn(
+        (query) =>
+          new Promise<readonly MetadataCandidate[]>((resolve, reject) => {
+            resolveNdlSearch = resolve;
+            query.signal?.addEventListener("abort", () => {
+              ndlSearchAborted = true;
+              reject(new MetadataHttpError("ABORTED", "aborted"));
+            });
+          }),
+      ),
+    };
+    const anilistClient: MetadataProviderClient = {
+      providerId: "anilist",
+      search: vi.fn<MetadataProviderClient["search"]>(async () => [
+        {
+          provider: "anilist",
+          externalId: "86082",
+          title: "ダンジョン飯",
+          titleReading: null,
+          authors: ["九井諒子"],
+          publisher: null,
+          label: null,
+          tags: ["ファンタジー"],
+          synopsis: null,
+          publicationStatus: "completed",
+          knownTotalVolumes: 14,
+        },
+      ]),
+    };
+    const googleBooksClient: MetadataProviderClient = {
+      providerId: "google-books",
+      search: vi.fn(async () => {
+        throw new MetadataHttpError("RATE_LIMITED", "429", {
+          httpStatus: 429,
+          isRetryable: false,
+        });
+      }),
+    };
+
+    const appliedSeries = createSeries({
+      publisher: "KADOKAWA",
+      tags: ["ファンタジー"],
+      metadataLocked: true,
+      metadataStatus: "resolved",
+    });
+
+    let resolveApply!: (value: SeriesRecord | null) => void;
+    const applyCandidateSpy = vi.fn().mockImplementation(
+      () =>
+        new Promise<SeriesRecord | null>((resolve) => {
+          resolveApply = resolve;
+        }),
+    );
+
+    const services = createMockServices({
+      ndlMetadataClient: ndlClient,
+      anilistMetadataClient: anilistClient,
+      googleBooksMetadataClient: googleBooksClient,
+      metadataEnrichmentScheduler: metadataScheduler,
+      seriesRepo: createMockSeriesRepository({
+        applyMetadataCandidate: applyCandidateSpy,
+      }),
+    });
+
+    render(
+      <ServiceContext.Provider value={services}>
+        <RouterContext.Provider value={router}>
+          <SeriesDetailPage
+            seriesId="series-1"
+            onRegisterModalBack={onRegisterModalBack}
+          />
+        </RouterContext.Provider>
+      </ServiceContext.Provider>,
+    );
+
+    await waitFor(() => {
+      expect(summarySpy).toHaveBeenCalled();
+    });
+    expect(onRegisterModalBack).toHaveBeenLastCalledWith(null);
+
+    // 1. モーダルを開く → 背面 inert、タイトル/著者初期値、onRegisterModalBack 登録
+    const summaryProps = summarySpy.mock.calls.at(-1)![0];
+    act(() => {
+      summaryProps.onOpenMetadataSearch();
+    });
+
+    expect(screen.getByTestId("series-detail-main-content")).toHaveAttribute(
+      "inert",
+    );
+    expect(onRegisterModalBack).toHaveBeenLastCalledWith(expect.any(Function));
+    expect(searchModalSpy).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        isOpen: true,
+        titleQuery: "ダンジョン飯",
+        authorQuery: "九井諒子",
+        hasSearched: false,
+      }),
+      undefined,
+    );
+
+    // 二重オープンや空白タイトルでの検索は無視される
+    act(() => {
+      summaryProps.onOpenMetadataSearch();
+      searchModalSpy.mock.calls.at(-1)![0].onChangeTitleQuery("   ");
+      searchModalSpy.mock.calls.at(-1)![0].onChangeAuthorQuery("  ");
+    });
+    act(() => {
+      searchModalSpy.mock.calls.at(-1)![0].onSearch();
+    });
+    expect(ndlClient.search).not.toHaveBeenCalled();
+
+    // 2. 検索開始 → 進行中に onRegisterModalBack で閉鎖すると AbortController.abort() が発火する
+    act(() => {
+      searchModalSpy.mock.calls.at(-1)![0].onChangeTitleQuery("ダンジョン飯");
+      searchModalSpy.mock.calls.at(-1)![0].onChangeAuthorQuery("九井諒子");
+    });
+    act(() => {
+      searchModalSpy.mock.calls.at(-1)![0].onSearch();
+    });
+    expect(searchModalSpy).toHaveBeenLastCalledWith(
+      expect.objectContaining({ isSearching: true }),
+      undefined,
+    );
+
+    const registeredCloseFn = onRegisterModalBack.mock.calls.at(-1)![0]!;
+    await act(async () => {
+      registeredCloseFn();
+      await Promise.resolve();
+    });
+    expect(ndlSearchAborted).toBe(true);
+    expect(searchModalSpy).toHaveBeenLastCalledWith(
+      expect.objectContaining({ isOpen: false, isSearching: false }),
+      undefined,
+    );
+    expect(onRegisterModalBack).toHaveBeenLastCalledWith(null);
+
+    // 3. 再オープンして検索実行（一部プロバイダ失敗 + 統合候補返却）
+    act(() => {
+      summaryProps.onOpenMetadataSearch();
+    });
+    act(() => {
+      searchModalSpy.mock.calls.at(-1)![0].onChangeAuthorQuery("");
+    });
+    act(() => {
+      searchModalSpy.mock.calls.at(-1)![0].onSearch();
+    });
+    await act(async () => {
+      resolveNdlSearch([
+        {
+          provider: "ndl",
+          externalId: "026000001",
+          title: "ダンジョン飯",
+          titleReading: "だんじょんめし",
+          authors: ["九井諒子"],
+          publisher: "KADOKAWA",
+          label: "ハルタコミックス",
+          tags: [],
+          synopsis: null,
+          publicationStatus: "unknown",
+          knownTotalVolumes: null,
+        },
+      ]);
+      await Promise.resolve();
+    });
+
+    await waitFor(() => {
+      expect(searchModalSpy).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          isSearching: false,
+          hasSearched: true,
+          candidates: [
+            expect.objectContaining({
+              title: "ダンジョン飯",
+              sources: ["ndl", "anilist"],
+            }),
+          ],
+          providerErrors: [
+            expect.objectContaining({ provider: "google-books" }),
+          ],
+        }),
+        undefined,
+      );
+    });
+
+    // 4. 候補適用中は setBackBlocked(true) かつモーダル閉鎖抑止、完了で viewModel 更新＋syncQueue＋モーダル閉鎖
+    const candidate = searchModalSpy.mock.calls.at(-1)![0]
+      .candidates[0] as MergedMetadataCandidate;
+    act(() => {
+      searchModalSpy.mock.calls.at(-1)![0].onApplyCandidate(candidate);
+    });
+    expect(router.setBackBlocked).toHaveBeenLastCalledWith(true);
+    expect(headerSpy).toHaveBeenLastCalledWith(
+      expect.objectContaining({ isBackBlocked: true }),
+      undefined,
+    );
+
+    // 適用中は onClose / onRegisterModalBack / onSearch / 再適用すべてブロック
+    const closeDuringApply = onRegisterModalBack.mock.calls.at(-1)![0]!;
+    act(() => {
+      closeDuringApply();
+      searchModalSpy.mock.calls.at(-1)![0].onClose();
+      searchModalSpy.mock.calls.at(-1)![0].onSearch();
+      searchModalSpy.mock.calls.at(-1)![0].onApplyCandidate(candidate);
+    });
+    expect(applyCandidateSpy).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      resolveApply(appliedSeries);
+      await Promise.resolve();
+    });
+    expect(router.setBackBlocked).toHaveBeenLastCalledWith(false);
+    expect(metadataScheduler.syncQueue).toHaveBeenCalledTimes(1);
+    expect(searchModalSpy).toHaveBeenLastCalledWith(
+      expect.objectContaining({ isOpen: false, isApplying: false }),
+      undefined,
+    );
+    expect(summarySpy.mock.calls.at(-1)![0].series).toBe(appliedSeries);
+
+    // 5. 全3プロバイダ失敗時・候補適用失敗時は errorMessage を表示しモーダルを維持
+    vi.mocked(ndlClient.search).mockRejectedValue(
+      new MetadataHttpError("NETWORK_ERROR", "ndl err"),
+    );
+    vi.mocked(anilistClient.search).mockRejectedValue(
+      new MetadataHttpError("SERVER_ERROR", "anilist err"),
+    );
+    act(() => {
+      summarySpy.mock.calls.at(-1)![0].onOpenMetadataSearch();
+    });
+    act(() => {
+      searchModalSpy.mock.calls.at(-1)![0].onSearch();
+    });
+    await waitFor(() => {
+      expect(searchModalSpy).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          isSearching: false,
+          hasSearched: true,
+          candidates: [],
+          providerErrors: [],
+          errorMessage: expect.stringContaining("書誌候補の検索に失敗しました"),
+        }),
+        undefined,
+      );
+    });
+
+    applyCandidateSpy.mockRejectedValueOnce(new Error("DB write failed"));
+    await act(async () => {
+      searchModalSpy.mock.calls.at(-1)![0].onApplyCandidate(candidate);
+      await Promise.resolve();
+    });
+    expect(searchModalSpy).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        isOpen: true,
+        isApplying: false,
+        errorMessage: expect.stringContaining("書誌候補の適用に失敗しました"),
+      }),
+      undefined,
+    );
+    expect(diagnosticLogger.getEntries()).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          level: "warn",
+          scope: "series-detail",
+        }),
+      ]),
+    );
+  });
+
+  it("SeriesMetadataEditModal保存・ロック切替楽観更新＆ロールバック・syncQueue・優先度1/2戻る制御を検証する (AC-SD-10, AC-SD-11, AC-SD-12)", async () => {
+    const onRegisterModalBack = vi.fn();
+    const router = createMockRouter();
+    const metadataScheduler = createMockMetadataEnrichmentScheduler();
+
+    const editedSeries = createSeries({
+      title: "ダンジョン飯 改訂",
+      publisher: "KADOKAWA",
+      metadataLocked: true,
+      metadataStatus: "resolved",
+    });
+    const unlockedSeries = createSeries({
+      title: "ダンジョン飯 改訂",
+      publisher: "KADOKAWA",
+      metadataLocked: false,
+      metadataStatus: "resolved",
+    });
+
+    let resolveEdit!: (value: SeriesRecord | null) => void;
+    const updateManualSpy = vi.fn().mockImplementation(
+      () =>
+        new Promise<SeriesRecord | null>((resolve) => {
+          resolveEdit = resolve;
+        }),
+    );
+    const setLockedSpy = vi
+      .fn()
+      .mockResolvedValueOnce(unlockedSeries)
+      .mockResolvedValueOnce(null)
+      .mockRejectedValueOnce(new Error("Lock failed"));
+
+    const services = createMockServices({
+      metadataEnrichmentScheduler: metadataScheduler,
+      seriesRepo: createMockSeriesRepository({
+        updateManualMetadata: updateManualSpy,
+        setMetadataLocked: setLockedSpy,
+      }),
+    });
+
+    const { unmount } = render(
+      <ServiceContext.Provider value={services}>
+        <RouterContext.Provider value={router}>
+          <SeriesDetailPage
+            seriesId="series-1"
+            onRegisterModalBack={onRegisterModalBack}
+          />
+        </RouterContext.Provider>
+      </ServiceContext.Provider>,
+    );
+
+    await waitFor(() => {
+      expect(summarySpy).toHaveBeenCalled();
+    });
+
+    // 1. 手動編集モーダルを開く → onRegisterModalBack 閉鎖確認 → 再オープンして保存
+    act(() => {
+      summarySpy.mock.calls.at(-1)![0].onOpenMetadataEdit();
+    });
+    expect(screen.getByTestId("series-detail-main-content")).toHaveAttribute(
+      "inert",
+    );
+    expect(editModalSpy).toHaveBeenLastCalledWith(
+      expect.objectContaining({ isOpen: true }),
+      undefined,
+    );
+    act(() => {
+      onRegisterModalBack.mock.calls.at(-1)![0]!();
+    });
+    expect(editModalSpy).toHaveBeenLastCalledWith(
+      expect.objectContaining({ isOpen: false }),
+      undefined,
+    );
+
+    act(() => {
+      summarySpy.mock.calls.at(-1)![0].onOpenMetadataEdit();
+    });
+    const manualInput: UpdateManualMetadataInput = {
+      title: "ダンジョン飯 改訂",
+      titleReading: "だんじょんめし かいてい",
+      authors: ["九井諒子"],
+      publisher: "KADOKAWA",
+      label: "ハルタコミックス",
+      tags: ["ファンタジー"],
+      synopsis: "手動編集あらすじ",
+      publicationStatus: "completed",
+      knownTotalVolumes: 14,
+      metadataLocked: true,
+    };
+    act(() => {
+      editModalSpy.mock.calls.at(-1)![0].onSubmit(manualInput);
+    });
+    expect(router.setBackBlocked).toHaveBeenLastCalledWith(true);
+
+    // 保存中は閉鎖・再送信抑止
+    act(() => {
+      editModalSpy.mock.calls.at(-1)![0].onClose();
+      editModalSpy.mock.calls.at(-1)![0].onSubmit(manualInput);
+    });
+    expect(updateManualSpy).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      resolveEdit(editedSeries);
+      await Promise.resolve();
+    });
+    expect(router.setBackBlocked).toHaveBeenLastCalledWith(false);
+    expect(metadataScheduler.syncQueue).toHaveBeenCalledTimes(1);
+    expect(editModalSpy).toHaveBeenLastCalledWith(
+      expect.objectContaining({ isOpen: false, isSaving: false }),
+      undefined,
+    );
+    expect(summarySpy.mock.calls.at(-1)![0].series).toBe(editedSeries);
+
+    // 保存失敗時は errorMessage を表示してモーダル維持
+    updateManualSpy.mockRejectedValueOnce(new Error("Save failed"));
+    act(() => {
+      summarySpy.mock.calls.at(-1)![0].onOpenMetadataEdit();
+    });
+    await act(async () => {
+      editModalSpy.mock.calls.at(-1)![0].onSubmit(manualInput);
+      await Promise.resolve();
+    });
+    expect(editModalSpy).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        isOpen: true,
+        isSaving: false,
+        errorMessage: expect.stringContaining("書誌情報の保存に失敗しました"),
+      }),
+      undefined,
+    );
+    act(() => {
+      editModalSpy.mock.calls.at(-1)![0].onClose();
+    });
+
+    // 2. ロック切替トグル成功（true -> false + syncQueue）、null 返却時ロールバック、失敗時ロールバック＋alert
+    await act(async () => {
+      summarySpy.mock.calls.at(-1)![0].onToggleMetadataLock();
+      await Promise.resolve();
+    });
+    expect(setLockedSpy).toHaveBeenCalledWith("series-1", false);
+    expect(summarySpy.mock.calls.at(-1)![0].series).toBe(unlockedSeries);
+    expect(metadataScheduler.syncQueue).toHaveBeenCalledTimes(2);
+
+    await act(async () => {
+      summarySpy.mock.calls.at(-1)![0].onToggleMetadataLock();
+      await Promise.resolve();
+    });
+    expect(summarySpy.mock.calls.at(-1)![0].series.metadataLocked).toBe(false);
+
+    await act(async () => {
+      summarySpy.mock.calls.at(-1)![0].onToggleMetadataLock();
+      await Promise.resolve();
+    });
+    expect(summarySpy.mock.calls.at(-1)![0].series.metadataLocked).toBe(false);
+    expect(summarySpy.mock.calls.at(-1)![0].metadataActionError).toContain(
+      "書誌ロック状態の更新に失敗しました",
+    );
+
+    unmount();
+  });
+
+  it("検索予期せぬ例外・apply/update null返却・アンマウント後の非同期応答を安全に処理すること", async () => {
+    const router = createMockRouter();
+
+    let rejectUnexpectedSearch!: (err: unknown) => void;
+    const ndlClient: MetadataProviderClient = {
+      providerId: "ndl",
+      search: vi.fn(
+        () =>
+          new Promise<readonly MetadataCandidate[]>((_, reject) => {
+            rejectUnexpectedSearch = reject;
+          }),
+      ),
+    };
+    const services = createMockServices({
+      ndlMetadataClient: ndlClient,
+      seriesRepo: createMockSeriesRepository({
+        applyMetadataCandidate: vi.fn().mockResolvedValue(null),
+        updateManualMetadata: vi.fn().mockResolvedValue(null),
+      }),
+    });
+
+    // 1. 著者未設定シリーズで検索モーダルを開くと authorQuery="" で初期化され、二重オープン抑止が機能する
+    const emptyAuthorsSeries = createSeries({ authors: [] });
+    const servicesNoAuthors = createMockServices({
+      ndlMetadataClient: ndlClient,
+      seriesRepo: createMockSeriesRepository({
+        getById: vi.fn().mockResolvedValue(emptyAuthorsSeries),
+        applyMetadataCandidate: vi.fn().mockResolvedValue(null),
+        updateManualMetadata: vi.fn().mockResolvedValue(null),
+      }),
+    });
+
+    const { unmount } = render(
+      <ServiceContext.Provider value={servicesNoAuthors}>
+        <RouterContext.Provider value={router}>
+          <SeriesDetailPage seriesId="series-1" />
+        </RouterContext.Provider>
+      </ServiceContext.Provider>,
+    );
+    await waitFor(() => {
+      expect(summarySpy).toHaveBeenCalled();
+    });
+
+    act(() => {
+      summarySpy.mock.calls.at(-1)![0].onOpenMetadataEdit();
+    });
+    // 編集中（モーダル表示中）の二重オープン呼び出しは無視
+    act(() => {
+      summarySpy.mock.calls.at(-1)![0].onOpenMetadataEdit();
+    });
+
+    await act(async () => {
+      editModalSpy.mock.calls.at(-1)![0].onSubmit({
+        title: "ダンジョン飯",
+        titleReading: "だんじょんめし",
+        authors: [],
+        publisher: "",
+        label: "",
+        tags: [],
+        synopsis: "",
+        publicationStatus: "unknown",
+        knownTotalVolumes: null,
+        metadataLocked: true,
+      });
+      await Promise.resolve();
+    });
+    expect(editModalSpy).toHaveBeenLastCalledWith(
+      expect.objectContaining({ isOpen: false }),
+      undefined,
+    );
+
+    act(() => {
+      summarySpy.mock.calls.at(-1)![0].onOpenMetadataSearch();
+    });
+    expect(searchModalSpy).toHaveBeenLastCalledWith(
+      expect.objectContaining({ authorQuery: "" }),
+      undefined,
+    );
+
+    await act(async () => {
+      searchModalSpy.mock.calls.at(-1)![0].onApplyCandidate({
+        groupKey: "ダンジョン飯",
+        sources: ["ndl"],
+        title: "ダンジョン飯",
+        titleReading: "だんじょんめし",
+        authors: [],
+        publisher: null,
+        label: null,
+        tags: [],
+        synopsis: null,
+        publicationStatus: "unknown",
+        knownTotalVolumes: null,
+        externalIds: {},
+      });
+      await Promise.resolve();
+    });
+    expect(searchModalSpy).toHaveBeenLastCalledWith(
+      expect.objectContaining({ isOpen: false }),
+      undefined,
+    );
+
+    // 2. マウント中の検索 ABORTED 例外と予期せぬ例外・古い世代の検索解決無視
+    const searchSpy = vi.spyOn(
+      MetadataMatcherModule,
+      "searchMergedMetadataCandidates",
+    );
+    act(() => {
+      summarySpy.mock.calls.at(-1)![0].onOpenMetadataSearch();
+    });
+    searchSpy.mockRejectedValueOnce(new DOMException("Aborted", "AbortError"));
+    await act(async () => {
+      searchModalSpy.mock.calls.at(-1)![0].onSearch();
+      await Promise.resolve();
+    });
+    expect(diagnosticLogger.getEntries()).toHaveLength(0);
+
+    searchSpy.mockRejectedValueOnce(new Error("Unexpected matcher failure"));
+    await act(async () => {
+      searchModalSpy.mock.calls.at(-1)![0].onSearch();
+      await Promise.resolve();
+    });
+    expect(searchModalSpy).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        hasSearched: true,
+        errorMessage: expect.stringContaining("書誌候補の検索に失敗しました"),
+      }),
+      undefined,
+    );
+
+    searchSpy.mockRejectedValueOnce(
+      new MetadataHttpError("SERVER_ERROR", "unexpected"),
+    );
+    await act(async () => {
+      searchModalSpy.mock.calls.at(-1)![0].onSearch();
+      await Promise.resolve();
+    });
+    expect(searchModalSpy).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        hasSearched: true,
+        errorMessage: expect.stringContaining("書誌候補の検索に失敗しました"),
+      }),
+      undefined,
+    );
+
+    let resolveStaleSearch!: (
+      value: Awaited<
+        ReturnType<typeof MetadataMatcherModule.searchMergedMetadataCandidates>
+      >,
+    ) => void;
+    searchSpy.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveStaleSearch = resolve;
+        }),
+    );
+    act(() => {
+      searchModalSpy.mock.calls.at(-1)![0].onSearch();
+    });
+    act(() => {
+      searchModalSpy.mock.calls.at(-1)![0].onClose();
+    });
+    await act(async () => {
+      resolveStaleSearch({ candidates: [], providerErrors: [] });
+      await Promise.resolve();
+    });
+    searchSpy.mockRestore();
+
+    // 3. 検索実行中にアンマウントされた場合、後続 reject を無視
+    act(() => {
+      summarySpy.mock.calls.at(-1)![0].onOpenMetadataSearch();
+    });
+    act(() => {
+      searchModalSpy.mock.calls.at(-1)![0].onSearch();
+    });
+    unmount();
+    await act(async () => {
+      rejectUnexpectedSearch(new Error("late search failure"));
+      await Promise.resolve();
+    });
+
+    // 4. apply / update / lock 各非同期処理の完了・失敗前にアンマウントされた場合は状態更新・ログを行わない
+    const sampleCandidate: MergedMetadataCandidate = {
+      groupKey: "ダンジョン飯",
+      sources: ["ndl"],
+      title: "ダンジョン飯",
+      titleReading: "だんじょんめし",
+      authors: [],
+      publisher: null,
+      label: null,
+      tags: [],
+      synopsis: null,
+      publicationStatus: "unknown",
+      knownTotalVolumes: null,
+      externalIds: {},
+    };
+    const sampleManualInput: UpdateManualMetadataInput = {
+      title: "ダンジョン飯",
+      titleReading: "だんじょんめし",
+      authors: [],
+      publisher: "",
+      label: "",
+      tags: [],
+      synopsis: "",
+      publicationStatus: "unknown",
+      knownTotalVolumes: null,
+      metadataLocked: true,
+    };
+
+    const runMutationUnmount = async (
+      setupRepo: (
+        resolveRef: { fn: (val: SeriesRecord | null) => void },
+        rejectRef: { fn: (err: unknown) => void },
+      ) => Partial<SeriesRepository>,
+      trigger: () => void,
+    ) => {
+      const resolveRef = { fn: (_val: SeriesRecord | null) => {} };
+      const rejectRef = { fn: (_err: unknown) => {} };
+      const repoResolve = createMockSeriesRepository(
+        setupRepo(resolveRef, rejectRef),
+      );
+      summarySpy.mockClear();
+      const { unmount: unmountA } = render(
+        <ServiceContext.Provider
+          value={createMockServices({ seriesRepo: repoResolve })}
+        >
+          <RouterContext.Provider value={router}>
+            <SeriesDetailPage seriesId="series-1" />
+          </RouterContext.Provider>
+        </ServiceContext.Provider>,
+      );
+      await waitFor(() => expect(summarySpy).toHaveBeenCalled());
+      trigger();
+      unmountA();
+      await act(async () => {
+        resolveRef.fn(createSeries());
+        await Promise.resolve();
+      });
+
+      const repoReject = createMockSeriesRepository(
+        setupRepo(resolveRef, rejectRef),
+      );
+      summarySpy.mockClear();
+      const { unmount: unmountB } = render(
+        <ServiceContext.Provider
+          value={createMockServices({ seriesRepo: repoReject })}
+        >
+          <RouterContext.Provider value={router}>
+            <SeriesDetailPage seriesId="series-1" />
+          </RouterContext.Provider>
+        </ServiceContext.Provider>,
+      );
+      await waitFor(() => expect(summarySpy).toHaveBeenCalled());
+      trigger();
+      unmountB();
+      await act(async () => {
+        rejectRef.fn(new Error("unmounted error"));
+        await Promise.resolve();
+      });
+    };
+
+    await runMutationUnmount(
+      (resolveRef, rejectRef) => ({
+        applyMetadataCandidate: vi.fn(
+          () =>
+            new Promise<SeriesRecord | null>((res, rej) => {
+              resolveRef.fn = res;
+              rejectRef.fn = rej;
+            }),
+        ),
+      }),
+      () => {
+        act(() => {
+          summarySpy.mock.calls.at(-1)![0].onOpenMetadataSearch();
+        });
+        act(() => {
+          searchModalSpy.mock.calls
+            .at(-1)![0]
+            .onApplyCandidate(sampleCandidate);
+        });
+      },
+    );
+
+    await runMutationUnmount(
+      (resolveRef, rejectRef) => ({
+        updateManualMetadata: vi.fn(
+          () =>
+            new Promise<SeriesRecord | null>((res, rej) => {
+              resolveRef.fn = res;
+              rejectRef.fn = rej;
+            }),
+        ),
+      }),
+      () => {
+        act(() => {
+          summarySpy.mock.calls.at(-1)![0].onOpenMetadataEdit();
+        });
+        act(() => {
+          editModalSpy.mock.calls.at(-1)![0].onSubmit(sampleManualInput);
+        });
+      },
+    );
+
+    await runMutationUnmount(
+      (resolveRef, rejectRef) => ({
+        setMetadataLocked: vi.fn(
+          () =>
+            new Promise<SeriesRecord | null>((res, rej) => {
+              resolveRef.fn = res;
+              rejectRef.fn = rej;
+            }),
+        ),
+      }),
+      () => {
+        act(() => {
+          summarySpy.mock.calls.at(-1)![0].onToggleMetadataLock();
+          // ロック処理中の再押下は無視されること
+          summarySpy.mock.calls.at(-1)![0].onToggleMetadataLock();
+        });
+      },
+    );
+
+    expect(services).toBeDefined();
   });
 });

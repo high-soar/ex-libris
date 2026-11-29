@@ -42,8 +42,12 @@ related_tests:
   - src/app/serviceContext.test.ts
   - src/App.test.tsx
   - src/features/bookshelf/BookshelfPage.test.tsx
-  - src/features/series-detail/SeriesSummaryCard.test.tsx
+  - src/features/series-detail/MetadataSearchModal.test.tsx
+  - src/features/series-detail/SeriesDetailHeader.test.tsx
   - src/features/series-detail/SeriesDetailPage.test.tsx
+  - src/features/series-detail/SeriesMetadataEditModal.test.tsx
+  - src/features/series-detail/SeriesSummaryCard.test.tsx
+  - src/features/series-detail/metadataDisplay.test.ts
   - src/features/settings/MetadataProviderSection.test.tsx
   - src/features/settings/SettingsPage.test.tsx
   - test/vrt/vrt.spec.ts
