@@ -2,8 +2,8 @@
 type: spec-delta
 title: "Issue #123 差分仕様: 公開書誌 API 3 種クライアント（NDLサーチ / AniList / Google Books）＆ ルートフォルダ単位の書誌連携 ON/OFF"
 description: "MetadataHttpClient（CapacitorHttp.enabled: false 維持）・プロバイダ別レート制御/バックオフ/SCR-03 プリエンプション・NDL/AniList/Google Books 3 種クライアント・Dexie version(4) 先行定義（driveSyncRoots.metadataFetchEnabled＋collections/seriesCollections）・SCR-04 書誌連携 ON/OFF＆任意 Google Books API キー設定 UI を定義する差分仕様"
-status: "Review (#123)"
-updated: "2026-11-28"
+status: "Completed (Archived)"
+updated: "2026-11-29"
 issue: "#123"
 tags:
   [
@@ -79,12 +79,12 @@ related_tests:
    - プロバイダ別最小間隔制御（NDL / Google Books `1s`・AniList `2s`［30rpm 配慮］）、既定タイムアウト `10s`、`429`（`Retry-After` 優先、ただしキー未設定時の Google Books `429`/`403` はリトライせず即時失敗）/ `5xx` 最大 2 回指数バックオフとする。
    - `#123` 時点で `MetadataRequestController` の `pause("reader")` / `resume("reader")`（進行中リクエスト即時 `abort()`・新規遮断）を `ServiceProvider` / `AppShell`（`useLayoutEffect`）およびリーダー遷移ハンドラ（`BookshelfPage`・`SeriesDetailPage`）まで接続する。
 6. **Dexie `version(4)` 先行定義と `metadataFetchEnabled` 初期値・マイグレーション（Q6）**:
-   - `#23` の前例および [db-schema.md §4](../db-schema.md#4-スキーマ進化テスト初期化契約resettestdb) に従い、`#123` で `src/storage/db.ts` に `version(4)`（`driveSyncRoots` 拡張 ＋ `collections` / `seriesCollections` 先行定義）を確定する。
+   - `#23` の前例および [db-schema.md §4](../../db-schema.md#4-スキーマ進化テスト初期化契約resettestdb) に従い、`#123` で `src/storage/db.ts` に `version(4)`（`driveSyncRoots` 拡張 ＋ `collections` / `seriesCollections` 先行定義）を確定する。
    - 既存 `v0.2`（`version(3)`）ルート行は `.upgrade()` で `metadataFetchEnabled: 1` を補完（`updatedAt` 非変更）し、新規登録時の既定値も `1`（ON）とする。
 7. **`SCR-04` 設定 UI 構成（Q7）**:
    - `DriveSyncRootsSection` の各ルート行は「同期: 有効/無効」と「書誌連携: ON/OFF」を明示区別して並べ（未連携時もローカル操作可・Drive 同期実行中は `disabled`）、Google Books 任意 API キー保存 UI は独立子セクション `MetadataProviderSection` として `SCR-04` に追加する。
 8. **Android 実機検証タイミング（Q8）**:
-   - `#123` 単体では書誌検索の UI トリガーが存在しないため、実機検証は見送り、`HO-16`（完了ゲート: `親 Issue #124 完了前`）として [bug-and-handover-log.md](../../quality/bug-and-handover-log.md) に登録し、自動名寄せ＆`SCR-02` 候補再検索 UI が繋がる次続 `#124` 完了時に `CapacitorHttp.request()` 3 API 疎通・OFF ルート抑止・API キーマスクを一括で実機検証する。
+   - `#123` 単体では書誌検索の UI トリガーが存在しないため、実機検証は見送り、`HO-16`（完了ゲート: `親 Issue #124 完了前`）として [bug-and-handover-log.md](../../../quality/bug-and-handover-log.md) に登録し、自動名寄せ＆`SCR-02` 候補再検索 UI が繋がる次続 `#124` 完了時に `CapacitorHttp.request()` 3 API 疎通・OFF ルート抑止・API キーマスクを一括で実機検証する。
 
 ### 1.2 対象外スコープ
 
@@ -98,16 +98,16 @@ related_tests:
 
 ## 2. 新規作成・変更対象の App 全体正本一覧
 
-|   種別   | 正本ファイル                                                     | 変更概要                                                                                                                                                      |
-| :------: | :--------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| **新規** | [metadata-api.md](../providers/metadata-api.md)                  | `MetadataHttpClient`・`MetadataRequestController`・NDL / AniList / Google Books 3 種クライアント・`MetadataSettingsRepository`・`AC-MD-01`〜`10` を新設       |
-| **更新** | [architecture.md](../architecture.md)                            | Layer 1 (`src/providers/metadata/`), Layer 3 (`version(4)`・`MetadataSettingsRepository`), Layer 4 (`src/bridges/http/`・`AppShell` `pause("reader")`) を追記 |
-| **更新** | [db-schema.md](../db-schema.md)                                  | `driveSyncRoots` の `metadataFetchEnabled: 0 \| 1` カラム＆インデックス追加、`syncMeta['metadataSettingsJson']`、`version(4)` 先行定義、`resetTestDb()` 追記  |
-| **更新** | [settings.md](../features/settings.md)                           | `DriveSyncRootsSection` の「同期: 有効/無効」＋「書誌連携: ON/OFF」トグル、独立子セクション `MetadataProviderSection`、`AC-ST-10` を追加                      |
-| **更新** | [screen-transitions.md](../screen-transitions.md)                | `SCR-04` 責務更新、`TR-02a`/`02b`/`04`/`07`/`08`/`10` の書誌リクエストプリエンプション連携、`SCN-03` 検証内容拡充                                             |
-| **更新** | [requirements.md](../requirements.md)                            | `NFR-04` に公開書誌 API レート制御・リーダー閲覧優先プリエンプションを追記、`related_specs` 同期                                                              |
-| **更新** | [filename-parser.md](../providers/filename-parser.md)            | `related_specs` に `metadata-api.md` を双方向参照として追加                                                                                                   |
-| **更新** | [bug-and-handover-log.md](../../quality/bug-and-handover-log.md) | 申し送り事項 **`HO-16`**（完了ゲート: `親 Issue #124 完了前`：実機 `CapacitorHttp` 3 API 疎通・OFF ルート抑止・API キーマスク）を新規登録                     |
+|   種別   | 正本ファイル                                                        | 変更概要                                                                                                                                                      |
+| :------: | :------------------------------------------------------------------ | :------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **新規** | [metadata-api.md](../../providers/metadata-api.md)                  | `MetadataHttpClient`・`MetadataRequestController`・NDL / AniList / Google Books 3 種クライアント・`MetadataSettingsRepository`・`AC-MD-01`〜`10` を新設       |
+| **更新** | [architecture.md](../../architecture.md)                            | Layer 1 (`src/providers/metadata/`), Layer 3 (`version(4)`・`MetadataSettingsRepository`), Layer 4 (`src/bridges/http/`・`AppShell` `pause("reader")`) を追記 |
+| **更新** | [db-schema.md](../../db-schema.md)                                  | `driveSyncRoots` の `metadataFetchEnabled: 0 \| 1` カラム＆インデックス追加、`syncMeta['metadataSettingsJson']`、`version(4)` 先行定義、`resetTestDb()` 追記  |
+| **更新** | [settings.md](../../features/settings.md)                           | `DriveSyncRootsSection` の「同期: 有効/無効」＋「書誌連携: ON/OFF」トグル、独立子セクション `MetadataProviderSection`、`AC-ST-10` を追加                      |
+| **更新** | [screen-transitions.md](../../screen-transitions.md)                | `SCR-04` 責務更新、`TR-02a`/`02b`/`04`/`07`/`08`/`10` の書誌リクエストプリエンプション連携、`SCN-03` 検証内容拡充                                             |
+| **更新** | [requirements.md](../../requirements.md)                            | `NFR-04` に公開書誌 API レート制御・リーダー閲覧優先プリエンプションを追記、`related_specs` 同期                                                              |
+| **更新** | [filename-parser.md](../../providers/filename-parser.md)            | `related_specs` に `metadata-api.md` を双方向参照として追加                                                                                                   |
+| **更新** | [bug-and-handover-log.md](../../../quality/bug-and-handover-log.md) | 申し送り事項 **`HO-16`**（完了ゲート: `親 Issue #124 完了前`：実機 `CapacitorHttp` 3 API 疎通・OFF ルート抑止・API キーマスク）を新規登録                     |
 
 ---
 
@@ -120,7 +120,7 @@ related_tests:
    - `CapacitorMetadataHttpClient` は `CapacitorHttp.request()` のみを明示呼び出しし、`CapacitorHttp.enabled: false` を維持する。`Retry-After`（秒数・HTTP-date）解析、既定 `10s` タイムアウト、`AbortSignal` 競合・クリーンアップ、`redactSensitiveText` による URL / エラー機密マスクを保証する。
 2. **`src/providers/metadata/`（Layer 1 Provider）**:
    - `types.ts`, `metadataRequestController.ts`, `xmlParser.ts`, `ndlMetadataClient.ts`, `anilistMetadataClient.ts`, `googleBooksMetadataClient.ts` および決定論的ローカルフィクスチャ群 `src/providers/metadata/__fixtures__/`（NDL OpenSearch XML / AniList GraphQL JSON / Google Books JSON）を実装する。
-   - 詳細は [metadata-api.md](../providers/metadata-api.md) §3〜§4 の契約に完全準拠する。
+   - 詳細は [metadata-api.md](../../providers/metadata-api.md) §3〜§4 の契約に完全準拠する。
 
 ### 3.2 Dexie `version(4)`・Repository 拡張・`ServiceProvider` / `AppShell`・遷移ハンドラ結線（MK-2）
 
@@ -173,7 +173,7 @@ related_tests:
 
 ### 5.1 Android 実機検証の実施判断（`HO-16`：次続親 Issue `#124` 完了前に一括実施）
 
-- `#123` 単体では書誌 API 呼び出しを発火する画面 UI が未接続のため、実機検証は **`HO-16`（完了ゲート: `親 Issue #124 完了前`）** として [bug-and-handover-log.md](../../quality/bug-and-handover-log.md) へ登録し、自動名寄せ＆`SCR-02` 候補再検索 UI が統合される次続 `#124` 完了時に以下を一括実機検証する：
+- `#123` 単体では書誌 API 呼び出しを発火する画面 UI が未接続のため、実機検証は **`HO-16`（完了ゲート: `親 Issue #124 完了前`）** として [bug-and-handover-log.md](../../../quality/bug-and-handover-log.md) へ登録し、自動名寄せ＆`SCR-02` 候補再検索 UI が統合される次続 `#124` 完了時に以下を一括実機検証する：
   1. Android 実機 WebView 上で `CapacitorHttp.request()` 経由の NDL サーチ / AniList / Google Books 3 API が CORS エラーなく疎通すること（`CapacitorHttp.enabled: false` のまま Drive Range ストリーミング性能も劣化しないこと）。
   2. `SCR-04` で「書誌連携: OFF」に設定したルートフォルダ所属シリーズが自動書誌照会からスキップされること。
   3. `SCR-04` で Google Books 任意 API キーを設定した状態で検索でき、診断ログコピーに API キー平文が一切露出しない（`[REDACTED]`）こと。
