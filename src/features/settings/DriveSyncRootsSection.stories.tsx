@@ -16,7 +16,7 @@ const MIXED_SYNC_ROOTS: readonly DriveSyncRootRecord[] = [
     folderId: "2ZyXwVuTsRqPoNmLkJiHgFeDcBa",
     folderName: "週刊誌・定期購読フォルダ（長期タイトル確認用のサンプル表示）",
     enabled: 0,
-    metadataFetchEnabled: 1,
+    metadataFetchEnabled: 0,
     addedAt: 1_730_000_100_000,
     updatedAt: 1_730_000_200_000,
     deletedAt: null,
@@ -48,6 +48,7 @@ const meta: Meta<typeof DriveSyncRootsSection> = {
     onAddFolderByInput: () => {},
     onOpenFolderPicker: () => {},
     onToggleRootEnabled: () => {},
+    onToggleRootMetadataFetch: () => {},
     onRemoveRoot: () => {},
   },
 };
@@ -76,11 +77,21 @@ export const ConnectedEmpty: Story = {
   },
 };
 
-/** Google アカウント連携済みで有効・無効フォルダが複数登録された状態 */
+/** Google アカウント連携済みで有効・無効および書誌連携 ON/OFF が混在した状態 */
 export const ConnectedWithMixedRoots: Story = {
-  name: "連携済み（複数件・有効無効混在）",
+  name: "連携済み（複数件・有効無効と書誌連携混在）",
   args: {
     isConnected: true,
+    roots: MIXED_SYNC_ROOTS,
+  },
+};
+
+/** Google Drive 同期実行中でルート追加・切替・削除が排他保護された状態 */
+export const Syncing: Story = {
+  name: "同期実行中（排他保護）",
+  args: {
+    isConnected: true,
+    isSyncing: true,
     roots: MIXED_SYNC_ROOTS,
   },
 };

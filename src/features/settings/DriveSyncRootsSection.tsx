@@ -16,6 +16,10 @@ export interface DriveSyncRootsSectionProps {
     folderId: string,
     nextEnabled: boolean,
   ) => void;
+  readonly onToggleRootMetadataFetch: (
+    folderId: string,
+    nextEnabled: boolean,
+  ) => void;
   readonly onRemoveRoot: (folderId: string) => void;
 }
 

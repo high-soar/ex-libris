@@ -1013,6 +1013,7 @@ export function SettingsPage({
             onAddFolderByInput={handleAddFolderByInput}
             onOpenFolderPicker={handleOpenFolderPicker}
             onToggleRootEnabled={handleToggleRootEnabled}
+            onToggleRootMetadataFetch={() => {}}
             onRemoveRoot={handleRemoveRoot}
           />
           <DriveSyncExecutionSection
