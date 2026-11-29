@@ -1,5 +1,10 @@
 import type { MetadataHttpError } from "../../bridges/http/metadataHttpErrors";
-import type { PublicationStatus } from "../../storage/types";
+import type { MetadataHttpErrorCode } from "../../bridges/http/types";
+import type {
+  PublicationStatus,
+  SeriesExternalIds,
+  SeriesRecord,
+} from "../../storage/types";
 
 export type MetadataProviderId = "ndl" | "anilist" | "google-books";
 
@@ -26,6 +31,33 @@ export interface MetadataCandidate {
   readonly isbn?: string | null;
 }
 
+export interface MergedMetadataCandidate {
+  readonly groupKey: string;
+  readonly sources: readonly MetadataProviderId[];
+  readonly title: string;
+  readonly titleReading: string | null;
+  readonly authors: readonly string[];
+  readonly publisher: string | null;
+  readonly label: string | null;
+  readonly tags: readonly string[];
+  readonly synopsis: string | null;
+  readonly publicationStatus: PublicationStatus;
+  readonly knownTotalVolumes: number | null;
+  readonly externalIds: SeriesExternalIds;
+}
+
+export interface MetadataProviderSearchError {
+  readonly provider: MetadataProviderId;
+  readonly code: MetadataHttpErrorCode;
+  readonly message: string;
+  readonly isRetryable: boolean;
+}
+
+export interface MergedMetadataSearchResult {
+  readonly candidates: readonly MergedMetadataCandidate[];
+  readonly providerErrors: readonly MetadataProviderSearchError[];
+}
+
 export interface MetadataProviderClient {
   readonly providerId: MetadataProviderId;
   search(query: MetadataSearchQuery): Promise<readonly MetadataCandidate[]>;
@@ -49,4 +81,41 @@ export interface MetadataExecuteOptions {
   readonly signal?: AbortSignal;
   readonly timeoutMs?: number;
   readonly shouldRetry?: (error: MetadataHttpError, attempt: number) => boolean;
+}
+
+export type MetadataEnrichmentPauseReason =
+  "reader" | "drive-sync" | "test-harness";
+
+export type MetadataEnrichmentPhase = "idle" | "running" | "paused" | "backoff";
+
+export interface MetadataEnrichmentProgressSnapshot {
+  readonly phase: MetadataEnrichmentPhase;
+  /** 書誌連携 ON ルートに 1 冊以上の有効巻を持つ対象シリーズ総数（resolved + pending + notFound + locked） */
+  readonly totalCount: number;
+  readonly resolvedCount: number;
+  readonly pendingCount: number;
+  readonly notFoundCount: number;
+  readonly lockedCount: number;
+  readonly activeSeriesId: string | null;
+  readonly pauseReasons: readonly MetadataEnrichmentPauseReason[];
+}
+
+export interface MetadataEnrichmentSeriesUpdateEvent {
+  readonly series: SeriesRecord;
+}
+
+export interface MetadataEnrichmentScheduler {
+  syncQueue(): Promise<void>;
+  pause(reason: MetadataEnrichmentPauseReason): void;
+  resume(reason: MetadataEnrichmentPauseReason): void;
+  retryNotFoundMetadata(): Promise<number>;
+  getSnapshot(): MetadataEnrichmentProgressSnapshot;
+  subscribeProgress(
+    listener: (snapshot: MetadataEnrichmentProgressSnapshot) => void,
+  ): () => void;
+  subscribeSeriesUpdated(
+    listener: (event: MetadataEnrichmentSeriesUpdateEvent) => void,
+  ): () => void;
+  resetForTest(): Promise<void>;
+  dispose(): void;
 }
