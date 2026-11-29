@@ -33,6 +33,14 @@ related_specs:
   - docs/guidelines/testing.md
   - docs/quality/bug-and-handover-log.md
 related_tests:
+  - src/bridges/http/metadataHttpErrors.test.ts
+  - src/bridges/http/capacitorMetadataHttpClient.test.ts
+  - src/bridges/http/mockMetadataHttpClient.test.ts
+  - src/providers/metadata/metadataRequestController.test.ts
+  - src/providers/metadata/xmlParser.test.ts
+  - src/providers/metadata/ndlMetadataClient.test.ts
+  - src/providers/metadata/anilistMetadataClient.test.ts
+  - src/providers/metadata/googleBooksMetadataClient.test.ts
   - src/App.test.tsx
   - src/app/ServiceProvider.test.tsx
   - src/app/serviceContext.test.ts
