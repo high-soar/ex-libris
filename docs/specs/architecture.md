@@ -69,6 +69,8 @@ related_tests:
   - src/providers/gdrive/googleDriveSyncClient.test.ts
   - src/providers/gdrive/mockDriveSyncClient.test.ts
   - src/providers/gdrive/driveSyncEngine.test.ts
+  - src/providers/metadata/metadataMatcher.test.ts
+  - src/providers/metadata/MetadataEnrichmentSchedulerCore.test.ts
   - src/shared/bookshelf/seriesOrdering.test.ts
   - src/shared/constants/app.test.ts
   - src/shared/router/RouterProvider.test.tsx
@@ -76,6 +78,7 @@ related_tests:
   - src/shared/router/routerContext.test.ts
   - src/shared/sync/coverExtractionStateStore.test.ts
   - src/shared/sync/driveSyncStateStore.test.ts
+  - src/shared/sync/metadataEnrichmentStateStore.test.ts
   - src/shared/ui/CoverThumbnail.test.tsx
   - src/shared/ui/useModalFocusTrap.test.ts
   - src/shared/ui/useViewportVolumeObserver.test.ts
@@ -88,7 +91,10 @@ related_tests:
   - src/storage/repositories/readingProgressRepository.test.ts
   - src/storage/repositories/readerSettingsRepository.test.ts
   - src/features/bookshelf/bookshelfViewModel.test.ts
+  - src/features/series-detail/MetadataSearchModal.test.tsx
   - src/features/series-detail/SeriesDetailPage.test.tsx
+  - src/features/series-detail/SeriesMetadataEditModal.test.tsx
+  - src/features/series-detail/metadataDisplay.test.ts
   - src/features/settings/CoverExtractionSection.test.tsx
   - src/features/settings/MetadataProviderSection.test.tsx
   - src/webgl/ReaderCanvas.test.tsx
@@ -103,6 +109,7 @@ related_tests:
   - test/it/drive-sync.spec.ts
   - test/it/bookshelf-drive-reader.spec.ts
   - test/it/cover-extraction.spec.ts
+  - test/it/metadata-enrichment.spec.ts
 ---
 
 # ExLibris 4層＋マルチスレッドアーキテクチャと共通インターフェース契約
