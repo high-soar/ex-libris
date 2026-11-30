@@ -3,7 +3,7 @@ type: spec-provider
 title: "公開書誌 API クライアント ＆ CORS 回避 HTTP ブリッジ仕様書（NDLサーチ / AniList / Google Books）"
 description: "CapacitorHttp.enabled: false を維持した MetadataHttpClient 抽象、プロバイダ別レート制御・429/5xx バックオフ・SCR-03 閲覧優先プリエンプション、NDLサーチ OpenSearch XML・AniList GraphQL・Google Books API の3種クライアント、および Google Books 任意 API キー端末ローカル保存契約の正本"
 status: "Review (#124)"
-updated: "2026-11-29"
+updated: "2026-11-30"
 tags:
   [
     provider,
@@ -427,8 +427,8 @@ export interface MetadataEnrichmentScheduler {
 3. **1 シリーズ処理・一過性エラー分離・LWW 非汚染**:
    - 同時実行数は `1`（直列ループ）とし、1 シリーズにつき 3 API（NDL / AniList / Google Books）を並列照会して各プロバイダの厳格一致最良候補を選出する。
    - **結果分岐**:
-     - ① 1 つ以上のプロバイダで厳格一致候補が得られた場合：一部プロバイダが失敗（例: キーレス Google Books `429`）していても `SeriesRepository.applyAutoEnrichedMetadata(seriesId, { ...mergedPatch, metadataStatus: "resolved" })` で **`updatedAt` 非汚染** のまま保存し、`subscribeSeriesUpdated` を配信する。
-     - ② 厳格一致候補が 0 件 **かつ** 一過性障害（`TIMEOUT` / `NETWORK_ERROR` / `SERVER_ERROR` / `isRetryable === true` の `RATE_LIMITED`）が 0 件（キーレス Google Books の `isRetryable === false` な `RATE_LIMITED` は一過性未完了に含めない）：`SeriesRepository.applyAutoEnrichedMetadata(seriesId, { metadataStatus: "not_found" })` で **`updatedAt` 非汚染** のまま保存し、無限再照会を防止する。
+     - ① 1 つ以上のプロバイダで厳格一致候補が得られた場合：一部プロバイダが失敗（例: キーレス Google Books `429`）していても `SeriesRepository.applyAutoEnrichedMetadata(seriesId, { ...mergedPatch, metadataStatus: "resolved" })` で **`updatedAt` 非汚染** のまま保存し、`subscribeSeriesUpdated` を配信する（トランザクション内で `existing.metadataLocked === false && existing.metadataStatus === "pending"` を検証し、照会進行中にロックなし手動編集等で既に `metadataStatus !== "pending"` へ確定済みの場合は上書きせず `null` を返してスキップ・イベント非配信とする）。
+     - ② 厳格一致候補が 0 件 **かつ** 一過性障害（`TIMEOUT` / `NETWORK_ERROR` / `SERVER_ERROR` / `isRetryable === true` の `RATE_LIMITED`）が 0 件（キーレス Google Books の `isRetryable === false` な `RATE_LIMITED` は一過性未完了に含めない）：`SeriesRepository.applyAutoEnrichedMetadata(seriesId, { metadataStatus: "not_found" })` で **`updatedAt` 非汚染** のまま保存し、無限再照会を防止する（上記同様、既に `metadataStatus !== "pending"` またはロック済みの場合は `null` でスキップする）。
      - ③ 厳格一致候補が 0 件 **かつ** 1 つ以上のプロバイダで一過性障害が発生した場合：DB を `not_found` で汚染せず **`pending` を維持** し、指数バックオフ（`1_000ms → 2_000ms → 4_000ms`、最大 3 回連続失敗で一時停止し `online`/`visibilitychange`/次回 `syncQueue()` で再開）へ遷移する。
      - ④ `ABORTED`（`pause("reader")` 等）の場合：DB へ書き込まず即座にループを終了して `pending` を維持する。
 4. **WebDriver テスト環境分離 ＆ `resetForTest()`**:
