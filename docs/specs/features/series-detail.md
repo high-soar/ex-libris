@@ -3,7 +3,7 @@ type: spec-feature
 title: "シリーズ詳細・巻一覧画面仕様書（SCR-02: Series Detail）"
 description: "SCR-02（/series/:seriesId）の作品サマリ、続きを読むクイック起動、書誌メタデータ表示・候補再検索・手動編集・ロック制御、所属カスタムコレクションチップ＆コレクション設定モーダル、単巻＋合本混在の所属有効巻一覧・進捗バー、ビューポート優先表紙抽出連携・エラー再試行導線、未存在/0件エンプティ案内、およびTR-01/TR-04/TR-05/TR-07・スクロール復元・優先度1/2/4戻る制御の正本"
 status: "Review (#126)"
-updated: "2026-11-29"
+updated: "2026-11-30"
 tags:
   [
     feature,
@@ -50,6 +50,7 @@ related_tests:
   - src/features/series-detail/SeriesSummaryCard.test.tsx
   - src/features/series-detail/SeriesVolumeListSection.test.tsx
   - src/features/series-detail/metadataDisplay.test.ts
+  - src/providers/metadata/metadataMatcher.test.ts
   - src/shared/router/RouterProvider.test.tsx
   - src/shared/router/routeMatcher.test.ts
   - src/shared/router/routerContext.test.ts
@@ -57,6 +58,7 @@ related_tests:
   - src/shared/ui/CoverThumbnail.test.tsx
   - src/shared/ui/useModalFocusTrap.test.ts
   - src/shared/ui/useViewportVolumeObserver.test.ts
+  - src/storage/repositories/collectionsRepository.test.ts
   - src/storage/repositories/seriesRepository.test.ts
   - src/storage/repositories/volumesRepository.test.ts
   - src/storage/repositories/readingProgressRepository.test.ts
@@ -64,6 +66,7 @@ related_tests:
   - test/it/bookshelf-drive-reader.spec.ts
   - test/it/cover-extraction.spec.ts
   - test/it/metadata-enrichment.spec.ts
+  - test/it/bookshelf-search-sort.spec.ts
   - test/it/bookshelf-collections.spec.ts
 ---
 

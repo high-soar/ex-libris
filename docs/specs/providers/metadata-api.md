@@ -28,6 +28,7 @@ related_specs:
   - docs/specs/screen-transitions.md
   - docs/specs/features/bookshelf.md
   - docs/specs/features/series-detail.md
+  - docs/specs/features/reader.md
   - docs/specs/features/settings.md
   - docs/specs/providers/filename-parser.md
   - docs/guidelines/testing.md
@@ -51,7 +52,9 @@ related_tests:
   - src/app/ServiceProvider.test.tsx
   - src/App.test.tsx
   - src/features/bookshelf/BookshelfPage.test.tsx
+  - src/features/series-detail/MetadataSearchModal.test.tsx
   - src/features/series-detail/SeriesDetailPage.test.tsx
+  - src/features/series-detail/SeriesMetadataEditModal.test.tsx
   - src/features/settings/SettingsPage.test.tsx
   - src/features/settings/DriveSyncRootsSection.test.tsx
   - src/features/settings/MetadataProviderSection.test.tsx

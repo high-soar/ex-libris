@@ -33,6 +33,7 @@ related_tests:
   - src/storage/repositories/seriesRepository.test.ts
   - src/storage/repositories/volumesRepository.test.ts
   - src/storage/repositories/collectionsRepository.test.ts
+  - src/shared/bookshelf/bookshelfSearchEngine.test.ts
   - src/shared/bookshelf/collectionFilterCodec.test.ts
   - src/shared/bookshelf/collectionEvaluation.test.ts
   - src/providers/metadata/metadataMatcher.test.ts
@@ -48,6 +49,7 @@ related_tests:
   - test/it/bookshelf-drive-reader.spec.ts
   - test/it/cover-extraction.spec.ts
   - test/it/metadata-enrichment.spec.ts
+  - test/it/bookshelf-search-sort.spec.ts
   - test/it/bookshelf-collections.spec.ts
 ---
 
