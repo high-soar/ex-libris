@@ -2,7 +2,7 @@
 type: spec-db-schema
 title: "Dexie.js（IndexedDB）ローカルDBスキーマ・インデックス定義"
 description: "仮想本棚、指定ルートフォルダ同期、ZIP目次キャッシュ、ローカル一時ZIP共用レジューム、および appDataFolder LWW 端末間同期を支える全9テーブル定義の正本"
-status: "Review (#124)"
+status: "Review (#126)"
 updated: "2026-11-29"
 tags:
   [database, dexie, indexeddb, schema, bookshelf, lww-sync, reading-progress]
@@ -248,10 +248,15 @@ erDiagram
 
 ### 3.7 `collections` / `seriesCollections` / `bookmarks`（`v0.3`〜`v0.5`）
 
-- **`collections`（カスタム棚・スマートコレクション定義 / `v0.3`〜）**:
-  - `id` (PK), `name`, `kind` (`'manual' | 'smart'`), `smartFilterJson` (`string | null`), `sortOrder` (Indexed), `createdAt`, `updatedAt` (Indexed), `deletedAt` (Indexed)
-- **`seriesCollections`（手動コレクションとシリーズの多対多中間テーブル / `v0.3`〜）**:
-  - `id` (PK: `${collectionId}:${seriesId}`), `collectionId` (Indexed), `seriesId` (Indexed), `addedAt`, `updatedAt` (Indexed), `deletedAt` (Indexed)
+- **`collections`（カスタム棚・スマートコレクション定義 / `v0.3 [4/4]`〜）**:
+  - `id` (PK: UUID v4), `name` (`string`: 前後トリム済み 1〜40 文字), `kind` (`'manual' | 'smart'`), `smartFilterJson` (`string | null`: `kind === 'manual'` は `null`、`kind === 'smart'` は `{ version: 1, criteria: BookshelfFilterCriteria }` JSON), `sortOrder` (`number`, Indexed), `createdAt` (`number`), `updatedAt` (`number`, Indexed: LWW 同期用), `deletedAt` (`number | null`, Indexed: Tombstone)
+- **`seriesCollections`（手動コレクションとシリーズの多対多中間テーブル / `v0.3 [4/4]`〜）**:
+  - `id` (PK: `${collectionId}:${seriesId}`), `collectionId` (`string`, Indexed), `seriesId` (`string`, Indexed), `addedAt` (`number`), `updatedAt` (`number`, Indexed: LWW 同期用), `deletedAt` (`number | null`, Indexed: Tombstone)
+- **`CollectionsRepository` 契約（`src/storage/repositories/collectionsRepository.ts` / `v0.3 [4/4]`〜）**:
+  - **FIFO 直列化 ＆ 破損レコード保護**: 内部 Promise キューで全メソッド（`listActiveCollections`, `createManualCollection`, `createSmartCollection`, `renameCollection`, `updateSmartCollectionFilter`, `moveCollectionOrder`, `softDeleteCollection`, `listActiveMemberships`, `listCollectionIdsBySeriesId`, `setSeriesCollections`）を FIFO 直列実行し、`now` / `idGenerator` を DI 可能とする。必須構造欠損行のみ除外・削除するが、`kind === 'smart'` の `smartFilterJson` 内容破損自体は DB から物理削除せず保持し、上位の `parseSmartFilterJson`（プロトタイプ汚染耐性・`hasOwnProperty` ホワイトリスト）にて診断 WARN 記録＋「条件破損（0 件扱い）」へ安全フォールバックする。
+  - **名称バリデーション ＆ 並び替え**: 作成・リネーム時は前後トリム・1〜40 文字・アクティブ棚間の同名重複不可（NFKC・連続空白圧縮・小文字化一致判定）を検証する。新規作成時の `sortOrder` はアクティブ棚の最大 `sortOrder + 1`（0 件時は `0`）とし、`moveCollectionOrder(id, "up" | "down")` は単一 `rw` トランザクションで隣接アクティブ棚と `sortOrder` をスワップし双方の `updatedAt = now` を更新する。
+  - **単一 `rw` カスケード論理削除（Tombstone）**: `softDeleteCollection(id)` は単一 `rw` トランザクション内で対象 `collections` 行と紐づく全アクティブ `seriesCollections` 行へ `deletedAt = now, updatedAt = now` を同時設定する。
+  - **手動棚所属の一括同期（Tombstone 復活＆元 `addedAt` 維持）**: `setSeriesCollections(seriesId, targetCollectionIds)` は単一 `rw` トランザクションでアクティブ手動コレクションに対する所属差分を同期する。新規追加は `${collectionId}:${seriesId}` で作成（`addedAt = updatedAt = now, deletedAt = null`）、過去解除済み Tombstone 行の再追加は **元の `addedAt` を維持** したまま `deletedAt = null, updatedAt = now` へ復活させ、解除対象は `deletedAt = now, updatedAt = now` を設定する。
 - **`bookmarks`（一言メモ付きページしおり / `v0.5`〜）**:
   - `id` (PK: UUID v4), `volumeId` (Indexed), `pageIndex` (`[volumeId+pageIndex]` 複合インデックス), `note` (`string`), `createdAt`, `updatedAt` (Indexed), `deletedAt` (Indexed)
 
@@ -263,7 +268,7 @@ erDiagram
    - `Phase 1` 時点では `version(1)`（`syncMeta`）が稼働中。
    - `v0.1` で `version(2)`（`zipIndexCache`, `readingProgress`）を先行定義し、`#19` で `ZipIndexCacheRepository` による `zipIndexCache` 読み書き・LRU 整理を有効化し、`#22` で `readingProgress` の Repository / UI 利用を有効化する。
    - `v0.2` では第 1 弾の `#23` で `version(3)`（`driveSyncRoots`, `series`, `volumes`）の 3 テーブル定義を先行確定させて `DriveSyncRootsRepository`（および `SCR-04` ルートフォルダ管理 UI）を有効化し、続く `#24` で `series` / `volumes` の Repository および Drive スキャン・差分同期を有効化する。
-   - `v0.3` では第 1 弾の `#123` で `version(4)`（`driveSyncRoots` への `metadataFetchEnabled` インデックス拡張および `collections`, `seriesCollections` の 2 テーブル先行定義）を加算定義し、`.upgrade()` で既存 `version(3)` の `driveSyncRoots` 行へ `metadataFetchEnabled: 1` を `updatedAt` 非汚染で補完する（`collections` / `seriesCollections` の Repository および UI は `#126` で有効化）。以降、`v0.4` で `driveSyncRoots` の館表示メタ拡張（必要に応じて）、`v0.5` で `version(5)`（`bookmarks`）を加算的に定義する。
+   - `v0.3` では第 1 弾の `#123` で `version(4)`（`driveSyncRoots` への `metadataFetchEnabled` インデックス拡張および `collections`, `seriesCollections` の 2 テーブル先行定義）を加算定義し、`.upgrade()` で既存 `version(3)` の `driveSyncRoots` 行へ `metadataFetchEnabled: 1` を `updatedAt` 非汚染で補完する（`collections` / `seriesCollections` の `CollectionsRepository` および UI は `#126` で有効化）。以降、`v0.4` で `driveSyncRoots` の館表示メタ拡張（必要に応じて）、`v0.5` で `version(5)`（`bookmarks`）を加算的に定義する。
 2. **`resetTestDb()` の不変契約**:
    - `resetTestDb(targetDb = db)` は、その時点で `ExLibrisDatabase` に定義されている **`targetDb.tables` 全件に対して `table.clear()` をトランザクションまたは並列で実行** し、テスト間の状態汚染を完全にゼロにする。
-   - `ServiceProvider` による `window.__exLibrisServices` テスト用フック（`resetTestDb`・`coverExtractionScheduler`・`setTestCoverExtractionAutoRun`・`metadataEnrichmentScheduler`・`setTestMetadataEnrichmentAutoRun`・`mockMetadataHttpClient`・`metadataRequestController` 等）の公開は `!Capacitor.isNativePlatform() && (import.meta.env.DEV || import.meta.env.MODE === "test" || navigator.webdriver === true)`（`shouldExposeResetTestDb`）を満たす開発・テスト・E2E（WebDriver）環境のみに限定し（`resetTestDb` ではモックアダプタ［`mockGoogleAuthAdapter` / `mockDriveFolderClient` / `mockDriveSyncClient` / `mockMetadataHttpClient`］・`sessionStorage` テストフラグ初期化に加えて `await coverExtractionScheduler.resetForTest()`・`await metadataEnrichmentScheduler.resetForTest()`［WebDriver 環境では既定の `pause("test-harness")` も再適用］・`metadataRequestController.resetForTest()`・`resetCoverExtractionState()`・`resetMetadataEnrichmentState()`・`resetBookshelfUiState()`・`resetDriveSyncState()` を同時実行して進行中バックグラウンドジョブとオンメモリ UI/同期/表紙/書誌制御状態を完全初期化する）、Android ネイティブ実機および通常の本番ブラウザ環境ではプロパティを省略（`undefined`）して誤削除・テスト制御経路を公開しない。
+   - `ServiceProvider` による `window.__exLibrisServices` テスト用フック（`resetTestDb`・`collectionsRepo`・`coverExtractionScheduler`・`setTestCoverExtractionAutoRun`・`metadataEnrichmentScheduler`・`setTestMetadataEnrichmentAutoRun`・`mockMetadataHttpClient`・`metadataRequestController` 等）の公開は `!Capacitor.isNativePlatform() && (import.meta.env.DEV || import.meta.env.MODE === "test" || navigator.webdriver === true)`（`shouldExposeResetTestDb`）を満たす開発・テスト・E2E（WebDriver）環境のみに限定し（`resetTestDb` ではモックアダプタ［`mockGoogleAuthAdapter` / `mockDriveFolderClient` / `mockDriveSyncClient` / `mockMetadataHttpClient`］・`sessionStorage` テストフラグ初期化に加えて `await coverExtractionScheduler.resetForTest()`・`await metadataEnrichmentScheduler.resetForTest()`［WebDriver 環境では既定の `pause("test-harness")` も再適用］・`metadataRequestController.resetForTest()`・`resetCoverExtractionState()`・`resetMetadataEnrichmentState()`・`resetBookshelfUiState()`・`resetDriveSyncState()` を同時実行して進行中バックグラウンドジョブとオンメモリ UI/同期/表紙/書誌制御状態を完全初期化する）、Android ネイティブ実機および通常の本番ブラウザ環境ではプロパティを省略（`undefined`）して誤削除・テスト制御経路を公開しない。
