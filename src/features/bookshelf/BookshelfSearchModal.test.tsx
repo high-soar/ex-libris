@@ -15,8 +15,17 @@ import {
 } from "./BookshelfSearchModal";
 import * as stories from "./BookshelfSearchModal.stories";
 
-const { Default, FilteredWithTags, OverflowPreview, EmptyResults, Closed } =
-  composeStories(stories);
+const {
+  Default,
+  FilteredWithTags,
+  OverflowPreview,
+  EmptyResults,
+  SmartSaveReady,
+  EditingSmartCollection,
+  SavingSmartCollection,
+  SmartCollectionError,
+  Closed,
+} = composeStories(stories);
 
 describe("BookshelfSearchModal", () => {
   afterEach(() => {
@@ -295,5 +304,172 @@ describe("BookshelfSearchModal", () => {
 
     expect(document.activeElement).toBe(triggerButton);
     triggerButton.remove();
+  });
+
+  it("通常モードで onSaveAsSmartCollection 指定時にスマート棚保存ボタンとインラインフォーム・バリデーション・非同期エラーが動作すること (AC-BS-20)", async () => {
+    const user = userEvent.setup();
+    const onSaveAsSmartCollection = vi
+      .fn<(name: string) => Promise<void>>()
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(new Error("同名エラー"))
+      .mockRejectedValueOnce("非Error例外");
+    const onClearSmartCollectionError = vi.fn();
+
+    // 条件未指定時はボタン非活性
+    const { rerender } = render(
+      <Default onSaveAsSmartCollection={onSaveAsSmartCollection} />,
+    );
+    expect(
+      screen.getByTestId("bookshelf-search-save-smart-button"),
+    ).toBeDisabled();
+
+    // 条件指定時はボタン活性
+    rerender(
+      <SmartSaveReady
+        onSaveAsSmartCollection={onSaveAsSmartCollection}
+        onClearSmartCollectionError={onClearSmartCollectionError}
+      />,
+    );
+    const openFormButton = screen.getByTestId(
+      "bookshelf-search-save-smart-button",
+    );
+    expect(openFormButton).toBeEnabled();
+    await user.click(openFormButton);
+
+    expect(screen.getByTestId("bookshelf-search-smart-name-input")).toHaveValue(
+      "",
+    );
+    const confirmButton = screen.getByTestId(
+      "bookshelf-search-smart-save-confirm-button",
+    );
+
+    // 空入力バリデーションエラー
+    await user.click(confirmButton);
+    const errorEl = screen.getByTestId("bookshelf-search-smart-error");
+    expect(errorEl).toHaveAttribute("role", "alert");
+    expect(errorEl).toHaveTextContent("コレクション名を入力してください。");
+    expect(onSaveAsSmartCollection).not.toHaveBeenCalled();
+
+    // キャンセルでフォーム閉鎖
+    await user.click(
+      screen.getByTestId("bookshelf-search-smart-save-cancel-button"),
+    );
+    expect(
+      screen.queryByTestId("bookshelf-search-smart-name-input"),
+    ).toBeNull();
+
+    // 正常保存
+    await user.click(screen.getByTestId("bookshelf-search-save-smart-button"));
+    await user.type(
+      screen.getByTestId("bookshelf-search-smart-name-input"),
+      "  ファンタジー棚  ",
+    );
+    await user.click(
+      screen.getByTestId("bookshelf-search-smart-save-confirm-button"),
+    );
+    expect(onSaveAsSmartCollection).toHaveBeenNthCalledWith(
+      1,
+      "ファンタジー棚",
+    );
+    expect(onClearSmartCollectionError).toHaveBeenCalled();
+    expect(
+      screen.queryByTestId("bookshelf-search-smart-name-input"),
+    ).toBeNull();
+
+    // Error インスタンス拒否
+    await user.click(screen.getByTestId("bookshelf-search-save-smart-button"));
+    await user.type(
+      screen.getByTestId("bookshelf-search-smart-name-input"),
+      "重複棚",
+    );
+    await user.click(
+      screen.getByTestId("bookshelf-search-smart-save-confirm-button"),
+    );
+    expect(
+      screen.getByTestId("bookshelf-search-smart-error"),
+    ).toHaveTextContent("同名エラー");
+
+    // 非 Error 拒否
+    const inputAfterError = screen.getByTestId(
+      "bookshelf-search-smart-name-input",
+    );
+    await user.clear(inputAfterError);
+    await user.type(inputAfterError, "別棚");
+    await user.click(
+      screen.getByTestId("bookshelf-search-smart-save-confirm-button"),
+    );
+    expect(
+      screen.getByTestId("bookshelf-search-smart-error"),
+    ).toHaveTextContent("非Error例外");
+  });
+
+  it("編集モードでバナー表示・本棚適用/新規保存非表示・スマート棚更新と保存中閉鎖抑止・エラー表示が動作すること (AC-BS-20, AC-BS-21)", async () => {
+    const user = userEvent.setup();
+    const onUpdateSmartCollection = vi
+      .fn<() => Promise<void>>()
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(new Error("更新エラー"));
+    const onClearSmartCollectionError = vi.fn();
+
+    const { unmount: unmountEdit } = render(
+      <EditingSmartCollection
+        onUpdateSmartCollection={onUpdateSmartCollection}
+        onClearSmartCollectionError={onClearSmartCollectionError}
+      />,
+    );
+
+    expect(
+      screen.getByTestId("bookshelf-search-editing-banner"),
+    ).toHaveTextContent("ファンタジー読書中");
+    expect(screen.queryByTestId("bookshelf-search-apply-button")).toBeNull();
+    expect(
+      screen.queryByTestId("bookshelf-search-save-smart-button"),
+    ).toBeNull();
+
+    const updateButton = screen.getByTestId(
+      "bookshelf-search-update-smart-button",
+    );
+    expect(updateButton).toBeEnabled();
+    await user.click(updateButton);
+    expect(onUpdateSmartCollection).toHaveBeenCalledTimes(1);
+    expect(onClearSmartCollectionError).toHaveBeenCalledTimes(1);
+
+    await user.click(updateButton);
+    expect(
+      screen.getByTestId("bookshelf-search-smart-error"),
+    ).toHaveTextContent("更新エラー");
+    unmountEdit();
+
+    // 編集モードで条件が空のときは更新ボタン非活性
+    const { unmount: unmountEmptyEdit } = render(
+      <EditingSmartCollection
+        criteria={EMPTY_BOOKSHELF_FILTER_CRITERIA}
+        onUpdateSmartCollection={vi.fn()}
+      />,
+    );
+    expect(
+      screen.getByTestId("bookshelf-search-update-smart-button"),
+    ).toBeDisabled();
+    unmountEmptyEdit();
+
+    // 保存中は閉じるボタン非活性・バックドロップクリック・Escape 抑止
+    const onCloseSaving = vi.fn();
+    const { unmount: unmountSaving } = render(
+      <SavingSmartCollection onClose={onCloseSaving} />,
+    );
+    expect(screen.getByTestId("bookshelf-search-close-button")).toBeDisabled();
+    expect(
+      screen.getByTestId("bookshelf-search-update-smart-button"),
+    ).toBeDisabled();
+    await user.click(screen.getByTestId("bookshelf-search-backdrop"));
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(onCloseSaving).not.toHaveBeenCalled();
+    unmountSaving();
+
+    // 外部エラー表示
+    render(<SmartCollectionError />);
+    const errorEl = screen.getByTestId("bookshelf-search-smart-error");
+    expect(errorEl).toHaveAttribute("role", "alert");
+    expect(errorEl).toHaveTextContent("スマート棚の更新に失敗しました。");
   });
 });

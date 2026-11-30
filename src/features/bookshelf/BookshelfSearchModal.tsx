@@ -12,6 +12,11 @@ import type {
 
 export const SEARCH_MODAL_MAX_PREVIEW_ITEMS = 50;
 
+export interface EditingSmartCollectionInfo {
+  readonly id: string;
+  readonly name: string;
+}
+
 export interface BookshelfSearchModalProps {
   readonly isOpen: boolean;
   readonly criteria: BookshelfFilterCriteria;
@@ -20,9 +25,15 @@ export interface BookshelfSearchModalProps {
   readonly matchedItems: readonly BookshelfSeriesCardItem[];
   readonly totalSeriesCount: number;
   readonly fallbackFocusRef?: RefObject<HTMLElement | null>;
+  readonly editingSmartCollection?: EditingSmartCollectionInfo | null;
+  readonly isSavingSmartCollection?: boolean;
+  readonly smartCollectionErrorMessage?: string | null;
   readonly onChangeCriteria: (nextCriteria: BookshelfFilterCriteria) => void;
   readonly onResetCriteria: () => void;
   readonly onApplyToBookshelf: () => void;
+  readonly onSaveAsSmartCollection?: (name: string) => void | Promise<void>;
+  readonly onUpdateSmartCollection?: () => void | Promise<void>;
+  readonly onClearSmartCollectionError?: () => void;
   readonly onOpenDetail: (seriesId: string) => void;
   readonly onQuickRead: (seriesId: string, volumeId: string) => void;
   readonly onClose: () => void;

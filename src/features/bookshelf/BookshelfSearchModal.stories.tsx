@@ -217,6 +217,84 @@ export const EmptyResults: Story = {
   },
 };
 
+/** スマート棚保存ボタン表示（通常モード・条件指定時） */
+export const SmartSaveReady: Story = {
+  name: "スマート棚保存ボタン表示",
+  args: {
+    criteria: {
+      query: "ダンジョン",
+      rootFolderId: "root-fantasy",
+      readStatus: "reading",
+      tags: ["ファンタジー"],
+    },
+    matchedItems: [SAMPLE_ITEMS[0]!],
+    totalSeriesCount: SAMPLE_ITEMS.length,
+    onSaveAsSmartCollection: () => {},
+  },
+};
+
+/** スマート棚の条件編集モード */
+export const EditingSmartCollection: Story = {
+  name: "スマート棚の条件編集モード",
+  args: {
+    criteria: {
+      query: "",
+      rootFolderId: "root-fantasy",
+      readStatus: "reading",
+      tags: ["ファンタジー"],
+    },
+    matchedItems: [SAMPLE_ITEMS[0]!],
+    totalSeriesCount: SAMPLE_ITEMS.length,
+    editingSmartCollection: {
+      id: "col-smart-1",
+      name: "ファンタジー読書中",
+    },
+    onUpdateSmartCollection: () => {},
+  },
+};
+
+/** スマート棚保存中（閉鎖抑止） */
+export const SavingSmartCollection: Story = {
+  name: "スマート棚保存中（閉鎖抑止）",
+  args: {
+    criteria: {
+      query: "",
+      rootFolderId: "root-fantasy",
+      readStatus: "reading",
+      tags: ["ファンタジー"],
+    },
+    matchedItems: [SAMPLE_ITEMS[0]!],
+    totalSeriesCount: SAMPLE_ITEMS.length,
+    editingSmartCollection: {
+      id: "col-smart-1",
+      name: "ファンタジー読書中",
+    },
+    isSavingSmartCollection: true,
+    onUpdateSmartCollection: () => {},
+  },
+};
+
+/** スマート棚エラー表示 */
+export const SmartCollectionError: Story = {
+  name: "スマート棚エラー表示",
+  args: {
+    criteria: {
+      query: "",
+      rootFolderId: "root-fantasy",
+      readStatus: "reading",
+      tags: ["ファンタジー"],
+    },
+    matchedItems: [SAMPLE_ITEMS[0]!],
+    totalSeriesCount: SAMPLE_ITEMS.length,
+    editingSmartCollection: {
+      id: "col-smart-1",
+      name: "ファンタジー読書中",
+    },
+    smartCollectionErrorMessage: "スマート棚の更新に失敗しました。",
+    onUpdateSmartCollection: () => {},
+  },
+};
+
 /** ダイアログが閉じている状態（DOM非出力） */
 export const Closed: Story = {
   name: "閉鎖状態",
