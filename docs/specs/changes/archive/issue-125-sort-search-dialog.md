@@ -2,7 +2,7 @@
 type: spec-delta
 title: "Issue #125 差分仕様: 五十音/多軸ソート・10ms インクリメンタル複合検索（HO-14）＆ ヘッダー検索ダイアログ（SCR-01）"
 description: "Intl.Collator('ja') による 6 軸五十音/作者ソート、事前正規化インメモリ検索インデックス（BookshelfFilterCriteria 共有契約）、5,000 冊規模・50ms 以内（目標 10ms 台）HO-14 ベンチマーク、およびハイブリッド型ヘッダー 🔍 検索ダイアログ（優先度 2 戻る・useModalFocusTrap・背面 inert）と SCN-08 IT 計画を定義する差分仕様"
-status: "Review (#125)"
+status: "Completed (Archived)"
 updated: "2026-11-29"
 issue: "#125"
 tags:
@@ -42,6 +42,7 @@ related_tests:
   - src/App.test.tsx
   - test/vrt/vrt.spec.ts
   - test/it/bookshelf-drive-reader.spec.ts
+  - test/it/bookshelf-search-sort.spec.ts
 ---
 
 # Issue #125 差分仕様: 五十音/多軸ソート・10ms インクリメンタル複合検索（`HO-14`）＆ ヘッダー検索ダイアログ（`SCR-01`）
@@ -55,7 +56,7 @@ related_tests:
 ### 1.1 Step 1 合意事項（`/grill-me` 確定内容：`Q1`〜`Q6`）
 
 1. **発売日ソートの扱い（Q1）**:
-   - 現行 `SeriesRecord` / `VolumeRecord` および公開書誌クライアントに `publishedDate` フィールドは存在しないため、発売日ソートは対象外とし、既存フィールドで完結する多軸ソートへ整理する（[requirements.md §4](../requirements.md#4-全機能カタログとマイルストーン割当マトリクス) も同期更新）。
+   - 現行 `SeriesRecord` / `VolumeRecord` および公開書誌クライアントに `publishedDate` フィールドは存在しないため、発売日ソートは対象外とし、既存フィールドで完結する多軸ソートへ整理する（[requirements.md §4](../../requirements.md#4-全機能カタログとマイルストーン割当マトリクス) も同期更新）。
 2. **多軸ソートラインナップ＆UI（Q2）**:
    - 既存の 1 セレクト UI（`BookshelfToolbar`）を維持した **6 軸セレクト** とする：`lastReadDesc`（最近読んだ順）、`addedDesc`（追加日順）、`titleAsc`（五十音順（あ→ん））、`titleDesc`（五十音逆順（ん→あ））、`authorAsc`（作者順（あ→ん））、`volumeCountDesc`（巻数が多い順）。
    - 五十音比較は `Intl.Collator("ja", { sensitivity: "base", numeric: true })`（清音/濁音/半濁音/小書き仮名・数値自然順対応）を採用し、著者未設定は末尾、最終タイブレークは `seriesId` 昇順とする。
@@ -81,13 +82,13 @@ related_tests:
 
 ## 2. 新規作成・変更対象の App 全体正本一覧
 
-|   種別   | 正本ファイル                                                     | 変更概要                                                                                                                                                                                                                                         |
-| :------: | :--------------------------------------------------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **更新** | [requirements.md](../requirements.md)                            | §4 機能カタログの「発売日/作者ソート」を「作者/多軸ソート」へ同期修正（Q1 反映）                                                                                                                                                                 |
-| **更新** | [bookshelf.md](../features/bookshelf.md)                         | §1 ヘッダー 🔍 ボタン・6 軸五十音/多軸ソート・ツールバー絞り込みチップ・`BookshelfSearchModal`（ハイブリッド型）・フィルタ 0 件空状態、§2 状態復元・インプレース反映拡張、§3 モジュール構成・親子分離、§4 `AC-BS-10` 更新＆`AC-BS-14`〜`17` 追加 |
-| **更新** | [screen-transitions.md](../screen-transitions.md)                | §3 `TR-01`/`TR-02b`/`TR-03`/`TR-05`/`TR-08`/`TR-09` の検索/フィルタ復元・ダイアログ経由遷移追記、§4 優先度 2 に `SCR-01` `BookshelfSearchModal` 追記、§5 `SCN-05` 同期＆`SCN-08` 追加                                                            |
-| **更新** | [architecture.md](../architecture.md)                            | §1.1 Layer 4 に `bookshelfSearchEngine`・`BookshelfSearchModal`・`AppShell` `SCR-01` 優先度 2 戻る・`bookshelfUiStateStore` 検索/フィルタ保持を追記                                                                                              |
-| **更新** | [bug-and-handover-log.md](../../quality/bug-and-handover-log.md) | `R1-05` に従い No. 18・19 の `PR #150` を `PR #150 @ 32fc8fd` へ正規化し、`HO-17`（`#125` Android 実機検証・区分 B）を新規登録                                                                                                                   |
+|   種別   | 正本ファイル                                                        | 変更概要                                                                                                                                                                                                                                         |
+| :------: | :------------------------------------------------------------------ | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **更新** | [requirements.md](../../requirements.md)                            | §4 機能カタログの「発売日/作者ソート」を「作者/多軸ソート」へ同期修正（Q1 反映）                                                                                                                                                                 |
+| **更新** | [bookshelf.md](../../features/bookshelf.md)                         | §1 ヘッダー 🔍 ボタン・6 軸五十音/多軸ソート・ツールバー絞り込みチップ・`BookshelfSearchModal`（ハイブリッド型）・フィルタ 0 件空状態、§2 状態復元・インプレース反映拡張、§3 モジュール構成・親子分離、§4 `AC-BS-10` 更新＆`AC-BS-14`〜`17` 追加 |
+| **更新** | [screen-transitions.md](../../screen-transitions.md)                | §3 `TR-01`/`TR-02b`/`TR-03`/`TR-05`/`TR-08`/`TR-09` の検索/フィルタ復元・ダイアログ経由遷移追記、§4 優先度 2 に `SCR-01` `BookshelfSearchModal` 追記、§5 `SCN-05` 同期＆`SCN-08` 追加                                                            |
+| **更新** | [architecture.md](../../architecture.md)                            | §1.1 Layer 4 に `bookshelfSearchEngine`・`BookshelfSearchModal`・`AppShell` `SCR-01` 優先度 2 戻る・`bookshelfUiStateStore` 検索/フィルタ保持を追記                                                                                              |
+| **更新** | [bug-and-handover-log.md](../../../quality/bug-and-handover-log.md) | `R1-05` に従い No. 18・19 の `PR #150` を `PR #150 @ 32fc8fd` へ正規化し、`HO-17`（`#125` Android 実機検証・区分 B）を新規登録                                                                                                                   |
 
 ---
 
@@ -187,8 +188,8 @@ related_tests:
 
 ### 5.1 Android 実機検証の実施判断（区分 B：`v0.3 Milestone 完了前`・`HO-17` 登録）
 
-- [workflow.md §2.2](../../guidelines/workflow.md#22-android-実機検証の実施判断基準と試験項目表フォーマット) の基準に基づき、本 Issue はネイティブプラグイン・外部通信の変更を含まず 100% ローカル IndexedDB 完結であるため、**区分 B（`v0.3 Milestone 完了前` に一括実施）** とする。
-- 実機確認観点（① モバイル縦画面でのヘッダー 🔍 検索ダイアログ表示とソフトウェアキーボード併用時のスクロール・入力操作性、② 検索ダイアログ表示中の Android ハードウェア戻る優先度 2 閉鎖および閉鎖後の優先度 5 アプリ最小化）を **`HO-17`** として [bug-and-handover-log.md](../../quality/bug-and-handover-log.md) へ登録し、`#126` 完了後の `v0.3` Milestone Step 2 でまとめて実機検証する。
+- [workflow.md §2.2](../../../guidelines/workflow.md#22-android-実機検証の実施判断基準と試験項目表フォーマット) の基準に基づき、本 Issue はネイティブプラグイン・外部通信の変更を含まず 100% ローカル IndexedDB 完結であるため、**区分 B（`v0.3 Milestone 完了前` に一括実施）** とする。
+- 実機確認観点（① モバイル縦画面でのヘッダー 🔍 検索ダイアログ表示とソフトウェアキーボード併用時のスクロール・入力操作性、② 検索ダイアログ表示中の Android ハードウェア戻る優先度 2 閉鎖および閉鎖後の優先度 5 アプリ最小化）を **`HO-17`** として [bug-and-handover-log.md](../../../quality/bug-and-handover-log.md) へ登録し、`#126` 完了後の `v0.3` Milestone Step 2 でまとめて実機検証する。
 
 ### 5.2 実装 Sub-issue 分割計画（Step 2 マージ後に起票）
 
