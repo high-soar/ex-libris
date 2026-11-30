@@ -1,9 +1,9 @@
 ---
 type: spec-feature
 title: "ストレージ連携・設定画面仕様書（SCR-04: Settings）"
-description: "SCR-04（/settings）のGoogleアカウント連携、マンガ保管ルートフォルダ管理、手動Drive差分同期・強制フルスキャン実行UI、表紙WebP抽出キュー進捗・エラー再試行UI、診断ログ閲覧/コピー/クリア、およびTR-03/TR-09・戻る優先度1/2/4仕様の正本"
+description: "SCR-04（/settings）のGoogleアカウント連携、マンガ保管ルートフォルダ管理（ルート別書誌連携ON/OFF対応）、手動Drive差分同期・強制フルスキャン実行UI、表紙WebP抽出キュー進捗・エラー再試行UI、公開書誌API設定・書誌自動補完進捗/再照会UI、診断ログ閲覧/コピー/クリア、およびTR-03/TR-09・戻る優先度1/2/4仕様の正本"
 status: "Review (#124)"
-updated: "2026-11-29"
+updated: "2026-11-30"
 tags:
   [
     feature,
@@ -51,12 +51,18 @@ related_tests:
   - src/shared/router/routeMatcher.test.ts
   - src/shared/sync/coverExtractionStateStore.test.ts
   - src/shared/sync/driveSyncStateStore.test.ts
+  - src/shared/sync/metadataEnrichmentStateStore.test.ts
+  - src/shared/ui/useModalFocusTrap.test.ts
+  - src/storage/repositories/driveSyncRootsRepository.test.ts
+  - src/storage/repositories/metadataSettingsRepository.test.ts
   - test/vrt/vrt.spec.ts
   - test/it/settings-oauth.spec.ts
   - test/it/drive-sync.spec.ts
   - test/it/bookshelf-drive-reader.spec.ts
   - test/it/cover-extraction.spec.ts
   - test/it/metadata-enrichment.spec.ts
+  - test/it/bookshelf-search-sort.spec.ts
+  - test/it/bookshelf-collections.spec.ts
 ---
 
 # ストレージ連携・設定画面仕様書（`SCR-04`: Settings）
@@ -141,7 +147,7 @@ related_tests:
 
 1. **`TR-03`（`SCR-01` → `SCR-04`）と `TR-09`（`SCR-04` → `SCR-01`）**:
    - `SCR-01` のヘッダー「設定」ボタンまたは未連携／フォルダ未設定ガイドバナーの CTA から `/settings` へ遷移する際、現在の `window.scrollY` を `bookshelfUiStateStore` に保存する（`TR-03`）。
-   - `SCR-04` から戻る際（ヘッダー「本棚へ戻る」、ブラウザ `popstate`、Android ハードウェア戻る優先度 4）は `/` へ遷移し、`SCR-01` マウント時に保存されていたソート順・スクロール位置を復元する（`TR-09`）。
+   - `SCR-04` から戻る際（ヘッダー「本棚へ戻る」、ブラウザ `popstate`、Android ハードウェア戻る優先度 4）は `/` へ遷移し、`SCR-01` マウント時に保存されていたソート順・選択コレクション・適用中フィルタ/検索条件・スクロール位置を復元する（`TR-09`）。
 2. **Android ハードウェア戻るボタン ＆ `Escape` キー優先度（[screen-transitions.md §4](../screen-transitions.md#4-android-ハードウェア戻るボタンback-button優先制御契約) 準拠）**:
    - **優先度 1（非同期クリティカル処理中のブロック：`isBackBlocked = isAuthBusy || isSavingSyncRoot || isSavingMetadataSettings`）**: OAuth `signIn` / `signOut` 実行中、フォルダ登録確定保存中（URL/ID 追加処理中・モーダル確定処理中の双方）、または Google Books 任意 API キー保存/削除中は、ヘッダー戻るボタン `disabled`・モーダル閉鎖抑止・ブラウザ `popstate` 抑止・Android `backButton` 無視を一貫適用して状態不整合を防ぐ。なお **Drive 同期実行中（`isSyncing === true`）、バックグラウンド表紙抽出実行中、およびバックグラウンド書誌自動補完実行中は画面間共有ストア／スケジューラにより安全に継続されるため、`isBackBlocked` には含めず `TR-09` での本棚復帰を許可する**。
    - **優先度 2（モーダル閉鎖）**: `DriveFolderPickerModal` が開いており `!isBackBlocked` の状態では、Android `backButton`・キーボード `Escape`・バックドロップクリックのすべてで `/settings` からの離脱を行わずモーダルのみを閉じる。
@@ -170,16 +176,16 @@ related_tests:
 
 ## 4. 受け入れ条件（`AC-ST-xx`）
 
-|   AC ID    | 受け入れ条件                                                                                                                                                                                                                                                                                                               |
-| :--------: | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `AC-ST-01` | `/settings`（`SCR-04`）で Google アカウントの接続状態（未連携／処理中／連携済みメールアドレス）を確認でき、ログインおよびログアウトを実行できる。                                                                                                                                                                          |
-| `AC-ST-02` | 連携済み状態で「Drive からフォルダを選択」モーダルを開き、マイドライブからの階層移動（`nextPageToken` 追加読込含む）によって任意のフォルダを `driveSyncRoots` へ登録できる（マイドライブ直下 `"root"` 自体は誤全件同期防止のため選択不可）。                                                                               |
-| `AC-ST-03` | 連携済み状態で Google Drive フォルダ URL またはフォルダ ID を直接入力して実在フォルダを登録でき、予約語 `"root"`（直接入力・URL 双方）・不正入力・非フォルダ・ゴミ箱内フォルダ時はインライン警告（`role="alert"`）を表示して拒否する。                                                                                     |
-| `AC-ST-04` | 登録済みルートフォルダの一覧表示、`enabled`（同期: 有効 `1` ↔ 無効 `0`）切替、および登録解除（`deletedAt` 論理削除）ができ、変更時に表紙抽出キュー・書誌自動補完キュー対象が即時再同期され、ログアウトしても登録済みフォルダ設定は消失せず保持される（未連携中は追加導線のみ非活性）。                                     |
-| `AC-ST-05` | オンメモリ診断ログの一覧（マスク済み内容）・件数を画面上で確認でき、1タップでのクリップボードコピーおよびログクリアが動作する。                                                                                                                                                                                            |
-| `AC-ST-06` | OAuth 処理中・フォルダ登録確定保存中・書誌設定保存中（`isBackBlocked === true`）は戻る操作・モーダル閉鎖がブロック（優先度 1）され、フォルダ選択モーダル表示中は `backButton` / `Escape` / バックドロップでモーダルのみが閉じ（優先度 2）、通常時は `SCR-01` のスクロール位置を復元して `/` へ戻る（優先度 4 / `TR-09`）。 |
-| `AC-ST-07` | `SCR-04` の全コンポーネントが 1対1 の `*.stories.tsx`・親子分離 `*.test.tsx`（C0/C1/Functions/Lines 100%）・決定的初期状態注入による 1280px/375px VRT を PASS する。                                                                                                                                                       |
-| `AC-ST-08` | 連携済み かつ 有効ルート 1 件以上のとき `/settings` から「今すぐ同期（差分）」および「強制フルスキャン」を実行でき、最終同期日時・結果サマリ・失敗時エラー（`role="alert"`）が表示される（同期実行中はログアウト・ルート変更を `disabled` で排他保護しつつ、`TR-09` で `SCR-01` へ戻っても同期状態が共有継続される）。     |
-| `AC-ST-09` | `/settings` の `CoverExtractionSection` で表紙抽出キューの状態バッジ・プログレスバー・内訳冊数（抽出済み／待機／エラー）を確認でき、連携済みかつエラー巻が 1 冊以上あるとき「エラー分を再試行」ボタンから再抽出を実行できる。                                                                                              |
-| `AC-ST-10` | `/settings` で登録済みルートフォルダごとに「書誌連携: ON/OFF」（`metadataFetchEnabled: 1 \| 0`）を独立して切り替え・永続化でき（未連携時も操作可・Drive 同期中は `disabled`・切替時に書誌自動補完キュー再同期）、かつ `MetadataProviderSection` で Google Books 任意 API キーの保存・マスク状態表示・削除ができる。        |
-| `AC-ST-11` | `/settings` の `MetadataProviderSection` でバックグラウンド書誌自動補完の状態バッジ・内訳件数（取得済み／待機／該当なし／ロック）を確認でき、該当なし作品が 1 件以上あるとき「該当なし作品を再照会」ボタンから対象シリーズを `pending` へ戻して再照会できる。                                                              |
+|   AC ID    | 受け入れ条件                                                                                                                                                                                                                                                                                                                                                                    |
+| :--------: | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `AC-ST-01` | `/settings`（`SCR-04`）で Google アカウントの接続状態（未連携／処理中／連携済みメールアドレス）を確認でき、ログインおよびログアウトを実行できる。                                                                                                                                                                                                                               |
+| `AC-ST-02` | 連携済み状態で「Drive からフォルダを選択」モーダルを開き、マイドライブからの階層移動（`nextPageToken` 追加読込含む）によって任意のフォルダを `driveSyncRoots` へ登録できる（マイドライブ直下 `"root"` 自体は誤全件同期防止のため選択不可）。                                                                                                                                    |
+| `AC-ST-03` | 連携済み状態で Google Drive フォルダ URL またはフォルダ ID を直接入力して実在フォルダを登録でき、予約語 `"root"`（直接入力・URL 双方）・不正入力・非フォルダ・ゴミ箱内フォルダ時はインライン警告（`role="alert"`）を表示して拒否する。                                                                                                                                          |
+| `AC-ST-04` | 登録済みルートフォルダの一覧表示、`enabled`（同期: 有効 `1` ↔ 無効 `0`）切替、および登録解除（`deletedAt` 論理削除）ができ、変更時に表紙抽出キュー・書誌自動補完キュー対象が即時再同期され、ログアウトしても登録済みフォルダ設定は消失せず保持される（未連携中は追加導線のみ非活性）。                                                                                          |
+| `AC-ST-05` | オンメモリ診断ログの一覧（マスク済み内容）・件数を画面上で確認でき、1タップでのクリップボードコピーおよびログクリアが動作する。                                                                                                                                                                                                                                                 |
+| `AC-ST-06` | OAuth 処理中・フォルダ登録確定保存中・書誌設定保存中（`isBackBlocked === true`）は戻る操作・モーダル閉鎖がブロック（優先度 1）され、フォルダ選択モーダル表示中は `backButton` / `Escape` / バックドロップでモーダルのみが閉じ（優先度 2）、通常時は `SCR-01` のソート順・選択コレクション・適用中フィルタ/検索条件・スクロール位置を復元して `/` へ戻る（優先度 4 / `TR-09`）。 |
+| `AC-ST-07` | `SCR-04` の全コンポーネントが 1対1 の `*.stories.tsx`・親子分離 `*.test.tsx`（C0/C1/Functions/Lines 100%）・決定的初期状態注入による 1280px/375px VRT を PASS する。                                                                                                                                                                                                            |
+| `AC-ST-08` | 連携済み かつ 有効ルート 1 件以上のとき `/settings` から「今すぐ同期（差分）」および「強制フルスキャン」を実行でき、最終同期日時・結果サマリ・失敗時エラー（`role="alert"`）が表示される（同期実行中はログアウト・ルート変更を `disabled` で排他保護しつつ、`TR-09` で `SCR-01` へ戻っても同期状態が共有継続される）。                                                          |
+| `AC-ST-09` | `/settings` の `CoverExtractionSection` で表紙抽出キューの状態バッジ・プログレスバー・内訳冊数（抽出済み／待機／エラー）を確認でき、連携済みかつエラー巻が 1 冊以上あるとき「エラー分を再試行」ボタンから再抽出を実行できる。                                                                                                                                                   |
+| `AC-ST-10` | `/settings` で登録済みルートフォルダごとに「書誌連携: ON/OFF」（`metadataFetchEnabled: 1 \| 0`）を独立して切り替え・永続化でき（未連携時も操作可・Drive 同期中は `disabled`・切替時に書誌自動補完キュー再同期）、かつ `MetadataProviderSection` で Google Books 任意 API キーの保存・マスク状態表示・削除ができる。                                                             |
+| `AC-ST-11` | `/settings` の `MetadataProviderSection` でバックグラウンド書誌自動補完の状態バッジ・内訳件数（取得済み／待機／該当なし／ロック）を確認でき、該当なし作品が 1 件以上あるとき「該当なし作品を再照会」ボタンから対象シリーズを `pending` へ戻して再照会できる。                                                                                                                   |

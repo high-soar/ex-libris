@@ -2,8 +2,8 @@
 type: spec-requirements
 title: "全体要件定義・機能一覧・ミニMilestoneロードマップ"
 description: "ExLibris のプロダクトゴール、前提制約、非機能要件（TTFP・メモリ予算）、全機能カタログ割当、および Phase 3〜v1.0 マイルストーン計画の正本"
-status: "Review (#125)"
-updated: "2026-11-29"
+status: "Review (#126)"
+updated: "2026-11-30"
 tags: [requirements, roadmap, mvp, non-functional, ex-libris, android]
 related_specs:
   - docs/index.md
@@ -27,34 +27,47 @@ related_tests:
   - scripts/generate-manual-test-archives.test.ts
   - src/shared/constants/app.test.ts
   - src/App.test.tsx
+  - src/bridges/http/capacitorMetadataHttpClient.test.ts
   - src/diagnostics/diagnosticLogger.test.ts
   - src/engine/cover/CoverExtractionSchedulerCore.test.ts
   - src/engine/zip/zipParser.test.ts
   - src/engine/workers/CoordinatorCore.test.ts
   - src/providers/filename/mangaFilenameParser.test.ts
   - src/providers/gdrive/driveSyncEngine.test.ts
+  - src/providers/metadata/metadataRequestController.test.ts
+  - src/providers/metadata/ndlMetadataClient.test.ts
+  - src/providers/metadata/anilistMetadataClient.test.ts
+  - src/providers/metadata/googleBooksMetadataClient.test.ts
   - src/providers/metadata/metadataMatcher.test.ts
   - src/providers/metadata/MetadataEnrichmentSchedulerCore.test.ts
   - src/shared/bookshelf/bookshelfSearchEngine.test.ts
+  - src/shared/bookshelf/collectionEvaluation.test.ts
+  - src/shared/bookshelf/collectionFilterCodec.test.ts
   - src/shared/bookshelf/seriesOrdering.test.ts
   - src/shared/sync/metadataEnrichmentStateStore.test.ts
+  - src/storage/repositories/collectionsRepository.test.ts
+  - src/storage/repositories/metadataSettingsRepository.test.ts
   - src/storage/repositories/readingProgressRepository.test.ts
   - src/storage/repositories/readerSettingsRepository.test.ts
   - src/webgl/l1PageCache.test.ts
   - src/webgl/shaderParams.test.ts
   - src/webgl/WebGLRendererCore.test.ts
+  - src/features/bookshelf/BookshelfCollectionBar.test.tsx
   - src/features/bookshelf/BookshelfHeader.test.tsx
   - src/features/bookshelf/BookshelfPage.test.tsx
   - src/features/bookshelf/BookshelfSearchModal.test.tsx
   - src/features/bookshelf/BookshelfToolbar.test.tsx
+  - src/features/bookshelf/CollectionManagerModal.test.tsx
   - src/features/bookshelf/RecentLocalHistorySection.test.tsx
   - src/features/reader/ReaderHudOverlay.test.tsx
   - src/features/reader/ReaderShaderSheet.test.tsx
   - src/features/reader/ReaderPage.test.tsx
   - src/features/series-detail/MetadataSearchModal.test.tsx
+  - src/features/series-detail/SeriesCollectionsModal.test.tsx
   - src/features/series-detail/SeriesDetailPage.test.tsx
   - src/features/series-detail/SeriesMetadataEditModal.test.tsx
   - src/features/series-detail/metadataDisplay.test.ts
+  - src/features/settings/MetadataProviderSection.test.tsx
   - src/features/settings/SettingsPage.test.tsx
   - test/vrt/vrt.spec.ts
   - test/it/smoke.spec.ts
@@ -105,7 +118,7 @@ related_tests:
 | :----------: | :---------------------------------------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **`NFR-01`** | **初速性能（TTFP）**                                  | 標準的な単行本 ZIP に対し、Google Drive 初回オープン時（末尾 128KB CD 取得 1 RTT ＋ Fast-Path 1 RTT）で **1.0 秒未満**、2回目以降（`zipIndexCache` ヒットによる CD 取得 0 RTT 時）で **0.5 秒未満**（ローカル ZIP は **0.2 秒未満**）で1ページ目を描画開始すること。（検証分担・測定条件: CI モック環境［`SCN-02` ローカル・`SCN-05` Drive Range］では初回 `fromIndexCache=false`・2 回目 `fromIndexCache=true` の `performance.now()` TTFP 計測・CI 健全性上限 `< 5000ms` アサート・`test.info().annotations` 記録および診断ログタイムスタンプ出力で構造・回帰を担保する。一方、実回線 Android 実機では通信遅延・Drive API RTT に依存するため、上記 `< 1.0s` / `< 0.5s` / `< 0.2s` は良好な Wi-Fi 回線下での設計目標とし、診断ログのタイムスタンプ実測値採取［`HO-05`/`HO-06`/`HO-10` および各 Milestone 実機検証］で継続追跡する） |
 | **`NFR-02`** | **L1 / L2 メモリ・VRAM 予算**                         | ・**L1 キャッシュ（UI/GPU `ImageBitmap`）**：最大 **5 ページ**（現在表示 1〜2 枚 ＋ 進行方向 2 枚 ＋ 逆方向 1 枚）。ウィンドウ外に出た瞬間・シーク世代更新時・リーダー終了時に必ず `bitmap.close()` を呼び出し、Android WebView の VRAM OOM を防止する。<br>・**L2 キャッシュ（Worker 圧縮 `Uint8Array`）**：上限 **80MB**（LRU 退避。単一ページで 80MB を超える例外画像のみ現在表示中の一時保持を許容）。<br>・**Warm Prefetch 予算**：Fast-Path 完了後、1 リクエストあたり上限 **10MB**、かつ物理オフセット昇順でギャップ **64KB** 以内のエントリのみ結合取得する。                                                                                                                                                                                                                                                                |
-| **`NFR-03`** | **ローカル本棚検索応答性**                            | 5,000 冊規模の蔵書データに対し、本棚一覧表示・五十音ソート・タグ/コレクション絞り込み・インクリメンタル検索がネットワーク通信ゼロ（100% IndexedDB 完結）かつ **50ms 以内（目標 10ms 台）** で応答すること。（検証分担: `v0.2` では自動通信ゼロ［`SCN-05`］および N+1 クエリ回避［UT］のみを担保し、5,000 冊規模・50ms 以内ベンチマーク計測は `v0.3` の五十音ソート・複合検索・コレクション絞り込み実装時に実施し［`HO-14` で追跡］、`v0.4` の高速図書館 UX・仮想化導入時にも回帰検証する［`HO-15` で追跡］）                                                                                                                                                                                                                                                                                                                         |
+| **`NFR-03`** | **ローカル本棚検索応答性**                            | 5,000 冊規模の蔵書データに対し、本棚一覧表示・五十音ソート・タグ/コレクション絞り込み・インクリメンタル検索がネットワーク通信ゼロ（100% IndexedDB 完結）かつ **50ms 以内（目標 10ms 台）** で応答すること。（検証分担・計測範囲: 50ms 基準はインメモリ検索・ソート・コレクション評価計算［UT 厳格アサート `< 50ms`］に適用し、Playwright IT［`SCN-08` / `SCN-09`］は SwiftShader 未仮想化 500 カード DOM 描画込みの参考実測［通信ゼロ＋健全性上限 `< 500ms`］として検証する。`v0.2` では自動通信ゼロ［`SCN-05`］および N+1 クエリ回避［UT］を担保し、5,000 冊規模ベンチマーク計測は `v0.3` にて実施済み［`HO-14` Resolved］、`v0.4` の高速図書館 UX・仮想化導入時にも回帰検証する［`HO-15` で追跡］）                                                                                                                                |
 | **`NFR-04`** | **API レート制限回避・閲覧優先制御**                  | バックグラウンド表紙 WebP 抽出は「ビューポート内即時優先 ＋ 画面外は最大 **2 冊/秒** の低速キュー」で実行し、公開書誌 API（NDL サーチ / AniList / Google Books）はプロバイダ別最小間隔制御（NDL/Google Books `1s`・AniList `2s`）および `429`/`5xx` バックオフを適用すること。またリーダー（`SCR-03`）起動中および Fast-Path 通信中は、バックグラウンド表紙抽出および進行中の公開書誌 API リクエストを即座に一時停止・中断（プリエンプション）して Rate Limit と帯域競合を防ぐこと。                                                                                                                                                                                                                                                                                                                                                 |
 | **`NFR-05`** | **ゼロコンフィグ動作・PCレス実機診断・APK上書き互換** | 外部認証情報（`.env.local` や Google OAuth、Android 署名 Secrets）が未設定の PR / ローカル開発環境でも全ビルド・単体テスト・Storybook VRT・Playwright IT・`ci.yml` (`android-compile`) が 100% PASS すること。一方、配布 APK ビルド（`build-android.yml` / `release.yml`）は固定署名キーストアと共通単調増加 `versionCode`（[architecture.md §6](architecture.md#6-android-ビルド署名バージョン管理リリース自動化契約ac-apk-0105)）によりアンインストール不要の上書き更新を保証すること。また実機トラブル時は `Bearer` トークンや API キーを自動マスク（`[REDACTED]`）したオンメモリ診断ログを 1 タップでクリップボードへコピーできること。                                                                                                                                                                                          |
 
@@ -173,7 +186,7 @@ related_tests:
 | **Phase 3: Walking Skeleton (PoC)**                           | ローカル ZIP 一時オープン → Worker 解凍・Zero-Copy 転送 → 生 WebGL2 単ページ Mipmap 描画＋前後めくり＋L1 `bitmap.close()` 解放の垂直スライス実証（Issue/PR/Gate7 通し検証）                                                                                                                                                                                                                                                                                                             | 1 Issue（PoC 垂直スライス）                                                                                                                                                                    | **Completed** |
 | **`v0.1`: 完成版コアリーダーエンジン**                        | 固定署名＆単調増加 `versionCode` による APK 上書き更新基盤の上で、4GB超 ZIP64・CP932・高解像度画像を Fast-Path＋10MB先読み、L1(5P)/L2(80MB) キャッシュ、見開き・1ページずらし、白黒レベル/シャープネス補正、シークバー＆自動レジューム付きで完読可能にする                                                                                                                                                                                                                              | 5 Issues（①Android APK 上書き更新対応、②ZIP64/CP932/`zipIndexCache`、③先読み/L2/Epoch、④見開き/`MAX_TEXTURE_SIZE`、⑤自炊シェーダー/基本UI/レジューム）＋ 完了承認 `#66` (`v0.1.0`)             | **Completed** |
 | **`v0.2`: Google Drive 連携 ＆ 最小仮想本棚（日常実用 MVP）** | Google OAuth 認証、指定ルートフォルダ配下のフルスキャン＆`changes` 差分同期、ファイル名パーサーによるシリーズ本棚 UI、2段優先度表紙 WebP 抽出により Google Drive 上での日常読書を開始可能にする                                                                                                                                                                                                                                                                                         | 4 Issues（①OAuth/DriveReader、②指定フォルダ同期/パーサー/目次キャッシュ、③本棚・シリーズ詳細・設定UI、④表紙WebP抽出キュー＆プリエンプション）＋ 完了承認 `#106` (`v0.2.0`)                     | **Completed** |
-| **`v0.3`: 公開書誌 API・検索ダイアログ・コレクション基盤**    | `CapacitorHttp` 経由で NDLサーチ / AniList / Google Books から書誌を取得・再選択でき（ルートフォルダ単位の書誌連携 ON/OFF 対応）、正確な五十音ソート・10ms 台の複合検索・ヘッダー検索ダイアログ・カスタム/スマートコレクション基盤を実現する                                                                                                                                                                                                                                            | 4 Issues（①書誌3種クライアント＋ルート単位の書誌連携 ON/OFF、②名寄せ＆候補再選択・編集ロックUI、③五十音ソート・10ms 複合検索＆ヘッダー 🔍 検索ダイアログ、④カスタム/スマートコレクション基盤） |    Planned    |
+| **`v0.3`: 公開書誌 API・検索ダイアログ・コレクション基盤**    | `CapacitorHttp` 経由で NDLサーチ / AniList / Google Books から書誌を取得・再選択でき（ルートフォルダ単位の書誌連携 ON/OFF 対応）、正確な五十音ソート・10ms 台の複合検索・ヘッダー検索ダイアログ・カスタム/スマートコレクション基盤を実現する                                                                                                                                                                                                                                            | 4 Issues（①書誌3種クライアント＋ルート単位の書誌連携 ON/OFF、②名寄せ＆候補再選択・編集ロックUI、③五十音ソート・10ms 複合検索＆ヘッダー 🔍 検索ダイアログ、④カスタム/スマートコレクション基盤） |  In Progress  |
 | **`v0.4`: 個人用「高速図書館」本棚 UX 刷新**                  | 縦画面メインで「個人用の高速図書館」体験を実現する：第 0 層書庫エントランス（`driveSyncRoots` 単位の館ゲート・ホーム復帰）、90°回転集密書架、左右 2 分割ナビ、階層ダイブ（L1↔L2）、棚板平置き上下スクロール＆仮想化（1,000 作品対応）、検索からの「棚へ →」ワープ、および VRT 2 パターン最適化（本棚系：スマホ縦＋タブレット縦／リーダー系：スマホ縦＋タブレット横）。※UI・動きの参考モック: [bookshelf-kinetic-library-mock.html](../../reference/bookshelf-kinetic-library-mock.html) | 3〜4 Issues（①第 0 層書庫エントランス＆館メタ設定、②90°回転集密書架・左右 2 分割ナビ・階層ダイブ、③棚板平置きスクロール＆仮想化・検索からの棚ワープ・VRT 2 パターン最適化）                    |    Planned    |
 | **`v0.5`: 自炊リーダー UX 完成**                              | オートクロップ、作品別プリセット、見開きカバー半裁、ピンチ/ダブルタップ/ルーペ拡大、タップ領域変更、音量キー/リモコンめくり、サムネイル付きシーク＆Undo Jump、次巻連続遷移、メモ付きしおりを完備する                                                                                                                                                                                                                                                                                    | 4 Issues（①オートクロップ/作品別プリセット、②表紙半裁/表紙ページ変更、③拡大操作/タップ領域/音量キー、④サムネイルシーク/Undo/次巻遷移/しおり）                                                  |    Planned    |
 | **`v1.0`: 複数端末同期 ＆ 蔵書健全性チェック（正式版）**      | Google Drive `appDataFolder` を用いた複数端末 LWW 自動同期（進捗・書誌・コレクション・設定）および欠巻・未所持新刊・重複アーカイブ検出を備え、最初の正式リリース（`v1.0.0`）へ到達する                                                                                                                                                                                                                                                                                                  | 3 Issues（①`appDataFolder` バックアップ・復元基盤、②複数端末 LWW マージ同期、③欠巻・新刊・重複アーカイブ検出）                                                                                 |    Planned    |

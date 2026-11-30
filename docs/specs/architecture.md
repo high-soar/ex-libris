@@ -3,7 +3,7 @@ type: spec-architecture
 title: "4層＋マルチスレッドアーキテクチャと共通インターフェース契約"
 description: "Streaming & Provider・Engine Worker・Storage・Viewer & Bridge の4層責務境界、Zero-Copy 転送、メモリ予算定数、および TypeScript コア契約の正本"
 status: "Review (#126)"
-updated: "2026-11-29"
+updated: "2026-11-30"
 tags:
   [
     architecture,
@@ -42,6 +42,9 @@ related_tests:
   - src/app/serviceContext.test.ts
   - src/bridges/app/capacitorAppBridge.test.ts
   - src/bridges/app/mockAppBridge.test.ts
+  - src/bridges/http/capacitorMetadataHttpClient.test.ts
+  - src/bridges/http/metadataHttpErrors.test.ts
+  - src/bridges/http/mockMetadataHttpClient.test.ts
   - src/diagnostics/diagnosticLogger.test.ts
   - src/engine/constants.test.ts
   - src/engine/cache/L2ByteCache.test.ts
@@ -73,6 +76,11 @@ related_tests:
   - src/providers/gdrive/googleDriveSyncClient.test.ts
   - src/providers/gdrive/mockDriveSyncClient.test.ts
   - src/providers/gdrive/driveSyncEngine.test.ts
+  - src/providers/metadata/metadataRequestController.test.ts
+  - src/providers/metadata/xmlParser.test.ts
+  - src/providers/metadata/ndlMetadataClient.test.ts
+  - src/providers/metadata/anilistMetadataClient.test.ts
+  - src/providers/metadata/googleBooksMetadataClient.test.ts
   - src/providers/metadata/metadataMatcher.test.ts
   - src/providers/metadata/MetadataEnrichmentSchedulerCore.test.ts
   - src/shared/bookshelf/bookshelfSearchEngine.test.ts
@@ -93,6 +101,7 @@ related_tests:
   - src/storage/repositories/collectionsRepository.test.ts
   - src/storage/repositories/driveSyncMetaRepository.test.ts
   - src/storage/repositories/driveSyncRootsRepository.test.ts
+  - src/storage/repositories/metadataSettingsRepository.test.ts
   - src/storage/repositories/seriesRepository.test.ts
   - src/storage/repositories/volumesRepository.test.ts
   - src/storage/repositories/zipIndexCacheRepository.test.ts
