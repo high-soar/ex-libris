@@ -35,6 +35,7 @@ related_tests:
   - src/storage/db.test.ts
   - src/shared/bookshelf/bookshelfSearchEngine.test.ts
   - src/features/bookshelf/bookshelfUiStateStore.test.ts
+  - src/features/bookshelf/BookshelfToolbar.test.tsx
   - src/features/bookshelf/BookshelfSearchModal.test.tsx
   - src/features/bookshelf/BookshelfPage.test.tsx
   - src/features/series-detail/SeriesSummaryCard.test.tsx
@@ -117,12 +118,17 @@ related_tests:
 3. **`src/storage/repositories/collectionsRepository.ts`（新設・Layer 3 Repository）**:
    - 内部 FIFO Promise キューで全操作を直列化し、`now` / `idGenerator` を DI 可能とする。
    - `listActiveCollections()`: `deletedAt === null` を `sortOrder` 昇順 → `createdAt` 昇順 → `id` 昇順で返す。必須フィールド型不正レコードのみ除外・削除（`smartFilterJson` の内容破損はレコードを保持して上位で安全フォールバックする）。
-   - `createManualCollection(name)` / `createSmartCollection(name, criteria)` / `renameCollection(id, name)` / `updateSmartCollectionFilter(id, criteria)` / `moveCollectionOrder(id, direction: "up" | "down")` / `softDeleteCollection(id)`（単一 `rw` トランザクションで `collections` と紐づく全アクティブ `seriesCollections` をカスケード論理削除）/ `listActiveMemberships()` / `listCollectionIdsBySeriesId(seriesId)` / `setSeriesCollections(seriesId, targetCollectionIds)`（単一 `rw` トランザクションで手動棚の追加・Tombstone 復活［元 `addedAt` 維持］・論理削除を一括同期）。
+   - `createManualCollection(name)` / `createSmartCollection(name, criteria)`: 名称バリデーション不正・同名重複・スマート棚空条件時は例外送出。`sortOrder` はアクティブ最大 `+ 1`（0 件時 `0`）。
+   - `renameCollection(id, name)`: 未存在・削除済み ID は `null` 返却、名称不正・重複時は例外送出。
+   - `updateSmartCollectionFilter(id, criteria)`: 未存在・削除済み ID は `null` 返却、`kind !== "smart"` または空条件は例外送出。
+   - `moveCollectionOrder(id, direction: "up" | "down")`: 戻り値 `Promise<boolean>`。先頭 `"up"`・末尾 `"down"`・未存在/削除済み ID は `updatedAt` 非変更の no-op で `false` を返す。隣接 2 行の `sortOrder` が同値（将来 LWW 同期衝突等）の場合はアクティブ棚全体を `0, 1, 2, ...` へ連番正規化しつつ対象 2 行の順序を入れ替え、変更行の `updatedAt = now` を更新して `true` を返す。
+   - `softDeleteCollection(id)`: 戻り値 `Promise<boolean>`。未存在・削除済みは `updatedAt` 非変更の no-op で `false`。アクティブ行は単一 `rw` トランザクションで `collections` と紐づく全アクティブ `seriesCollections` をカスケード論理削除して `true` を返す。
+   - `listActiveMemberships()` / `listCollectionIdsBySeriesId(seriesId)` / `setSeriesCollections(seriesId, targetCollectionIds)`: 入力 `targetCollectionIds` を重複排除し、アクティブかつ `kind === "manual"` の ID のみへ安全にフィルタ（`smart`・削除済み・未存在 ID は無視）した上で、単一 `rw` トランザクションで追加・Tombstone 復活（元 `addedAt` 維持）・論理削除を一括同期する。
 4. **DI / Store 拡張**:
    - `src/features/bookshelf/bookshelfUiStateStore.ts`: `selectedCollectionId: string | null`・`setSelectedCollectionId(collectionId: string | null)` を追加し、`resetBookshelfUiState()` で `null` 初期化。
    - `src/app/serviceContext.ts` / `src/app/ServiceProvider.tsx` / `src/types.ts`: `collectionsRepo` を DI 配線し、`shouldExposeResetTestDb()` ガード下で `window.__exLibrisServices.collectionsRepo` へ公開する。
 
-### 3.2 `SCR-01` コレクションピルバー・棚管理モーダル・`BookshelfSearchModal` スマート棚保存/編集 ＆ VRT（MK-2）
+### 3.2 `SCR-01` コレクションピルバー・棚管理モーダル・`BookshelfToolbar`・`BookshelfSearchModal` スマート棚保存/編集 ＆ VRT（MK-2）
 
 1. **`src/features/bookshelf/BookshelfCollectionBar.tsx`（新設・1 対 1 `.stories.tsx` / `.test.tsx`）**:
    - `data-testid="bookshelf-collection-bar"` に横スクロール可能なピル群を配置する：
@@ -133,9 +139,11 @@ related_tests:
    - `isOpen === false` 時は `null`（閉鎖 Story のみ `tags: ["skip-vrt"]`）。`useModalFocusTrap({ isOpen, containerRef, fallbackFocusRef })`・`role="dialog"`・`aria-modal="true"`・保存中（`isSaving`）は閉鎖抑止、`!isSaving` 時は `Escape`/バックドロップ/閉じるボタンで閉鎖。
    - 新規手動コレクション作成行（`data-testid="collection-create-name-input"`, `data-testid="collection-create-submit-button"`）およびインラインエラー表示（`role="alert"`, `data-testid="collection-manager-error"`）。
    - 登録済みコレクション一覧（`data-testid="collection-manager-item"`, 0 件時は案内表示 `data-testid="collection-manager-empty"`）：種別バッジ（`手動` / `スマート`）・該当件数・条件破損バッジ（`条件破損`）・上/下移動ボタン（`data-testid="collection-move-up-button"` / `collection-move-down-button"`）・リネームボタン（インライン入力＋保存/キャンセル）・スマート棚のみ「条件を編集」ボタン（`data-testid="collection-edit-filter-button"`）・削除ボタン（押下でインライン確認「本当に削除」`data-testid="collection-confirm-delete-button"` / 「キャンセル」を展開）。
-3. **`src/features/bookshelf/BookshelfSearchModal.tsx` 拡張**:
+3. **`src/features/bookshelf/BookshelfToolbar.tsx` 拡張**:
+   - オプショナル Prop `isCollectionFiltered?: boolean`（既定 `false`）を追加し、`hasActiveBookshelfFilter(appliedFilter) || isCollectionFiltered` のときに `data-testid="bookshelf-series-count"` を `絞り込み中: ${filteredSeriesCount} / 全 ${totalSeriesCount} 作品（${filteredVolumeCount} / ${totalVolumeCount} 冊）` 表記へ切り替える（`BookshelfToolbar.stories.tsx` / `BookshelfToolbar.test.tsx` および VRT を更新）。
+4. **`src/features/bookshelf/BookshelfSearchModal.tsx` 拡張**:
    - 通常モード時：フッターに **「スマート棚として保存」ボタン**（`data-testid="bookshelf-search-save-smart-button"`、`hasActiveBookshelfFilter(criteria) && !isSavingSmartCollection` 時活性）を追加。押下で名称入力インラインフォーム（`data-testid="bookshelf-search-smart-name-input"`, 保存 `data-testid="bookshelf-search-smart-save-confirm-button"`, キャンセル）を展開し、エラー時は `role="alert"` `data-testid="bookshelf-search-smart-error"` を表示。
-   - 編集モード時（`editingSmartCollection?: { readonly id: string; readonly name: string } | null`）：ヘッダーに編集中スマート棚名バナーを表示し、フッターに **「スマート棚を更新」ボタン**（`data-testid="bookshelf-search-update-smart-button"`、`hasActiveBookshelfFilter(criteria) && !isSavingSmartCollection` 時活性）を表示する。保存中はモーダル閉鎖を抑止する。
+   - 編集モード時（`editingSmartCollection?: { readonly id: string; readonly name: string } | null`）：ヘッダーに編集中スマート棚名バナーを表示し、フッターは **「本棚に適用」「スマート棚として保存」を非表示** として **「条件をリセット」** と **「スマート棚を更新」ボタン**（`data-testid="bookshelf-search-update-smart-button"`、`hasActiveBookshelfFilter(criteria) && !isSavingSmartCollection` 時活性）を表示する。保存中はモーダル閉鎖を抑止する。
 
 ### 3.3 `SCR-02` コレクション所属 UI・`SCR-01` `BookshelfPage` 統合 ＆ VRT（MK-3）
 
@@ -148,9 +156,10 @@ related_tests:
 3. **`src/features/bookshelf/BookshelfPage.tsx`**:
    - `loadShelfData()` で `collectionsRepo.listActiveCollections()` および `collectionsRepo.listActiveMemberships()` を並列取得し、破損スマート棚を検出した場合は `diagnosticLogger.warn("bookshelf", ...)` へ記録する。
    - `selectedCollectionId` がアクティブコレクション一覧に存在しない場合（削除直後や外部変化）は `null`（`すべて`）へ自動リセットする。
-   - `BookshelfCollectionBar`（分岐 A に配置）、`CollectionManagerModal`、および `BookshelfSearchModal`（スマート棚保存＆管理モーダルからの編集モード遷移）を統合する。
+   - `BookshelfCollectionBar`（分岐 A に配置）、`BookshelfToolbar`（`isCollectionFiltered={selectedCollection !== null}` を伝達）、`CollectionManagerModal`、および `BookshelfSearchModal`（通常モード＋編集モード）を統合する。
    - フィルタ評価を `filterSeriesByCollectionAndCriteria`（AND 併用）へ統合し、選択中コレクションが破損スマート棚の場合または 0 件の場合は適切な空案内（破損時は「条件を編集」導線付き）を表示する。
-   - コレクション保存中は `setBackBlocked(true)`（優先度 1）、`isSearchModalOpen || isCollectionManagerOpen` で背面 `inert` および `onRegisterModalBack` 優先度 2 を統合制御する（検索モーダル編集モードから閉じた場合は管理モーダルへ戻るか安全に閉鎖）。
+   - **単一モーダル排他 ＆ スマート棚編集モード状態分離**: `CollectionManagerModal` または破損 0 件案内の「条件を編集」押下時は `CollectionManagerModal` を閉じて `BookshelfSearchModal`（編集モード）を単一モーダルで開く。編集対象条件は `bookshelfUiStateStore.searchDraftFilter` を汚染しない独立ローカル状態 `editingSmartCriteria`（有効時は `parsedCriteria`、破損時は `EMPTY_BOOKSHELF_FILTER_CRITERIA` で初期化）を使用し、プレビューは常に全有効シリーズ（`seriesItems`）を対象とする。編集モードの閉鎖・更新完了時は全モーダルを閉鎖（`editingSmartCollection = null`）し、`fallbackFocusRef` でフォーカスを `manageButtonRef` へ復帰する（通常検索モードは `searchButtonRef` へ復帰）。
+   - コレクション保存中は `setBackBlocked(true)`（優先度 1）、`isSearchModalOpen || isCollectionManagerOpen` で背面 `inert` および `onRegisterModalBack` 優先度 2 を統合制御する。
    - `BookshelfPageInitialSnapshot` にオプショナルな `collections`・`memberships`・`selectedCollectionId`・`collectionManagerOpen` を追加し、1280px / 375px VRT を決定論化する。
 
 ### 3.4 Playwright IT `SCN-09` 新設・5,000 冊回帰・全シナリオ回帰・アーカイブ（Step 4 IT）
@@ -167,13 +176,13 @@ related_tests:
 
 ## 4. テスト計画（4層 TDD・100% カバレッジ・VRT・IT）
 
-| レイヤー / 区分              | 対象モジュール・検証観点                                                                                                                                                                                                                                                                                                      |
-| :--------------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Layer 3 Storage UT**       | `collectionsRepository.test.ts`（FIFO 直列化・作成/重複拒否/文字数上限・リネーム・スマート条件更新・↑↓ `sortOrder` スワップ＆`updatedAt`・単一 `rw` カスケード論理削除・`setSeriesCollections` Tombstone 復活＆元 `addedAt` 維持・破損 `smartFilterJson` 非削除保護・`resetTestDb`）                                          |
-| **Layer 4 Pure Logic UT**    | `collectionFilterCodec.test.ts`（シリアライズ・`__proto__`/`constructor`/`prototype` 汚染遮断・不正 JSON/型/空条件フォールバック・名称正規化）、`collectionEvaluation.test.ts`（手動/スマート/破損/失効ルート評価・AND 併用・**5,000 冊 `< 50ms` 回帰ベンチマーク**）                                                         |
-| **Layer 4 Store / DI UT**    | `bookshelfUiStateStore.test.ts`（`selectedCollectionId` 保持・リセット）、`ServiceProvider.test.tsx`（`collectionsRepo` DI・テスト公開）                                                                                                                                                                                      |
-| **Layer 4 UI / VRT**         | `BookshelfCollectionBar.test.tsx`、`CollectionManagerModal.test.tsx`、`BookshelfSearchModal.test.tsx`、`BookshelfPage.test.tsx`、`SeriesCollectionsModal.test.tsx`、`SeriesSummaryCard.test.tsx`、`SeriesDetailPage.test.tsx`（全件 1 対 1 `.stories.tsx`・親子 `vi.spyOn` 完全分離・100% カバレッジ・1280px/375px VRT PASS） |
-| **Playwright IT (`SCN-09`)** | `test/it/bookshelf-collections.spec.ts` 新設（CRUD・`SCR-02` 所属・スマート棚保存/編集・AND 併用・破損/汚染耐性・優先度 1/2 戻る・5,000 冊通信ゼロ＆応答計測）＋ 既存 `SCN-01`〜`SCN-08` 全件回帰 100% PASS                                                                                                                   |
+| レイヤー / 区分              | 対象モジュール・検証観点                                                                                                                                                                                                                                                                                                                                                     |
+| :--------------------------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Layer 3 Storage UT**       | `collectionsRepository.test.ts`（FIFO 直列化・作成/重複拒否/文字数上限・リネーム/未存在 `null`・スマート条件更新/非スマート拒否・↑↓ 端 no-op＆隣接同値 `sortOrder` 連番正規化・単一 `rw` カスケード論理削除/未存在 `false`・`setSeriesCollections` 非手動/削除済み/未存在 ID フィルタ＆Tombstone 復活＆元 `addedAt` 維持・破損 `smartFilterJson` 非削除保護・`resetTestDb`） |
+| **Layer 4 Pure Logic UT**    | `collectionFilterCodec.test.ts`（シリアライズ・`__proto__`/`constructor`/`prototype` 汚染遮断・不正 JSON/型/空条件フォールバック・名称正規化）、`collectionEvaluation.test.ts`（手動/スマート/破損/失効ルート評価・AND 併用・**5,000 冊 `< 50ms` 回帰ベンチマーク**）                                                                                                        |
+| **Layer 4 Store / DI UT**    | `bookshelfUiStateStore.test.ts`（`selectedCollectionId` 保持・リセット）、`ServiceProvider.test.tsx`（`collectionsRepo` DI・テスト公開）                                                                                                                                                                                                                                     |
+| **Layer 4 UI / VRT**         | `BookshelfCollectionBar.test.tsx`、`CollectionManagerModal.test.tsx`、`BookshelfToolbar.test.tsx`、`BookshelfSearchModal.test.tsx`、`BookshelfPage.test.tsx`、`SeriesCollectionsModal.test.tsx`、`SeriesSummaryCard.test.tsx`、`SeriesDetailPage.test.tsx`（全件 1 対 1 `.stories.tsx`・親子 `vi.spyOn` 完全分離・100% カバレッジ・1280px/375px VRT PASS）                   |
+| **Playwright IT (`SCN-09`)** | `test/it/bookshelf-collections.spec.ts` 新設（CRUD・`SCR-02` 所属・スマート棚保存/編集・AND 併用・破損/汚染耐性・優先度 1/2 戻る・5,000 冊通信ゼロ＆応答計測）＋ 既存 `SCN-01`〜`SCN-08` 全件回帰 100% PASS                                                                                                                                                                  |
 
 ---
 
@@ -186,7 +195,7 @@ related_tests:
 
 ### 5.2 実装 Sub-issue 分割計画（Step 2 マージ後に起票）
 
-1. **MK-1**: `collectionFilterCodec.ts`（プロトタイプ汚染耐性・名称バリデーション）・`collectionEvaluation.ts`（AND 併用・5,000 冊 `< 50ms` 回帰ベンチマーク）・`collectionsRepository.ts`（FIFO・単一 `rw` カスケード論理削除・Tombstone 復活）・`bookshelfUiStateStore` / `ServiceProvider` DI 拡張（TDD・100% カバレッジ）
-2. **MK-2**: `BookshelfCollectionBar`・`CollectionManagerModal` 新設 ＋ `BookshelfSearchModal` スマート棚保存/編集モード拡張（1 対 1 Story/UT・`useModalFocusTrap`・1280px/375px VRT）
-3. **MK-3**: `SCR-02` `SeriesCollectionsModal` 新設＆`SeriesSummaryCard`/`SeriesDetailPage` 統合 ＋ `SCR-01` `BookshelfPage` コレクション統合（AND 併用・優先度 1/2 制御・背面 `inert`・1280px/375px VRT）
+1. **MK-1**: `collectionFilterCodec.ts`（プロトタイプ汚染耐性・名称バリデーション）・`collectionEvaluation.ts`（AND 併用・5,000 冊 `< 50ms` 回帰ベンチマーク）・`collectionsRepository.ts`（FIFO・単一 `rw` カスケード論理削除・Tombstone 復活・境界契約）・`bookshelfUiStateStore` / `ServiceProvider` DI 拡張（TDD・100% カバレッジ）
+2. **MK-2**: `BookshelfCollectionBar`・`CollectionManagerModal` 新設 ＋ `BookshelfToolbar`（`isCollectionFiltered` 絞り込み件数表示）・`BookshelfSearchModal` スマート棚保存/編集モード拡張（1 対 1 Story/UT・`useModalFocusTrap`・1280px/375px VRT）
+3. **MK-3**: `SCR-02` `SeriesCollectionsModal` 新設＆`SeriesSummaryCard`/`SeriesDetailPage` 統合 ＋ `SCR-01` `BookshelfPage` コレクション統合（AND 併用・単一モーダル排他・独立 `editingSmartCriteria`・優先度 1/2 制御・背面 `inert`・1280px/375px VRT）
 4. **Step 4 IT**: Playwright `SCN-09`（`test/it/bookshelf-collections.spec.ts`）新設・5,000 冊通信ゼロ＆応答回帰計測・全シナリオ回帰 PASS・差分仕様アーカイブ移動（`Closes #126`）
