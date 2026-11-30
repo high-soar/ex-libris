@@ -22,6 +22,7 @@ const {
   EmptyResults,
   SmartSaveReady,
   EditingSmartCollection,
+  EditingSmartCollectionWithMissingRoot,
   SavingSmartCollection,
   SmartCollectionError,
   Closed,
@@ -520,5 +521,48 @@ describe("BookshelfSearchModal", () => {
     const errorEl = screen.getByTestId("bookshelf-search-smart-error");
     expect(errorEl).toHaveAttribute("role", "alert");
     expect(errorEl).toHaveTextContent("スマート棚の更新に失敗しました。");
+  });
+
+  it("失効済み rootFolderId 保持時はフォールバック選択肢を表示し全ルート再選択で onChangeCriteria が発火すること (AC-BS-20, R1-20)", async () => {
+    const user = userEvent.setup();
+    const onChangeCriteria = vi.fn();
+
+    render(
+      <EditingSmartCollectionWithMissingRoot
+        onChangeCriteria={onChangeCriteria}
+      />,
+    );
+
+    const rootSelect = screen.getByTestId(
+      "bookshelf-search-root-select",
+    ) as HTMLSelectElement;
+    expect(rootSelect.value).toBe("root-deleted");
+    const fallbackOption = within(rootSelect).getByRole("option", {
+      name: "無効または未登録のルート（root-deleted）",
+    });
+    expect(fallbackOption).toHaveAttribute("value", "root-deleted");
+
+    await user.selectOptions(rootSelect, "");
+    expect(onChangeCriteria).toHaveBeenLastCalledWith({
+      ...EMPTY_BOOKSHELF_FILTER_CRITERIA,
+      rootFolderId: null,
+    });
+  });
+
+  it("スマート棚編集モードの50件超過時はスマート棚更新経由の案内文言を表示すること (AC-BS-15, AC-BS-20, R1-20)", () => {
+    const overflowItems = OverflowPreview.args?.matchedItems ?? [];
+    render(
+      <EditingSmartCollection
+        matchedItems={overflowItems}
+        totalSeriesCount={120}
+      />,
+    );
+
+    expect(screen.queryByTestId("bookshelf-search-apply-button")).toBeNull();
+    expect(
+      screen.getByTestId("bookshelf-search-overflow-notice"),
+    ).toHaveTextContent(
+      "他 5 件の結果があります。「スマート棚を更新」してピル選択すると本棚で全件確認できます",
+    );
   });
 });

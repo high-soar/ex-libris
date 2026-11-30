@@ -333,4 +333,19 @@ describe("SeriesCollectionsModal", () => {
     expect(checkboxes[0]).not.toBeChecked();
     expect(checkboxes[1]).toBeChecked();
   });
+
+  it("バックドロップに有効な Tailwind クラスを用いフッター下部にセーフエリアパディングを付与すること (R1-21)", () => {
+    render(<Default />);
+
+    const backdrop = screen.getByTestId("series-collections-backdrop");
+    expect(backdrop).toHaveClass("bg-slate-950/80");
+    expect(backdrop).not.toHaveClass("backdrop-blur-xs");
+
+    const dialog = screen.getByRole("dialog", { name: "コレクション設定" });
+    const footer = dialog.querySelector("footer");
+    expect(footer).not.toBeNull();
+    expect(footer?.style.paddingBottom).toBe(
+      "calc(1.25rem + env(safe-area-inset-bottom, 0px))",
+    );
+  });
 });

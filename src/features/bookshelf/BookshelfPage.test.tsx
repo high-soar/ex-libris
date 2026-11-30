@@ -3815,4 +3815,13 @@ describe("BookshelfPage", () => {
       await flushMicrotasks();
     });
   });
+
+  it("SCR-01 の main 要素下部に Android Edge-to-Edge セーフエリアパディングが付与されていること (R1-21)", async () => {
+    await renderAndFlush(<WithSeriesGrid />);
+    const main = document.querySelector("main");
+    expect(main).not.toBeNull();
+    expect(main?.style.paddingBottom).toBe(
+      "calc(2rem + env(safe-area-inset-bottom, 0px))",
+    );
+  });
 });
