@@ -52,6 +52,10 @@ import {
   hasActiveBookshelfFilter,
   searchAndSortSeries,
 } from "../../shared/bookshelf/bookshelfSearchEngine";
+import type {
+  CollectionRecord,
+  SeriesCollectionRecord,
+} from "../../storage/types";
 import {
   type BookshelfRootOption,
   type BookshelfSeriesCardItem,
@@ -63,6 +67,10 @@ export interface BookshelfPageInitialSnapshot {
   readonly driveSetupState: DriveSetupBannerState;
   readonly seriesItems: readonly BookshelfSeriesCardItem[];
   readonly activeRoots?: readonly BookshelfRootOption[];
+  readonly collections?: readonly CollectionRecord[];
+  readonly memberships?: readonly SeriesCollectionRecord[];
+  readonly selectedCollectionId?: string | null;
+  readonly collectionManagerOpen?: boolean;
   readonly sortOrder?: BookshelfSortOrder;
   readonly appliedFilter?: BookshelfFilterCriteria;
   readonly searchModalOpen?: boolean;
