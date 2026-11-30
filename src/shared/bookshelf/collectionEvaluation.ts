@@ -2,12 +2,16 @@ import type {
   CollectionRecord,
   SeriesCollectionRecord,
 } from "../../storage/types";
-import type {
-  BookshelfFilterCriteria,
-  SearchableSeriesItem,
-  SeriesSearchIndex,
+import {
+  matchesFilterCriteria,
+  searchAndSortSeries,
+  tokenizeSearchQuery,
+  type BookshelfFilterCriteria,
+  type SearchableSeriesItem,
+  type SeriesSearchIndex,
 } from "./bookshelfSearchEngine";
-import type { BookshelfSortOrder } from "./seriesOrdering";
+import { parseSmartFilterJson } from "./collectionFilterCodec";
+import { sortSeriesItems, type BookshelfSortOrder } from "./seriesOrdering";
 
 export interface EvaluatedCollectionItem {
   readonly collection: CollectionRecord;
@@ -19,8 +23,19 @@ export interface EvaluatedCollectionItem {
 export function buildMembershipSeriesMap(
   memberships: readonly SeriesCollectionRecord[],
 ): ReadonlyMap<string, ReadonlySet<string>> {
-  void memberships;
-  return new Map();
+  const map = new Map<string, Set<string>>();
+  for (const membership of memberships) {
+    if (membership.deletedAt !== null) {
+      continue;
+    }
+    let seriesSet = map.get(membership.collectionId);
+    if (!seriesSet) {
+      seriesSet = new Set<string>();
+      map.set(membership.collectionId, seriesSet);
+    }
+    seriesSet.add(membership.seriesId);
+  }
+  return map;
 }
 
 export function evaluateCollectionItem<T extends SearchableSeriesItem>(
@@ -28,13 +43,53 @@ export function evaluateCollectionItem<T extends SearchableSeriesItem>(
   collection: CollectionRecord,
   membershipMap: ReadonlyMap<string, ReadonlySet<string>>,
 ): EvaluatedCollectionItem {
-  void index;
-  void membershipMap;
+  if (collection.kind === "manual") {
+    const memberSet = membershipMap.get(collection.id);
+    if (!memberSet || memberSet.size === 0) {
+      return {
+        collection,
+        isBrokenSmartFilter: false,
+        parsedCriteria: null,
+        seriesCount: 0,
+      };
+    }
+
+    let seriesCount = 0;
+    for (const entry of index.entries) {
+      if (memberSet.has(entry.item.seriesId)) {
+        seriesCount += 1;
+      }
+    }
+    return {
+      collection,
+      isBrokenSmartFilter: false,
+      parsedCriteria: null,
+      seriesCount,
+    };
+  }
+
+  const parsed = parseSmartFilterJson(collection.smartFilterJson);
+  if (parsed.status === "invalid") {
+    return {
+      collection,
+      isBrokenSmartFilter: true,
+      parsedCriteria: null,
+      seriesCount: 0,
+    };
+  }
+
+  const tokens = tokenizeSearchQuery(parsed.criteria.query);
+  let seriesCount = 0;
+  for (const entry of index.entries) {
+    if (matchesFilterCriteria(entry, parsed.criteria, tokens)) {
+      seriesCount += 1;
+    }
+  }
   return {
     collection,
     isBrokenSmartFilter: false,
-    parsedCriteria: null,
-    seriesCount: 0,
+    parsedCriteria: parsed.criteria,
+    seriesCount,
   };
 }
 
@@ -47,10 +102,44 @@ export function filterSeriesByCollectionAndCriteria<
   appliedFilter: BookshelfFilterCriteria,
   sortOrder: BookshelfSortOrder,
 ): T[] {
-  void index;
-  void selectedCollection;
-  void membershipMap;
-  void appliedFilter;
-  void sortOrder;
-  return [];
+  if (selectedCollection === null) {
+    return searchAndSortSeries(index, appliedFilter, sortOrder);
+  }
+
+  const appliedTokens = tokenizeSearchQuery(appliedFilter.query);
+
+  if (selectedCollection.kind === "manual") {
+    const memberSet = membershipMap.get(selectedCollection.id);
+    if (!memberSet || memberSet.size === 0) {
+      return [];
+    }
+
+    const matched: T[] = [];
+    for (const entry of index.entries) {
+      if (
+        memberSet.has(entry.item.seriesId) &&
+        matchesFilterCriteria(entry, appliedFilter, appliedTokens)
+      ) {
+        matched.push(entry.item);
+      }
+    }
+    return sortSeriesItems(matched, sortOrder);
+  }
+
+  const parsed = parseSmartFilterJson(selectedCollection.smartFilterJson);
+  if (parsed.status === "invalid") {
+    return [];
+  }
+
+  const smartTokens = tokenizeSearchQuery(parsed.criteria.query);
+  const matched: T[] = [];
+  for (const entry of index.entries) {
+    if (
+      matchesFilterCriteria(entry, parsed.criteria, smartTokens) &&
+      matchesFilterCriteria(entry, appliedFilter, appliedTokens)
+    ) {
+      matched.push(entry.item);
+    }
+  }
+  return sortSeriesItems(matched, sortOrder);
 }
