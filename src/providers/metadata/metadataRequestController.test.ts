@@ -363,4 +363,60 @@ describe("MetadataRequestController", () => {
       }),
     ).resolves.toMatchObject({ bodyText: "fast" });
   });
+
+  it("リトライ待機がプロバイダ最小間隔（AniList 2000ms）を下回らず、Retry-After: 0 でも最小間隔を順守する (R1-13, AC-MD-05)", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-11-30T00:00:00.000Z"));
+
+    const httpClient = new MockMetadataHttpClient();
+    const attemptTimes503: number[] = [];
+    const attemptTimesRetryAfter0: number[] = [];
+
+    httpClient.setResponse("https://anilist/503", () => {
+      attemptTimes503.push(Date.now());
+      if (attemptTimes503.length === 1) {
+        return { status: 503 };
+      }
+      return { status: 200, bodyText: "recovered-503" };
+    });
+
+    httpClient.setResponse("https://anilist/retry-after-0", () => {
+      attemptTimesRetryAfter0.push(Date.now());
+      if (attemptTimesRetryAfter0.length === 1) {
+        return { status: 429, headers: { "Retry-After": "0" } };
+      }
+      return { status: 200, bodyText: "recovered-ra0" };
+    });
+
+    const controller = new MetadataRequestController({ httpClient });
+
+    // 1. AniList 503 初回リトライ: backoff 1000ms ではなく最小間隔 2000ms 待機すること
+    const p1 = controller.request("anilist", {
+      url: "https://anilist/503",
+      method: "POST",
+    });
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(attemptTimes503).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1_000);
+    await expect(p1).resolves.toMatchObject({ bodyText: "recovered-503" });
+    expect(attemptTimes503).toHaveLength(2);
+    expect(attemptTimes503[1] - attemptTimes503[0]).toBeGreaterThanOrEqual(
+      2_000,
+    );
+
+    // 2. AniList 429 Retry-After: 0 でも最小間隔 2000ms を待機すること
+    await vi.advanceTimersByTimeAsync(2_000);
+    const p2 = controller.request("anilist", {
+      url: "https://anilist/retry-after-0",
+      method: "POST",
+    });
+    await vi.advanceTimersByTimeAsync(1_999);
+    expect(attemptTimesRetryAfter0).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1);
+    await expect(p2).resolves.toMatchObject({ bodyText: "recovered-ra0" });
+    expect(attemptTimesRetryAfter0).toHaveLength(2);
+    expect(
+      attemptTimesRetryAfter0[1] - attemptTimesRetryAfter0[0],
+    ).toBeGreaterThanOrEqual(2_000);
+  });
 });

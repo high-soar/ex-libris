@@ -1740,4 +1740,111 @@ describe("CoverExtractionSchedulerCore", () => {
 
     scheduler.dispose();
   });
+
+  it("バックオフ待機中のsyncQueue()で待機を即時中断して再開し、キュー空化時はidleへ復帰すること (R1-19)", async () => {
+    await seedEnabledRoot("root-1");
+    await db.series.put(makeSeries({ id: "s-1" }));
+    const zipBytes = makeZipBytes();
+    await db.volumes.put(
+      makeVolume(zipBytes.byteLength, {
+        id: "v-bo-1",
+        driveFileId: "df-bo-1",
+        volumeNumber: 1,
+      }),
+    );
+
+    let mode: "fail" | "recover" = "fail";
+    const backoffSignals: AbortSignal[] = [];
+    const enteredBackoff = createDeferred<void>();
+
+    const scheduler = new CoverExtractionSchedulerCore(
+      createBaseDeps(zipBytes, {
+        now: () => 10_000,
+        sleep: (_ms, signal) => {
+          backoffSignals.push(signal);
+          enteredBackoff.resolve();
+          return new Promise<void>((resolve) => {
+            if (signal.aborted) {
+              resolve();
+              return;
+            }
+            signal.addEventListener("abort", () => resolve(), { once: true });
+          });
+        },
+        createRangeReader: (volume) => ({
+          sourceId: `gdrive:${volume.driveFileId}`,
+          totalSize: volume.fileSize,
+          async readRange(offset, length) {
+            if (mode === "fail") {
+              throw new ZipArchiveError("READ_ERROR", "offline");
+            }
+            const end = Math.min(offset + length, zipBytes.byteLength);
+            return zipBytes.subarray(offset, end);
+          },
+        }),
+      }),
+    );
+
+    // 1. バックオフ待機中に回復して syncQueue() → 即時中断＆再開して ready 完了
+    await scheduler.syncQueue();
+    await enteredBackoff.promise;
+    expect(scheduler.getSnapshot().phase).toBe("backoff");
+    expect(backoffSignals[0]?.aborted).toBe(false);
+
+    mode = "recover";
+    scheduler.setViewportVolumeIds("bookshelf", new Set(["v-bo-1"]));
+    await scheduler.syncQueue();
+    expect(backoffSignals[0]?.aborted).toBe(true);
+    await vi.waitFor(() => {
+      expect(scheduler.getSnapshot().readyCount).toBe(1);
+      expect(scheduler.getSnapshot().phase).toBe("idle");
+    });
+    scheduler.dispose();
+
+    // 2. バックオフ待機中に有効ルート無効化でキューが空になった状態で syncQueue() → 即時 idle 復帰
+    await resetTestDb();
+    await seedEnabledRoot("root-1");
+    await db.series.put(makeSeries({ id: "s-1" }));
+    await db.volumes.put(
+      makeVolume(zipBytes.byteLength, {
+        id: "v-bo-empty",
+        driveFileId: "df-bo-empty",
+        volumeNumber: 1,
+      }),
+    );
+
+    const emptyBackoffSignals: AbortSignal[] = [];
+    const enteredEmptyBackoff = createDeferred<void>();
+    const emptyScheduler = new CoverExtractionSchedulerCore(
+      createBaseDeps(zipBytes, {
+        sleep: (_ms, signal) => {
+          emptyBackoffSignals.push(signal);
+          enteredEmptyBackoff.resolve();
+          return new Promise<void>((resolve) => {
+            signal.addEventListener("abort", () => resolve(), { once: true });
+          });
+        },
+        createRangeReader: (volume) => ({
+          sourceId: `gdrive:${volume.driveFileId}`,
+          totalSize: volume.fileSize,
+          async readRange() {
+            throw new ZipArchiveError("READ_ERROR", "offline");
+          },
+        }),
+      }),
+    );
+
+    await emptyScheduler.syncQueue();
+    await enteredEmptyBackoff.promise;
+    expect(emptyScheduler.getSnapshot().phase).toBe("backoff");
+
+    await db.driveSyncRoots.update("root-1", { enabled: 0 });
+    await emptyScheduler.syncQueue();
+    expect(emptyBackoffSignals[0]?.aborted).toBe(true);
+    expect(emptyScheduler.getSnapshot()).toMatchObject({
+      phase: "idle",
+      pendingCount: 0,
+    });
+    emptyScheduler.dispose();
+  });
 });

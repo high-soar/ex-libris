@@ -92,59 +92,15 @@ export interface AnilistMetadataClientOptions {
   readonly logger?: DiagnosticLogger;
 }
 
-interface AnilistGraphqlError {
-  readonly message?: string;
-  readonly status?: number;
-}
-
-interface AnilistTag {
-  readonly name?: string;
-  readonly rank?: number;
-  readonly isMediaSpoiler?: boolean;
-}
-
-interface AnilistStaffEdge {
-  readonly role?: string;
-  readonly node?: {
-    readonly name?: {
-      readonly native?: string | null;
-      readonly full?: string | null;
-    } | null;
-  } | null;
-}
-
-interface AnilistMedia {
-  readonly id?: number;
-  readonly title?: {
-    readonly native?: string | null;
-    readonly romaji?: string | null;
-    readonly english?: string | null;
-  } | null;
-  readonly status?: string | null;
-  readonly volumes?: number | null;
-  readonly genres?: readonly string[] | null;
-  readonly tags?: readonly AnilistTag[] | null;
-  readonly staff?: {
-    readonly edges?: readonly AnilistStaffEdge[] | null;
-  } | null;
-}
-
-interface AnilistResponsePayload {
-  readonly data?: {
-    readonly Page?: {
-      readonly media?: readonly AnilistMedia[] | null;
-    } | null;
-  } | null;
-  readonly errors?: readonly AnilistGraphqlError[] | null;
-}
-
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function normalizePublicationStatus(
-  status: string | null | undefined,
-): PublicationStatus {
+function readTrimmedString(value: unknown): string {
+  return typeof value === "string" ? value.trim() : "";
+}
+
+function normalizePublicationStatus(status: unknown): PublicationStatus {
   if (status === "RELEASING" || status === "HIATUS") {
     return "ongoing";
   }
@@ -154,23 +110,26 @@ function normalizePublicationStatus(
   return "unknown";
 }
 
-function extractAuthors(
-  edges: readonly AnilistStaffEdge[] | null | undefined,
-): string[] {
+function extractAuthors(edges: unknown): string[] {
   if (!Array.isArray(edges) || edges.length === 0) {
     return [];
   }
 
-  const primaryEdges = edges.filter(
+  const validEdges = edges.filter(isPlainObject);
+  const primaryEdges = validEdges.filter(
     (edge) =>
       typeof edge.role === "string" && AUTHOR_ROLE_PATTERN.test(edge.role),
   );
-  const targetEdges = primaryEdges.length > 0 ? primaryEdges : edges;
+  const targetEdges = primaryEdges.length > 0 ? primaryEdges : validEdges;
   const authors: string[] = [];
 
   for (const edge of targetEdges) {
-    const rawName = edge.node?.name?.native || edge.node?.name?.full || "";
-    const trimmed = rawName.trim();
+    const node = isPlainObject(edge.node) ? edge.node : null;
+    const name = node !== null && isPlainObject(node.name) ? node.name : null;
+    const trimmed =
+      name === null
+        ? ""
+        : readTrimmedString(name.native) || readTrimmedString(name.full);
     if (trimmed.length > 0 && !authors.includes(trimmed)) {
       authors.push(trimmed);
     }
@@ -179,10 +138,10 @@ function extractAuthors(
   return authors;
 }
 
-function extractTags(media: AnilistMedia): string[] {
+function extractTags(media: Record<string, unknown>): string[] {
   const tags: string[] = [];
-  const pushTag = (raw: string | undefined) => {
-    const trimmed = raw?.trim() ?? "";
+  const pushTag = (raw: unknown) => {
+    const trimmed = readTrimmedString(raw);
     if (trimmed.length === 0) {
       return;
     }
@@ -192,28 +151,31 @@ function extractTags(media: AnilistMedia): string[] {
     }
   };
 
-  for (const genre of media.genres ?? []) {
-    pushTag(genre);
+  if (Array.isArray(media.genres)) {
+    for (const genre of media.genres) {
+      pushTag(genre);
+    }
   }
 
-  for (const tag of media.tags ?? []) {
-    if (
-      tag.isMediaSpoiler !== true &&
-      typeof tag.rank === "number" &&
-      tag.rank >= 60
-    ) {
-      pushTag(tag.name);
+  if (Array.isArray(media.tags)) {
+    for (const tag of media.tags) {
+      if (
+        isPlainObject(tag) &&
+        tag.isMediaSpoiler !== true &&
+        typeof tag.rank === "number" &&
+        tag.rank >= 60
+      ) {
+        pushTag(tag.name);
+      }
     }
   }
 
   return tags;
 }
 
-function classifyGraphqlErrors(
-  errors: readonly AnilistGraphqlError[],
-): MetadataHttpError {
+function classifyGraphqlErrors(errors: readonly unknown[]): MetadataHttpError {
   const statuses = errors
-    .map((err) => err.status)
+    .map((err) => (isPlainObject(err) ? err.status : undefined))
     .filter((status): status is number => typeof status === "number");
 
   if (statuses.includes(429)) {
@@ -334,15 +296,17 @@ export class AnilistMetadataClient implements MetadataProviderClient {
       );
     }
 
-    const payload = parsed as AnilistResponsePayload;
-    const mediaList = payload.data?.Page?.media;
+    const dataObj = isPlainObject(parsed.data) ? parsed.data : null;
+    const pageObj =
+      dataObj !== null && isPlainObject(dataObj.Page) ? dataObj.Page : null;
+    const mediaList = pageObj !== null ? pageObj.media : undefined;
 
     if (
-      Array.isArray(payload.errors) &&
-      payload.errors.length > 0 &&
+      Array.isArray(parsed.errors) &&
+      parsed.errors.length > 0 &&
       !Array.isArray(mediaList)
     ) {
-      const gqlError = classifyGraphqlErrors(payload.errors);
+      const gqlError = classifyGraphqlErrors(parsed.errors);
       this.logger.warn(
         "metadata-anilist",
         `AniList GraphQL エラー (${gqlError.code} / ${gqlError.httpStatus})`,
@@ -356,21 +320,31 @@ export class AnilistMetadataClient implements MetadataProviderClient {
 
     const candidates: MetadataCandidate[] = [];
     for (const media of mediaList) {
+      if (!isPlainObject(media)) {
+        continue;
+      }
+      if (typeof media.id !== "number" || !Number.isFinite(media.id)) {
+        continue;
+      }
+      const titleObj = isPlainObject(media.title) ? media.title : null;
       const rawTitle =
-        media.title?.native?.trim() ||
-        media.title?.romaji?.trim() ||
-        media.title?.english?.trim() ||
-        "";
+        titleObj === null
+          ? ""
+          : readTrimmedString(titleObj.native) ||
+            readTrimmedString(titleObj.romaji) ||
+            readTrimmedString(titleObj.english);
       if (rawTitle.length === 0) {
         continue;
       }
+
+      const staffObj = isPlainObject(media.staff) ? media.staff : null;
 
       candidates.push({
         provider: "anilist",
         externalId: String(media.id),
         title: rawTitle,
         titleReading: null,
-        authors: extractAuthors(media.staff?.edges),
+        authors: extractAuthors(staffObj?.edges),
         publisher: null,
         label: null,
         tags: extractTags(media),

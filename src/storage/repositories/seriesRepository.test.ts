@@ -548,6 +548,24 @@ describe("DexieSeriesRepository", () => {
         updatedAt: 1_234,
       }),
       createValidSeries({
+        id: "s-unlocked-nf-1",
+        title: "該当なしテスト1",
+        titleReading: "しんよみ",
+        knownTotalVolumes: 12,
+        metadataStatus: "pending",
+        metadataLocked: false,
+        updatedAt: 1_234,
+      }),
+      createValidSeries({
+        id: "s-unlocked-nf-2",
+        title: "該当なしテスト2",
+        titleReading: "しんよみ",
+        knownTotalVolumes: 12,
+        metadataStatus: "pending",
+        metadataLocked: false,
+        updatedAt: 1_234,
+      }),
+      createValidSeries({
         id: "s-locked",
         metadataStatus: "pending",
         metadataLocked: true,
@@ -592,10 +610,13 @@ describe("DexieSeriesRepository", () => {
     });
 
     // not_found への更新（省略フィールド保持、updatedAt 非変更）
-    const notFoundOmitted = await repo.applyAutoEnrichedMetadata("s-unlocked", {
-      metadataStatus: "not_found",
-      titleReading: "   ",
-    });
+    const notFoundOmitted = await repo.applyAutoEnrichedMetadata(
+      "s-unlocked-nf-1",
+      {
+        metadataStatus: "not_found",
+        titleReading: "   ",
+      },
+    );
     expect(notFoundOmitted).toMatchObject({
       metadataStatus: "not_found",
       titleReading: "しんよみ",
@@ -603,15 +624,36 @@ describe("DexieSeriesRepository", () => {
       updatedAt: 1_234,
     });
 
-    const notFoundZero = await repo.applyAutoEnrichedMetadata("s-unlocked", {
-      metadataStatus: "not_found",
-      knownTotalVolumes: 0,
-    });
+    const notFoundZero = await repo.applyAutoEnrichedMetadata(
+      "s-unlocked-nf-2",
+      {
+        metadataStatus: "not_found",
+        knownTotalVolumes: 0,
+      },
+    );
     expect(notFoundZero).toMatchObject({
       metadataStatus: "not_found",
       knownTotalVolumes: null,
       updatedAt: 1_234,
     });
+
+    // 既に resolved / not_found の未ロック行（ロックなし手動編集済み含む）は上書きせず null を返す (R1-09)
+    expect(
+      await repo.applyAutoEnrichedMetadata("s-unlocked", {
+        metadataStatus: "resolved",
+        publisher: "古い自動補完で上書き不可",
+      }),
+    ).toBeNull();
+    expect((await repo.getById("s-unlocked"))?.publisher).toBe("講談社");
+    expect(
+      await repo.applyAutoEnrichedMetadata("s-unlocked-nf-1", {
+        metadataStatus: "resolved",
+        publisher: "not_found上書き不可",
+      }),
+    ).toBeNull();
+    expect((await repo.getById("s-unlocked-nf-1"))?.metadataStatus).toBe(
+      "not_found",
+    );
 
     // ロック済み・削除済み・未存在・空IDは null
     expect(
