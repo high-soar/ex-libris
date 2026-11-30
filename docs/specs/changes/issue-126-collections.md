@@ -43,6 +43,7 @@ related_tests:
   - src/features/bookshelf/BookshelfToolbar.test.tsx
   - src/features/bookshelf/BookshelfSearchModal.test.tsx
   - src/features/bookshelf/BookshelfPage.test.tsx
+  - src/features/series-detail/SeriesCollectionsModal.test.tsx
   - src/features/series-detail/SeriesSummaryCard.test.tsx
   - src/features/series-detail/SeriesDetailPage.test.tsx
   - src/app/ServiceProvider.test.tsx

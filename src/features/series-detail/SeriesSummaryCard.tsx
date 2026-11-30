@@ -1,6 +1,7 @@
 import { type ReactNode, type RefObject, useEffect, useState } from "react";
 import { CoverThumbnail } from "../../shared/ui/CoverThumbnail";
 import type {
+  CollectionRecord,
   SeriesExternalIds,
   SeriesRecord,
   VolumeRecord,
@@ -20,11 +21,15 @@ export interface SeriesSummaryCardProps {
   readonly volumeCount: number;
   readonly completedCount: number;
   readonly quickLaunch: QuickLaunchTarget;
+  readonly assignedCollections?: readonly CollectionRecord[];
   readonly isSavingMetadata?: boolean;
+  readonly isSavingCollections?: boolean;
   readonly metadataActionError?: string | null;
+  readonly collectionsButtonRef?: RefObject<HTMLButtonElement | null>;
   readonly openSearchButtonRef?: RefObject<HTMLButtonElement | null>;
   readonly openEditButtonRef?: RefObject<HTMLButtonElement | null>;
   readonly onQuickRead: (volumeId: string) => void;
+  readonly onOpenCollections?: () => void;
   readonly onOpenMetadataSearch: () => void;
   readonly onOpenMetadataEdit: () => void;
   readonly onToggleMetadataLock: () => void;
@@ -50,11 +55,15 @@ export function SeriesSummaryCard({
   volumeCount,
   completedCount,
   quickLaunch,
+  assignedCollections = [],
   isSavingMetadata = false,
+  isSavingCollections = false,
   metadataActionError = null,
+  collectionsButtonRef,
   openSearchButtonRef,
   openEditButtonRef,
   onQuickRead,
+  onOpenCollections,
   onOpenMetadataSearch,
   onOpenMetadataEdit,
   onToggleMetadataLock,
@@ -193,6 +202,22 @@ export function SeriesSummaryCard({
             </ul>
           )}
 
+          {assignedCollections.length > 0 && (
+            <ul
+              data-testid="series-detail-collections"
+              className="mt-2.5 flex flex-wrap items-center gap-1.5"
+            >
+              {assignedCollections.map((collection) => (
+                <li
+                  key={collection.id}
+                  className="rounded-full border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-medium text-emerald-200"
+                >
+                  {collection.name}
+                </li>
+              ))}
+            </ul>
+          )}
+
           {trimmedSynopsis.length > 0 && (
             <div className="mt-3 rounded-xl border border-slate-800/90 bg-slate-950/50 px-3 py-2.5">
               <p
@@ -240,6 +265,16 @@ export function SeriesSummaryCard({
               className="w-full touch-manipulation rounded-xl bg-indigo-500 px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-indigo-400 sm:w-auto"
             >
               {quickLaunch.seriesDetailLabel}
+            </button>
+            <button
+              ref={collectionsButtonRef}
+              type="button"
+              data-testid="series-open-collections-button"
+              disabled={isSavingMetadata || isSavingCollections}
+              onClick={onOpenCollections}
+              className="touch-manipulation rounded-xl border border-emerald-500/40 bg-emerald-500/15 px-3.5 py-2.5 text-xs font-medium text-emerald-200 transition-colors hover:bg-emerald-500/25 disabled:cursor-not-allowed disabled:opacity-40 sm:text-sm"
+            >
+              コレクション設定
             </button>
             <button
               ref={openSearchButtonRef}

@@ -234,9 +234,7 @@ export function CollectionManagerModal({
             value={createName}
             onChange={(event) => {
               setCreateName(event.currentTarget.value);
-              if (localError !== null) {
-                setLocalError(null);
-              }
+              clearErrors();
             }}
             placeholder="新しい手動コレクション名（1〜40文字）"
             className="min-w-0 flex-1 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-100 placeholder:text-slate-500 focus:border-indigo-400 focus:outline-none disabled:cursor-not-allowed disabled:opacity-50 sm:text-sm"
@@ -298,9 +296,10 @@ export function CollectionManagerModal({
                           maxLength={COLLECTION_NAME_MAX_LENGTH}
                           disabled={isSaving}
                           value={editingName}
-                          onChange={(event) =>
-                            setEditingName(event.currentTarget.value)
-                          }
+                          onChange={(event) => {
+                            setEditingName(event.currentTarget.value);
+                            clearErrors();
+                          }}
                           className="min-w-0 flex-1 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-100 focus:border-indigo-400 focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"
                         />
                         <div className="flex shrink-0 items-center gap-1.5">

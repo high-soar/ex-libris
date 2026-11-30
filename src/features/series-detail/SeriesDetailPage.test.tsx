@@ -45,12 +45,14 @@ import {
 } from "../../shared/sync/driveSyncStateStore";
 import { INITIAL_METADATA_ENRICHMENT_SNAPSHOT } from "../../shared/sync/metadataEnrichmentStateStore";
 import * as ViewportObserverModule from "../../shared/ui/useViewportVolumeObserver";
+import type { CollectionsRepository } from "../../storage/repositories/collectionsRepository";
 import type {
   SeriesRepository,
   UpdateManualMetadataInput,
 } from "../../storage/repositories/seriesRepository";
 import type { VolumesRepository } from "../../storage/repositories/volumesRepository";
 import type {
+  CollectionRecord,
   DriveSyncRootRecord,
   ReadingProgressRecord,
   SeriesRecord,
@@ -61,6 +63,7 @@ import {
   useBookshelfUiStateStore,
 } from "../bookshelf/bookshelfUiStateStore";
 import * as MetadataSearchModalModule from "./MetadataSearchModal";
+import * as SeriesCollectionsModalModule from "./SeriesCollectionsModal";
 import * as SeriesDetailEmptyStateModule from "./SeriesDetailEmptyState";
 import * as SeriesDetailHeaderModule from "./SeriesDetailHeader";
 import { SeriesDetailPage } from "./SeriesDetailPage";
@@ -76,6 +79,7 @@ const {
   WithCoverErrors,
   SearchModalOpen,
   EditModalOpen,
+  CollectionsModalOpen,
 } = composeStories(stories);
 
 function createSeries(overrides: Partial<SeriesRecord> = {}): SeriesRecord {
@@ -298,6 +302,24 @@ function createMockSeriesRepository(
   };
 }
 
+function createMockCollectionsRepository(
+  overrides: Partial<CollectionsRepository> = {},
+): CollectionsRepository {
+  return {
+    listActiveCollections: vi.fn().mockResolvedValue([]),
+    createManualCollection: vi.fn(),
+    createSmartCollection: vi.fn(),
+    renameCollection: vi.fn().mockResolvedValue(null),
+    updateSmartCollectionFilter: vi.fn().mockResolvedValue(null),
+    moveCollectionOrder: vi.fn().mockResolvedValue(false),
+    softDeleteCollection: vi.fn().mockResolvedValue(false),
+    listActiveMemberships: vi.fn().mockResolvedValue([]),
+    listCollectionIdsBySeriesId: vi.fn().mockResolvedValue([]),
+    setSeriesCollections: vi.fn().mockResolvedValue([]),
+    ...overrides,
+  };
+}
+
 function createMockServices(
   overrides: Partial<ServiceContextValue> = {},
 ): ServiceContextValue {
@@ -305,6 +327,7 @@ function createMockServices(
     googleAuthBridge: createMockGoogleAuthBridge(),
     seriesRepo: createMockSeriesRepository(),
     volumesRepo: createMockVolumesRepository(),
+    collectionsRepo: createMockCollectionsRepository(),
     driveSyncRootsRepo: {
       listActive: vi.fn().mockResolvedValue([createRoot()]),
       countEnabled: vi.fn().mockResolvedValue(1),
@@ -377,6 +400,9 @@ describe("SeriesDetailPage", () => {
   let editModalSpy: MockInstance<
     typeof SeriesMetadataEditModalModule.SeriesMetadataEditModal
   >;
+  let collectionsModalSpy: MockInstance<
+    typeof SeriesCollectionsModalModule.SeriesCollectionsModal
+  >;
   let viewportObserverSpy: MockInstance<
     typeof ViewportObserverModule.useViewportVolumeObserver
   >;
@@ -402,6 +428,9 @@ describe("SeriesDetailPage", () => {
       .mockImplementation(() => null);
     editModalSpy = vi
       .spyOn(SeriesMetadataEditModalModule, "SeriesMetadataEditModal")
+      .mockImplementation(() => null);
+    collectionsModalSpy = vi
+      .spyOn(SeriesCollectionsModalModule, "SeriesCollectionsModal")
       .mockImplementation(() => null);
     viewportObserverSpy = vi.spyOn(
       ViewportObserverModule,
@@ -1985,5 +2014,363 @@ describe("SeriesDetailPage", () => {
     );
 
     expect(services).toBeDefined();
+  });
+
+  it("CollectionsModalOpen Story を同期描画し、手動コレクション読込・作成・所属保存・優先度1/2戻る・エラー・アンマウント耐性を検証する (AC-SD-13, AC-SD-14)", async () => {
+    const { unmount: unmountStory } = render(<CollectionsModalOpen />);
+    expect(screen.getByTestId("series-detail-main-content")).toHaveAttribute(
+      "inert",
+    );
+    expect(collectionsModalSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        isOpen: true,
+        seriesTitle: "ダンジョン飯",
+        assignedCollectionIds: ["col-fav"],
+        isSaving: false,
+        errorMessage: null,
+      }),
+      undefined,
+    );
+    unmountStory();
+    summarySpy.mockClear();
+    collectionsModalSpy.mockClear();
+
+    const manualCol: CollectionRecord = {
+      id: "col-fav",
+      name: "お気に入り",
+      kind: "manual",
+      smartFilterJson: null,
+      sortOrder: 0,
+      createdAt: 1_730_000_000_000,
+      updatedAt: 1_730_000_000_000,
+      deletedAt: null,
+    };
+    const smartCol: CollectionRecord = {
+      id: "col-smart",
+      name: "未読ファンタジー",
+      kind: "smart",
+      smartFilterJson:
+        '{"version":1,"criteria":{"query":"","rootFolderId":null,"readStatus":"unread","tags":["ファンタジー"]}}',
+      sortOrder: 1,
+      createdAt: 1_730_000_100_000,
+      updatedAt: 1_730_000_100_000,
+      deletedAt: null,
+    };
+    const createdCol: CollectionRecord = {
+      id: "col-new",
+      name: "週末イッキ読み",
+      kind: "manual",
+      smartFilterJson: null,
+      sortOrder: 2,
+      createdAt: 1_730_000_200_000,
+      updatedAt: 1_730_000_200_000,
+      deletedAt: null,
+    };
+
+    const collectionsRepo = createMockCollectionsRepository({
+      listActiveCollections: vi.fn().mockResolvedValue([manualCol, smartCol]),
+      listCollectionIdsBySeriesId: vi.fn().mockResolvedValue(["col-fav"]),
+      createManualCollection: vi
+        .fn()
+        .mockResolvedValueOnce(createdCol)
+        .mockRejectedValueOnce(new Error("同名重複エラー")),
+      setSeriesCollections: vi
+        .fn()
+        .mockResolvedValueOnce(["col-fav", "col-new"])
+        .mockRejectedValueOnce(new Error("DB保存エラー")),
+    });
+    const services = createMockServices({ collectionsRepo });
+    const router = createMockRouter();
+    const onRegisterModalBack = vi.fn();
+
+    render(
+      <ServiceContext.Provider value={services}>
+        <RouterContext.Provider value={router}>
+          <SeriesDetailPage
+            seriesId="series-1"
+            onRegisterModalBack={onRegisterModalBack}
+          />
+        </RouterContext.Provider>
+      </ServiceContext.Provider>,
+    );
+
+    await waitFor(() => expect(summarySpy).toHaveBeenCalled());
+    // manual のみ抽出され assignedCollections に渡されること
+    expect(summarySpy.mock.calls.at(-1)![0].assignedCollections).toEqual([
+      manualCol,
+    ]);
+    expect(collectionsModalSpy.mock.calls.at(-1)![0].manualCollections).toEqual(
+      [manualCol],
+    );
+
+    // モーダルを開く -> inert=true & onRegisterModalBack 登録
+    act(() => {
+      summarySpy.mock.calls.at(-1)![0].onOpenCollections?.();
+    });
+    expect(collectionsModalSpy.mock.calls.at(-1)![0].isOpen).toBe(true);
+    expect(screen.getByTestId("series-detail-main-content")).toHaveAttribute(
+      "inert",
+    );
+    // モーダル表示中の重複オープンは無視
+    act(() => {
+      summarySpy.mock.calls.at(-1)![0].onOpenCollections?.();
+    });
+
+    // 優先度 2 の戻るコールバックでモーダルのみ閉じる
+    const registeredBack = onRegisterModalBack.mock.calls.at(-1)![0] as
+      (() => void) | null;
+    expect(registeredBack).toBeTypeOf("function");
+    act(() => {
+      registeredBack!();
+    });
+    expect(collectionsModalSpy.mock.calls.at(-1)![0].isOpen).toBe(false);
+
+    // 再度開いてその場新規作成（成功）＆ 失敗 -> onClearError
+    act(() => {
+      summarySpy.mock.calls.at(-1)![0].onOpenCollections?.();
+    });
+    let createdResult: CollectionRecord | null = null;
+    await act(async () => {
+      createdResult = await collectionsModalSpy.mock.calls
+        .at(-1)![0]
+        .onQuickCreateManualCollection("週末イッキ読み");
+    });
+    expect(createdResult).toEqual(createdCol);
+    expect(collectionsModalSpy.mock.calls.at(-1)![0].manualCollections).toEqual(
+      [manualCol, createdCol],
+    );
+
+    await act(async () => {
+      createdResult = await collectionsModalSpy.mock.calls
+        .at(-1)![0]
+        .onQuickCreateManualCollection("重複名");
+    });
+    expect(createdResult).toBeNull();
+    expect(collectionsModalSpy.mock.calls.at(-1)![0].errorMessage).toBe(
+      "同名重複エラー",
+    );
+
+    act(() => {
+      collectionsModalSpy.mock.calls.at(-1)![0].onClearError?.();
+    });
+    expect(collectionsModalSpy.mock.calls.at(-1)![0].errorMessage).toBeNull();
+
+    // 所属保存（成功） -> モーダルが閉じて assignedCollections 更新
+    await act(async () => {
+      await collectionsModalSpy.mock.calls
+        .at(-1)![0]
+        .onSave(["col-fav", "col-new"]);
+    });
+    expect(collectionsModalSpy.mock.calls.at(-1)![0].isOpen).toBe(false);
+    expect(summarySpy.mock.calls.at(-1)![0].assignedCollections).toEqual([
+      manualCol,
+      createdCol,
+    ]);
+
+    // 所属保存（失敗） -> モーダルは開いたままエラー表示
+    act(() => {
+      summarySpy.mock.calls.at(-1)![0].onOpenCollections?.();
+    });
+    await act(async () => {
+      await collectionsModalSpy.mock.calls.at(-1)![0].onSave(["col-fav"]);
+    });
+    expect(collectionsModalSpy.mock.calls.at(-1)![0].isOpen).toBe(true);
+    expect(collectionsModalSpy.mock.calls.at(-1)![0].errorMessage).toContain(
+      "コレクション設定の保存に失敗しました",
+    );
+
+    // 閉じるコールバックで閉鎖
+    act(() => {
+      collectionsModalSpy.mock.calls.at(-1)![0].onClose();
+    });
+    expect(collectionsModalSpy.mock.calls.at(-1)![0].isOpen).toBe(false);
+  });
+
+  it("コレクション作成・保存中の優先度1ブロック・再実行ガード・アンマウント耐性を検証する (AC-SD-14)", async () => {
+    let resolveCreate!: (val: CollectionRecord) => void;
+    let rejectCreate!: (err: Error) => void;
+    let resolveSave!: (val: readonly string[]) => void;
+    let rejectSave!: (err: Error) => void;
+
+    const router = createMockRouter();
+    const collectionsRepo = createMockCollectionsRepository({
+      createManualCollection: vi
+        .fn()
+        .mockImplementationOnce(
+          () =>
+            new Promise<CollectionRecord>((res) => {
+              resolveCreate = res;
+            }),
+        )
+        .mockImplementationOnce(
+          () =>
+            new Promise<CollectionRecord>((_res, rej) => {
+              rejectCreate = rej;
+            }),
+        ),
+      setSeriesCollections: vi
+        .fn()
+        .mockImplementationOnce(
+          () =>
+            new Promise<readonly string[]>((res) => {
+              resolveSave = res;
+            }),
+        )
+        .mockImplementationOnce(
+          () =>
+            new Promise<readonly string[]>((_res, rej) => {
+              rejectSave = rej;
+            }),
+        ),
+    });
+
+    const { unmount } = render(
+      <ServiceContext.Provider value={createMockServices({ collectionsRepo })}>
+        <RouterContext.Provider value={router}>
+          <SeriesDetailPage seriesId="series-1" />
+        </RouterContext.Provider>
+      </ServiceContext.Provider>,
+    );
+
+    await waitFor(() => expect(summarySpy).toHaveBeenCalled());
+    act(() => {
+      summarySpy.mock.calls.at(-1)![0].onOpenCollections?.();
+    });
+
+    // 保存開始 -> setBackBlocked(true) & 保存中の閉鎖・再実行は無視
+    let savePromise!: Promise<void> | void;
+    act(() => {
+      savePromise = collectionsModalSpy.mock.calls.at(-1)![0].onSave(["c1"]);
+    });
+    expect(router.setBackBlocked).toHaveBeenCalledWith(true);
+    expect(headerSpy.mock.calls.at(-1)![0].isBackBlocked).toBe(true);
+
+    act(() => {
+      collectionsModalSpy.mock.calls.at(-1)![0].onClose();
+    });
+    expect(collectionsModalSpy.mock.calls.at(-1)![0].isOpen).toBe(true);
+
+    // 保存中の再作成・再保存は無視
+    await act(async () => {
+      const skipped = await collectionsModalSpy.mock.calls
+        .at(-1)![0]
+        .onQuickCreateManualCollection("無視");
+      expect(skipped).toBeNull();
+      await collectionsModalSpy.mock.calls.at(-1)![0].onSave(["c2"]);
+    });
+    expect(collectionsRepo.setSeriesCollections).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      resolveSave(["c1"]);
+      await savePromise;
+    });
+    expect(router.setBackBlocked).toHaveBeenLastCalledWith(false);
+
+    // 作成中にアンマウントしても安全
+    act(() => {
+      summarySpy.mock.calls.at(-1)![0].onOpenCollections?.();
+    });
+    act(() => {
+      void collectionsModalSpy.mock.calls
+        .at(-1)![0]
+        .onQuickCreateManualCollection("アンマウント作成");
+    });
+    unmount();
+    await act(async () => {
+      resolveCreate({
+        id: "c-u",
+        name: "アンマウント作成",
+        kind: "manual",
+        smartFilterJson: null,
+        sortOrder: 0,
+        createdAt: 1,
+        updatedAt: 1,
+        deletedAt: null,
+      });
+      await Promise.resolve();
+    });
+
+    // 作成失敗・保存失敗中にアンマウントしても安全
+    summarySpy.mockClear();
+    collectionsModalSpy.mockClear();
+    const { unmount: unmount2 } = render(
+      <ServiceContext.Provider value={createMockServices({ collectionsRepo })}>
+        <RouterContext.Provider value={router}>
+          <SeriesDetailPage seriesId="series-1" />
+        </RouterContext.Provider>
+      </ServiceContext.Provider>,
+    );
+    await waitFor(() => expect(summarySpy).toHaveBeenCalled());
+    act(() => {
+      summarySpy.mock.calls.at(-1)![0].onOpenCollections?.();
+    });
+    act(() => {
+      void collectionsModalSpy.mock.calls
+        .at(-1)![0]
+        .onQuickCreateManualCollection("失敗作成");
+    });
+    unmount2();
+    await act(async () => {
+      rejectCreate(new Error("unmounted create error"));
+      await Promise.resolve();
+    });
+
+    summarySpy.mockClear();
+    collectionsModalSpy.mockClear();
+    const { unmount: unmount3 } = render(
+      <ServiceContext.Provider value={createMockServices({ collectionsRepo })}>
+        <RouterContext.Provider value={router}>
+          <SeriesDetailPage seriesId="series-1" />
+        </RouterContext.Provider>
+      </ServiceContext.Provider>,
+    );
+    await waitFor(() => expect(summarySpy).toHaveBeenCalled());
+    act(() => {
+      summarySpy.mock.calls.at(-1)![0].onOpenCollections?.();
+    });
+    act(() => {
+      void collectionsModalSpy.mock.calls.at(-1)![0].onSave(["c1"]);
+    });
+    unmount3();
+    await act(async () => {
+      rejectSave(new Error("unmounted save error"));
+      await Promise.resolve();
+    });
+
+    // 保存成功解決前にアンマウントしても安全
+    let resolveSaveUnmount!: (val: readonly string[]) => void;
+    const collectionsRepoResolveUnmount = createMockCollectionsRepository({
+      setSeriesCollections: vi.fn(
+        () =>
+          new Promise<readonly string[]>((res) => {
+            resolveSaveUnmount = res;
+          }),
+      ),
+    });
+    summarySpy.mockClear();
+    collectionsModalSpy.mockClear();
+    const { unmount: unmount4 } = render(
+      <ServiceContext.Provider
+        value={createMockServices({
+          collectionsRepo: collectionsRepoResolveUnmount,
+        })}
+      >
+        <RouterContext.Provider value={router}>
+          <SeriesDetailPage seriesId="series-1" />
+        </RouterContext.Provider>
+      </ServiceContext.Provider>,
+    );
+    await waitFor(() => expect(summarySpy).toHaveBeenCalled());
+    act(() => {
+      summarySpy.mock.calls.at(-1)![0].onOpenCollections?.();
+    });
+    act(() => {
+      void collectionsModalSpy.mock.calls.at(-1)![0].onSave(["c1"]);
+    });
+    unmount4();
+    await act(async () => {
+      resolveSaveUnmount(["c1"]);
+      await Promise.resolve();
+    });
   });
 });

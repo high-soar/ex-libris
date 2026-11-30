@@ -4,7 +4,11 @@ import { NoopCoverExtractionScheduler } from "../../engine/cover/CoverExtraction
 import { NoopMetadataEnrichmentScheduler } from "../../providers/metadata/MetadataEnrichmentSchedulerCore";
 import { RouterProvider } from "../../shared/router/RouterProvider";
 import type { LocalReadingHistoryItem } from "../../storage/repositories/readingProgressRepository";
-import type { VolumeRecord } from "../../storage/types";
+import type {
+  CollectionRecord,
+  SeriesCollectionRecord,
+  VolumeRecord,
+} from "../../storage/types";
 import { BookshelfPage } from "./BookshelfPage";
 import type { BookshelfSeriesCardItem } from "./bookshelfViewModel";
 
@@ -375,6 +379,115 @@ export const WithSearchModalOpen: Story = {
         readStatus: "all",
         tags: ["ファンタジー"],
       },
+      syncPhase: "completed",
+      lastSyncedAt: FIXED_SYNCED_AT,
+      recentHistory: [],
+    },
+  },
+};
+
+const SAMPLE_COLLECTIONS: readonly CollectionRecord[] = [
+  {
+    id: "col-fav",
+    name: "お気に入り",
+    kind: "manual",
+    smartFilterJson: null,
+    sortOrder: 0,
+    createdAt: 1_730_000_000_000,
+    updatedAt: 1_730_000_000_000,
+    deletedAt: null,
+  },
+  {
+    id: "col-smart-fantasy",
+    name: "ファンタジー棚",
+    kind: "smart",
+    smartFilterJson: JSON.stringify({
+      version: 1,
+      criteria: {
+        query: "",
+        rootFolderId: null,
+        readStatus: "all",
+        tags: ["ファンタジー"],
+      },
+    }),
+    sortOrder: 1,
+    createdAt: 1_730_000_100_000,
+    updatedAt: 1_730_000_100_000,
+    deletedAt: null,
+  },
+  {
+    id: "col-smart-broken",
+    name: "破損スマート棚",
+    kind: "smart",
+    smartFilterJson: "{invalid-json",
+    sortOrder: 2,
+    createdAt: 1_730_000_200_000,
+    updatedAt: 1_730_000_200_000,
+    deletedAt: null,
+  },
+];
+
+const SAMPLE_MEMBERSHIPS: readonly SeriesCollectionRecord[] = [
+  {
+    id: "col-fav:series-frieren",
+    collectionId: "col-fav",
+    seriesId: "series-frieren",
+    addedAt: 1_730_000_000_000,
+    updatedAt: 1_730_000_000_000,
+    deletedAt: null,
+  },
+];
+
+/** カスタム・スマートコレクションピルバー選択中の表示状態 */
+export const WithCollections: Story = {
+  name: "コレクション選択中（手動棚）",
+  args: {
+    initialSnapshot: {
+      driveSetupState: { kind: "ready" },
+      seriesItems: SAMPLE_SERIES_ITEMS,
+      activeRoots: SAMPLE_ACTIVE_ROOTS,
+      collections: SAMPLE_COLLECTIONS,
+      memberships: SAMPLE_MEMBERSHIPS,
+      selectedCollectionId: "col-fav",
+      sortOrder: "lastReadDesc",
+      syncPhase: "completed",
+      lastSyncedAt: FIXED_SYNCED_AT,
+      recentHistory: [],
+    },
+  },
+};
+
+/** 破損スマートコレクション選択時の警告・条件編集導線表示状態 */
+export const WithBrokenSmartCollection: Story = {
+  name: "破損スマート棚選択中（0件警告）",
+  args: {
+    initialSnapshot: {
+      driveSetupState: { kind: "ready" },
+      seriesItems: SAMPLE_SERIES_ITEMS,
+      activeRoots: SAMPLE_ACTIVE_ROOTS,
+      collections: SAMPLE_COLLECTIONS,
+      memberships: SAMPLE_MEMBERSHIPS,
+      selectedCollectionId: "col-smart-broken",
+      sortOrder: "lastReadDesc",
+      syncPhase: "completed",
+      lastSyncedAt: FIXED_SYNCED_AT,
+      recentHistory: [],
+    },
+  },
+};
+
+/** 棚を管理モーダルを開いた状態（背面 inert） */
+export const WithCollectionManagerOpen: Story = {
+  name: "棚を管理モーダル表示中",
+  args: {
+    initialSnapshot: {
+      driveSetupState: { kind: "ready" },
+      seriesItems: SAMPLE_SERIES_ITEMS,
+      activeRoots: SAMPLE_ACTIVE_ROOTS,
+      collections: SAMPLE_COLLECTIONS,
+      memberships: SAMPLE_MEMBERSHIPS,
+      collectionManagerOpen: true,
+      sortOrder: "lastReadDesc",
       syncPhase: "completed",
       lastSyncedAt: FIXED_SYNCED_AT,
       recentHistory: [],

@@ -48,6 +48,7 @@ import {
 } from "../../shared/sync/driveSyncStateStore";
 import * as ViewportObserverModule from "../../shared/ui/useViewportVolumeObserver";
 import { resetTestDb } from "../../storage/db";
+import type { CollectionsRepository } from "../../storage/repositories/collectionsRepository";
 import type { DriveSyncMetaRepository } from "../../storage/repositories/driveSyncMetaRepository";
 import type { DriveSyncRootsRepository } from "../../storage/repositories/driveSyncRootsRepository";
 import {
@@ -58,17 +59,21 @@ import {
 import type { SeriesRepository } from "../../storage/repositories/seriesRepository";
 import type { VolumesRepository } from "../../storage/repositories/volumesRepository";
 import type {
+  CollectionRecord,
   DriveSyncRootRecord,
+  SeriesCollectionRecord,
   SeriesRecord,
   VolumeRecord,
 } from "../../storage/types";
 import type { DriveSyncEngine } from "../../providers/gdrive/types";
 import { EMPTY_BOOKSHELF_FILTER_CRITERIA } from "../../shared/bookshelf/bookshelfSearchEngine";
+import * as BookshelfCollectionBarModule from "./BookshelfCollectionBar";
 import * as BookshelfHeaderModule from "./BookshelfHeader";
 import { BookshelfPage, type BookshelfPageProps } from "./BookshelfPage";
 import * as stories from "./BookshelfPage.stories";
 import * as BookshelfSearchModalModule from "./BookshelfSearchModal";
 import * as BookshelfToolbarModule from "./BookshelfToolbar";
+import * as CollectionManagerModalModule from "./CollectionManagerModal";
 import * as DriveSetupBannerModule from "./DriveSetupBanner";
 import * as DriveSyncEmptyStateModule from "./DriveSyncEmptyState";
 import * as LocalArchiveEmptyStateModule from "./LocalArchiveEmptyState";
@@ -94,6 +99,9 @@ const {
   WithActiveFilter,
   WithFilterEmptyState,
   WithSearchModalOpen,
+  WithCollections,
+  WithBrokenSmartCollection,
+  WithCollectionManagerOpen,
 } = composeStories(stories);
 
 interface Deferred<T> {
@@ -377,6 +385,24 @@ function createMockMetadataEnrichmentScheduler(
   };
 }
 
+function createMockCollectionsRepo(
+  overrides: Partial<CollectionsRepository> = {},
+): CollectionsRepository {
+  return {
+    listActiveCollections: vi.fn(async () => []),
+    createManualCollection: vi.fn(),
+    createSmartCollection: vi.fn(),
+    renameCollection: vi.fn(async () => null),
+    updateSmartCollectionFilter: vi.fn(async () => null),
+    moveCollectionOrder: vi.fn(async () => false),
+    softDeleteCollection: vi.fn(async () => false),
+    listActiveMemberships: vi.fn(async () => []),
+    listCollectionIdsBySeriesId: vi.fn(async () => []),
+    setSeriesCollections: vi.fn(async () => []),
+    ...overrides,
+  };
+}
+
 function TestServiceProvider({ children, ...props }: ServiceProviderProps) {
   const defaultsRef = useRef<{
     readingProgressRepo: ReadingProgressRepository;
@@ -384,6 +410,7 @@ function TestServiceProvider({ children, ...props }: ServiceProviderProps) {
     driveSyncRootsRepo: DriveSyncRootsRepository;
     seriesRepo: SeriesRepository;
     volumesRepo: VolumesRepository;
+    collectionsRepo: CollectionsRepository;
     driveSyncMetaRepo: DriveSyncMetaRepository;
     driveSyncEngine: DriveSyncEngine;
     coverExtractionScheduler: CoverExtractionScheduler;
@@ -396,6 +423,7 @@ function TestServiceProvider({ children, ...props }: ServiceProviderProps) {
       driveSyncRootsRepo: createMockDriveSyncRootsRepo(),
       seriesRepo: createMockSeriesRepo(),
       volumesRepo: createMockVolumesRepo(),
+      collectionsRepo: createMockCollectionsRepo(),
       driveSyncMetaRepo: createMockDriveSyncMetaRepo(),
       driveSyncEngine: createMockDriveSyncEngine(),
       coverExtractionScheduler: createMockCoverExtractionScheduler(),
@@ -415,6 +443,7 @@ function TestServiceProvider({ children, ...props }: ServiceProviderProps) {
       }
       seriesRepo={props.seriesRepo ?? defaults.seriesRepo}
       volumesRepo={props.volumesRepo ?? defaults.volumesRepo}
+      collectionsRepo={props.collectionsRepo ?? defaults.collectionsRepo}
       driveSyncMetaRepo={props.driveSyncMetaRepo ?? defaults.driveSyncMetaRepo}
       driveSyncEngine={props.driveSyncEngine ?? defaults.driveSyncEngine}
       coverExtractionScheduler={
@@ -441,6 +470,12 @@ describe("BookshelfPage", () => {
   let headerSpy: MockInstance<typeof BookshelfHeaderModule.BookshelfHeader>;
   let driveBannerSpy: MockInstance<
     typeof DriveSetupBannerModule.DriveSetupBanner
+  >;
+  let collectionBarSpy: MockInstance<
+    typeof BookshelfCollectionBarModule.BookshelfCollectionBar
+  >;
+  let collectionManagerSpy: MockInstance<
+    typeof CollectionManagerModalModule.CollectionManagerModal
   >;
   let toolbarSpy: MockInstance<typeof BookshelfToolbarModule.BookshelfToolbar>;
   let searchModalSpy: MockInstance<
@@ -476,6 +511,12 @@ describe("BookshelfPage", () => {
       .mockImplementation(() => null);
     driveBannerSpy = vi
       .spyOn(DriveSetupBannerModule, "DriveSetupBanner")
+      .mockImplementation(() => null);
+    collectionBarSpy = vi
+      .spyOn(BookshelfCollectionBarModule, "BookshelfCollectionBar")
+      .mockImplementation(() => null);
+    collectionManagerSpy = vi
+      .spyOn(CollectionManagerModalModule, "CollectionManagerModal")
       .mockImplementation(() => null);
     toolbarSpy = vi
       .spyOn(BookshelfToolbarModule, "BookshelfToolbar")
@@ -532,6 +573,20 @@ describe("BookshelfPage", () => {
       const lastCall = driveBannerSpy.mock.calls.at(-1);
       expect(lastCall).toBeDefined();
       return lastCall![0] as DriveSetupBannerModule.DriveSetupBannerProps;
+    };
+
+  const getLatestCollectionBarProps =
+    (): BookshelfCollectionBarModule.BookshelfCollectionBarProps => {
+      const lastCall = collectionBarSpy.mock.calls.at(-1);
+      expect(lastCall).toBeDefined();
+      return lastCall![0] as BookshelfCollectionBarModule.BookshelfCollectionBarProps;
+    };
+
+  const getLatestCollectionManagerProps =
+    (): CollectionManagerModalModule.CollectionManagerModalProps => {
+      const lastCall = collectionManagerSpy.mock.calls.at(-1);
+      expect(lastCall).toBeDefined();
+      return lastCall![0] as CollectionManagerModalModule.CollectionManagerModalProps;
     };
 
   const getLatestToolbarProps =
@@ -3038,5 +3093,726 @@ describe("BookshelfPage", () => {
     const headerRef = getLatestHeaderProps().searchButtonRef;
     expect(headerRef).toBeDefined();
     expect(getLatestSearchModalProps().fallbackFocusRef).toBe(headerRef);
+  });
+
+  it("コレクション関連 Story（WithCollections / WithBrokenSmartCollection / WithCollectionManagerOpen）を同期描画し、破損警告・単一モーダル排他を検証する (AC-BS-18, AC-BS-20, AC-BS-21)", () => {
+    const { unmount: unmountCol } = render(<WithCollections />);
+    expect(getLatestCollectionBarProps().selectedCollectionId).toBe("col-fav");
+    expect(getLatestToolbarProps().isCollectionFiltered).toBe(true);
+    expect(getLatestSeriesGridProps().items.map((i) => i.seriesId)).toEqual([
+      "series-frieren",
+    ]);
+    unmountCol();
+
+    const { unmount: unmountBroken } = render(<WithBrokenSmartCollection />);
+    expect(
+      screen.getByTestId("bookshelf-filter-empty-state"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByTestId("bookshelf-broken-collection-edit-button"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByTestId("bookshelf-filter-empty-show-all-button"),
+    ).toBeInTheDocument();
+    // 破損警告の「条件を編集」押下で編集モードの BookshelfSearchModal が開き、fallbackFocusRef は manageButtonRef になる
+    fireEvent.click(
+      screen.getByTestId("bookshelf-broken-collection-edit-button"),
+    );
+    expect(getLatestSearchModalProps().isOpen).toBe(true);
+    expect(getLatestSearchModalProps().editingSmartCollection).toEqual({
+      id: "col-smart-broken",
+      name: "破損スマート棚",
+    });
+    expect(getLatestSearchModalProps().criteria).toEqual(
+      EMPTY_BOOKSHELF_FILTER_CRITERIA,
+    );
+    expect(getLatestSearchModalProps().fallbackFocusRef).toBe(
+      getLatestCollectionBarProps().manageButtonRef,
+    );
+    fireEvent.click(
+      screen.getByTestId("bookshelf-filter-empty-show-all-button"),
+    );
+    expect(getLatestCollectionBarProps().selectedCollectionId).toBeNull();
+    unmountBroken();
+
+    const { unmount: unmountManager } = render(<WithCollectionManagerOpen />);
+    expect(getLatestCollectionManagerProps().isOpen).toBe(true);
+    expect(
+      screen.getByTestId("bookshelf-main-content").hasAttribute("inert"),
+    ).toBe(true);
+    unmountManager();
+  });
+
+  it("loadShelfDataでコレクション＆所属を並列読込し、破損WARN重複抑止・失効selectedCollectionId自動復帰・AND併用絞り込み・0件案内を検証する (AC-BS-18, AC-BS-20)", async () => {
+    const seriesA = createSampleSeriesRecord({
+      id: "series-a",
+      title: "葬送のフリーレン",
+      tags: ["ファンタジー"],
+    });
+    const seriesB = createSampleSeriesRecord({
+      id: "series-b",
+      title: "ダンジョン飯",
+      tags: ["ファンタジー", "グルメ"],
+    });
+    const volA = createSampleVolumeRecord({
+      id: "vol-a1",
+      seriesId: "series-a",
+      rootFolderId: "root-1",
+    });
+    const volB = createSampleVolumeRecord({
+      id: "vol-b1",
+      seriesId: "series-b",
+      rootFolderId: "root-1",
+    });
+
+    const manualCol: CollectionRecord = {
+      id: "col-manual",
+      name: "お気に入り",
+      kind: "manual",
+      smartFilterJson: null,
+      sortOrder: 0,
+      createdAt: 1,
+      updatedAt: 1,
+      deletedAt: null,
+    };
+    const emptyManualCol: CollectionRecord = {
+      id: "col-empty",
+      name: "空の手動棚",
+      kind: "manual",
+      smartFilterJson: null,
+      sortOrder: 1,
+      createdAt: 2,
+      updatedAt: 2,
+      deletedAt: null,
+    };
+    const smartCol: CollectionRecord = {
+      id: "col-smart",
+      name: "ファンタジー棚",
+      kind: "smart",
+      smartFilterJson: JSON.stringify({
+        version: 1,
+        criteria: {
+          query: "",
+          rootFolderId: null,
+          readStatus: "all",
+          tags: ["ファンタジー"],
+        },
+      }),
+      sortOrder: 2,
+      createdAt: 3,
+      updatedAt: 3,
+      deletedAt: null,
+    };
+    const brokenSmartCol: CollectionRecord = {
+      id: "col-broken",
+      name: "壊れた棚",
+      kind: "smart",
+      smartFilterJson: "{broken",
+      sortOrder: 3,
+      createdAt: 4,
+      updatedAt: 4,
+      deletedAt: null,
+    };
+    const memberships: readonly SeriesCollectionRecord[] = [
+      {
+        id: "col-manual:series-a",
+        collectionId: "col-manual",
+        seriesId: "series-a",
+        addedAt: 1,
+        updatedAt: 1,
+        deletedAt: null,
+      },
+    ];
+
+    // 存在しない selectedCollectionId を事前セット -> loadShelfData で null へ自動復帰すること
+    useBookshelfUiStateStore
+      .getState()
+      .setSelectedCollectionId("col-deleted-id");
+
+    const collectionsRepo = createMockCollectionsRepo({
+      listActiveCollections: vi.fn(async () => [
+        manualCol,
+        emptyManualCol,
+        smartCol,
+        brokenSmartCol,
+      ]),
+      listActiveMemberships: vi.fn(async () => memberships),
+    });
+
+    await renderAndFlush(
+      <TestServiceProvider
+        driveSyncRootsRepo={createMockDriveSyncRootsRepo({
+          listActive: vi.fn(async () => [
+            {
+              folderId: "root-1",
+              folderName: "Comics",
+              enabled: 1 as const,
+              metadataFetchEnabled: 1 as const,
+              addedAt: 1,
+              updatedAt: 1,
+              deletedAt: null,
+            },
+          ]),
+        })}
+        seriesRepo={createMockSeriesRepo({
+          listActive: vi.fn(async () => [seriesA, seriesB]),
+        })}
+        volumesRepo={createMockVolumesRepo({
+          listVisibleByEnabledRoots: vi.fn(async () => [volA, volB]),
+        })}
+        collectionsRepo={collectionsRepo}
+      >
+        <RouterProvider initialPath="/">
+          <BookshelfPage
+            initialDriveSetupState={{ kind: "ready" }}
+            initialRecentHistory={[]}
+          />
+        </RouterProvider>
+      </TestServiceProvider>,
+    );
+
+    expect(useBookshelfUiStateStore.getState().selectedCollectionId).toBeNull();
+    // 破損スマート棚の WARN が 1 回記録されること
+    const brokenWarns = diagnosticLogger
+      .getEntries()
+      .filter((entry) =>
+        entry.message.includes("破損したスマートコレクション"),
+      );
+    expect(brokenWarns).toHaveLength(1);
+
+    // 同一 updatedAt で再同期（completedSyncCount 増加）しても重複 WARN が出ないこと
+    await act(async () => {
+      useDriveSyncStateStore.setState((prev) => ({
+        ...prev,
+        completedSyncCount: prev.completedSyncCount + 1,
+      }));
+      await flushMicrotasks();
+    });
+    const brokenWarnsAfterReload = diagnosticLogger
+      .getEntries()
+      .filter((entry) =>
+        entry.message.includes("破損したスマートコレクション"),
+      );
+    expect(brokenWarnsAfterReload).toHaveLength(1);
+
+    // 手動コレクション選択 -> series-a のみ表示・isCollectionFiltered=true
+    act(() => {
+      getLatestCollectionBarProps().onSelectCollection("col-manual");
+    });
+    expect(getLatestToolbarProps().isCollectionFiltered).toBe(true);
+    expect(getLatestSeriesGridProps().items.map((i) => i.seriesId)).toEqual([
+      "series-a",
+    ]);
+
+    // 空手動コレクション選択（appliedFilter なし）-> 「すべての作品を表示」のみ表示
+    act(() => {
+      getLatestCollectionBarProps().onSelectCollection("col-empty");
+    });
+    expect(
+      screen.getByTestId("bookshelf-filter-empty-show-all-button"),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByTestId("bookshelf-filter-empty-clear-button"),
+    ).toBeNull();
+
+    // 「すべての作品を表示」押下で selectedCollectionId = null に復帰
+    fireEvent.click(
+      screen.getByTestId("bookshelf-filter-empty-show-all-button"),
+    );
+    expect(useBookshelfUiStateStore.getState().selectedCollectionId).toBeNull();
+    expect(getLatestSeriesGridProps().items).toHaveLength(2);
+
+    // スマートコレクション × appliedFilter の AND 併用（該当あり -> 該当なし）
+    act(() => {
+      getLatestCollectionBarProps().onSelectCollection("col-smart");
+    });
+    expect(getLatestSeriesGridProps().items).toHaveLength(2);
+
+    act(() => {
+      useBookshelfUiStateStore.getState().setAppliedFilter({
+        query: "ダンジョン",
+        rootFolderId: null,
+        readStatus: "all",
+        tags: [],
+      });
+    });
+    expect(getLatestSeriesGridProps().items.map((i) => i.seriesId)).toEqual([
+      "series-b",
+    ]);
+
+    // AND 併用で 0 件 -> 「絞り込みを解除」「すべての作品を表示」の双方を表示
+    act(() => {
+      useBookshelfUiStateStore.getState().setAppliedFilter({
+        query: "一致しない作品",
+        rootFolderId: null,
+        readStatus: "all",
+        tags: [],
+      });
+    });
+    expect(
+      screen.getByTestId("bookshelf-filter-empty-clear-button"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByTestId("bookshelf-filter-empty-show-all-button"),
+    ).toBeInTheDocument();
+  });
+
+  it("棚管理モーダル CRUD・スマート棚保存/編集（searchDraftFilter非汚染・単一モーダル排他）・優先度1/2戻る・エラー・アンマウント耐性を検証する (AC-BS-19, AC-BS-20, AC-BS-21)", async () => {
+    const seriesA = createSampleSeriesRecord({
+      id: "series-a",
+      title: "葬送のフリーレン",
+      tags: ["ファンタジー"],
+    });
+    const seriesB = createSampleSeriesRecord({
+      id: "series-b",
+      title: "AKIRA",
+      tags: ["SF"],
+    });
+    const volA = createSampleVolumeRecord({
+      id: "vol-a1",
+      seriesId: "series-a",
+      rootFolderId: "root-1",
+    });
+    const volB = createSampleVolumeRecord({
+      id: "vol-b1",
+      seriesId: "series-b",
+      rootFolderId: "root-1",
+    });
+
+    const manualCol: CollectionRecord = {
+      id: "col-manual",
+      name: "お気に入り",
+      kind: "manual",
+      smartFilterJson: null,
+      sortOrder: 0,
+      createdAt: 1,
+      updatedAt: 1,
+      deletedAt: null,
+    };
+    const smartCol: CollectionRecord = {
+      id: "col-smart",
+      name: "ファンタジー棚",
+      kind: "smart",
+      smartFilterJson: JSON.stringify({
+        version: 1,
+        criteria: {
+          query: "",
+          rootFolderId: null,
+          readStatus: "all",
+          tags: ["ファンタジー"],
+        },
+      }),
+      sortOrder: 1,
+      createdAt: 2,
+      updatedAt: 2,
+      deletedAt: null,
+    };
+
+    let currentCollections: readonly CollectionRecord[] = [manualCol, smartCol];
+    const onRegisterModalBack = vi.fn();
+
+    const collectionsRepo = createMockCollectionsRepo({
+      listActiveCollections: vi.fn(async () => currentCollections),
+      listActiveMemberships: vi.fn(async () => []),
+      createManualCollection: vi
+        .fn()
+        .mockImplementationOnce(async (name: string) => {
+          const next: CollectionRecord = {
+            ...manualCol,
+            id: "col-created",
+            name,
+            sortOrder: 2,
+          };
+          currentCollections = [...currentCollections, next];
+          return next;
+        })
+        .mockRejectedValueOnce(new Error("手動棚作成失敗")),
+      renameCollection: vi.fn(async (id: string, name: string) => {
+        currentCollections = currentCollections.map((c) =>
+          c.id === id ? { ...c, name } : c,
+        );
+        return currentCollections.find((c) => c.id === id) ?? null;
+      }),
+      moveCollectionOrder: vi.fn(async () => true),
+      softDeleteCollection: vi.fn(async (id: string) => {
+        currentCollections = currentCollections.filter((c) => c.id !== id);
+        return true;
+      }),
+      createSmartCollection: vi
+        .fn()
+        .mockImplementationOnce(async (name: string) => {
+          const next: CollectionRecord = {
+            ...smartCol,
+            id: "col-smart-new",
+            name,
+            sortOrder: 3,
+          };
+          currentCollections = [...currentCollections, next];
+          return next;
+        })
+        .mockRejectedValueOnce(new Error("スマート棚保存失敗")),
+      updateSmartCollectionFilter: vi.fn(async () => smartCol),
+    });
+
+    const { unmount } = await renderAndFlush(
+      <TestServiceProvider
+        driveSyncRootsRepo={createMockDriveSyncRootsRepo({
+          listActive: vi.fn(async () => [
+            {
+              folderId: "root-1",
+              folderName: "Comics",
+              enabled: 1 as const,
+              metadataFetchEnabled: 1 as const,
+              addedAt: 1,
+              updatedAt: 1,
+              deletedAt: null,
+            },
+          ]),
+        })}
+        seriesRepo={createMockSeriesRepo({
+          listActive: vi.fn(async () => [seriesA, seriesB]),
+        })}
+        volumesRepo={createMockVolumesRepo({
+          listVisibleByEnabledRoots: vi.fn(async () => [volA, volB]),
+        })}
+        collectionsRepo={collectionsRepo}
+      >
+        <RouterProvider initialPath="/">
+          <BookshelfPage
+            initialDriveSetupState={{ kind: "ready" }}
+            initialRecentHistory={[]}
+            onRegisterModalBack={onRegisterModalBack}
+          />
+        </RouterProvider>
+      </TestServiceProvider>,
+    );
+
+    // 1. 棚管理モーダル開閉 & 優先度2戻る
+    act(() => {
+      getLatestCollectionBarProps().onOpenManager();
+    });
+    expect(getLatestCollectionManagerProps().isOpen).toBe(true);
+    expect(
+      screen.getByTestId("bookshelf-main-content").hasAttribute("inert"),
+    ).toBe(true);
+    const managerBack = onRegisterModalBack.mock.calls.at(-1)?.[0] as
+      (() => void) | null;
+    act(() => {
+      managerBack?.();
+    });
+    expect(getLatestCollectionManagerProps().isOpen).toBe(false);
+
+    // 2. 棚管理モーダルでの作成・失敗/クリア・リネーム・並び替え・選択中削除（selectedCollectionId null 復帰）
+    act(() => {
+      getLatestCollectionBarProps().onSelectCollection("col-manual");
+      getLatestCollectionBarProps().onOpenManager();
+    });
+    await act(async () => {
+      await getLatestCollectionManagerProps().onCreateManual("新しい手動棚");
+    });
+    expect(collectionsRepo.createManualCollection).toHaveBeenCalledWith(
+      "新しい手動棚",
+    );
+
+    await act(async () => {
+      await expect(
+        getLatestCollectionManagerProps().onCreateManual("失敗棚"),
+      ).rejects.toThrow("手動棚作成失敗");
+    });
+    expect(getLatestCollectionManagerProps().errorMessage).toBe(
+      "手動棚作成失敗",
+    );
+    act(() => {
+      getLatestCollectionManagerProps().onClearError?.();
+    });
+    expect(getLatestCollectionManagerProps().errorMessage).toBeNull();
+
+    await act(async () => {
+      await getLatestCollectionManagerProps().onRename(
+        "col-manual",
+        "改名お気に入り",
+      );
+      await getLatestCollectionManagerProps().onMoveOrder("col-manual", "down");
+      await getLatestCollectionManagerProps().onDelete("col-manual");
+    });
+    expect(useBookshelfUiStateStore.getState().selectedCollectionId).toBeNull();
+
+    // 3. スマート棚編集モード起動（単一モーダル排他・searchDraftFilter 非汚染・プレビュー全件・更新）
+    act(() => {
+      useBookshelfUiStateStore.getState().setSearchDraftFilter({
+        query: "既存下書き",
+        rootFolderId: null,
+        readStatus: "all",
+        tags: [],
+      });
+    });
+
+    // 存在しない ID や手動棚 ID での編集要求は無視されること
+    act(() => {
+      getLatestCollectionManagerProps().onEditSmartFilter("col-unknown");
+    });
+    expect(getLatestCollectionManagerProps().isOpen).toBe(true);
+
+    // スマート棚 ID での編集起動 -> 管理モーダルが閉じ、検索モーダルが編集モードで開く
+    act(() => {
+      getLatestCollectionManagerProps().onEditSmartFilter("col-smart");
+    });
+    expect(getLatestCollectionManagerProps().isOpen).toBe(false);
+    expect(getLatestSearchModalProps().isOpen).toBe(true);
+    expect(getLatestSearchModalProps().editingSmartCollection).toEqual({
+      id: "col-smart",
+      name: "ファンタジー棚",
+    });
+    expect(getLatestSearchModalProps().criteria.tags).toEqual(["ファンタジー"]);
+    expect(getLatestSearchModalProps().fallbackFocusRef).toBe(
+      getLatestCollectionBarProps().manageButtonRef,
+    );
+
+    // 編集モードでの条件変更・リセットが store.searchDraftFilter を汚染しないこと
+    act(() => {
+      getLatestSearchModalProps().onChangeCriteria({
+        query: "AKIRA",
+        rootFolderId: null,
+        readStatus: "all",
+        tags: [],
+      });
+    });
+    expect(useBookshelfUiStateStore.getState().searchDraftFilter.query).toBe(
+      "既存下書き",
+    );
+    expect(
+      getLatestSearchModalProps().matchedItems.map((i) => i.seriesId),
+    ).toEqual(["series-b"]);
+
+    act(() => {
+      getLatestSearchModalProps().onResetCriteria();
+    });
+    expect(getLatestSearchModalProps().criteria).toEqual(
+      EMPTY_BOOKSHELF_FILTER_CRITERIA,
+    );
+    expect(useBookshelfUiStateStore.getState().searchDraftFilter.query).toBe(
+      "既存下書き",
+    );
+
+    act(() => {
+      getLatestSearchModalProps().onChangeCriteria({
+        query: "フリーレン",
+        rootFolderId: null,
+        readStatus: "all",
+        tags: [],
+      });
+    });
+    await act(async () => {
+      await getLatestSearchModalProps().onUpdateSmartCollection?.();
+    });
+    expect(collectionsRepo.updateSmartCollectionFilter).toHaveBeenCalledWith(
+      "col-smart",
+      expect.objectContaining({ query: "フリーレン" }),
+    );
+    expect(getLatestSearchModalProps().isOpen).toBe(false);
+    expect(getLatestSearchModalProps().editingSmartCollection).toBeNull();
+
+    // 4. 通常検索モードから「スマート棚として保存」（成功・失敗・エラークリア）
+    act(() => {
+      getLatestHeaderProps().onOpenSearch?.();
+    });
+    await act(async () => {
+      await getLatestSearchModalProps().onSaveAsSmartCollection?.(
+        "新スマート棚",
+      );
+    });
+    expect(collectionsRepo.createSmartCollection).toHaveBeenCalledWith(
+      "新スマート棚",
+      expect.objectContaining({ query: "既存下書き" }),
+    );
+    expect(getLatestSearchModalProps().isOpen).toBe(false);
+
+    act(() => {
+      getLatestHeaderProps().onOpenSearch?.();
+    });
+    await act(async () => {
+      await expect(
+        getLatestSearchModalProps().onSaveAsSmartCollection?.("失敗スマート棚"),
+      ).rejects.toThrow("スマート棚保存失敗");
+    });
+    expect(getLatestSearchModalProps().smartCollectionErrorMessage).toBe(
+      "スマート棚保存失敗",
+    );
+    act(() => {
+      getLatestSearchModalProps().onClearSmartCollectionError?.();
+    });
+    expect(getLatestSearchModalProps().smartCollectionErrorMessage).toBeNull();
+
+    act(() => {
+      getLatestCollectionManagerProps().onClose();
+      getLatestSearchModalProps().onClose();
+    });
+    expect(getLatestSearchModalProps().isOpen).toBe(false);
+    unmount();
+  });
+
+  it("コレクション保存中の優先度1ブロック・閉鎖抑止・二重送信抑止・アンマウント耐性を検証する (AC-BS-21)", async () => {
+    const seriesA = createSampleSeriesRecord({ id: "series-a" });
+    const volA = createSampleVolumeRecord({
+      id: "vol-a1",
+      seriesId: "series-a",
+      rootFolderId: "root-1",
+    });
+
+    const createDeferred1 = createDeferred<CollectionRecord>();
+    const createDeferred2 = createDeferred<CollectionRecord>();
+    const onRegisterModalBack = vi.fn();
+
+    const collectionsRepo = createMockCollectionsRepo({
+      listActiveCollections: vi.fn(async () => []),
+      listActiveMemberships: vi.fn(async () => []),
+      createManualCollection: vi
+        .fn()
+        .mockReturnValueOnce(createDeferred1.promise)
+        .mockReturnValueOnce(createDeferred2.promise),
+    });
+
+    const { unmount } = await renderAndFlush(
+      <TestServiceProvider
+        driveSyncRootsRepo={createMockDriveSyncRootsRepo({
+          listActive: vi.fn(async () => [
+            {
+              folderId: "root-1",
+              folderName: "Comics",
+              enabled: 1 as const,
+              metadataFetchEnabled: 1 as const,
+              addedAt: 1,
+              updatedAt: 1,
+              deletedAt: null,
+            },
+          ]),
+        })}
+        seriesRepo={createMockSeriesRepo({
+          listActive: vi.fn(async () => [seriesA]),
+        })}
+        volumesRepo={createMockVolumesRepo({
+          listVisibleByEnabledRoots: vi.fn(async () => [volA]),
+        })}
+        collectionsRepo={collectionsRepo}
+      >
+        <RouterProvider initialPath="/">
+          <BookshelfPage
+            initialDriveSetupState={{ kind: "ready" }}
+            initialRecentHistory={[]}
+            onRegisterModalBack={onRegisterModalBack}
+          />
+        </RouterProvider>
+      </TestServiceProvider>,
+    );
+
+    act(() => {
+      getLatestCollectionBarProps().onOpenManager();
+    });
+
+    // 保存開始 -> isSaving=true、保存中の閉鎖/優先度2戻る/二重実行がすべて抑止される
+    let pendingPromise!: Promise<void> | void;
+    act(() => {
+      pendingPromise =
+        getLatestCollectionManagerProps().onCreateManual("保存中棚");
+    });
+    expect(getLatestCollectionManagerProps().isSaving).toBe(true);
+
+    const registeredBack = onRegisterModalBack.mock.calls.at(-1)?.[0] as
+      (() => void) | null;
+    act(() => {
+      registeredBack?.();
+      getLatestCollectionManagerProps().onClose();
+      getLatestSearchModalProps().onClose();
+      getLatestHeaderProps().onOpenSearch?.();
+      getLatestCollectionBarProps().onOpenManager();
+      void getLatestCollectionManagerProps().onCreateManual("二重送信");
+    });
+    expect(getLatestCollectionManagerProps().isOpen).toBe(true);
+    expect(collectionsRepo.createManualCollection).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      createDeferred1.resolve({
+        id: "c1",
+        name: "保存中棚",
+        kind: "manual",
+        smartFilterJson: null,
+        sortOrder: 0,
+        createdAt: 1,
+        updatedAt: 1,
+        deletedAt: null,
+      });
+      await pendingPromise;
+    });
+    expect(getLatestCollectionManagerProps().isSaving).toBe(false);
+
+    // 非同期完了前にアンマウントしても安全（reject ＆ resolve 双方）
+    act(() => {
+      void getLatestCollectionManagerProps().onCreateManual("アンマウント棚");
+    });
+    unmount();
+    await act(async () => {
+      createDeferred2.reject(new Error("unmounted error"));
+      await flushMicrotasks();
+    });
+
+    const createDeferred3 = createDeferred<CollectionRecord>();
+    const collectionsRepoResolveUnmount = createMockCollectionsRepo({
+      listActiveCollections: vi.fn(async () => []),
+      listActiveMemberships: vi.fn(async () => []),
+      createManualCollection: vi.fn(() => createDeferred3.promise),
+    });
+    const { unmount: unmount2 } = await renderAndFlush(
+      <TestServiceProvider
+        driveSyncRootsRepo={createMockDriveSyncRootsRepo({
+          listActive: vi.fn(async () => [
+            {
+              folderId: "root-1",
+              folderName: "Comics",
+              enabled: 1 as const,
+              metadataFetchEnabled: 1 as const,
+              addedAt: 1,
+              updatedAt: 1,
+              deletedAt: null,
+            },
+          ]),
+        })}
+        seriesRepo={createMockSeriesRepo({
+          listActive: vi.fn(async () => [seriesA]),
+        })}
+        volumesRepo={createMockVolumesRepo({
+          listVisibleByEnabledRoots: vi.fn(async () => [volA]),
+        })}
+        collectionsRepo={collectionsRepoResolveUnmount}
+      >
+        <RouterProvider initialPath="/">
+          <BookshelfPage
+            initialDriveSetupState={{ kind: "ready" }}
+            initialRecentHistory={[]}
+          />
+        </RouterProvider>
+      </TestServiceProvider>,
+    );
+    act(() => {
+      getLatestCollectionBarProps().onOpenManager();
+    });
+    act(() => {
+      void getLatestCollectionManagerProps().onCreateManual(
+        "解決前アンマウント",
+      );
+    });
+    unmount2();
+    await act(async () => {
+      createDeferred3.resolve({
+        id: "c3",
+        name: "解決前アンマウント",
+        kind: "manual",
+        smartFilterJson: null,
+        sortOrder: 0,
+        createdAt: 1,
+        updatedAt: 1,
+        deletedAt: null,
+      });
+      await flushMicrotasks();
+    });
   });
 });

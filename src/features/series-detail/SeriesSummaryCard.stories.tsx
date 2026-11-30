@@ -1,6 +1,33 @@
 import type { Meta, StoryObj } from "@storybook/react";
-import type { SeriesRecord, VolumeRecord } from "../../storage/types";
+import type {
+  CollectionRecord,
+  SeriesRecord,
+  VolumeRecord,
+} from "../../storage/types";
 import { SeriesSummaryCard } from "./SeriesSummaryCard";
+
+const SAMPLE_COLLECTIONS: readonly CollectionRecord[] = [
+  {
+    id: "col-fav",
+    name: "お気に入り",
+    kind: "manual",
+    smartFilterJson: null,
+    sortOrder: 0,
+    createdAt: 1_730_000_000_000,
+    updatedAt: 1_730_000_000_000,
+    deletedAt: null,
+  },
+  {
+    id: "col-reread",
+    name: "再読したい名作",
+    kind: "manual",
+    smartFilterJson: null,
+    sortOrder: 1,
+    createdAt: 1_730_000_100_000,
+    updatedAt: 1_730_000_100_000,
+    deletedAt: null,
+  },
+];
 
 const BASE_SERIES: SeriesRecord = {
   id: "series-1",
@@ -70,6 +97,7 @@ const meta: Meta<typeof SeriesSummaryCard> = {
   },
   args: {
     onQuickRead: () => {},
+    onOpenCollections: () => {},
     onOpenMetadataSearch: () => {},
     onOpenMetadataEdit: () => {},
     onToggleMetadataLock: () => {},
@@ -79,7 +107,7 @@ const meta: Meta<typeof SeriesSummaryCard> = {
 export default meta;
 type Story = StoryObj<typeof SeriesSummaryCard>;
 
-/** 読書中の作品サマリ表示（続きを読む CTA ＆ 取得済み書誌メタデータ） */
+/** 読書中の作品サマリ表示（続きを読む CTA ＆ 取得済み書誌メタデータ ＆ 所属コレクション） */
 export const Reading: Story = {
   name: "読書中サマリ",
   args: {
@@ -87,6 +115,7 @@ export const Reading: Story = {
     representativeVolume: SAMPLE_VOLUME,
     volumeCount: 14,
     completedCount: 1,
+    assignedCollections: SAMPLE_COLLECTIONS,
     quickLaunch: {
       volume: SECOND_VOLUME,
       kind: "continue",

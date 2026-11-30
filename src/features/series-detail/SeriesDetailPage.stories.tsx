@@ -4,13 +4,40 @@ import { NoopCoverExtractionScheduler } from "../../engine/cover/CoverExtraction
 import { NoopMetadataEnrichmentScheduler } from "../../providers/metadata/MetadataEnrichmentSchedulerCore";
 import type { MergedMetadataCandidate } from "../../providers/metadata/types";
 import { RouterProvider } from "../../shared/router/RouterProvider";
-import type { SeriesRecord, VolumeRecord } from "../../storage/types";
+import type {
+  CollectionRecord,
+  SeriesRecord,
+  VolumeRecord,
+} from "../../storage/types";
 import type { SeriesDetailViewModel } from "../bookshelf/bookshelfViewModel";
 import { SeriesDetailPage } from "./SeriesDetailPage";
 
 const STORY_COVER_SCHEDULER = new NoopCoverExtractionScheduler();
 const STORY_METADATA_ENRICHMENT_SCHEDULER =
   new NoopMetadataEnrichmentScheduler();
+
+const SAMPLE_MANUAL_COLLECTIONS: readonly CollectionRecord[] = [
+  {
+    id: "col-fav",
+    name: "お気に入り",
+    kind: "manual",
+    smartFilterJson: null,
+    sortOrder: 0,
+    createdAt: 1_730_000_000_000,
+    updatedAt: 1_730_000_000_000,
+    deletedAt: null,
+  },
+  {
+    id: "col-reread",
+    name: "再読したい名作",
+    kind: "manual",
+    smartFilterJson: null,
+    sortOrder: 1,
+    createdAt: 1_730_000_100_000,
+    updatedAt: 1_730_000_100_000,
+    deletedAt: null,
+  },
+];
 
 const SAMPLE_SERIES: SeriesRecord = {
   id: "series-dungeon",
@@ -268,6 +295,22 @@ export const EditModalOpen: Story = {
       kind: "ready",
       viewModel: SAMPLE_VIEW_MODEL,
       editModalState: {
+        isOpen: true,
+      },
+    },
+  },
+};
+
+/** 所属コレクション設定モーダルを開いた状態（背面 inert） */
+export const CollectionsModalOpen: Story = {
+  name: "コレクション設定モーダル表示中",
+  args: {
+    initialSnapshot: {
+      kind: "ready",
+      viewModel: SAMPLE_VIEW_MODEL,
+      manualCollections: SAMPLE_MANUAL_COLLECTIONS,
+      assignedCollectionIds: ["col-fav"],
+      collectionsModalState: {
         isOpen: true,
       },
     },
