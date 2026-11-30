@@ -290,7 +290,7 @@ export function BookshelfSearchModal({
             onClose();
           }
         }}
-        className="fixed inset-0 bg-slate-950/80"
+        className="fixed inset-0 touch-none bg-slate-950/80"
       />
       <section
         ref={dialogRef}
@@ -302,9 +302,9 @@ export function BookshelfSearchModal({
         style={{
           paddingBottom: "calc(1.25rem + env(safe-area-inset-bottom, 0px))",
         }}
-        className="relative z-10 flex max-h-[88vh] w-full max-w-2xl flex-col rounded-2xl border border-slate-700/80 bg-slate-900 p-5 text-slate-100 shadow-2xl focus:outline-none"
+        className="relative z-10 flex max-h-[88dvh] w-full max-w-2xl flex-col overflow-hidden overscroll-contain rounded-2xl border border-slate-700/80 bg-slate-900 p-5 text-slate-100 shadow-2xl focus:outline-none"
       >
-        <div className="flex items-center justify-between gap-3">
+        <div className="flex shrink-0 items-center justify-between gap-3">
           <h2
             id={TITLE_ID}
             className="min-w-0 text-sm font-bold text-white sm:text-base"
@@ -325,7 +325,7 @@ export function BookshelfSearchModal({
         {isEditMode && (
           <div
             data-testid="bookshelf-search-editing-banner"
-            className="mt-2.5 flex items-center gap-2 rounded-lg border border-sky-500/40 bg-sky-500/15 px-3 py-2 text-xs text-sky-100"
+            className="mt-2.5 flex shrink-0 items-center gap-2 rounded-lg border border-sky-500/40 bg-sky-500/15 px-3 py-2 text-xs text-sky-100"
           >
             <span className="shrink-0 rounded bg-sky-500/30 px-1.5 py-0.5 text-[10px] font-semibold">
               条件編集中
@@ -336,11 +336,12 @@ export function BookshelfSearchModal({
           </div>
         )}
 
-        <div className="mt-3 space-y-3">
+        <div className="mt-3 shrink-0 space-y-3">
           <div className="flex flex-col gap-2 sm:flex-row">
             <div className="relative min-w-0 flex-1">
               <input
                 type="text"
+                enterKeyHint="search"
                 data-testid="bookshelf-search-input"
                 aria-label="検索キーワード"
                 value={criteria.query}
@@ -350,6 +351,11 @@ export function BookshelfSearchModal({
                     query: event.currentTarget.value,
                   })
                 }
+                onKeyDown={(event) => {
+                  if (event.key === "Enter" && !event.nativeEvent.isComposing) {
+                    event.currentTarget.blur();
+                  }
+                }}
                 placeholder="タイトル・読み・著者・出版社・タグで検索..."
                 className="w-full rounded-lg border border-slate-700 bg-slate-950 py-2 pl-3 pr-14 text-xs text-slate-100 placeholder:text-slate-500 focus:border-indigo-400 focus:outline-none sm:text-sm"
               />
@@ -425,7 +431,7 @@ export function BookshelfSearchModal({
             <div
               role="group"
               aria-label="タグフィルタ"
-              className="flex flex-wrap items-center gap-1.5"
+              className="flex max-h-24 flex-wrap items-center gap-1.5 overflow-y-auto overscroll-contain rounded-lg border border-slate-800/80 bg-slate-950/40 p-1.5"
             >
               {availableTags.map((tag) => {
                 const isSelected = criteria.tags.includes(tag);
@@ -451,7 +457,7 @@ export function BookshelfSearchModal({
           )}
         </div>
 
-        <div className="mt-3 flex items-center justify-between border-t border-slate-800 pt-2.5">
+        <div className="mt-3 flex shrink-0 items-center justify-between border-t border-slate-800 pt-2.5">
           <p
             data-testid="bookshelf-search-result-count"
             className="text-xs font-semibold text-slate-300"
@@ -460,7 +466,7 @@ export function BookshelfSearchModal({
           </p>
         </div>
 
-        <div className="mt-2 min-h-[160px] flex-1 overflow-y-auto pr-0.5">
+        <div className="mt-2 min-h-0 flex-1 overflow-y-auto overscroll-contain pr-0.5">
           {matchedItems.length === 0 ? (
             <p
               data-testid="bookshelf-search-empty"
@@ -499,7 +505,7 @@ export function BookshelfSearchModal({
           <p
             role="alert"
             data-testid="bookshelf-search-smart-error"
-            className="mt-3 rounded-lg border border-rose-500/40 bg-rose-950/50 px-3 py-2 text-xs font-medium text-rose-300"
+            className="mt-3 shrink-0 rounded-lg border border-rose-500/40 bg-rose-950/50 px-3 py-2 text-xs font-medium text-rose-300"
           >
             {displayedSmartError}
           </p>
@@ -513,7 +519,7 @@ export function BookshelfSearchModal({
               onSubmit={(event) => {
                 void handleSaveSmartSubmit(event, onSaveAsSmartCollection);
               }}
-              className="mt-3 flex flex-col gap-2 rounded-xl border border-sky-500/30 bg-slate-950/70 p-3 sm:flex-row sm:items-center"
+              className="mt-3 flex shrink-0 flex-col gap-2 rounded-xl border border-sky-500/30 bg-slate-950/70 p-3 sm:flex-row sm:items-center"
             >
               <input
                 type="text"
@@ -557,7 +563,7 @@ export function BookshelfSearchModal({
             </form>
           )}
 
-        <div className="mt-3 flex flex-wrap items-center justify-end gap-2 border-t border-slate-800 pt-3">
+        <div className="mt-3 flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-slate-800 pt-3">
           <button
             type="button"
             data-testid="bookshelf-search-reset-button"
