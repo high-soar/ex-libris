@@ -54,7 +54,7 @@ describe("BookshelfHeader", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("SearchFilterActiveストーリーでフィルタ適用中の視覚強調とインジケータドットを表示すること (AC-BS-14, AC-BS-16)", () => {
+  it("SearchFilterActiveストーリーでフィルタ適用中の視覚強調とインジケータドットを表示すること (AC-BS-14, AC-BS-15)", () => {
     render(<SearchFilterActive />);
     const searchButton = screen.getByTestId("header-search-button");
     expect(searchButton).toBeEnabled();

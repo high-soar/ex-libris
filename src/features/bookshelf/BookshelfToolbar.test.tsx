@@ -21,7 +21,7 @@ describe("BookshelfToolbar", () => {
     vi.restoreAllMocks();
   });
 
-  it("全Storybookストーリーを描画し件数・最終同期日時・同期結果・エラーアラート・アクティブフィルタを表示すること (AC-BS-09, AC-BS-10, AC-BS-13, AC-BS-16)", () => {
+  it("全Storybookストーリーを描画し件数・最終同期日時・同期結果・エラーアラート・アクティブフィルタを表示すること (AC-BS-09, AC-BS-10, AC-BS-13, AC-BS-15)", () => {
     const { unmount: unmountDefault } = render(<Default />);
     expect(screen.getByTestId("bookshelf-toolbar")).toBeInTheDocument();
     expect(screen.getByTestId("bookshelf-series-count")).toHaveTextContent(
@@ -159,7 +159,7 @@ describe("BookshelfToolbar", () => {
     expect(onChangeSortOrder).toHaveBeenNthCalledWith(5, "volumeCountDesc");
   });
 
-  it("フィルタ適用時の各読書状態・未知ルート名フォールバック表示と絞り込み解除ボタン押下で onClearFilter が呼ばれること (AC-BS-16)", async () => {
+  it("フィルタ適用時の各読書状態・未知ルート名フォールバック表示と絞り込み解除ボタン押下で onClearFilter が呼ばれること (AC-BS-15)", async () => {
     const user = userEvent.setup();
     const onClearFilter = vi.fn();
 

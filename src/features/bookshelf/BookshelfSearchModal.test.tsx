@@ -24,14 +24,14 @@ describe("BookshelfSearchModal", () => {
     vi.restoreAllMocks();
   });
 
-  it("Closedストーリーでは何も描画しないこと (AC-BS-14, AC-BS-17)", () => {
+  it("Closedストーリーでは何も描画しないこと (AC-BS-14, AC-BS-16)", () => {
     const { container } = render(<Closed />);
     expect(container.firstElementChild).toBeEmptyDOMElement();
     expect(screen.queryByTestId("bookshelf-search-modal")).toBeNull();
     expect(screen.queryByTestId("bookshelf-search-backdrop")).toBeNull();
   });
 
-  it("Defaultストーリーでアクセシビリティ属性・結果一覧・直接遷移・クイック起動・閉鎖操作が動作すること (AC-BS-14, AC-BS-15, AC-BS-17)", async () => {
+  it("Defaultストーリーでアクセシビリティ属性・結果一覧・直接遷移・クイック起動・閉鎖操作が動作すること (AC-BS-14, AC-BS-15, AC-BS-16)", async () => {
     const user = userEvent.setup();
     const onOpenDetail = vi.fn();
     const onQuickRead = vi.fn();
@@ -106,7 +106,7 @@ describe("BookshelfSearchModal", () => {
     expect(onClose).toHaveBeenCalledTimes(3);
   });
 
-  it("キーワード入力・クリア・ルート切替・読書状態チップ・タグ複数トグル・リセットが正しく onChangeCriteria / onResetCriteria を呼ぶこと (AC-BS-14, AC-BS-15, AC-BS-16)", async () => {
+  it("キーワード入力・クリア・ルート切替・読書状態チップ・タグ複数トグル・リセットが正しく onChangeCriteria / onResetCriteria を呼ぶこと (AC-BS-14, AC-BS-15)", async () => {
     const user = userEvent.setup();
     const onChangeCriteria = vi.fn();
     const onResetCriteria = vi.fn();
@@ -250,7 +250,7 @@ describe("BookshelfSearchModal", () => {
     expect(screen.queryByTestId("bookshelf-search-tag-chip")).toBeNull();
   });
 
-  it("モーダル開閉時に useModalFocusTrap でフォーカスが内部へ移動し閉鎖時にトリガー要素へ復帰すること (AC-BS-17)", () => {
+  it("モーダル開閉時に useModalFocusTrap でフォーカスが内部へ移動し閉鎖時にトリガー要素へ復帰すること (AC-BS-16)", () => {
     const triggerButton = document.createElement("button");
     triggerButton.textContent = "trigger";
     document.body.appendChild(triggerButton);
