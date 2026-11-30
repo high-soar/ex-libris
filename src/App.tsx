@@ -64,6 +64,7 @@ function AppShell({
   } = useServices();
   const { route, back, isBackBlocked } = useRouter();
   const readerExitRef = useRef<(() => void) | null>(null);
+  const bookshelfModalBackRef = useRef<(() => void) | null>(null);
   const seriesDetailModalBackRef = useRef<(() => void) | null>(null);
   const settingsModalBackRef = useRef<(() => void) | null>(null);
   const routeNameRef = useRef(route.name);
@@ -99,6 +100,13 @@ function AppShell({
       if (isBackBlockedRef.current) {
         return;
       }
+      if (
+        routeNameRef.current === "bookshelf" &&
+        bookshelfModalBackRef.current
+      ) {
+        bookshelfModalBackRef.current();
+        return;
+      }
       if (routeNameRef.current === "settings" && settingsModalBackRef.current) {
         settingsModalBackRef.current();
         return;
@@ -131,6 +139,13 @@ function AppShell({
   const handleRegisterReaderExit = useCallback(
     (exitFn: (() => void) | null) => {
       readerExitRef.current = exitFn;
+    },
+    [],
+  );
+
+  const handleRegisterBookshelfModalBack = useCallback(
+    (closeModalFn: (() => void) | null) => {
+      bookshelfModalBackRef.current = closeModalFn;
     },
     [],
   );
@@ -180,6 +195,7 @@ function AppShell({
       ) : (
         <BookshelfPage
           initialCopyStatus={initialCopyStatus}
+          onRegisterModalBack={handleRegisterBookshelfModalBack}
           {...(initialDriveSetupState !== undefined
             ? { initialDriveSetupState }
             : {})}

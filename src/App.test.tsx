@@ -116,6 +116,7 @@ describe("App", () => {
     expect(window.__exLibrisServices?.isReady).toBe(true);
     expect(getLatestBookshelfProps()).toEqual({
       initialCopyStatus: "idle",
+      onRegisterModalBack: expect.any(Function),
       initialSnapshot: {
         driveSetupState: { kind: "ready" },
         seriesItems: [],
@@ -138,6 +139,7 @@ describe("App", () => {
     const { unmount: unmountCopied } = render(<CopiedFeedback />);
     expect(getLatestBookshelfProps()).toEqual({
       initialCopyStatus: "copied",
+      onRegisterModalBack: expect.any(Function),
       initialSnapshot: {
         driveSetupState: { kind: "ready" },
         seriesItems: [],
@@ -151,6 +153,7 @@ describe("App", () => {
     const { unmount: unmountFailed } = render(<CopyFailedFeedback />);
     expect(getLatestBookshelfProps()).toEqual({
       initialCopyStatus: "failed",
+      onRegisterModalBack: expect.any(Function),
       initialSnapshot: {
         driveSetupState: { kind: "ready" },
         seriesItems: [],
@@ -211,7 +214,10 @@ describe("App", () => {
       <App initialPath="/unknown/path" />,
     );
     expect(bookshelfSpy).toHaveBeenCalledTimes(1);
-    expect(getLatestBookshelfProps()).toEqual({ initialCopyStatus: "idle" });
+    expect(getLatestBookshelfProps()).toEqual({
+      initialCopyStatus: "idle",
+      onRegisterModalBack: expect.any(Function),
+    });
     expect(readerSpy).not.toHaveBeenCalled();
     expect(settingsSpy).not.toHaveBeenCalled();
 
@@ -248,6 +254,7 @@ describe("App", () => {
     );
     expect(getLatestBookshelfProps()).toEqual({
       initialCopyStatus: "idle",
+      onRegisterModalBack: expect.any(Function),
       initialDriveSetupState: { kind: "unauthenticated" },
     });
 
@@ -838,6 +845,54 @@ describe("App", () => {
       window.dispatchEvent(new PopStateEvent("popstate"));
     });
     expect(events).toContain("enrichment-resume:reader");
+    unmount();
+  });
+
+  it("SCR-01で検索モーダル閉鎖ハンドラ登録中はハードウェア戻るボタンが優先度2でモーダルのみ閉じ、解除後は優先度5でminimizeAppを呼ぶこと (AC-BS-16)", async () => {
+    const bridge = new MockAppBridge();
+    let setBackBlockedRef: ((blocked: boolean) => void) | null = null;
+
+    bookshelfSpy.mockImplementation(() => {
+      const router = useRouter();
+      setBackBlockedRef = router.setBackBlocked;
+      return null as unknown as ReactElement;
+    });
+
+    const { unmount } = render(<App initialPath="/" appBridge={bridge} />);
+
+    const bookshelfModalBackSpy = vi.fn();
+    act(() => {
+      getLatestBookshelfProps().onRegisterModalBack?.(bookshelfModalBackSpy);
+      setBackBlockedRef?.(true);
+    });
+
+    // 優先度 1: isBackBlocked=true 中はモーダル閉鎖も minimizeApp も実行しない
+    await act(async () => {
+      await bridge.triggerBackButton();
+    });
+    expect(bookshelfModalBackSpy).not.toHaveBeenCalled();
+    expect(bridge.getMinimizeAppCallCount()).toBe(0);
+
+    // 優先度 2: isBackBlocked=false かつモーダル登録中はモーダル閉鎖ハンドラのみ実行
+    act(() => {
+      setBackBlockedRef?.(false);
+    });
+    await act(async () => {
+      await bridge.triggerBackButton();
+    });
+    expect(bookshelfModalBackSpy).toHaveBeenCalledTimes(1);
+    expect(bridge.getMinimizeAppCallCount()).toBe(0);
+
+    // 優先度 5: モーダル登録解除後は minimizeApp を実行
+    act(() => {
+      getLatestBookshelfProps().onRegisterModalBack?.(null);
+    });
+    await act(async () => {
+      await bridge.triggerBackButton();
+    });
+    expect(bookshelfModalBackSpy).toHaveBeenCalledTimes(1);
+    expect(bridge.getMinimizeAppCallCount()).toBe(1);
+
     unmount();
   });
 });

@@ -63,9 +63,11 @@ import type {
   VolumeRecord,
 } from "../../storage/types";
 import type { DriveSyncEngine } from "../../providers/gdrive/types";
+import { EMPTY_BOOKSHELF_FILTER_CRITERIA } from "../../shared/bookshelf/bookshelfSearchEngine";
 import * as BookshelfHeaderModule from "./BookshelfHeader";
 import { BookshelfPage, type BookshelfPageProps } from "./BookshelfPage";
 import * as stories from "./BookshelfPage.stories";
+import * as BookshelfSearchModalModule from "./BookshelfSearchModal";
 import * as BookshelfToolbarModule from "./BookshelfToolbar";
 import * as DriveSetupBannerModule from "./DriveSetupBanner";
 import * as DriveSyncEmptyStateModule from "./DriveSyncEmptyState";
@@ -89,6 +91,9 @@ const {
   UnsupportedExtensionError,
   CopiedFeedback,
   WithRecentHistory,
+  WithActiveFilter,
+  WithFilterEmptyState,
+  WithSearchModalOpen,
 } = composeStories(stories);
 
 interface Deferred<T> {
@@ -438,6 +443,9 @@ describe("BookshelfPage", () => {
     typeof DriveSetupBannerModule.DriveSetupBanner
   >;
   let toolbarSpy: MockInstance<typeof BookshelfToolbarModule.BookshelfToolbar>;
+  let searchModalSpy: MockInstance<
+    typeof BookshelfSearchModalModule.BookshelfSearchModal
+  >;
   let seriesGridSpy: MockInstance<
     typeof SeriesGridSectionModule.SeriesGridSection
   >;
@@ -471,6 +479,9 @@ describe("BookshelfPage", () => {
       .mockImplementation(() => null);
     toolbarSpy = vi
       .spyOn(BookshelfToolbarModule, "BookshelfToolbar")
+      .mockImplementation(() => null);
+    searchModalSpy = vi
+      .spyOn(BookshelfSearchModalModule, "BookshelfSearchModal")
       .mockImplementation(() => null);
     seriesGridSpy = vi
       .spyOn(SeriesGridSectionModule, "SeriesGridSection")
@@ -528,6 +539,13 @@ describe("BookshelfPage", () => {
       const lastCall = toolbarSpy.mock.calls.at(-1);
       expect(lastCall).toBeDefined();
       return lastCall![0] as BookshelfToolbarModule.BookshelfToolbarProps;
+    };
+
+  const getLatestSearchModalProps =
+    (): BookshelfSearchModalModule.BookshelfSearchModalProps => {
+      const lastCall = searchModalSpy.mock.calls.at(-1);
+      expect(lastCall).toBeDefined();
+      return lastCall![0] as BookshelfSearchModalModule.BookshelfSearchModalProps;
     };
 
   const getLatestSeriesGridProps =
@@ -591,6 +609,10 @@ describe("BookshelfPage", () => {
       copyStatus: "idle",
       canSync: true,
       isSyncing: false,
+      canSearch: false,
+      hasActiveFilter: false,
+      onOpenSearch: expect.any(Function),
+      searchButtonRef: expect.any(Object),
       onCopyDiagnostics: expect.any(Function),
       onOpenLocalZip: expect.any(Function),
       onOpenSettings: expect.any(Function),
@@ -609,6 +631,7 @@ describe("BookshelfPage", () => {
     expect(emptyStateSpy).not.toHaveBeenCalled();
     expect(toolbarSpy).not.toHaveBeenCalled();
     expect(seriesGridSpy).not.toHaveBeenCalled();
+    expect(getLatestSearchModalProps().isOpen).toBe(false);
     expect(getLatestRecentHistoryProps()).toEqual({
       items: [],
       onReopenLocalFile: expect.any(Function),
@@ -618,10 +641,17 @@ describe("BookshelfPage", () => {
     unmountDefault();
 
     const { unmount: unmountGrid } = await renderAndFlush(<WithSeriesGrid />);
+    expect(getLatestHeaderProps().canSearch).toBe(true);
+    expect(getLatestHeaderProps().hasActiveFilter).toBe(false);
     expect(getLatestToolbarProps()).toEqual(
       expect.objectContaining({
         seriesCount: 3,
         totalVolumeCount: 32,
+        filteredSeriesCount: 3,
+        filteredVolumeCount: 32,
+        appliedFilter: EMPTY_BOOKSHELF_FILTER_CRITERIA,
+        activeRoots: [],
+        onClearFilter: expect.any(Function),
         sortOrder: "lastReadDesc",
         syncErrorMessage: null,
       }),
@@ -681,8 +711,68 @@ describe("BookshelfPage", () => {
     expect(getLatestHeaderProps().copyStatus).toBe("copied");
     unmountCopied();
 
-    await renderAndFlush(<WithRecentHistory />);
+    const { unmount: unmountRecent } = await renderAndFlush(
+      <WithRecentHistory />,
+    );
     expect(getLatestRecentHistoryProps().items).toHaveLength(3);
+    unmountRecent();
+
+    const { unmount: unmountFiltered } = await renderAndFlush(
+      <WithActiveFilter />,
+    );
+    expect(getLatestHeaderProps().hasActiveFilter).toBe(true);
+    expect(getLatestToolbarProps()).toEqual(
+      expect.objectContaining({
+        seriesCount: 3,
+        totalVolumeCount: 32,
+        filteredSeriesCount: 2,
+        filteredVolumeCount: 26,
+        activeRoots: [
+          { folderId: "root-1", folderName: "マンガ本棚" },
+          { folderId: "root-2", folderName: "SF・青年誌" },
+        ],
+      }),
+    );
+    expect(getLatestSeriesGridProps().items.map((i) => i.seriesId)).toEqual([
+      "series-frieren",
+      "series-dungeon",
+    ]);
+    unmountFiltered();
+
+    seriesGridSpy.mockClear();
+    const { unmount: unmountFilterEmpty } = await renderAndFlush(
+      <WithFilterEmptyState />,
+    );
+    expect(seriesGridSpy).not.toHaveBeenCalled();
+    expect(
+      screen.getByTestId("bookshelf-filter-empty-state"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByTestId("bookshelf-filter-empty-clear-button"),
+    ).toBeInTheDocument();
+    unmountFilterEmpty();
+
+    const { unmount: unmountSearchModal } = await renderAndFlush(
+      <WithSearchModalOpen />,
+    );
+    expect(getLatestSearchModalProps()).toEqual(
+      expect.objectContaining({
+        isOpen: true,
+        totalSeriesCount: 3,
+        activeRoots: [
+          { folderId: "root-1", folderName: "マンガ本棚" },
+          { folderId: "root-2", folderName: "SF・青年誌" },
+        ],
+        availableTags: ["SF", "グルメ", "ファンタジー", "冒険"],
+      }),
+    );
+    expect(
+      getLatestSearchModalProps().matchedItems.map((i) => i.seriesId),
+    ).toEqual(["series-frieren"]);
+    expect(
+      screen.getByTestId("bookshelf-main-content").hasAttribute("inert"),
+    ).toBe(true);
+    unmountSearchModal();
   });
 
   it("ヘッダーおよび空本棚カードのonOpenLocalZipからSAF互換input要素のclickが呼ばれること (AC-BS-01)", async () => {
@@ -2322,5 +2412,631 @@ describe("BookshelfPage", () => {
       });
     });
     expect(getLatestSeriesGridProps().items).toBe(itemsBeforeUnmount);
+  });
+
+  it("検索モーダル開閉・背面inert・onRegisterModalBack・フィルタ同期・本棚適用・0件案内・条件リセット/絞り込み解除が連動すること (AC-BS-14, AC-BS-15, AC-BS-16)", async () => {
+    const scrollToSpy = vi
+      .spyOn(window, "scrollTo")
+      .mockImplementation(() => undefined);
+    const onRegisterModalBack = vi.fn();
+
+    const seriesA = createSampleSeriesRecord({
+      id: "series-a",
+      title: "葬送のフリーレン",
+      titleReading: "そうそうのふりーれん",
+      authors: ["山田鐘人"],
+      publisher: "小学館",
+      label: "少年サンデー",
+      tags: ["ファンタジー", "冒険"],
+      addedAt: 200,
+    });
+    const seriesB = createSampleSeriesRecord({
+      id: "series-b",
+      title: "AKIRA",
+      titleReading: "あきら",
+      authors: ["大友克洋"],
+      publisher: "講談社",
+      label: "KCデラックス",
+      tags: ["SF"],
+      addedAt: 100,
+    });
+    const volA = createSampleVolumeRecord({
+      id: "vol-a1",
+      seriesId: "series-a",
+      rootFolderId: "root-1",
+      addedAt: 200,
+    });
+    const volB = createSampleVolumeRecord({
+      id: "vol-b1",
+      seriesId: "series-b",
+      rootFolderId: "root-2",
+      addedAt: 100,
+    });
+
+    const { unmount } = await renderAndFlush(
+      <TestServiceProvider
+        driveSyncRootsRepo={createMockDriveSyncRootsRepo({
+          listActive: vi.fn(async () => [
+            {
+              folderId: "root-1",
+              folderName: "マンガ本棚",
+              enabled: 1 as const,
+              metadataFetchEnabled: 1 as const,
+              addedAt: 1,
+              updatedAt: 1,
+              deletedAt: null,
+            },
+            {
+              folderId: "root-2",
+              folderName: "SF棚",
+              enabled: 1 as const,
+              metadataFetchEnabled: 1 as const,
+              addedAt: 2,
+              updatedAt: 2,
+              deletedAt: null,
+            },
+          ]),
+        })}
+        seriesRepo={createMockSeriesRepo({
+          listActive: vi.fn(async () => [seriesA, seriesB]),
+        })}
+        volumesRepo={createMockVolumesRepo({
+          listVisibleByEnabledRoots: vi.fn(async () => [volA, volB]),
+        })}
+      >
+        <RouterProvider initialPath="/">
+          <BookshelfPage
+            initialDriveSetupState={{ kind: "ready" }}
+            initialRecentHistory={[]}
+            onRegisterModalBack={onRegisterModalBack}
+          />
+        </RouterProvider>
+      </TestServiceProvider>,
+    );
+
+    // 初期状態: モーダル閉鎖・inertなし・onRegisterModalBack(null)
+    expect(getLatestSearchModalProps().isOpen).toBe(false);
+    expect(
+      screen.getByTestId("bookshelf-main-content").hasAttribute("inert"),
+    ).toBe(false);
+    expect(onRegisterModalBack).toHaveBeenLastCalledWith(null);
+    expect(getLatestHeaderProps().canSearch).toBe(true);
+    expect(getLatestHeaderProps().hasActiveFilter).toBe(false);
+
+    // ヘッダーから検索モーダルを開く -> inert=true・優先度2戻るハンドラ登録
+    act(() => {
+      getLatestHeaderProps().onOpenSearch?.();
+    });
+    expect(getLatestSearchModalProps().isOpen).toBe(true);
+    expect(
+      screen.getByTestId("bookshelf-main-content").hasAttribute("inert"),
+    ).toBe(true);
+    const registeredBackHandler = onRegisterModalBack.mock.calls.at(-1)?.[0] as
+      (() => void) | null;
+    expect(typeof registeredBackHandler).toBe("function");
+
+    // 検索下書きを変更するとプレビューのみ絞り込まれ、本棚グリッドは未適用
+    act(() => {
+      getLatestSearchModalProps().onChangeCriteria({
+        query: "ふりーれん",
+        rootFolderId: "root-1",
+        readStatus: "all",
+        tags: ["ファンタジー"],
+      });
+    });
+    expect(
+      getLatestSearchModalProps().matchedItems.map((i) => i.seriesId),
+    ).toEqual(["series-a"]);
+    expect(getLatestSeriesGridProps().items).toHaveLength(2);
+
+    // ハードウェア戻るハンドラでモーダルを閉じる -> 下書き条件はストアに残る
+    act(() => {
+      registeredBackHandler?.();
+    });
+    expect(getLatestSearchModalProps().isOpen).toBe(false);
+    expect(onRegisterModalBack).toHaveBeenLastCalledWith(null);
+    expect(useBookshelfUiStateStore.getState().searchDraftFilter.query).toBe(
+      "ふりーれん",
+    );
+
+    // 再度開いて「本棚に適用」 -> appliedFilter更新・モーダル閉鎖・window.scrollTo(0, 0)
+    scrollToSpy.mockClear();
+    act(() => {
+      getLatestHeaderProps().onOpenSearch?.();
+    });
+    act(() => {
+      getLatestSearchModalProps().onApplyToBookshelf();
+    });
+    expect(getLatestSearchModalProps().isOpen).toBe(false);
+    expect(scrollToSpy).toHaveBeenCalledWith(0, 0);
+    expect(getLatestHeaderProps().hasActiveFilter).toBe(true);
+    expect(getLatestSeriesGridProps().items.map((i) => i.seriesId)).toEqual([
+      "series-a",
+    ]);
+    expect(getLatestToolbarProps()).toEqual(
+      expect.objectContaining({
+        seriesCount: 2,
+        totalVolumeCount: 2,
+        filteredSeriesCount: 1,
+        filteredVolumeCount: 1,
+      }),
+    );
+
+    // 検索下書きだけ空にして再オープンすると appliedFilter が下書きへ同期される
+    act(() => {
+      getLatestHeaderProps().onOpenSearch?.();
+    });
+    act(() => {
+      getLatestSearchModalProps().onResetCriteria();
+    });
+    expect(useBookshelfUiStateStore.getState().searchDraftFilter).toEqual(
+      EMPTY_BOOKSHELF_FILTER_CRITERIA,
+    );
+    act(() => {
+      getLatestSearchModalProps().onClose();
+    });
+    act(() => {
+      getLatestHeaderProps().onOpenSearch?.();
+    });
+    expect(useBookshelfUiStateStore.getState().searchDraftFilter.query).toBe(
+      "ふりーれん",
+    );
+
+    // 編集済み下書きがある状態で開閉しても上書きされない
+    act(() => {
+      getLatestSearchModalProps().onChangeCriteria({
+        query: "該当なしクエリ",
+        rootFolderId: null,
+        readStatus: "all",
+        tags: [],
+      });
+    });
+    act(() => {
+      getLatestSearchModalProps().onClose();
+    });
+    act(() => {
+      getLatestHeaderProps().onOpenSearch?.();
+    });
+    expect(useBookshelfUiStateStore.getState().searchDraftFilter.query).toBe(
+      "該当なしクエリ",
+    );
+
+    // 0 件になる条件を「本棚に適用」 -> SeriesGridSection非表示・フィルタ0件案内表示
+    seriesGridSpy.mockClear();
+    act(() => {
+      getLatestSearchModalProps().onApplyToBookshelf();
+    });
+    expect(seriesGridSpy).not.toHaveBeenCalled();
+    expect(
+      screen.getByTestId("bookshelf-filter-empty-state"),
+    ).toBeInTheDocument();
+
+    // フィルタ0件案内の「絞り込みを解除」ボタンで appliedFilter と searchDraftFilter 双方リセット
+    fireEvent.click(screen.getByTestId("bookshelf-filter-empty-clear-button"));
+    expect(useBookshelfUiStateStore.getState().appliedFilter).toEqual(
+      EMPTY_BOOKSHELF_FILTER_CRITERIA,
+    );
+    expect(useBookshelfUiStateStore.getState().searchDraftFilter).toEqual(
+      EMPTY_BOOKSHELF_FILTER_CRITERIA,
+    );
+    expect(getLatestSeriesGridProps().items).toHaveLength(2);
+
+    // ツールバーの onClearFilter でも appliedFilter / searchDraftFilter 双方リセット
+    act(() => {
+      getLatestHeaderProps().onOpenSearch?.();
+    });
+    act(() => {
+      getLatestSearchModalProps().onChangeCriteria({
+        query: "AKIRA",
+        rootFolderId: null,
+        readStatus: "all",
+        tags: [],
+      });
+    });
+    act(() => {
+      getLatestSearchModalProps().onApplyToBookshelf();
+    });
+    expect(getLatestSeriesGridProps().items.map((i) => i.seriesId)).toEqual([
+      "series-b",
+    ]);
+    act(() => {
+      getLatestToolbarProps().onClearFilter?.();
+    });
+    expect(useBookshelfUiStateStore.getState().appliedFilter).toEqual(
+      EMPTY_BOOKSHELF_FILTER_CRITERIA,
+    );
+    expect(useBookshelfUiStateStore.getState().searchDraftFilter).toEqual(
+      EMPTY_BOOKSHELF_FILTER_CRITERIA,
+    );
+
+    // モーダルを開いたままアンマウントすると onRegisterModalBack(null) が呼ばれる
+    act(() => {
+      getLatestHeaderProps().onOpenSearch?.();
+    });
+    onRegisterModalBack.mockClear();
+    unmount();
+    expect(onRegisterModalBack).toHaveBeenCalledWith(null);
+  });
+
+  it("検索モーダル内からのシリーズ詳細遷移(TR-01)およびクイック起動(TR-02b)でモーダル閉鎖・検索/ソート/スクロール保持・3スケジューラpauseが実行されること (AC-BS-15, AC-BS-10)", async () => {
+    const coverScheduler = createMockCoverExtractionScheduler();
+    const metadataController = new MetadataRequestController({
+      httpClient: new MockMetadataHttpClient(),
+    });
+    const metadataPauseSpy = vi.spyOn(metadataController, "pause");
+    const enrichmentScheduler = createMockMetadataEnrichmentScheduler();
+
+    const seriesA = createSampleSeriesRecord({
+      id: "series-a",
+      title: "葬送のフリーレン",
+      titleReading: "そうそうのふりーれん",
+    });
+    const volA = createSampleVolumeRecord({
+      id: "vol-a1",
+      seriesId: "series-a",
+      rootFolderId: "root-1",
+    });
+
+    Object.defineProperty(window, "scrollY", {
+      configurable: true,
+      value: 420,
+    });
+    useBookshelfUiStateStore.getState().setSortOrder("authorAsc");
+    useBookshelfUiStateStore.getState().setAppliedFilter({
+      query: "フリーレン",
+      rootFolderId: "root-1",
+      readStatus: "all",
+      tags: [],
+    });
+    useBookshelfUiStateStore.getState().setSearchDraftFilter({
+      query: "ふりーれん",
+      rootFolderId: "root-1",
+      readStatus: "all",
+      tags: [],
+    });
+    useBookshelfUiStateStore
+      .getState()
+      .saveSeriesDetailScroll("series-old", 300);
+
+    await renderAndFlush(
+      <TestServiceProvider
+        driveSyncRootsRepo={createMockDriveSyncRootsRepo({
+          listActive: vi.fn(async () => [
+            {
+              folderId: "root-1",
+              folderName: "マンガ本棚",
+              enabled: 1 as const,
+              metadataFetchEnabled: 1 as const,
+              addedAt: 1,
+              updatedAt: 1,
+              deletedAt: null,
+            },
+          ]),
+        })}
+        seriesRepo={createMockSeriesRepo({
+          listActive: vi.fn(async () => [seriesA]),
+        })}
+        volumesRepo={createMockVolumesRepo({
+          listVisibleByEnabledRoots: vi.fn(async () => [volA]),
+        })}
+        coverExtractionScheduler={coverScheduler}
+        metadataRequestController={metadataController}
+        metadataEnrichmentScheduler={enrichmentScheduler}
+      >
+        <RouterProvider initialPath="/">
+          <BookshelfPage
+            initialDriveSetupState={{ kind: "ready" }}
+            initialRecentHistory={[]}
+          />
+        </RouterProvider>
+      </TestServiceProvider>,
+    );
+
+    // 1. ダイアログを開いて詳細遷移 (TR-01)
+    act(() => {
+      getLatestHeaderProps().onOpenSearch?.();
+    });
+    expect(getLatestSearchModalProps().isOpen).toBe(true);
+
+    act(() => {
+      getLatestSearchModalProps().onOpenDetail("series-a");
+    });
+    expect(getLatestSearchModalProps().isOpen).toBe(false);
+    expect(window.location.pathname).toBe("/series/series-a");
+    expect(useBookshelfUiStateStore.getState().scrollY).toBe(420);
+    expect(useBookshelfUiStateStore.getState().seriesDetailScroll).toBeNull();
+    expect(useBookshelfUiStateStore.getState().sortOrder).toBe("authorAsc");
+    expect(useBookshelfUiStateStore.getState().appliedFilter.query).toBe(
+      "フリーレン",
+    );
+    expect(useBookshelfUiStateStore.getState().searchDraftFilter.query).toBe(
+      "ふりーれん",
+    );
+
+    // 2. ダイアログを開いてクイック起動 (TR-02b)
+    act(() => {
+      getLatestHeaderProps().onOpenSearch?.();
+    });
+    expect(getLatestSearchModalProps().isOpen).toBe(true);
+
+    act(() => {
+      getLatestSearchModalProps().onQuickRead("series-a", "vol-a1");
+    });
+    expect(getLatestSearchModalProps().isOpen).toBe(false);
+    expect(window.location.pathname).toBe("/read/volume/vol-a1");
+    expect(window.history.state).toEqual(
+      expect.objectContaining({
+        readerOrigin: "bookshelf",
+        seriesId: "series-a",
+      }),
+    );
+    expect(coverScheduler.pause).toHaveBeenCalledWith("reader");
+    expect(metadataPauseSpy).toHaveBeenCalledWith("reader");
+    expect(enrichmentScheduler.pause).toHaveBeenCalledWith("reader");
+    expect(useBookshelfUiStateStore.getState().appliedFilter.query).toBe(
+      "フリーレン",
+    );
+    expect(useBookshelfUiStateStore.getState().searchDraftFilter.query).toBe(
+      "ふりーれん",
+    );
+  });
+
+  it("loadShelfDataで有効ルートのみactiveRootsに保持し、失効したappliedFilter/searchDraftFilterのrootFolderIdのみをnullへ自動正規化すること (AC-BS-14)", async () => {
+    const seriesA = createSampleSeriesRecord({
+      id: "series-a",
+      title: "葬送のフリーレン",
+      tags: ["ファンタジー"],
+    });
+    const volA = createSampleVolumeRecord({
+      id: "vol-a1",
+      seriesId: "series-a",
+      rootFolderId: "root-active",
+    });
+
+    // appliedFilter は失効ルート、searchDraftFilter も失効ルートを指定した状態で起動
+    useBookshelfUiStateStore.getState().setAppliedFilter({
+      query: "フリーレン",
+      rootFolderId: "root-disabled",
+      readStatus: "unread",
+      tags: ["ファンタジー"],
+    });
+    useBookshelfUiStateStore.getState().setSearchDraftFilter({
+      query: "下書き",
+      rootFolderId: "root-deleted",
+      readStatus: "reading",
+      tags: ["冒険"],
+    });
+
+    const { unmount } = await renderAndFlush(
+      <TestServiceProvider
+        driveSyncRootsRepo={createMockDriveSyncRootsRepo({
+          listActive: vi.fn(async () => [
+            {
+              folderId: "root-active",
+              folderName: "有効棚",
+              enabled: 1 as const,
+              metadataFetchEnabled: 1 as const,
+              addedAt: 1,
+              updatedAt: 1,
+              deletedAt: null,
+            },
+            {
+              folderId: "root-disabled",
+              folderName: "無効棚",
+              enabled: 0 as const,
+              metadataFetchEnabled: 1 as const,
+              addedAt: 2,
+              updatedAt: 2,
+              deletedAt: null,
+            },
+          ]),
+        })}
+        seriesRepo={createMockSeriesRepo({
+          listActive: vi.fn(async () => [seriesA]),
+        })}
+        volumesRepo={createMockVolumesRepo({
+          listVisibleByEnabledRoots: vi.fn(async () => [volA]),
+        })}
+      >
+        <RouterProvider initialPath="/">
+          <BookshelfPage
+            initialDriveSetupState={{ kind: "ready" }}
+            initialRecentHistory={[]}
+          />
+        </RouterProvider>
+      </TestServiceProvider>,
+    );
+
+    // activeRoots には enabled === 1 のルートのみ保持される
+    expect(getLatestToolbarProps().activeRoots).toEqual([
+      { folderId: "root-active", folderName: "有効棚" },
+    ]);
+    expect(getLatestSearchModalProps().activeRoots).toEqual([
+      { folderId: "root-active", folderName: "有効棚" },
+    ]);
+
+    // 失効した rootFolderId のみ null 化され、他条件は維持される
+    expect(useBookshelfUiStateStore.getState().appliedFilter).toEqual({
+      query: "フリーレン",
+      rootFolderId: null,
+      readStatus: "unread",
+      tags: ["ファンタジー"],
+    });
+    expect(useBookshelfUiStateStore.getState().searchDraftFilter).toEqual({
+      query: "下書き",
+      rootFolderId: null,
+      readStatus: "reading",
+      tags: ["冒険"],
+    });
+    unmount();
+
+    // 有効な rootFolderId を指定している場合はリセットされないこと
+    useBookshelfUiStateStore.getState().setAppliedFilter({
+      query: "",
+      rootFolderId: "root-active",
+      readStatus: "all",
+      tags: [],
+    });
+    useBookshelfUiStateStore.getState().setSearchDraftFilter({
+      query: "",
+      rootFolderId: "root-active",
+      readStatus: "all",
+      tags: [],
+    });
+
+    await renderAndFlush(
+      <TestServiceProvider
+        driveSyncRootsRepo={createMockDriveSyncRootsRepo({
+          listActive: vi.fn(async () => [
+            {
+              folderId: "root-active",
+              folderName: "有効棚",
+              enabled: 1 as const,
+              metadataFetchEnabled: 1 as const,
+              addedAt: 1,
+              updatedAt: 1,
+              deletedAt: null,
+            },
+          ]),
+        })}
+        seriesRepo={createMockSeriesRepo({
+          listActive: vi.fn(async () => [seriesA]),
+        })}
+        volumesRepo={createMockVolumesRepo({
+          listVisibleByEnabledRoots: vi.fn(async () => [volA]),
+        })}
+      >
+        <RouterProvider initialPath="/">
+          <BookshelfPage
+            initialDriveSetupState={{ kind: "ready" }}
+            initialRecentHistory={[]}
+          />
+        </RouterProvider>
+      </TestServiceProvider>,
+    );
+
+    expect(useBookshelfUiStateStore.getState().appliedFilter.rootFolderId).toBe(
+      "root-active",
+    );
+    expect(
+      useBookshelfUiStateStore.getState().searchDraftFilter.rootFolderId,
+    ).toBe("root-active");
+  });
+
+  it("subscribeSeriesUpdatedでpublisher・label・tagsをインプレース反映し検索インデックスに即時追従すること (AC-BS-14, AC-MD-12)", async () => {
+    const seriesA = createSampleSeriesRecord({
+      id: "series-a",
+      title: "作品A",
+      titleReading: "さくひんa",
+      authors: ["著者A"],
+      publisher: "旧出版社",
+      label: "旧レーベル",
+      tags: ["旧タグ"],
+    });
+    const volA = createSampleVolumeRecord({
+      id: "vol-a1",
+      seriesId: "series-a",
+      rootFolderId: "root-1",
+    });
+    const enrichmentScheduler = createMockMetadataEnrichmentScheduler();
+
+    await renderAndFlush(
+      <TestServiceProvider
+        driveSyncRootsRepo={createMockDriveSyncRootsRepo({
+          listActive: vi.fn(async () => [
+            {
+              folderId: "root-1",
+              folderName: "Comics",
+              enabled: 1 as const,
+              metadataFetchEnabled: 1 as const,
+              addedAt: 1,
+              updatedAt: 1,
+              deletedAt: null,
+            },
+          ]),
+        })}
+        seriesRepo={createMockSeriesRepo({
+          listActive: vi.fn(async () => [seriesA]),
+        })}
+        volumesRepo={createMockVolumesRepo({
+          listVisibleByEnabledRoots: vi.fn(async () => [volA]),
+        })}
+        metadataEnrichmentScheduler={enrichmentScheduler}
+      >
+        <RouterProvider initialPath="/">
+          <BookshelfPage
+            initialDriveSetupState={{ kind: "ready" }}
+            initialRecentHistory={[]}
+          />
+        </RouterProvider>
+      </TestServiceProvider>,
+    );
+
+    // 1. publisher のみ更新
+    act(() => {
+      enrichmentScheduler.emitSeriesUpdated({
+        series: { ...seriesA, publisher: "新出版社" },
+      });
+    });
+    expect(getLatestSeriesGridProps().items[0]!.publisher).toBe("新出版社");
+
+    // 2. label のみ更新
+    act(() => {
+      enrichmentScheduler.emitSeriesUpdated({
+        series: { ...seriesA, publisher: "新出版社", label: "新レーベル" },
+      });
+    });
+    expect(getLatestSeriesGridProps().items[0]!.label).toBe("新レーベル");
+
+    // 3. tags のみ更新（同じ長さで値変化＋長さ変化）し availableTags と検索に即反映
+    act(() => {
+      enrichmentScheduler.emitSeriesUpdated({
+        series: {
+          ...seriesA,
+          publisher: "新出版社",
+          label: "新レーベル",
+          tags: ["新タグ"],
+        },
+      });
+    });
+    expect(getLatestSeriesGridProps().items[0]!.tags).toEqual(["新タグ"]);
+    expect(getLatestSearchModalProps().availableTags).toEqual(["新タグ"]);
+
+    act(() => {
+      enrichmentScheduler.emitSeriesUpdated({
+        series: {
+          ...seriesA,
+          publisher: "新出版社",
+          label: "新レーベル",
+          tags: ["新タグ", "追加タグ"],
+        },
+      });
+    });
+    expect(getLatestSeriesGridProps().items[0]!.tags).toEqual([
+      "新タグ",
+      "追加タグ",
+    ]);
+    expect(getLatestSearchModalProps().availableTags).toEqual([
+      "新タグ",
+      "追加タグ",
+    ]);
+
+    // 4. 更新された publisher / label / tags で検索ヒットする
+    act(() => {
+      getLatestSearchModalProps().onChangeCriteria({
+        query: "新出版社 新レーベル",
+        rootFolderId: null,
+        readStatus: "all",
+        tags: ["追加タグ"],
+      });
+    });
+    expect(
+      getLatestSearchModalProps().matchedItems.map((i) => i.seriesId),
+    ).toEqual(["series-a"]);
+
+    // 5. 背面 inert によるフォーカス喪失防止のため Header と SearchModal に同一の searchButtonRef が接続されること (AC-BS-16)
+    const headerRef = getLatestHeaderProps().searchButtonRef;
+    expect(headerRef).toBeDefined();
+    expect(getLatestSearchModalProps().fallbackFocusRef).toBe(headerRef);
   });
 });
