@@ -57,6 +57,7 @@ related_tests:
   - src/engine/zip/decompressSlice.test.ts
   - src/engine/zip/zipIndexValidation.test.ts
   - src/engine/zip/zipParser.test.ts
+  - src/features/bookshelf/BookshelfSearchModal.test.tsx
   - src/features/bookshelf/RecentLocalHistorySection.test.tsx
   - src/features/reader/localReaderSessionStore.test.ts
   - src/features/reader/spreadLayout.test.ts

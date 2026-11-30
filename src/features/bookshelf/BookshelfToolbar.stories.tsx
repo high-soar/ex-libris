@@ -35,7 +35,30 @@ type Story = StoryObj<typeof BookshelfToolbar>;
 
 /** 同期済みの通常本棚ツールバー表示 */
 export const Default: Story = {
-  name: "同期済み（最終読書順）",
+  name: "同期済み（最近読んだ順）",
+};
+
+/** 複合フィルタ適用中（絞り込み件数・条件チップ・絞り込み解除ボタン表示） */
+export const FilteredWithChips: Story = {
+  name: "複合フィルタ適用中",
+  args: {
+    seriesCount: 12,
+    totalVolumeCount: 148,
+    filteredSeriesCount: 3,
+    filteredVolumeCount: 28,
+    sortOrder: "authorAsc",
+    appliedFilter: {
+      query: "ダンジョン",
+      rootFolderId: "root-fantasy",
+      readStatus: "reading",
+      tags: ["ファンタジー", "グルメ"],
+    },
+    activeRoots: [
+      { folderId: "root-fantasy", folderName: "ファンタジー書庫" },
+      { folderId: "root-action", folderName: "アクション書庫" },
+    ],
+    onClearFilter: () => {},
+  },
 };
 
 /** 同期完了直後の結果サマリ付き表示 */

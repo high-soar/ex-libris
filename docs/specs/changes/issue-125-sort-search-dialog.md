@@ -36,6 +36,7 @@ related_tests:
   - src/features/bookshelf/bookshelfViewModel.test.ts
   - src/features/bookshelf/bookshelfUiStateStore.test.ts
   - src/features/bookshelf/BookshelfHeader.test.tsx
+  - src/features/bookshelf/BookshelfSearchModal.test.tsx
   - src/features/bookshelf/BookshelfToolbar.test.tsx
   - src/features/bookshelf/BookshelfPage.test.tsx
   - src/App.test.tsx

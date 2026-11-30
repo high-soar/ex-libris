@@ -7,6 +7,7 @@ import * as stories from "./BookshelfToolbar.stories";
 
 const {
   Default,
+  FilteredWithChips,
   WithSyncResult,
   UnsyncedWithError,
   CoverExtracting,
@@ -20,7 +21,7 @@ describe("BookshelfToolbar", () => {
     vi.restoreAllMocks();
   });
 
-  it("全Storybookストーリーを描画し件数・最終同期日時・同期結果・エラーアラートを表示すること (AC-BS-09, AC-BS-10, AC-BS-13)", () => {
+  it("全Storybookストーリーを描画し件数・最終同期日時・同期結果・エラーアラート・アクティブフィルタを表示すること (AC-BS-09, AC-BS-10, AC-BS-13, AC-BS-15)", () => {
     const { unmount: unmountDefault } = render(<Default />);
     expect(screen.getByTestId("bookshelf-toolbar")).toBeInTheDocument();
     expect(screen.getByTestId("bookshelf-series-count")).toHaveTextContent(
@@ -32,9 +33,28 @@ describe("BookshelfToolbar", () => {
     expect(screen.getByTestId("bookshelf-sort-select")).toHaveValue(
       "lastReadDesc",
     );
+    expect(screen.queryByTestId("bookshelf-active-filters")).toBeNull();
     expect(screen.queryByTestId("bookshelf-sync-error")).toBeNull();
     expect(screen.queryByTestId("bookshelf-cover-status")).toBeNull();
     unmountDefault();
+
+    const { unmount: unmountFiltered } = render(<FilteredWithChips />);
+    expect(screen.getByTestId("bookshelf-series-count")).toHaveTextContent(
+      "絞り込み中: 3 / 全 12 作品（28 / 148 冊）",
+    );
+    expect(screen.getByTestId("bookshelf-sort-select")).toHaveValue(
+      "authorAsc",
+    );
+    const activeFilters = screen.getByTestId("bookshelf-active-filters");
+    expect(activeFilters).toHaveTextContent("キーワード: ダンジョン");
+    expect(activeFilters).toHaveTextContent("フォルダ: ファンタジー書庫");
+    expect(activeFilters).toHaveTextContent("状態: 読書中");
+    expect(activeFilters).toHaveTextContent("#ファンタジー");
+    expect(activeFilters).toHaveTextContent("#グルメ");
+    expect(
+      screen.getByTestId("bookshelf-clear-filter-button"),
+    ).toHaveTextContent("絞り込み解除");
+    unmountFiltered();
 
     const { unmount: unmountResult } = render(<WithSyncResult />);
     expect(screen.getByTestId("bookshelf-last-synced")).toHaveTextContent(
@@ -81,7 +101,7 @@ describe("BookshelfToolbar", () => {
     ).toBeEnabled();
   });
 
-  it("4軸ソートセレクトの変更で onChangeSortOrder が呼ばれ、skipped-no-roots 結果ではサマリを付記しないこと (AC-BS-10)", async () => {
+  it("6軸ソートセレクトの全ラベル表示と変更で onChangeSortOrder が呼ばれ、skipped-no-roots 結果ではサマリを付記しないこと (AC-BS-10)", async () => {
     const user = userEvent.setup();
     const onChangeSortOrder = vi.fn();
 
@@ -109,14 +129,89 @@ describe("BookshelfToolbar", () => {
     );
     expect(screen.queryByTestId("bookshelf-sync-error")).toBeNull();
 
-    const select = screen.getByTestId("bookshelf-sort-select");
+    const select = screen.getByTestId(
+      "bookshelf-sort-select",
+    ) as HTMLSelectElement;
+    expect(
+      Array.from(select.options).map((option) => ({
+        value: option.value,
+        label: option.textContent,
+      })),
+    ).toEqual([
+      { value: "lastReadDesc", label: "最近読んだ順" },
+      { value: "addedDesc", label: "追加日順" },
+      { value: "titleAsc", label: "五十音順（あ→ん）" },
+      { value: "titleDesc", label: "五十音逆順（ん→あ）" },
+      { value: "authorAsc", label: "作者順（あ→ん）" },
+      { value: "volumeCountDesc", label: "巻数が多い順" },
+    ]);
+
     await user.selectOptions(select, "addedDesc");
     await user.selectOptions(select, "titleAsc");
+    await user.selectOptions(select, "titleDesc");
+    await user.selectOptions(select, "authorAsc");
     await user.selectOptions(select, "volumeCountDesc");
 
     expect(onChangeSortOrder).toHaveBeenNthCalledWith(1, "addedDesc");
     expect(onChangeSortOrder).toHaveBeenNthCalledWith(2, "titleAsc");
-    expect(onChangeSortOrder).toHaveBeenNthCalledWith(3, "volumeCountDesc");
+    expect(onChangeSortOrder).toHaveBeenNthCalledWith(3, "titleDesc");
+    expect(onChangeSortOrder).toHaveBeenNthCalledWith(4, "authorAsc");
+    expect(onChangeSortOrder).toHaveBeenNthCalledWith(5, "volumeCountDesc");
+  });
+
+  it("フィルタ適用時の各読書状態・未知ルート名フォールバック表示と絞り込み解除ボタン押下で onClearFilter が呼ばれること (AC-BS-15)", async () => {
+    const user = userEvent.setup();
+    const onClearFilter = vi.fn();
+
+    const { rerender } = render(
+      <BookshelfToolbar
+        seriesCount={10}
+        totalVolumeCount={50}
+        filteredSeriesCount={2}
+        filteredVolumeCount={8}
+        appliedFilter={{
+          query: "",
+          rootFolderId: "unknown-root-id",
+          readStatus: "unread",
+          tags: [],
+        }}
+        activeRoots={[]}
+        onClearFilter={onClearFilter}
+        sortOrder="lastReadDesc"
+        lastSyncedAt={null}
+        lastSyncResult={null}
+        syncErrorMessage={null}
+        onChangeSortOrder={vi.fn()}
+      />,
+    );
+
+    const activeFilters = screen.getByTestId("bookshelf-active-filters");
+    expect(activeFilters).toHaveTextContent("フォルダ: unknown-root-id");
+    expect(activeFilters).toHaveTextContent("状態: 未読");
+
+    await user.click(screen.getByTestId("bookshelf-clear-filter-button"));
+    expect(onClearFilter).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <BookshelfToolbar
+        seriesCount={10}
+        totalVolumeCount={50}
+        appliedFilter={{
+          query: "",
+          rootFolderId: null,
+          readStatus: "completed",
+          tags: [],
+        }}
+        sortOrder="lastReadDesc"
+        lastSyncedAt={null}
+        lastSyncResult={null}
+        syncErrorMessage={null}
+        onChangeSortOrder={vi.fn()}
+      />,
+    );
+    expect(screen.getByTestId("bookshelf-active-filters")).toHaveTextContent(
+      "状態: 読了",
+    );
   });
 
   it("バックオフ待機表示とエラー再試行ボタン押下で onRetryFailedCovers が呼ばれること (AC-BS-13)", async () => {
