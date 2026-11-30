@@ -77,6 +77,7 @@ related_tests:
   - test/it/bookshelf-drive-reader.spec.ts
   - test/it/cover-extraction.spec.ts
   - test/it/metadata-enrichment.spec.ts
+  - test/it/bookshelf-search-sort.spec.ts
 ---
 
 # ExLibris 主要画面一覧（`SCR-xx`）と画面遷移（`TR-xx`）

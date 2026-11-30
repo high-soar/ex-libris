@@ -35,13 +35,18 @@ related_tests:
   - src/providers/gdrive/driveSyncEngine.test.ts
   - src/providers/metadata/metadataMatcher.test.ts
   - src/providers/metadata/MetadataEnrichmentSchedulerCore.test.ts
+  - src/shared/bookshelf/bookshelfSearchEngine.test.ts
+  - src/shared/bookshelf/seriesOrdering.test.ts
   - src/shared/sync/metadataEnrichmentStateStore.test.ts
   - src/storage/repositories/readingProgressRepository.test.ts
   - src/storage/repositories/readerSettingsRepository.test.ts
   - src/webgl/l1PageCache.test.ts
   - src/webgl/shaderParams.test.ts
   - src/webgl/WebGLRendererCore.test.ts
+  - src/features/bookshelf/BookshelfHeader.test.tsx
   - src/features/bookshelf/BookshelfPage.test.tsx
+  - src/features/bookshelf/BookshelfSearchModal.test.tsx
+  - src/features/bookshelf/BookshelfToolbar.test.tsx
   - src/features/bookshelf/RecentLocalHistorySection.test.tsx
   - src/features/reader/ReaderHudOverlay.test.tsx
   - src/features/reader/ReaderShaderSheet.test.tsx
@@ -59,6 +64,7 @@ related_tests:
   - test/it/bookshelf-drive-reader.spec.ts
   - test/it/cover-extraction.spec.ts
   - test/it/metadata-enrichment.spec.ts
+  - test/it/bookshelf-search-sort.spec.ts
 ---
 
 # ExLibris 全体要件定義・機能一覧・ミニMilestoneロードマップ
