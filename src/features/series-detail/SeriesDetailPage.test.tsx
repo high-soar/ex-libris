@@ -2289,6 +2289,8 @@ describe("SeriesDetailPage", () => {
     });
 
     // 作成失敗・保存失敗中にアンマウントしても安全
+    summarySpy.mockClear();
+    collectionsModalSpy.mockClear();
     const { unmount: unmount2 } = render(
       <ServiceContext.Provider value={createMockServices({ collectionsRepo })}>
         <RouterContext.Provider value={router}>
@@ -2311,6 +2313,8 @@ describe("SeriesDetailPage", () => {
       await Promise.resolve();
     });
 
+    summarySpy.mockClear();
+    collectionsModalSpy.mockClear();
     const { unmount: unmount3 } = render(
       <ServiceContext.Provider value={createMockServices({ collectionsRepo })}>
         <RouterContext.Provider value={router}>
@@ -2328,6 +2332,42 @@ describe("SeriesDetailPage", () => {
     unmount3();
     await act(async () => {
       rejectSave(new Error("unmounted save error"));
+      await Promise.resolve();
+    });
+
+    // 保存成功解決前にアンマウントしても安全
+    let resolveSaveUnmount!: (val: readonly string[]) => void;
+    const collectionsRepoResolveUnmount = createMockCollectionsRepository({
+      setSeriesCollections: vi.fn(
+        () =>
+          new Promise<readonly string[]>((res) => {
+            resolveSaveUnmount = res;
+          }),
+      ),
+    });
+    summarySpy.mockClear();
+    collectionsModalSpy.mockClear();
+    const { unmount: unmount4 } = render(
+      <ServiceContext.Provider
+        value={createMockServices({
+          collectionsRepo: collectionsRepoResolveUnmount,
+        })}
+      >
+        <RouterContext.Provider value={router}>
+          <SeriesDetailPage seriesId="series-1" />
+        </RouterContext.Provider>
+      </ServiceContext.Provider>,
+    );
+    await waitFor(() => expect(summarySpy).toHaveBeenCalled());
+    act(() => {
+      summarySpy.mock.calls.at(-1)![0].onOpenCollections?.();
+    });
+    act(() => {
+      void collectionsModalSpy.mock.calls.at(-1)![0].onSave(["c1"]);
+    });
+    unmount4();
+    await act(async () => {
+      resolveSaveUnmount(["c1"]);
       await Promise.resolve();
     });
   });

@@ -20,13 +20,17 @@ import { useRouter } from "../../shared/router/routerContext";
 import { useDriveSyncStateStore } from "../../shared/sync/driveSyncStateStore";
 import { useViewportVolumeObserver } from "../../shared/ui/useViewportVolumeObserver";
 import type { UpdateManualMetadataInput } from "../../storage/repositories/seriesRepository";
-import type { ReadingProgressRecord } from "../../storage/types";
+import type {
+  CollectionRecord,
+  ReadingProgressRecord,
+} from "../../storage/types";
 import { useBookshelfUiStateStore } from "../bookshelf/bookshelfUiStateStore";
 import {
   type SeriesDetailViewModel,
   buildSeriesDetailViewModel,
 } from "../bookshelf/bookshelfViewModel";
 import { MetadataSearchModal } from "./MetadataSearchModal";
+import { SeriesCollectionsModal } from "./SeriesCollectionsModal";
 import { SeriesDetailEmptyState } from "./SeriesDetailEmptyState";
 import { SeriesDetailHeader } from "./SeriesDetailHeader";
 import { SeriesMetadataEditModal } from "./SeriesMetadataEditModal";
@@ -62,6 +66,7 @@ export function SeriesDetailPage({
     googleAuthBridge,
     seriesRepo,
     volumesRepo,
+    collectionsRepo,
     driveSyncRootsRepo,
     readingProgressRepo,
     coverExtractionScheduler,
@@ -88,6 +93,7 @@ export function SeriesDetailPage({
     initialSnapshot?.kind === "ready" ? initialSnapshot : null;
 
   const mainRef = useRef<HTMLElement | null>(null);
+  const collectionsButtonRef = useRef<HTMLButtonElement | null>(null);
   const openSearchButtonRef = useRef<HTMLButtonElement | null>(null);
   const openEditButtonRef = useRef<HTMLButtonElement | null>(null);
   const isMountedRef = useRef<boolean>(true);
@@ -100,6 +106,12 @@ export function SeriesDetailPage({
   const [viewModel, setViewModel] = useState<SeriesDetailViewModel | null>(
     readySnapshot?.viewModel ?? null,
   );
+  const [manualCollections, setManualCollections] = useState<
+    readonly CollectionRecord[]
+  >(readySnapshot?.manualCollections ?? []);
+  const [assignedCollectionIds, setAssignedCollectionIds] = useState<
+    readonly string[]
+  >(readySnapshot?.assignedCollectionIds ?? []);
   const [isGoogleConnected, setIsGoogleConnected] = useState<boolean>(() => {
     if (hasSnapshot) {
       return readySnapshot !== null
@@ -147,6 +159,16 @@ export function SeriesDetailPage({
     readySnapshot?.editModalState?.errorMessage ?? null,
   );
 
+  const [isCollectionsModalOpen, setIsCollectionsModalOpen] = useState<boolean>(
+    readySnapshot?.collectionsModalState?.isOpen ?? false,
+  );
+  const [isSavingCollections, setIsSavingCollections] = useState<boolean>(
+    readySnapshot?.collectionsModalState?.isSaving ?? false,
+  );
+  const [collectionsErrorMessage, setCollectionsErrorMessage] = useState<
+    string | null
+  >(readySnapshot?.collectionsModalState?.errorMessage ?? null);
+
   const [isTogglingLock, setIsTogglingLock] = useState<boolean>(
     readySnapshot?.isSavingMetadata ?? false,
   );
@@ -154,9 +176,16 @@ export function SeriesDetailPage({
     readySnapshot?.metadataActionError ?? null,
   );
 
-  const isAnyModalOpen = isSearchModalOpen || isEditModalOpen;
+  const isAnyModalOpen =
+    isSearchModalOpen || isEditModalOpen || isCollectionsModalOpen;
   const isSavingMetadata =
     isApplyingCandidate || isSavingEdit || isTogglingLock;
+  const isBackBlocked = isSavingMetadata || isSavingCollections;
+
+  const assignedCollections = useMemo(() => {
+    const idSet = new Set(assignedCollectionIds);
+    return manualCollections.filter((collection) => idSet.has(collection.id));
+  }, [assignedCollectionIds, manualCollections]);
 
   const viewModelRef = useRef<SeriesDetailViewModel | null>(viewModel);
   viewModelRef.current = viewModel;
@@ -168,16 +197,22 @@ export function SeriesDetailPage({
   isSearchModalOpenRef.current = isSearchModalOpen;
   const isEditModalOpenRef = useRef<boolean>(isEditModalOpen);
   isEditModalOpenRef.current = isEditModalOpen;
+  const isCollectionsModalOpenRef = useRef<boolean>(isCollectionsModalOpen);
+  isCollectionsModalOpenRef.current = isCollectionsModalOpen;
   const isSearchingRef = useRef<boolean>(isSearching);
   isSearchingRef.current = isSearching;
   const isApplyingCandidateRef = useRef<boolean>(isApplyingCandidate);
   isApplyingCandidateRef.current = isApplyingCandidate;
   const isSavingEditRef = useRef<boolean>(isSavingEdit);
   isSavingEditRef.current = isSavingEdit;
+  const isSavingCollectionsRef = useRef<boolean>(isSavingCollections);
+  isSavingCollectionsRef.current = isSavingCollections;
   const isTogglingLockRef = useRef<boolean>(isTogglingLock);
   isTogglingLockRef.current = isTogglingLock;
   const isSavingMetadataRef = useRef<boolean>(isSavingMetadata);
   isSavingMetadataRef.current = isSavingMetadata;
+  const isBackBlockedRef = useRef<boolean>(isBackBlocked);
+  isBackBlockedRef.current = isBackBlocked;
 
   const effectiveIsSyncing = hasSnapshot
     ? readySnapshot !== null
@@ -214,11 +249,11 @@ export function SeriesDetailPage({
   }, []);
 
   useEffect(() => {
-    setBackBlocked(isSavingMetadata);
+    setBackBlocked(isBackBlocked);
     return () => {
       setBackBlocked(false);
     };
-  }, [isSavingMetadata, setBackBlocked]);
+  }, [isBackBlocked, setBackBlocked]);
 
   useEffect(() => {
     if (hasSnapshot) {
@@ -359,12 +394,23 @@ export function SeriesDetailPage({
 
         let progressByVolumeId: ReadonlyMap<string, ReadingProgressRecord> =
           new Map();
+        let nextManualCollections: readonly CollectionRecord[] = [];
+        let nextAssignedCollectionIds: readonly string[] = [];
         if (activeSeries !== null && visibleVolumeIds.size > 0) {
-          progressByVolumeId =
-            await readingProgressRepo.listByVolumeIds(visibleVolumeIds);
+          const [progressMap, activeCollections, assignedIds] =
+            await Promise.all([
+              readingProgressRepo.listByVolumeIds(visibleVolumeIds),
+              collectionsRepo.listActiveCollections(),
+              collectionsRepo.listCollectionIdsBySeriesId(seriesId),
+            ]);
           if (isCancelled) {
             return;
           }
+          progressByVolumeId = progressMap;
+          nextManualCollections = activeCollections.filter(
+            (collection) => collection.kind === "manual",
+          );
+          nextAssignedCollectionIds = assignedIds;
         }
 
         const nextViewModel = buildSeriesDetailViewModel({
@@ -373,6 +419,8 @@ export function SeriesDetailPage({
           enabledRootIds,
           progressByVolumeId,
         });
+        setManualCollections(nextManualCollections);
+        setAssignedCollectionIds(nextAssignedCollectionIds);
         setViewModel(nextViewModel);
         setIsSettled(true);
       } catch (error) {
@@ -384,6 +432,8 @@ export function SeriesDetailPage({
           "シリーズ詳細の読み込みに失敗しました",
           `${seriesId}: ${formatErrorMessage(error)}`,
         );
+        setManualCollections([]);
+        setAssignedCollectionIds([]);
         setViewModel(null);
         setIsSettled(true);
       }
@@ -398,6 +448,7 @@ export function SeriesDetailPage({
     completedSyncCount,
     seriesRepo,
     volumesRepo,
+    collectionsRepo,
     driveSyncRootsRepo,
     readingProgressRepo,
   ]);
@@ -442,16 +493,31 @@ export function SeriesDetailPage({
     setIsEditModalOpen(false);
   }, []);
 
+  const handleCloseCollections = useCallback(() => {
+    if (isSavingCollectionsRef.current) {
+      return;
+    }
+    setIsCollectionsModalOpen(false);
+  }, []);
+
   const handleCloseActiveModal = useCallback(() => {
-    if (isSavingMetadataRef.current) {
+    if (isBackBlockedRef.current) {
       return;
     }
     if (isSearchModalOpenRef.current) {
       handleCloseMetadataSearch();
       return;
     }
-    handleCloseMetadataEdit();
-  }, [handleCloseMetadataEdit, handleCloseMetadataSearch]);
+    if (isEditModalOpenRef.current) {
+      handleCloseMetadataEdit();
+      return;
+    }
+    handleCloseCollections();
+  }, [
+    handleCloseCollections,
+    handleCloseMetadataEdit,
+    handleCloseMetadataSearch,
+  ]);
 
   useEffect(() => {
     if (!isAnyModalOpen) {
@@ -497,9 +563,10 @@ export function SeriesDetailPage({
     const current = viewModelRef.current;
     if (
       current === null ||
-      isSavingMetadataRef.current ||
+      isBackBlockedRef.current ||
       isSearchModalOpenRef.current ||
-      isEditModalOpenRef.current
+      isEditModalOpenRef.current ||
+      isCollectionsModalOpenRef.current
     ) {
       return;
     }
@@ -516,9 +583,10 @@ export function SeriesDetailPage({
   const handleOpenMetadataEdit = useCallback(() => {
     if (
       viewModelRef.current === null ||
-      isSavingMetadataRef.current ||
+      isBackBlockedRef.current ||
       isSearchModalOpenRef.current ||
-      isEditModalOpenRef.current
+      isEditModalOpenRef.current ||
+      isCollectionsModalOpenRef.current
     ) {
       return;
     }
@@ -526,6 +594,99 @@ export function SeriesDetailPage({
     setMetadataActionError(null);
     setIsEditModalOpen(true);
   }, []);
+
+  const handleOpenCollections = useCallback(() => {
+    if (
+      viewModelRef.current === null ||
+      isBackBlockedRef.current ||
+      isSearchModalOpenRef.current ||
+      isEditModalOpenRef.current ||
+      isCollectionsModalOpenRef.current
+    ) {
+      return;
+    }
+    setCollectionsErrorMessage(null);
+    setMetadataActionError(null);
+    setIsCollectionsModalOpen(true);
+  }, []);
+
+  const handleQuickCreateManualCollection = useCallback(
+    async (name: string): Promise<CollectionRecord | null> => {
+      if (isSavingCollectionsRef.current) {
+        return null;
+      }
+      isSavingCollectionsRef.current = true;
+      setIsSavingCollections(true);
+      setCollectionsErrorMessage(null);
+
+      let createdCollection: CollectionRecord | null = null;
+      try {
+        const created = await collectionsRepo.createManualCollection(name);
+        if (isMountedRef.current) {
+          setManualCollections((prev) => [...prev, created]);
+          createdCollection = created;
+        }
+      } catch (error: unknown) {
+        if (isMountedRef.current) {
+          const message = formatErrorMessage(error);
+          diagnosticLogger.warn(
+            "series-detail",
+            "手動コレクションの作成に失敗しました",
+            message,
+          );
+          setCollectionsErrorMessage(message);
+        }
+      } finally {
+        if (isMountedRef.current) {
+          isSavingCollectionsRef.current = false;
+          setIsSavingCollections(false);
+        }
+      }
+      return createdCollection;
+    },
+    [collectionsRepo],
+  );
+
+  const handleSaveCollections = useCallback(
+    async (selectedIds: readonly string[]): Promise<void> => {
+      if (isSavingCollectionsRef.current) {
+        return;
+      }
+      isSavingCollectionsRef.current = true;
+      setIsSavingCollections(true);
+      setCollectionsErrorMessage(null);
+
+      try {
+        const savedIds = await collectionsRepo.setSeriesCollections(
+          seriesId,
+          selectedIds,
+        );
+        if (!isMountedRef.current) {
+          return;
+        }
+        setAssignedCollectionIds(savedIds);
+        setIsCollectionsModalOpen(false);
+      } catch (error: unknown) {
+        if (!isMountedRef.current) {
+          return;
+        }
+        diagnosticLogger.warn(
+          "series-detail",
+          "コレクション所属の保存に失敗しました",
+          formatErrorMessage(error),
+        );
+        setCollectionsErrorMessage(
+          "コレクション設定の保存に失敗しました。時間をおいて再試行してください。",
+        );
+      } finally {
+        if (isMountedRef.current) {
+          isSavingCollectionsRef.current = false;
+          setIsSavingCollections(false);
+        }
+      }
+    },
+    [collectionsRepo, seriesId],
+  );
 
   const handleSearchMetadata = useCallback(async () => {
     if (isSearchingRef.current || isApplyingCandidateRef.current) {
@@ -759,7 +920,7 @@ export function SeriesDetailPage({
       <div data-testid="series-detail-main-content" inert={isAnyModalOpen}>
         <SeriesDetailHeader
           title={viewModel?.series.title ?? null}
-          isBackBlocked={isSavingMetadata}
+          isBackBlocked={isBackBlocked}
           onBack={handleBack}
         />
 
@@ -789,11 +950,15 @@ export function SeriesDetailPage({
                 volumeCount={viewModel.volumeCount}
                 completedCount={viewModel.completedCount}
                 quickLaunch={viewModel.quickLaunch}
+                assignedCollections={assignedCollections}
                 isSavingMetadata={isSavingMetadata}
+                isSavingCollections={isSavingCollections}
                 metadataActionError={metadataActionError}
+                collectionsButtonRef={collectionsButtonRef}
                 openSearchButtonRef={openSearchButtonRef}
                 openEditButtonRef={openEditButtonRef}
                 onQuickRead={handleSelectVolume}
+                onOpenCollections={handleOpenCollections}
                 onOpenMetadataSearch={handleOpenMetadataSearch}
                 onOpenMetadataEdit={handleOpenMetadataEdit}
                 onToggleMetadataLock={() => {
@@ -844,6 +1009,21 @@ export function SeriesDetailPage({
               void handleSaveManualMetadata(input);
             }}
             onClose={handleCloseMetadataEdit}
+          />
+          <SeriesCollectionsModal
+            isOpen={isCollectionsModalOpen}
+            seriesTitle={viewModel.series.title}
+            manualCollections={manualCollections}
+            assignedCollectionIds={assignedCollectionIds}
+            isSaving={isSavingCollections}
+            errorMessage={collectionsErrorMessage}
+            fallbackFocusRef={collectionsButtonRef}
+            onQuickCreateManualCollection={handleQuickCreateManualCollection}
+            onSave={handleSaveCollections}
+            onClearError={() => {
+              setCollectionsErrorMessage(null);
+            }}
+            onClose={handleCloseCollections}
           />
         </>
       )}
