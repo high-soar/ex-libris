@@ -309,3 +309,75 @@ export const WithRecentHistory: Story = {
     },
   },
 };
+
+const SAMPLE_ACTIVE_ROOTS = [
+  { folderId: "root-1", folderName: "マンガ本棚" },
+  { folderId: "root-2", folderName: "SF・青年誌" },
+] as const;
+
+/** 検索フィルタ適用中の本棚グリッド表示状態 */
+export const WithActiveFilter: Story = {
+  name: "絞り込みフィルタ適用中",
+  args: {
+    initialSnapshot: {
+      driveSetupState: { kind: "ready" },
+      seriesItems: SAMPLE_SERIES_ITEMS,
+      activeRoots: SAMPLE_ACTIVE_ROOTS,
+      sortOrder: "titleAsc",
+      appliedFilter: {
+        query: "ファンタジー",
+        rootFolderId: "root-1",
+        readStatus: "all",
+        tags: ["ファンタジー"],
+      },
+      syncPhase: "completed",
+      lastSyncedAt: FIXED_SYNCED_AT,
+      recentHistory: [],
+    },
+  },
+};
+
+/** フィルタ適用により該当シリーズが 0 件になった場合の案内状態 */
+export const WithFilterEmptyState: Story = {
+  name: "絞り込み結果0件案内",
+  args: {
+    initialSnapshot: {
+      driveSetupState: { kind: "ready" },
+      seriesItems: SAMPLE_SERIES_ITEMS,
+      activeRoots: SAMPLE_ACTIVE_ROOTS,
+      sortOrder: "lastReadDesc",
+      appliedFilter: {
+        query: "存在しないタイトル",
+        rootFolderId: null,
+        readStatus: "all",
+        tags: [],
+      },
+      syncPhase: "completed",
+      lastSyncedAt: FIXED_SYNCED_AT,
+      recentHistory: [],
+    },
+  },
+};
+
+/** ヘッダー検索ボタンから蔵書検索ダイアログを開いた状態 */
+export const WithSearchModalOpen: Story = {
+  name: "蔵書検索ダイアログ表示中",
+  args: {
+    initialSnapshot: {
+      driveSetupState: { kind: "ready" },
+      seriesItems: SAMPLE_SERIES_ITEMS,
+      activeRoots: SAMPLE_ACTIVE_ROOTS,
+      sortOrder: "titleAsc",
+      searchModalOpen: true,
+      searchDraftFilter: {
+        query: "ふりーれん",
+        rootFolderId: "root-1",
+        readStatus: "all",
+        tags: ["ファンタジー"],
+      },
+      syncPhase: "completed",
+      lastSyncedAt: FIXED_SYNCED_AT,
+      recentHistory: [],
+    },
+  },
+};

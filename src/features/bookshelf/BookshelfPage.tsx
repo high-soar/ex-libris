@@ -43,7 +43,9 @@ import { LocalArchiveEmptyState } from "./LocalArchiveEmptyState";
 import { RecentLocalHistorySection } from "./RecentLocalHistorySection";
 import { SeriesGridSection } from "./SeriesGridSection";
 import { useBookshelfUiStateStore } from "./bookshelfUiStateStore";
+import type { BookshelfFilterCriteria } from "../../shared/bookshelf/bookshelfSearchEngine";
 import {
+  type BookshelfRootOption,
   type BookshelfSeriesCardItem,
   type BookshelfSortOrder,
   buildBookshelfSeriesItems,
@@ -53,7 +55,11 @@ import {
 export interface BookshelfPageInitialSnapshot {
   readonly driveSetupState: DriveSetupBannerState;
   readonly seriesItems: readonly BookshelfSeriesCardItem[];
+  readonly activeRoots?: readonly BookshelfRootOption[];
   readonly sortOrder?: BookshelfSortOrder;
+  readonly appliedFilter?: BookshelfFilterCriteria;
+  readonly searchModalOpen?: boolean;
+  readonly searchDraftFilter?: BookshelfFilterCriteria;
   readonly syncPhase?: DriveSyncUiPhase;
   readonly lastSyncedAt?: number | null;
   readonly lastSyncResult?: DriveSyncResult | null;
@@ -72,6 +78,7 @@ export interface BookshelfPageProps {
   readonly initialRecentHistory?: readonly LocalReadingHistoryItem[];
   readonly initialDriveSetupState?: DriveSetupBannerState;
   readonly initialSnapshot?: BookshelfPageInitialSnapshot;
+  readonly onRegisterModalBack?: (handler: (() => void) | null) => void;
 }
 
 const LOCAL_ARCHIVE_INPUT_ACCEPT =
