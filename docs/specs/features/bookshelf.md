@@ -3,7 +3,7 @@ type: spec-feature
 title: "仮想本棚ホーム画面仕様書（SCR-01: Bookshelf）"
 description: "SCR-01（/）のダークテーマシェル、手動Drive同期トリガー、6軸五十音/多軸ソート＆10msインクリメンタル複合検索（HO-14）、ハイブリッド型ヘッダー🔍検索ダイアログ（スマート棚保存/編集対応）、カスタム/スマートコレクションピルバー＆棚管理モーダル（AND併用）、シリーズカードグリッド、「続きを読む」クイック起動（TR-02b）、ビューポート優先の表紙WebP自動抽出、設定導線・段階別ガイドバナー、ローカルZIP/CBZ選択導線・閲覧履歴、診断ログコピー、およびTR-01/TR-02a/TR-02b/TR-03/TR-05/TR-08/TR-09仕様の正本"
 status: "Review (#126)"
-updated: "2026-11-29"
+updated: "2026-11-30"
 tags:
   [
     feature,
@@ -158,8 +158,8 @@ related_tests:
      - `BookshelfPage` は `useMemo` で `buildSeriesSearchIndex(seriesItems)` を構築し、各シリーズの正規化済み単一検索文字列 `searchableText`・`rootFolderIdSet`・`tagSet` を保持する。入力キーストロークごとの検索＋6 軸ソート（`searchAndSortSeries`）およびコレクション評価（`filterSeriesByCollectionAndCriteria`）はネットワーク通信ゼロかつ 5,000 冊（500 シリーズ × 10 巻）規模でも **50ms 以内（目標 10ms 台）** で完了する。
    - **ハイブリッド型検索ダイアログ（`BookshelfSearchModal`）**:
      - `role="dialog"`, `aria-modal="true"`, `useModalFocusTrap`（`useLayoutEffect`＋`fallbackFocusRef`）を備え、表示中は `BookshelfPage` の背面コンテンツラッパーへ `inert={isAnyModalOpen}` を設定し、`AppShell` の `onRegisterModalBack` へ閉鎖ハンドラを登録する（保存中 `isSavingSmartCollection === true` は優先度 1 ブロック、非保存時は `Escape`・バックドロップクリック・Android ハードウェア戻る優先度 2 で閉鎖）。
-     - キーワード入力（`data-testid="bookshelf-search-input"`＋クリアボタン）、ルートフォルダ切替（`data-testid="bookshelf-search-root-select"`）、読書状態チップ、利用可能タグ複数選択チップ（`availableTags` が 1 件以上のとき表示）を提供する。
-     - インクリメンタル結果リストは DOM 負荷対策として **上位 50 件上限**（`SEARCH_MODAL_MAX_PREVIEW_ITEMS = 50`）とし、各結果行（`data-testid="bookshelf-search-result-item"`）から直接 **シリーズ詳細遷移（`TR-01`）** および **クイックリーダー起動（`TR-02b`）** を実行できる。50 件超過時は `data-testid="bookshelf-search-overflow-notice"` で「他 ${totalCount - 50} 件の結果があります。『本棚に適用』で全件確認できます」と案内し、0 件時は `data-testid="bookshelf-search-empty"` を表示する。
+     - キーワード入力（`data-testid="bookshelf-search-input"`＋クリアボタン）、ルートフォルダ切替（`data-testid="bookshelf-search-root-select"`：`criteria.rootFolderId !== null` かつ `activeRoots` に一致 ID がない失効ルート保持時はフォールバック `<option value={criteria.rootFolderId}>無効または未登録のルート（${criteria.rootFolderId}）</option>` を描画して現在値を可視化しつつ「全ルート」再選択時の `onChange` 発火を保証）、読書状態チップ、利用可能タグ複数選択チップ（`availableTags` が 1 件以上のとき表示）を提供する。
+     - インクリメンタル結果リストは DOM 負荷対策として **上位 50 件上限**（`SEARCH_MODAL_MAX_PREVIEW_ITEMS = 50`）とし、各結果行（`data-testid="bookshelf-search-result-item"`）から直接 **シリーズ詳細遷移（`TR-01`）** および **クイックリーダー起動（`TR-02b`）** を実行できる。50 件超過時は `data-testid="bookshelf-search-overflow-notice"` で、通常モード時は「他 ${totalCount - 50} 件の結果があります。『本棚に適用』で全件確認できます」、スマート棚編集モード時（`isEditMode === true`）は「他 ${totalCount - 50} 件の結果があります。『スマート棚を更新』してピル選択すると本棚で全件確認できます」と案内し、0 件時は `data-testid="bookshelf-search-empty"` を表示する。
      - フッターの **「条件をリセット」** でダイアログ条件を初期化し、**「本棚に適用」** でメイン本棚グリッドへ絞り込みを反映してダイアログを閉じ（`window.scrollTo(0, 0)`）、`bookshelfUiStateStore` に `appliedFilter` と `searchDraftFilter` を保持する。
      - **スマートコレクション保存 ＆ 条件編集モード（`v0.3 [4/4]` 新設）**:
        - 通常モード時：フッターに **「スマート棚として保存」ボタン**（`data-testid="bookshelf-search-save-smart-button"`）を配置する（`hasActiveBookshelfFilter(criteria) && !isSavingSmartCollection` 時のみ活性、空条件保存不可）。押下で名称入力インラインフォーム（`data-testid="bookshelf-search-smart-name-input"`, 保存確定 `data-testid="bookshelf-search-smart-save-confirm-button"`, キャンセル）を展開し、保存成功時にピルバーへ即時反映してダイアログを閉じる（バリデーション/DB エラー時は `role="alert"` `data-testid="bookshelf-search-smart-error"` を表示）。

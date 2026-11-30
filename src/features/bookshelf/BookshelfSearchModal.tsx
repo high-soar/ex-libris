@@ -227,6 +227,11 @@ export function BookshelfSearchModal({
 
   const isEditMode = editingSmartCollection !== null;
   const hasActiveFilter = hasActiveBookshelfFilter(criteria);
+  const missingRootFolderId =
+    criteria.rootFolderId !== null &&
+    !activeRoots.some((root) => root.folderId === criteria.rootFolderId)
+      ? criteria.rootFolderId
+      : null;
   const previewItems = matchedItems.slice(0, SEARCH_MODAL_MAX_PREVIEW_ITEMS);
   const overflowCount = matchedItems.length - previewItems.length;
   const displayedSmartError = localSmartError ?? smartCollectionErrorMessage;
@@ -375,6 +380,11 @@ export function BookshelfSearchModal({
               className="shrink-0 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs font-medium text-slate-100 focus:border-indigo-400 focus:outline-none sm:w-44 sm:text-sm"
             >
               <option value="">全ルート</option>
+              {missingRootFolderId !== null && (
+                <option value={missingRootFolderId}>
+                  無効または未登録のルート（{missingRootFolderId}）
+                </option>
+              )}
               {activeRoots.map((root) => (
                 <option key={root.folderId} value={root.folderId}>
                   {root.folderName}
@@ -476,8 +486,9 @@ export function BookshelfSearchModal({
                   data-testid="bookshelf-search-overflow-notice"
                   className="rounded-lg border border-indigo-400/30 bg-indigo-500/10 px-3 py-2 text-center text-xs text-indigo-200"
                 >
-                  他 {overflowCount}{" "}
-                  件の結果があります。「本棚に適用」で全件確認できます
+                  {isEditMode
+                    ? `他 ${overflowCount} 件の結果があります。「スマート棚を更新」してピル選択すると本棚で全件確認できます`
+                    : `他 ${overflowCount} 件の結果があります。「本棚に適用」で全件確認できます`}
                 </p>
               )}
             </div>

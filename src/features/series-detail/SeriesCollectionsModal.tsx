@@ -168,7 +168,7 @@ export function SeriesCollectionsModal({
         data-testid="series-collections-backdrop"
         aria-hidden="true"
         onClick={handleCloseRequest}
-        className="fixed inset-0 bg-slate-950/80 backdrop-blur-xs"
+        className="fixed inset-0 bg-slate-950/80"
       />
       <section
         ref={dialogRef}
@@ -279,7 +279,12 @@ export function SeriesCollectionsModal({
           )}
         </div>
 
-        <footer className="flex items-center justify-end gap-2 border-t border-slate-800 px-5 py-3.5">
+        <footer
+          style={{
+            paddingBottom: "calc(1.25rem + env(safe-area-inset-bottom, 0px))",
+          }}
+          className="flex items-center justify-end gap-2 border-t border-slate-800 px-5 pt-3.5"
+        >
           <button
             type="button"
             data-testid="series-collections-cancel-button"

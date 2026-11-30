@@ -253,6 +253,26 @@ export const EditingSmartCollection: Story = {
   },
 };
 
+/** 失効済みルートフォルダ条件を保持したスマート棚の条件編集モード */
+export const EditingSmartCollectionWithMissingRoot: Story = {
+  name: "スマート棚編集モード（失効ルート選択）",
+  args: {
+    criteria: {
+      query: "",
+      rootFolderId: "root-deleted",
+      readStatus: "all",
+      tags: [],
+    },
+    matchedItems: [],
+    totalSeriesCount: SAMPLE_ITEMS.length,
+    editingSmartCollection: {
+      id: "col-smart-stale",
+      name: "旧書庫の未読",
+    },
+    onUpdateSmartCollection: () => {},
+  },
+};
+
 /** スマート棚保存中（閉鎖抑止） */
 export const SavingSmartCollection: Story = {
   name: "スマート棚保存中（閉鎖抑止）",
