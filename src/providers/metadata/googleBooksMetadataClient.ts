@@ -24,38 +24,22 @@ export interface GoogleBooksMetadataClientOptions {
   readonly logger?: DiagnosticLogger;
 }
 
-interface GoogleBooksIndustryIdentifier {
-  readonly type?: string;
-  readonly identifier?: string;
-}
-
-interface GoogleBooksVolumeItem {
-  readonly id?: string;
-  readonly volumeInfo?: {
-    readonly title?: string;
-    readonly authors?: readonly string[];
-    readonly publisher?: string;
-    readonly description?: string;
-    readonly industryIdentifiers?: readonly GoogleBooksIndustryIdentifier[];
-  };
-}
-
-interface GoogleBooksResponsePayload {
-  readonly items?: readonly GoogleBooksVolumeItem[];
-}
-
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function extractIsbn(
-  identifiers: readonly GoogleBooksIndustryIdentifier[] | undefined,
-): string | null {
+function extractIsbn(identifiers: unknown): string | null {
   if (!Array.isArray(identifiers)) {
     return null;
   }
-  const isbn13 = identifiers.find((id) => id.type === "ISBN_13")?.identifier;
-  const isbn10 = identifiers.find((id) => id.type === "ISBN_10")?.identifier;
+  const validEntries = identifiers.filter(
+    (entry): entry is Record<string, unknown> =>
+      isPlainObject(entry) && typeof entry.identifier === "string",
+  );
+  const isbn13 = validEntries.find((id) => id.type === "ISBN_13")
+    ?.identifier as string | undefined;
+  const isbn10 = validEntries.find((id) => id.type === "ISBN_10")
+    ?.identifier as string | undefined;
   const selected = isbn13 ?? isbn10;
   if (!selected) {
     return null;
@@ -64,12 +48,15 @@ function extractIsbn(
   return cleaned.length > 0 ? cleaned : null;
 }
 
-function normalizeAuthors(authors: readonly string[] | undefined): string[] {
+function normalizeAuthors(authors: unknown): string[] {
   if (!Array.isArray(authors)) {
     return [];
   }
   const result: string[] = [];
   for (const author of authors) {
+    if (typeof author !== "string") {
+      continue;
+    }
     const trimmed = author.trim();
     if (trimmed.length > 0 && !result.includes(trimmed)) {
       result.push(trimmed);
@@ -192,34 +179,50 @@ export class GoogleBooksMetadataClient implements MetadataProviderClient {
       );
     }
 
-    const payload = parsed as GoogleBooksResponsePayload;
-    if (!Array.isArray(payload.items)) {
+    if (!Array.isArray(parsed.items)) {
       return [];
     }
 
     const candidates: MetadataCandidate[] = [];
-    for (const item of payload.items) {
-      const externalId = item.id?.trim() ?? "";
-      const title = item.volumeInfo?.title?.trim() ?? "";
+    for (const item of parsed.items) {
+      if (!isPlainObject(item)) {
+        continue;
+      }
+      const externalId = typeof item.id === "string" ? item.id.trim() : "";
+      const volumeInfo = isPlainObject(item.volumeInfo)
+        ? item.volumeInfo
+        : null;
+      if (volumeInfo === null) {
+        continue;
+      }
+      const title =
+        typeof volumeInfo.title === "string" ? volumeInfo.title.trim() : "";
       if (externalId.length === 0 || title.length === 0) {
         continue;
       }
 
-      const publisher = item.volumeInfo?.publisher?.trim() || null;
+      const publisher =
+        typeof volumeInfo.publisher === "string"
+          ? volumeInfo.publisher.trim() || null
+          : null;
+      const description =
+        typeof volumeInfo.description === "string"
+          ? volumeInfo.description
+          : undefined;
 
       candidates.push({
         provider: "google-books",
         externalId,
         title,
         titleReading: null,
-        authors: normalizeAuthors(item.volumeInfo?.authors),
+        authors: normalizeAuthors(volumeInfo.authors),
         publisher,
         label: null,
         tags: [],
-        synopsis: stripHtmlToPlainText(item.volumeInfo?.description),
+        synopsis: stripHtmlToPlainText(description),
         publicationStatus: "unknown",
         knownTotalVolumes: null,
-        isbn: extractIsbn(item.volumeInfo?.industryIdentifiers),
+        isbn: extractIsbn(volumeInfo.industryIdentifiers),
       });
     }
 

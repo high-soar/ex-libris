@@ -169,6 +169,17 @@ export class MetadataRequestController implements MetadataRequestGate {
     this.activeControllers.clear();
   }
 
+  private getRemainingIntervalMs(
+    providerId: MetadataProviderId,
+    minIntervalMs: number,
+  ): number {
+    const lastAt = this.lastCompletedAt.get(providerId);
+    if (lastAt === undefined || minIntervalMs <= 0) {
+      return 0;
+    }
+    return Math.max(0, minIntervalMs - (this.now() - lastAt));
+  }
+
   private async executeWithRateLimitAndRetry(
     providerId: MetadataProviderId,
     request: MetadataHttpRequest,
@@ -181,12 +192,9 @@ export class MetadataRequestController implements MetadataRequestGate {
     }
 
     const minIntervalMs = this.rateLimits[providerId];
-    const lastAt = this.lastCompletedAt.get(providerId);
-    if (lastAt !== undefined && minIntervalMs > 0) {
-      const remainingMs = minIntervalMs - (this.now() - lastAt);
-      if (remainingMs > 0) {
-        await sleepAbortable(remainingMs, signal, request.url);
-      }
+    const remainingMs = this.getRemainingIntervalMs(providerId, minIntervalMs);
+    if (remainingMs > 0) {
+      await sleepAbortable(remainingMs, signal, request.url);
     }
 
     const timeoutMs =
@@ -227,7 +235,11 @@ export class MetadataRequestController implements MetadataRequestGate {
 
         const backoffMs =
           error.retryAfterMs ?? BASE_METADATA_BACKOFF_MS * 2 ** attempt;
-        await sleepAbortable(backoffMs, signal, request.url);
+        const waitMs = Math.max(
+          backoffMs,
+          this.getRemainingIntervalMs(providerId, minIntervalMs),
+        );
+        await sleepAbortable(waitMs, signal, request.url);
         return executeAttempt(attempt + 1);
       }
     };

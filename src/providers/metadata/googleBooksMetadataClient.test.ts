@@ -311,6 +311,13 @@ describe("GoogleBooksMetadataClient", () => {
                 ],
               },
             },
+            {
+              id: "gb-valid-2",
+              volumeInfo: {
+                title: "空白出版社作品",
+                publisher: "   ",
+              },
+            },
           ],
         }),
       },
@@ -331,6 +338,20 @@ describe("GoogleBooksMetadataClient", () => {
         publicationStatus: "unknown",
         knownTotalVolumes: null,
         isbn: "9784000000010",
+      },
+      {
+        provider: "google-books",
+        externalId: "gb-valid-2",
+        title: "空白出版社作品",
+        titleReading: null,
+        authors: [],
+        publisher: null,
+        label: null,
+        tags: [],
+        synopsis: null,
+        publicationStatus: "unknown",
+        knownTotalVolumes: null,
+        isbn: null,
       },
     ]);
   });

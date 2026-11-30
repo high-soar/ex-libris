@@ -134,6 +134,7 @@ export class MetadataEnrichmentSchedulerCore implements MetadataEnrichmentSchedu
   private loopPromise: Promise<void> | null = null;
   private syncPromise: Promise<void> | null = null;
   private resyncRequested = false;
+  private resetting = false;
   private disposed = false;
 
   constructor(deps: MetadataEnrichmentSchedulerDeps) {
@@ -239,6 +240,7 @@ export class MetadataEnrichmentSchedulerCore implements MetadataEnrichmentSchedu
   private ensureLoopRunning(): void {
     if (
       this.disposed ||
+      this.resetting ||
       this.transientSuspended ||
       this.pauseReasons.size > 0 ||
       this.loopPromise !== null ||
@@ -247,22 +249,31 @@ export class MetadataEnrichmentSchedulerCore implements MetadataEnrichmentSchedu
       return;
     }
     const epoch = this.schedulerEpoch;
-    const promise = this.runLoop(epoch).finally(() => {
-      if (this.loopPromise === promise) {
-        this.loopPromise = null;
-      }
-      if (
-        !this.disposed &&
-        !this.transientSuspended &&
-        this.pauseReasons.size === 0 &&
-        this.pendingQueue.length > 0
-      ) {
-        this.ensureLoopRunning();
-      } else {
-        this.phase = "idle";
-        this.emitProgress();
-      }
-    });
+    const promise = this.runLoop(epoch)
+      .catch((error) => {
+        this.logger.error(
+          "metadata-enrichment",
+          "書誌自動補完スケジューラループで予期しないエラーが発生しました",
+          formatErrorDetail(error),
+        );
+      })
+      .finally(() => {
+        if (this.loopPromise === promise) {
+          this.loopPromise = null;
+        }
+        if (
+          !this.disposed &&
+          !this.resetting &&
+          !this.transientSuspended &&
+          this.pauseReasons.size === 0 &&
+          this.pendingQueue.length > 0
+        ) {
+          this.ensureLoopRunning();
+        } else {
+          this.phase = "idle";
+          this.emitProgress();
+        }
+      });
     this.loopPromise = promise;
   }
 
@@ -538,7 +549,7 @@ export class MetadataEnrichmentSchedulerCore implements MetadataEnrichmentSchedu
       return;
     }
 
-    if (this.disposed) {
+    if (this.disposed || this.resetting) {
       return;
     }
 
@@ -577,6 +588,10 @@ export class MetadataEnrichmentSchedulerCore implements MetadataEnrichmentSchedu
       this.schedulerEpoch += 1;
       this.abortActiveOperation();
       this.activeSeriesId = null;
+    } else if (this.phase === "backoff") {
+      this.schedulerEpoch += 1;
+      this.abortActiveOperation();
+      this.phase = "idle";
     }
 
     this.pendingSeriesById = nextPendingMap;
@@ -690,30 +705,35 @@ export class MetadataEnrichmentSchedulerCore implements MetadataEnrichmentSchedu
   }
 
   async resetForTest(): Promise<void> {
+    this.resetting = true;
     this.schedulerEpoch += 1;
     this.resyncRequested = false;
     this.abortActiveOperation();
 
-    if (this.syncPromise !== null) {
-      await this.syncPromise;
-    }
-    if (this.loopPromise !== null) {
-      await this.loopPromise;
-    }
+    try {
+      if (this.syncPromise !== null) {
+        await this.syncPromise;
+      }
+      if (this.loopPromise !== null) {
+        await this.loopPromise;
+      }
 
-    this.pauseReasons.clear();
-    this.eligibleSeriesIds.clear();
-    this.pendingSeriesById.clear();
-    this.pendingQueue = [];
-    this.transientErrorAttempts = 0;
-    this.transientSuspended = false;
-    this.resolvedCount = 0;
-    this.pendingCount = 0;
-    this.notFoundCount = 0;
-    this.lockedCount = 0;
-    this.activeSeriesId = null;
-    this.phase = "idle";
-    this.emitProgress();
+      this.pauseReasons.clear();
+      this.eligibleSeriesIds.clear();
+      this.pendingSeriesById.clear();
+      this.pendingQueue = [];
+      this.transientErrorAttempts = 0;
+      this.transientSuspended = false;
+      this.resolvedCount = 0;
+      this.pendingCount = 0;
+      this.notFoundCount = 0;
+      this.lockedCount = 0;
+      this.activeSeriesId = null;
+      this.phase = "idle";
+      this.emitProgress();
+    } finally {
+      this.resetting = false;
+    }
   }
 
   dispose(): void {

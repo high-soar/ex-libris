@@ -988,7 +988,10 @@ describe("MetadataEnrichmentSchedulerCore", () => {
     mode = "ok";
     await scheduler.syncQueue();
     expect(backoffSignals[0]?.aborted).toBe(true);
-    await waitForSnapshot(scheduler, (s) => s.resolvedCount === 1);
+    await waitForSnapshot(
+      scheduler,
+      (s) => s.resolvedCount === 1 && s.phase === "idle",
+    );
     expect(scheduler.getSnapshot().phase).toBe("idle");
     expect((await db.series.get("s-bo"))?.publisher).toBe("回復出版");
     scheduler.dispose();

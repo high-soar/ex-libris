@@ -884,6 +884,10 @@ export class CoverExtractionSchedulerCore implements CoverExtractionScheduler {
       this.schedulerEpoch += 1;
       this.abortActiveOperation();
       this.activeVolumeId = null;
+    } else if (this.phase === "backoff") {
+      this.schedulerEpoch += 1;
+      this.abortActiveOperation();
+      this.phase = "idle";
     }
 
     const { representativeIds, otherIds } = buildPriorityOrder(

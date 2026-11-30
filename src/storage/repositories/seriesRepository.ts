@@ -484,7 +484,11 @@ export class DexieSeriesRepository implements SeriesRepository {
 
       return this.database.transaction("rw", this.database.series, async () => {
         const existing = await this.findActiveMutableSeries(normalizedId);
-        if (existing === null || existing.metadataLocked) {
+        if (
+          existing === null ||
+          existing.metadataLocked ||
+          existing.metadataStatus !== "pending"
+        ) {
           return null;
         }
 
