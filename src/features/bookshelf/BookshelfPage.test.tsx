@@ -2763,10 +2763,12 @@ describe("BookshelfPage", () => {
     });
     expect(getLatestSearchModalProps().isOpen).toBe(false);
     expect(window.location.pathname).toBe("/read/volume/vol-a1");
-    expect(window.history.state).toEqual({
-      readerOrigin: "bookshelf",
-      seriesId: "series-a",
-    });
+    expect(window.history.state).toEqual(
+      expect.objectContaining({
+        readerOrigin: "bookshelf",
+        seriesId: "series-a",
+      }),
+    );
     expect(coverScheduler.pause).toHaveBeenCalledWith("reader");
     expect(metadataPauseSpy).toHaveBeenCalledWith("reader");
     expect(enrichmentScheduler.pause).toHaveBeenCalledWith("reader");
