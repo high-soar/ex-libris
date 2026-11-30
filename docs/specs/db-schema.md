@@ -48,6 +48,7 @@ related_tests:
   - test/it/bookshelf-drive-reader.spec.ts
   - test/it/cover-extraction.spec.ts
   - test/it/metadata-enrichment.spec.ts
+  - test/it/bookshelf-collections.spec.ts
 ---
 
 # ExLibris Dexie.js（IndexedDB）ローカルDBスキーマ定義

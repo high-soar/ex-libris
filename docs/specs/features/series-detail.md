@@ -64,6 +64,7 @@ related_tests:
   - test/it/bookshelf-drive-reader.spec.ts
   - test/it/cover-extraction.spec.ts
   - test/it/metadata-enrichment.spec.ts
+  - test/it/bookshelf-collections.spec.ts
 ---
 
 # シリーズ詳細・巻一覧画面仕様書（`SCR-02`: Series Detail）
