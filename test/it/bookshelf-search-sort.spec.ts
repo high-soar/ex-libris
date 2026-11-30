@@ -660,14 +660,25 @@ test.describe("SCN-08: 五十音/多軸ソート・複合検索ダイアログ�
     expect(pageErrors).toEqual([]);
   });
 
-  test("(3) 「本棚に適用」絞り込み・ツールバー条件チップ・フィルタ0件案内＆解除・SCR-02/SCR-04往復復元・失効rootFolderId自動リセット", async ({
+  test("(3) 「本棚に適用」絞り込み・ツールバー条件チップ・フィルタ0件案内＆解除・SCR-02/SCR-03/SCR-04往復＆popstate復元・失効rootFolderId自動リセット", async ({
     page,
+    context,
   }) => {
     const pageErrors = trackPageErrors(page);
     await page.setViewportSize({ width: 1280, height: 600 });
+
+    const archiveBytes = buildSyntheticThreePageArchive();
+    await installDriveMediaRangeRoute(
+      context,
+      new Map([["drive-v-b-5", archiveBytes]]),
+    );
+
     await page.goto("/");
     await waitForServicesReady(page);
     await resetTestDatabase(page);
+
+    // TR-02b クイック起動で Drive 巻を開くためモック Google ログイン
+    await signInMockGoogle(page);
 
     const roots = [
       makeRoot("root-a", "第一書庫"),
@@ -703,7 +714,16 @@ test.describe("SCN-08: 五十音/多軸ソート・複合検索ダイアログ�
           tags: ["ファンタジー"],
         }),
       );
-      volumes.push(makeVolume(`v-b-${i}`, id, "root-b", 1));
+      volumes.push(
+        makeVolume(`v-b-${i}`, id, "root-b", 1, {
+          ...(i === 5
+            ? {
+                driveFileId: "drive-v-b-5",
+                fileSize: archiveBytes.byteLength,
+              }
+            : {}),
+        }),
+      );
     }
 
     await seedIndexedDbCatalog(page, { roots, series, volumes, progress });
@@ -762,7 +782,7 @@ test.describe("SCN-08: 五十音/多軸ソート・複合検索ダイアログ�
       "",
     );
 
-    // 3. 第二書庫（14作品）＋タグ「ファンタジー」を本棚に適用してスクロール → SCR-02 / SCR-04 往復復元
+    // 3. 第二書庫（14作品）＋タグ「ファンタジー」を本棚に適用してスクロール → SCR-02 / SCR-03 / SCR-04 往復 ＆ popstate 復元
     await page
       .getByTestId("bookshelf-search-root-select")
       .selectOption("root-b");
@@ -798,6 +818,53 @@ test.describe("SCN-08: 五十音/多軸ソート・複合検索ダイアログ�
     );
     await expect(page.getByTestId("bookshelf-series-count")).toHaveText(
       "絞り込み中: 14 / 全 18 作品（14 / 18 冊）",
+    );
+    await expect
+      .poll(() => page.evaluate(() => Math.round(window.scrollY)))
+      .toBeGreaterThanOrEqual(savedScrollBeforeDetail - 20);
+
+    // R1-23: ブラウザ履歴 popstate（page.goForward() -> page.goBack()）でもソート・適用フィルタ・スクロール復元
+    await page.goForward();
+    await expect(page).toHaveURL(/\/series\/s-b-05$/);
+    await page.goBack();
+    await expect(page).toHaveURL(/\/$/);
+    await expect(page.getByTestId("bookshelf-sort-select")).toHaveValue(
+      "titleAsc",
+    );
+    await expect(page.getByTestId("bookshelf-series-count")).toHaveText(
+      "絞り込み中: 14 / 全 18 作品（14 / 18 冊）",
+    );
+    await expect(page.getByTestId("bookshelf-active-filters")).toContainText(
+      "フォルダ: 第二書庫",
+    );
+    await expect(page.getByTestId("bookshelf-active-filters")).toContainText(
+      "#ファンタジー",
+    );
+
+    // R1-10 補強: appliedFilter 適用状態からの SCR-03 クイック起動（TR-02b）→ TR-08 復帰復元
+    await page
+      .locator('[data-testid="series-card"][data-series-id="s-b-05"]')
+      .getByTestId("series-card-quick-read")
+      .click();
+    await expect(page).toHaveURL(/\/read\/volume\/v-b-5$/);
+    await expect(page.getByTestId("reader-canvas")).toHaveAttribute(
+      "data-rendered-page",
+      "0",
+      { timeout: 15_000 },
+    );
+    await page.keyboard.press("Escape");
+    await expect(page).toHaveURL(/\/$/);
+    await expect(page.getByTestId("bookshelf-sort-select")).toHaveValue(
+      "titleAsc",
+    );
+    await expect(page.getByTestId("bookshelf-series-count")).toHaveText(
+      "絞り込み中: 14 / 全 18 作品（14 / 18 冊）",
+    );
+    await expect(page.getByTestId("bookshelf-active-filters")).toContainText(
+      "フォルダ: 第二書庫",
+    );
+    await expect(page.getByTestId("bookshelf-active-filters")).toContainText(
+      "#ファンタジー",
     );
     await expect
       .poll(() => page.evaluate(() => Math.round(window.scrollY)))
@@ -880,7 +947,7 @@ test.describe("SCN-08: 五十音/多軸ソート・複合検索ダイアログ�
     expect(pageErrors).toEqual([]);
   });
 
-  test("(4) モーダル表示中の Escape / バックドロップ / Android ハードウェア戻る優先度 2 閉鎖と優先度 5 minimizeApp()", async ({
+  test("(4) モーダル表示中の Escape / バックドロップ / Android ハードウェア戻る優先度 2 閉鎖・フォーカス復帰・保存中優先度 1 (popstate含む)・優先度 5 minimizeApp()", async ({
     page,
   }) => {
     const pageErrors = trackPageErrors(page);
@@ -901,23 +968,25 @@ test.describe("SCN-08: 五十音/多軸ソート・複合検索ダイアログ�
     const mainContent = page.getByTestId("bookshelf-main-content");
     const modal = page.getByTestId("bookshelf-search-modal");
 
-    // 1. Escape キーで閉鎖（背面 inert 付与→解除）
+    // 1. Escape キーで閉鎖（背面 inert 付与→解除 ＆ トリガー要素へフォーカス復帰）
     await searchBtn.click();
     await expect(modal).toBeVisible();
     await expect(mainContent).toHaveAttribute("inert", "");
     await page.keyboard.press("Escape");
     await expect(modal).toHaveCount(0);
     await expect(mainContent).not.toHaveAttribute("inert", "");
+    await expect(searchBtn).toBeFocused();
 
-    // 2. バックドロップクリックで閉鎖
+    // 2. バックドロップクリックで閉鎖 ＆ トリガー要素へフォーカス復帰
     await searchBtn.click();
     await expect(modal).toBeVisible();
     await page
       .getByTestId("bookshelf-search-backdrop")
       .click({ position: { x: 8, y: 8 } });
     await expect(modal).toHaveCount(0);
+    await expect(searchBtn).toBeFocused();
 
-    // 3. Android ハードウェア戻る優先度 2（ダイアログのみ閉鎖・minimizeApp 未呼出）→ 優先度 5（minimizeApp 呼出）
+    // 3. Android ハードウェア戻る優先度 2（ダイアログのみ閉鎖・フォーカス復帰・minimizeApp 未呼出）→ 優先度 5（minimizeApp 呼出）
     await searchBtn.click();
     await expect(modal).toBeVisible();
 
@@ -934,6 +1003,7 @@ test.describe("SCN-08: 五十音/多軸ソート・複合検索ダイアログ�
     await expect(modal).toHaveCount(0);
     expect(minimizeAfterModalBack).toBe(0);
     await expect(page).toHaveURL(/\/$/);
+    await expect(searchBtn).toBeFocused();
 
     const minimizeAfterClosedBack = await page.evaluate(async () => {
       const bridge = window.__exLibrisServices?.appBridge as
@@ -945,6 +1015,61 @@ test.describe("SCN-08: 五十音/多軸ソート・複合検索ダイアログ�
       return bridge.getMinimizeAppCallCount();
     });
     expect(minimizeAfterClosedBack).toBe(1);
+
+    // 4. R1-23: スマート棚保存中（優先度 1 isBackBlocked = true）のブラウザ履歴 page.goBack() (popstate) 抑止 ＆ 完了後フォーカス復帰
+    await page.evaluate(() => {
+      window.history.replaceState(null, "", "/settings");
+      window.history.pushState(null, "", "/");
+    });
+
+    await searchBtn.click();
+    await expect(modal).toBeVisible();
+    await page.getByTestId("bookshelf-search-input").fill("戻る");
+    await page.getByTestId("bookshelf-search-save-smart-button").click();
+    await page
+      .getByTestId("bookshelf-search-smart-name-input")
+      .fill("保存中抑止テスト棚");
+
+    await page.evaluate(() => {
+      const repo = window.__exLibrisServices?.collectionsRepo;
+      if (!repo) {
+        throw new Error("collectionsRepo is not available");
+      }
+      const originalCreateSmart = repo.createSmartCollection.bind(repo);
+      let releaseGate: (() => void) | null = null;
+      const gatePromise = new Promise<void>((resolve) => {
+        releaseGate = resolve;
+      });
+      (
+        window as unknown as { __releaseSearchSmartSaveGate?: () => void }
+      ).__releaseSearchSmartSaveGate = () => {
+        releaseGate?.();
+      };
+      repo.createSmartCollection = async (name, criteria) => {
+        await gatePromise;
+        repo.createSmartCollection = originalCreateSmart;
+        return originalCreateSmart(name, criteria);
+      };
+    });
+
+    await page
+      .getByTestId("bookshelf-search-smart-save-confirm-button")
+      .click();
+    await expect(
+      page.getByTestId("bookshelf-search-close-button"),
+    ).toBeDisabled();
+
+    await page.goBack();
+    await expect(modal).toBeVisible();
+    await expect(page).toHaveURL(/\/$/);
+
+    await page.evaluate(() => {
+      (
+        window as unknown as { __releaseSearchSmartSaveGate?: () => void }
+      ).__releaseSearchSmartSaveGate?.();
+    });
+    await expect(modal).toHaveCount(0);
+    await expect(searchBtn).toBeFocused();
 
     expect(pageErrors).toEqual([]);
   });
