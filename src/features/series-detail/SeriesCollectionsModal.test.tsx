@@ -116,7 +116,7 @@ describe("SeriesCollectionsModal", () => {
     fireEvent.change(input, { target: { value: "お気に入り" } });
     fireEvent.click(createButton);
     expect(screen.getByTestId("series-collections-error")).toHaveTextContent(
-      "同じ名前のコレクションがすでに存在します",
+      "同じ名前のコレクションが既に存在します。",
     );
 
     // 正常作成 -> 親が manualCollections を更新して再描画
