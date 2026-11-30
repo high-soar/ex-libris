@@ -1010,6 +1010,7 @@ export function BookshelfPage({
           const message = formatErrorMessage(error);
           diagnosticLogger.warn("bookshelf", warnMessage, message);
           onError(message);
+          throw error;
         }
       } finally {
         if (isMountedRef.current) {

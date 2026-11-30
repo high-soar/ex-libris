@@ -513,9 +513,8 @@ export function BookshelfSearchModal({
                 value={smartNameInput}
                 onChange={(event) => {
                   setSmartNameInput(event.currentTarget.value);
-                  if (localSmartError !== null) {
-                    setLocalSmartError(null);
-                  }
+                  setLocalSmartError(null);
+                  onClearSmartCollectionError?.();
                 }}
                 placeholder="スマート棚の名前（1〜40文字）"
                 className="min-w-0 flex-1 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-slate-100 placeholder:text-slate-500 focus:border-sky-400 focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"

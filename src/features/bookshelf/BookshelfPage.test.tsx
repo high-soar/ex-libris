@@ -3515,7 +3515,9 @@ describe("BookshelfPage", () => {
     );
 
     await act(async () => {
-      await getLatestCollectionManagerProps().onCreateManual("失敗棚");
+      await expect(
+        getLatestCollectionManagerProps().onCreateManual("失敗棚"),
+      ).rejects.toThrow("手動棚作成失敗");
     });
     expect(getLatestCollectionManagerProps().errorMessage).toBe(
       "手動棚作成失敗",
@@ -3629,9 +3631,9 @@ describe("BookshelfPage", () => {
       getLatestHeaderProps().onOpenSearch?.();
     });
     await act(async () => {
-      await getLatestSearchModalProps().onSaveAsSmartCollection?.(
-        "失敗スマート棚",
-      );
+      await expect(
+        getLatestSearchModalProps().onSaveAsSmartCollection?.("失敗スマート棚"),
+      ).rejects.toThrow("スマート棚保存失敗");
     });
     expect(getLatestSearchModalProps().smartCollectionErrorMessage).toBe(
       "スマート棚保存失敗",
