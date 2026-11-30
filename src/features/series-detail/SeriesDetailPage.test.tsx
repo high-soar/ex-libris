@@ -2032,6 +2032,8 @@ describe("SeriesDetailPage", () => {
       undefined,
     );
     unmountStory();
+    summarySpy.mockClear();
+    collectionsModalSpy.mockClear();
 
     const manualCol: CollectionRecord = {
       id: "col-fav",

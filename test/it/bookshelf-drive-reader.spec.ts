@@ -1033,11 +1033,19 @@ test.describe("SCN-05: 仮想本棚・シリーズ詳細・Drive巻リーダー�
     await page.getByTestId("settings-back-button").click();
     await expect(page).toHaveURL(/\/$/);
 
-    // TR-01: AKIRA カード本体タップで SCR-02 へ遷移
+    // TR-01: AKIRA カード本体タップで SCR-02 へ遷移（モバイル縦画面でピルバー分スクロールした遷移前位置を記録）
     const akiraCard = page
       .getByTestId("series-card")
       .filter({ hasText: "AKIRA" });
-    await akiraCard.getByTestId("series-card-open-detail").click();
+    const akiraOpenDetailButton = akiraCard.getByTestId(
+      "series-card-open-detail",
+    );
+    await akiraOpenDetailButton.scrollIntoViewIfNeeded();
+    const expectedBookshelfScrollY = await page.evaluate(() =>
+      Math.round(window.scrollY),
+    );
+    expect(expectedBookshelfScrollY).toBeLessThan(100);
+    await akiraOpenDetailButton.click();
     await expect(page).toHaveURL(/\/series\/.+/);
     await expect(page.getByTestId("series-detail-title")).toHaveText("AKIRA");
     await expect(page.getByTestId("series-detail-authors")).toHaveText(
@@ -1139,12 +1147,12 @@ test.describe("SCN-05: 仮想本棚・シリーズ詳細・Drive巻リーダー�
       .poll(() => page.evaluate(() => Math.round(window.scrollY)))
       .toBe(140);
 
-    // TR-05 で SCR-01 へ復帰: 遷移前に 0px 保存していたため 140px 引き継ぎせず 0px へ復元されること (R1-21)
+    // TR-05 で SCR-01 へ復帰: SCR-02 の 140px を引き継がず遷移前 SCR-01 スクロール位置へ復元されること (R1-21)
     await page.getByTestId("series-detail-back-button").click();
     await expect(page).toHaveURL(/\/$/);
     await expect
       .poll(() => page.evaluate(() => Math.round(window.scrollY)))
-      .toBe(0);
+      .toBe(expectedBookshelfScrollY);
     await page.getByTestId("copy-diagnostics-button").click();
     const diagText = await page.evaluate(() => navigator.clipboard.readText());
     expect(diagText).toMatch(
