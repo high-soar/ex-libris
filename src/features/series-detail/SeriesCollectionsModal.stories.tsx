@@ -40,11 +40,18 @@ const noopSave = () => {};
 const noopClose = () => {};
 
 const meta = {
-  title: "Features/SeriesDetail/SeriesCollectionsModal",
+  title: "SeriesDetail/SeriesCollectionsModal",
   component: SeriesCollectionsModal,
   parameters: {
     layout: "fullscreen",
   },
+  decorators: [
+    (Story) => (
+      <div className="min-h-screen bg-slate-950 text-slate-100">
+        <Story />
+      </div>
+    ),
+  ],
   args: {
     isOpen: true,
     seriesTitle: "葬送のフリーレン",

@@ -66,6 +66,7 @@ related_tests:
   - src/features/reader/ReaderHudOverlay.test.tsx
   - src/features/reader/ReaderShaderSheet.test.tsx
   - src/features/reader/ReaderPage.test.tsx
+  - src/features/series-detail/SeriesCollectionsModal.test.tsx
   - src/providers/filename/textNormalization.test.ts
   - src/providers/filename/mangaFilenameParser.test.ts
   - src/providers/gdrive/driveHttpClient.test.ts

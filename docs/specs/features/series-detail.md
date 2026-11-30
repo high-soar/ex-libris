@@ -42,6 +42,7 @@ related_tests:
   - src/features/bookshelf/bookshelfUiStateStore.test.ts
   - src/features/bookshelf/bookshelfViewModel.test.ts
   - src/features/series-detail/MetadataSearchModal.test.tsx
+  - src/features/series-detail/SeriesCollectionsModal.test.tsx
   - src/features/series-detail/SeriesDetailEmptyState.test.tsx
   - src/features/series-detail/SeriesDetailHeader.test.tsx
   - src/features/series-detail/SeriesDetailPage.test.tsx

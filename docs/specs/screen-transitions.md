@@ -47,6 +47,7 @@ related_tests:
   - src/features/reader/localReaderSessionStore.test.ts
   - src/features/reader/readerErrors.test.ts
   - src/features/series-detail/MetadataSearchModal.test.tsx
+  - src/features/series-detail/SeriesCollectionsModal.test.tsx
   - src/features/series-detail/SeriesDetailEmptyState.test.tsx
   - src/features/series-detail/SeriesDetailHeader.test.tsx
   - src/features/series-detail/SeriesDetailPage.test.tsx

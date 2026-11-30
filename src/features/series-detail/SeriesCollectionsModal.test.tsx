@@ -16,7 +16,7 @@ describe("SeriesCollectionsModal", () => {
 
   it("全 Story がエラーなく描画され、閉鎖状態は null を返す (AC-SD-13)", () => {
     const closedResult = render(<Closed />);
-    expect(closedResult.container.firstChild).toBeNull();
+    expect(screen.queryByRole("dialog")).toBeNull();
     closedResult.unmount();
 
     const defaultResult = render(<Default />);
