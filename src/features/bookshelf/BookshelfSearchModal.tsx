@@ -1,9 +1,20 @@
-import { type ReactNode, type RefObject, useEffect, useRef } from "react";
+import {
+  type FormEvent,
+  type ReactNode,
+  type RefObject,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import {
   hasActiveBookshelfFilter,
   type BookshelfFilterCriteria,
   type BookshelfReadStatusFilter,
 } from "../../shared/bookshelf/bookshelfSearchEngine";
+import {
+  COLLECTION_NAME_MAX_LENGTH,
+  validateCollectionName,
+} from "../../shared/bookshelf/collectionFilterCodec";
 import { useModalFocusTrap } from "../../shared/ui/useModalFocusTrap";
 import type {
   BookshelfRootOption,
@@ -11,6 +22,11 @@ import type {
 } from "./bookshelfViewModel";
 
 export const SEARCH_MODAL_MAX_PREVIEW_ITEMS = 50;
+
+export interface EditingSmartCollectionInfo {
+  readonly id: string;
+  readonly name: string;
+}
 
 export interface BookshelfSearchModalProps {
   readonly isOpen: boolean;
@@ -20,9 +36,15 @@ export interface BookshelfSearchModalProps {
   readonly matchedItems: readonly BookshelfSeriesCardItem[];
   readonly totalSeriesCount: number;
   readonly fallbackFocusRef?: RefObject<HTMLElement | null>;
+  readonly editingSmartCollection?: EditingSmartCollectionInfo | null;
+  readonly isSavingSmartCollection?: boolean;
+  readonly smartCollectionErrorMessage?: string | null;
   readonly onChangeCriteria: (nextCriteria: BookshelfFilterCriteria) => void;
   readonly onResetCriteria: () => void;
   readonly onApplyToBookshelf: () => void;
+  readonly onSaveAsSmartCollection?: (name: string) => void | Promise<void>;
+  readonly onUpdateSmartCollection?: () => void | Promise<void>;
+  readonly onClearSmartCollectionError?: () => void;
   readonly onOpenDetail: (seriesId: string) => void;
   readonly onQuickRead: (seriesId: string, volumeId: string) => void;
   readonly onClose: () => void;
@@ -81,10 +103,12 @@ function getReadStatusMeta(item: BookshelfSeriesCardItem): {
 
 function SearchResultRow({
   item,
+  isDisabled,
   onOpenDetail,
   onQuickRead,
 }: {
   readonly item: BookshelfSeriesCardItem;
+  readonly isDisabled: boolean;
   readonly onOpenDetail: (seriesId: string) => void;
   readonly onQuickRead: (seriesId: string, volumeId: string) => void;
 }): ReactNode {
@@ -115,22 +139,28 @@ function SearchResultRow({
         <button
           type="button"
           data-testid="bookshelf-search-open-detail"
+          disabled={isDisabled}
           onClick={() => onOpenDetail(item.seriesId)}
-          className="touch-manipulation rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs font-medium text-slate-200 transition-colors hover:bg-slate-700"
+          className="touch-manipulation rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs font-medium text-slate-200 transition-colors hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-40"
         >
           詳細
         </button>
         <button
           type="button"
           data-testid="bookshelf-search-quick-read"
+          disabled={isDisabled}
           onClick={() => onQuickRead(item.seriesId, item.quickLaunchVolumeId)}
-          className="touch-manipulation rounded-lg bg-indigo-500 px-2.5 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-indigo-400"
+          className="touch-manipulation rounded-lg bg-indigo-500 px-2.5 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-indigo-400 disabled:cursor-not-allowed disabled:opacity-40"
         >
           {item.quickLaunchLabel}
         </button>
       </div>
     </li>
   );
+}
+
+function toErrorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }
 
 export function BookshelfSearchModal({
@@ -141,23 +171,45 @@ export function BookshelfSearchModal({
   matchedItems,
   totalSeriesCount,
   fallbackFocusRef,
+  editingSmartCollection = null,
+  isSavingSmartCollection = false,
+  smartCollectionErrorMessage = null,
   onChangeCriteria,
   onResetCriteria,
   onApplyToBookshelf,
+  onSaveAsSmartCollection,
+  onUpdateSmartCollection,
+  onClearSmartCollectionError,
   onOpenDetail,
   onQuickRead,
   onClose,
 }: BookshelfSearchModalProps): ReactNode {
   const dialogRef = useRef<HTMLElement | null>(null);
+  const [isSmartSaveFormOpen, setIsSmartSaveFormOpen] =
+    useState<boolean>(false);
+  const [smartNameInput, setSmartNameInput] = useState<string>("");
+  const [localSmartError, setLocalSmartError] = useState<string | null>(null);
 
   useModalFocusTrap({ isOpen, containerRef: dialogRef, fallbackFocusRef });
+
+  const editingSmartId = editingSmartCollection?.id ?? null;
+  const prevEditingSmartIdRef = useRef<string | null>(editingSmartId);
+
+  useEffect(() => {
+    if (!isOpen || prevEditingSmartIdRef.current !== editingSmartId) {
+      setIsSmartSaveFormOpen(false);
+      setSmartNameInput("");
+      setLocalSmartError(null);
+    }
+    prevEditingSmartIdRef.current = editingSmartId;
+  }, [isOpen, editingSmartId]);
 
   useEffect(() => {
     if (!isOpen) {
       return;
     }
     const handleKeyDown = (event: KeyboardEvent): void => {
-      if (event.key !== "Escape") {
+      if (event.key !== "Escape" || isSavingSmartCollection) {
         return;
       }
       event.preventDefault();
@@ -167,15 +219,19 @@ export function BookshelfSearchModal({
     return () => {
       window.removeEventListener("keydown", handleKeyDown);
     };
-  }, [isOpen, onClose]);
+  }, [isOpen, isSavingSmartCollection, onClose]);
 
   if (!isOpen) {
     return null;
   }
 
+  const isEditMode = editingSmartCollection !== null;
   const hasActiveFilter = hasActiveBookshelfFilter(criteria);
   const previewItems = matchedItems.slice(0, SEARCH_MODAL_MAX_PREVIEW_ITEMS);
   const overflowCount = matchedItems.length - previewItems.length;
+  const displayedSmartError = localSmartError ?? smartCollectionErrorMessage;
+  const hasSmartError =
+    displayedSmartError !== null && displayedSmartError.length > 0;
 
   const handleToggleTag = (tag: string): void => {
     const nextTags = criteria.tags.includes(tag)
@@ -184,12 +240,51 @@ export function BookshelfSearchModal({
     onChangeCriteria({ ...criteria, tags: nextTags });
   };
 
+  const handleSaveSmartSubmit = async (
+    event: FormEvent<HTMLFormElement>,
+    saveCallback: (name: string) => void | Promise<void>,
+  ): Promise<void> => {
+    event.preventDefault();
+    if (!hasActiveFilter || isSavingSmartCollection) {
+      return;
+    }
+    const validation = validateCollectionName(smartNameInput, []);
+    if (!validation.ok) {
+      setLocalSmartError(validation.error);
+      return;
+    }
+
+    setLocalSmartError(null);
+    onClearSmartCollectionError?.();
+    try {
+      await saveCallback(validation.normalizedName);
+      setSmartNameInput("");
+      setIsSmartSaveFormOpen(false);
+    } catch (error) {
+      setLocalSmartError(toErrorMessage(error));
+    }
+  };
+
+  const handleUpdateSmartClick = async (): Promise<void> => {
+    setLocalSmartError(null);
+    onClearSmartCollectionError?.();
+    try {
+      await onUpdateSmartCollection?.();
+    } catch (error) {
+      setLocalSmartError(toErrorMessage(error));
+    }
+  };
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
       <div
         data-testid="bookshelf-search-backdrop"
         aria-hidden="true"
-        onClick={onClose}
+        onClick={() => {
+          if (!isSavingSmartCollection) {
+            onClose();
+          }
+        }}
         className="fixed inset-0 bg-slate-950/80"
       />
       <section
@@ -214,12 +309,27 @@ export function BookshelfSearchModal({
           <button
             type="button"
             data-testid="bookshelf-search-close-button"
+            disabled={isSavingSmartCollection}
             onClick={onClose}
-            className="shrink-0 whitespace-nowrap touch-manipulation rounded-lg border border-slate-700 bg-slate-800 px-3 py-1 text-xs font-medium text-slate-200 transition-colors hover:bg-slate-700"
+            className="shrink-0 whitespace-nowrap touch-manipulation rounded-lg border border-slate-700 bg-slate-800 px-3 py-1 text-xs font-medium text-slate-200 transition-colors hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-40"
           >
             閉じる
           </button>
         </div>
+
+        {isEditMode && (
+          <div
+            data-testid="bookshelf-search-editing-banner"
+            className="mt-2.5 flex items-center gap-2 rounded-lg border border-sky-500/40 bg-sky-500/15 px-3 py-2 text-xs text-sky-100"
+          >
+            <span className="shrink-0 rounded bg-sky-500/30 px-1.5 py-0.5 text-[10px] font-semibold">
+              条件編集中
+            </span>
+            <span className="truncate font-semibold">
+              {editingSmartCollection.name}
+            </span>
+          </div>
+        )}
 
         <div className="mt-3 space-y-3">
           <div className="flex flex-col gap-2 sm:flex-row">
@@ -355,6 +465,7 @@ export function BookshelfSearchModal({
                   <SearchResultRow
                     key={item.seriesId}
                     item={item}
+                    isDisabled={isSavingSmartCollection}
                     onOpenDetail={onOpenDetail}
                     onQuickRead={onQuickRead}
                   />
@@ -373,24 +484,121 @@ export function BookshelfSearchModal({
           )}
         </div>
 
+        {hasSmartError && (
+          <p
+            role="alert"
+            data-testid="bookshelf-search-smart-error"
+            className="mt-3 rounded-lg border border-rose-500/40 bg-rose-950/50 px-3 py-2 text-xs font-medium text-rose-300"
+          >
+            {displayedSmartError}
+          </p>
+        )}
+
+        {!isEditMode &&
+          onSaveAsSmartCollection !== undefined &&
+          isSmartSaveFormOpen && (
+            <form
+              data-testid="bookshelf-search-smart-save-form"
+              onSubmit={(event) => {
+                void handleSaveSmartSubmit(event, onSaveAsSmartCollection);
+              }}
+              className="mt-3 flex flex-col gap-2 rounded-xl border border-sky-500/30 bg-slate-950/70 p-3 sm:flex-row sm:items-center"
+            >
+              <input
+                type="text"
+                data-testid="bookshelf-search-smart-name-input"
+                aria-label="スマート棚の名称"
+                maxLength={COLLECTION_NAME_MAX_LENGTH}
+                disabled={isSavingSmartCollection}
+                value={smartNameInput}
+                onChange={(event) => {
+                  setSmartNameInput(event.currentTarget.value);
+                  if (localSmartError !== null) {
+                    setLocalSmartError(null);
+                  }
+                }}
+                placeholder="スマート棚の名前（1〜40文字）"
+                className="min-w-0 flex-1 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-slate-100 placeholder:text-slate-500 focus:border-sky-400 focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"
+              />
+              <div className="flex shrink-0 items-center justify-end gap-1.5">
+                <button
+                  type="submit"
+                  data-testid="bookshelf-search-smart-save-confirm-button"
+                  disabled={!hasActiveFilter || isSavingSmartCollection}
+                  className="touch-manipulation rounded-lg bg-sky-500 px-3 py-1.5 text-xs font-semibold text-slate-950 transition-colors hover:bg-sky-400 disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  {isSavingSmartCollection ? "保存中..." : "保存"}
+                </button>
+                <button
+                  type="button"
+                  data-testid="bookshelf-search-smart-save-cancel-button"
+                  disabled={isSavingSmartCollection}
+                  onClick={() => {
+                    setIsSmartSaveFormOpen(false);
+                    setSmartNameInput("");
+                    setLocalSmartError(null);
+                    onClearSmartCollectionError?.();
+                  }}
+                  className="touch-manipulation rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 transition-colors hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  キャンセル
+                </button>
+              </div>
+            </form>
+          )}
+
         <div className="mt-3 flex flex-wrap items-center justify-end gap-2 border-t border-slate-800 pt-3">
           <button
             type="button"
             data-testid="bookshelf-search-reset-button"
-            disabled={!hasActiveFilter}
+            disabled={!hasActiveFilter || isSavingSmartCollection}
             onClick={onResetCriteria}
             className="touch-manipulation rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 transition-colors hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-40"
           >
             条件をリセット
           </button>
-          <button
-            type="button"
-            data-testid="bookshelf-search-apply-button"
-            onClick={onApplyToBookshelf}
-            className="touch-manipulation rounded-lg bg-indigo-500 px-4 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-indigo-400"
-          >
-            本棚に適用
-          </button>
+
+          {isEditMode ? (
+            <button
+              type="button"
+              data-testid="bookshelf-search-update-smart-button"
+              disabled={!hasActiveFilter || isSavingSmartCollection}
+              onClick={() => {
+                void handleUpdateSmartClick();
+              }}
+              className="touch-manipulation rounded-lg bg-sky-500 px-4 py-1.5 text-xs font-semibold text-slate-950 transition-colors hover:bg-sky-400 disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              {isSavingSmartCollection ? "更新中..." : "スマート棚を更新"}
+            </button>
+          ) : (
+            <>
+              {onSaveAsSmartCollection !== undefined &&
+                !isSmartSaveFormOpen && (
+                  <button
+                    type="button"
+                    data-testid="bookshelf-search-save-smart-button"
+                    disabled={!hasActiveFilter || isSavingSmartCollection}
+                    onClick={() => {
+                      setLocalSmartError(null);
+                      onClearSmartCollectionError?.();
+                      setIsSmartSaveFormOpen(true);
+                    }}
+                    className="touch-manipulation rounded-lg border border-sky-500/40 bg-sky-500/15 px-3 py-1.5 text-xs font-medium text-sky-200 transition-colors hover:bg-sky-500/25 disabled:cursor-not-allowed disabled:opacity-40"
+                  >
+                    スマート棚として保存
+                  </button>
+                )}
+              <button
+                type="button"
+                data-testid="bookshelf-search-apply-button"
+                disabled={isSavingSmartCollection}
+                onClick={onApplyToBookshelf}
+                className="touch-manipulation rounded-lg bg-indigo-500 px-4 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-indigo-400 disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                本棚に適用
+              </button>
+            </>
+          )}
         </div>
       </section>
     </div>

@@ -26,10 +26,12 @@ related_tests:
   - src/App.test.tsx
   - src/bridges/app/capacitorAppBridge.test.ts
   - src/bridges/app/mockAppBridge.test.ts
+  - src/features/bookshelf/BookshelfCollectionBar.test.tsx
   - src/features/bookshelf/BookshelfHeader.test.tsx
   - src/features/bookshelf/BookshelfPage.test.tsx
   - src/features/bookshelf/BookshelfSearchModal.test.tsx
   - src/features/bookshelf/BookshelfToolbar.test.tsx
+  - src/features/bookshelf/CollectionManagerModal.test.tsx
   - src/features/bookshelf/DriveSetupBanner.test.tsx
   - src/features/bookshelf/DriveSyncEmptyState.test.tsx
   - src/features/bookshelf/RecentLocalHistorySection.test.tsx

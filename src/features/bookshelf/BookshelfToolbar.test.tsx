@@ -8,6 +8,7 @@ import * as stories from "./BookshelfToolbar.stories";
 const {
   Default,
   FilteredWithChips,
+  CollectionFiltered,
   WithSyncResult,
   UnsyncedWithError,
   CoverExtracting,
@@ -55,6 +56,15 @@ describe("BookshelfToolbar", () => {
       screen.getByTestId("bookshelf-clear-filter-button"),
     ).toHaveTextContent("絞り込み解除");
     unmountFiltered();
+
+    const { unmount: unmountCollectionFiltered } = render(
+      <CollectionFiltered />,
+    );
+    expect(screen.getByTestId("bookshelf-series-count")).toHaveTextContent(
+      "絞り込み中: 4 / 全 12 作品（36 / 148 冊）",
+    );
+    expect(screen.queryByTestId("bookshelf-active-filters")).toBeNull();
+    unmountCollectionFiltered();
 
     const { unmount: unmountResult } = render(<WithSyncResult />);
     expect(screen.getByTestId("bookshelf-last-synced")).toHaveTextContent(

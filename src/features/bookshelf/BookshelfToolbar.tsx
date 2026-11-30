@@ -19,6 +19,7 @@ export interface BookshelfToolbarProps {
   readonly totalVolumeCount: number;
   readonly filteredSeriesCount?: number;
   readonly filteredVolumeCount?: number;
+  readonly isCollectionFiltered?: boolean;
   readonly appliedFilter?: BookshelfFilterCriteria;
   readonly activeRoots?: readonly BookshelfRootOption[];
   readonly onClearFilter?: () => void;
@@ -126,6 +127,7 @@ export function BookshelfToolbar({
   totalVolumeCount,
   filteredSeriesCount = seriesCount,
   filteredVolumeCount = totalVolumeCount,
+  isCollectionFiltered = false,
   appliedFilter = EMPTY_BOOKSHELF_FILTER_CRITERIA,
   activeRoots = [],
   onClearFilter,
@@ -151,6 +153,7 @@ export function BookshelfToolbar({
     coverExtractionState.pendingCount > 0 ||
     coverExtractionState.errorCount > 0;
   const hasActiveFilter = hasActiveBookshelfFilter(appliedFilter);
+  const isFiltered = hasActiveFilter || isCollectionFiltered;
 
   return (
     <section
@@ -164,7 +167,7 @@ export function BookshelfToolbar({
             data-testid="bookshelf-series-count"
             className="text-sm font-semibold text-white"
           >
-            {hasActiveFilter
+            {isFiltered
               ? `絞り込み中: ${filteredSeriesCount} / 全 ${seriesCount} 作品（${filteredVolumeCount} / ${totalVolumeCount} 冊）`
               : `全 ${seriesCount} 作品 / ${totalVolumeCount} 冊`}
           </p>

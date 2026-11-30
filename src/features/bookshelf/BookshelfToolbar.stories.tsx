@@ -61,6 +61,19 @@ export const FilteredWithChips: Story = {
   },
 };
 
+/** コレクション選択のみによる絞り込み中（検索条件チップなし・絞り込み件数表示） */
+export const CollectionFiltered: Story = {
+  name: "コレクション絞り込み中",
+  args: {
+    seriesCount: 12,
+    totalVolumeCount: 148,
+    filteredSeriesCount: 4,
+    filteredVolumeCount: 36,
+    isCollectionFiltered: true,
+    sortOrder: "lastReadDesc",
+  },
+};
+
 /** 同期完了直後の結果サマリ付き表示 */
 export const WithSyncResult: Story = {
   name: "同期完了サマリ表示",

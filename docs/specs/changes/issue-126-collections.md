@@ -38,6 +38,8 @@ related_tests:
   - src/shared/bookshelf/collectionFilterCodec.test.ts
   - src/shared/bookshelf/collectionEvaluation.test.ts
   - src/features/bookshelf/bookshelfUiStateStore.test.ts
+  - src/features/bookshelf/BookshelfCollectionBar.test.tsx
+  - src/features/bookshelf/CollectionManagerModal.test.tsx
   - src/features/bookshelf/BookshelfToolbar.test.tsx
   - src/features/bookshelf/BookshelfSearchModal.test.tsx
   - src/features/bookshelf/BookshelfPage.test.tsx

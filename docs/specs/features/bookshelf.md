@@ -42,10 +42,12 @@ related_specs:
 related_tests:
   - scripts/android-build-config.test.ts
   - src/App.test.tsx
+  - src/features/bookshelf/BookshelfCollectionBar.test.tsx
   - src/features/bookshelf/BookshelfPage.test.tsx
   - src/features/bookshelf/BookshelfHeader.test.tsx
   - src/features/bookshelf/BookshelfSearchModal.test.tsx
   - src/features/bookshelf/BookshelfToolbar.test.tsx
+  - src/features/bookshelf/CollectionManagerModal.test.tsx
   - src/features/bookshelf/DriveSetupBanner.test.tsx
   - src/features/bookshelf/DriveSyncEmptyState.test.tsx
   - src/features/bookshelf/LocalArchiveEmptyState.test.tsx
