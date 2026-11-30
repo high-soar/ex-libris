@@ -1344,6 +1344,9 @@ export function BookshelfPage({
         <main
           ref={mainRef}
           data-drag-active={String(isDragActive)}
+          style={{
+            paddingBottom: "calc(2rem + env(safe-area-inset-bottom, 0px))",
+          }}
           className={`flex-1 flex flex-col items-center gap-6 p-4 sm:p-6 transition-colors ${
             isBranchA ? "justify-start" : "justify-center"
           } ${isDragActive ? "ring-2 ring-inset ring-indigo-400/70 bg-indigo-950/15" : ""}`}

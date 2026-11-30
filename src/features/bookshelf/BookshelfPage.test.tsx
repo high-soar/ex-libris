@@ -3820,8 +3820,9 @@ describe("BookshelfPage", () => {
     await renderAndFlush(<WithSeriesGrid />);
     const main = document.querySelector("main");
     expect(main).not.toBeNull();
-    expect(main?.style.paddingBottom).toBe(
-      "calc(2rem + env(safe-area-inset-bottom, 0px))",
-    );
+    expect(main).toHaveStyle({
+      paddingBottom: "calc(2rem + env(safe-area-inset-bottom, 0px))",
+    });
+    expect(main?.style.paddingBottom).toContain("safe-area-inset-bottom");
   });
 });

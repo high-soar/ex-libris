@@ -344,8 +344,9 @@ describe("SeriesCollectionsModal", () => {
     const dialog = screen.getByRole("dialog", { name: "コレクション設定" });
     const footer = dialog.querySelector("footer");
     expect(footer).not.toBeNull();
-    expect(footer?.style.paddingBottom).toBe(
-      "calc(1.25rem + env(safe-area-inset-bottom, 0px))",
-    );
+    expect(footer).toHaveStyle({
+      paddingBottom: "calc(1.25rem + env(safe-area-inset-bottom, 0px))",
+    });
+    expect(footer?.style.paddingBottom).toContain("safe-area-inset-bottom");
   });
 });
