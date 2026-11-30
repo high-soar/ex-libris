@@ -9,6 +9,7 @@ import type { CollectionRecord, SeriesCollectionRecord } from "../types";
 import {
   DexieCollectionsRepository,
   compareCollectionsAsc,
+  compareMembershipsAsc,
   isValidCollectionRecord,
   isValidSeriesCollectionRecord,
 } from "./collectionsRepository";
@@ -37,7 +38,7 @@ describe("collectionsRepository", () => {
     await resetTestDb();
   });
 
-  it("compareCollectionsAscがsortOrder昇順・createdAt昇順・id昇順で決定論的に比較すること", () => {
+  it("compareCollectionsAscとcompareMembershipsAscが決定論的に比較すること", () => {
     const base: CollectionRecord = {
       id: "b",
       name: "棚",
@@ -60,6 +61,34 @@ describe("collectionsRepository", () => {
       0,
     );
     expect(compareCollectionsAsc(base, base)).toBe(0);
+
+    const baseMembership: SeriesCollectionRecord = {
+      id: "col-1:s-b",
+      collectionId: "col-1",
+      seriesId: "s-b",
+      addedAt: 200,
+      updatedAt: 200,
+      deletedAt: null,
+    };
+    expect(
+      compareMembershipsAsc(
+        { ...baseMembership, addedAt: 100 },
+        baseMembership,
+      ),
+    ).toBeLessThan(0);
+    expect(
+      compareMembershipsAsc(
+        { ...baseMembership, id: "col-1:s-a" },
+        baseMembership,
+      ),
+    ).toBeLessThan(0);
+    expect(
+      compareMembershipsAsc(
+        { ...baseMembership, id: "col-1:s-c" },
+        baseMembership,
+      ),
+    ).toBeGreaterThan(0);
+    expect(compareMembershipsAsc(baseMembership, baseMembership)).toBe(0);
   });
 
   it("createManualCollectionとcreateSmartCollectionがsortOrder連番・名称検証・重複拒否・空条件拒否を行うこと (AC-BS-18, AC-BS-19)", async () => {
@@ -232,29 +261,29 @@ describe("collectionsRepository", () => {
     expect(ordered[1]?.updatedAt).toBe(5_000);
     expect(ordered[2]?.updatedAt).toBe(3_000);
 
-    // 隣接2行の sortOrder が同値（将来 LWW 同期衝突等）の場合、全体を 0,1,2 へ連番正規化しつつ入替
+    // 隣接2行の sortOrder が同値（将来 LWW 同期衝突等）の場合、createdAt 昇順 [a, b, c] から全体を 0,1,2 へ連番正規化しつつ対象2行を入替
     await db.collections.bulkPut([
-      { ...ordered[0]!, sortOrder: 5, updatedAt: 5_000 },
-      { ...ordered[1]!, sortOrder: 5, updatedAt: 5_000 },
-      { ...ordered[2]!, sortOrder: 5, updatedAt: 5_000 },
+      { ...a, sortOrder: 5, updatedAt: 5_000 },
+      { ...b, sortOrder: 5, updatedAt: 5_000 },
+      { ...c, sortOrder: 5, updatedAt: 5_000 },
     ]);
     currentTime = 6_000;
-    expect(await repo.moveCollectionOrder(ordered[0]!.id, "down")).toBe(true);
+    expect(await repo.moveCollectionOrder(a.id, "down")).toBe(true);
     ordered = await repo.listActiveCollections();
-    expect(ordered.map((item) => item.id)).toEqual([a.id, b.id, c.id]);
+    expect(ordered.map((item) => item.id)).toEqual([b.id, a.id, c.id]);
     expect(ordered.map((item) => item.sortOrder)).toEqual([0, 1, 2]);
     expect(ordered.map((item) => item.updatedAt)).toEqual([
       6_000, 6_000, 6_000,
     ]);
 
-    // すでに連番で変化しない3行目は updatedAt を不要に変更しないこと
+    // すでに連番で変化しない3行目は updatedAt を不要に変更しないこと（sortOrder: 0, 0, 2 -> createdAt 昇順 [a, b, c] で a を down -> [b, a, c]）
     await db.collections.bulkPut([
-      { ...ordered[0]!, sortOrder: 0, updatedAt: 6_000 },
-      { ...ordered[1]!, sortOrder: 0, updatedAt: 6_000 },
-      { ...ordered[2]!, sortOrder: 2, updatedAt: 6_000 },
+      { ...a, sortOrder: 0, updatedAt: 6_000 },
+      { ...b, sortOrder: 0, updatedAt: 6_000 },
+      { ...c, sortOrder: 2, updatedAt: 6_000 },
     ]);
     currentTime = 7_000;
-    expect(await repo.moveCollectionOrder(ordered[0]!.id, "down")).toBe(true);
+    expect(await repo.moveCollectionOrder(a.id, "down")).toBe(true);
     ordered = await repo.listActiveCollections();
     expect(ordered.map((item) => item.id)).toEqual([b.id, a.id, c.id]);
     expect(ordered.map((item) => item.sortOrder)).toEqual([0, 1, 2]);
