@@ -116,6 +116,40 @@ function areStringArraysEqual(
   );
 }
 
+function normalizeExpiredRootFilter(
+  filter: BookshelfFilterCriteria,
+  enabledRootIds: ReadonlySet<string>,
+): BookshelfFilterCriteria | null {
+  if (filter.rootFolderId === null || enabledRootIds.has(filter.rootFolderId)) {
+    return null;
+  }
+  return {
+    ...filter,
+    rootFolderId: null,
+  };
+}
+
+function hasSeriesMetadataChanged(
+  item: BookshelfSeriesCardItem,
+  updated: {
+    readonly title: string;
+    readonly titleReading: string;
+    readonly authors: readonly string[];
+    readonly publisher: string;
+    readonly label: string;
+    readonly tags: readonly string[];
+  },
+): boolean {
+  return (
+    item.title !== updated.title ||
+    item.titleReading !== updated.titleReading ||
+    !areStringArraysEqual(item.authors, updated.authors) ||
+    item.publisher !== updated.publisher ||
+    item.label !== updated.label ||
+    !areStringArraysEqual(item.tags, updated.tags)
+  );
+}
+
 export function BookshelfPage({
   initialCopyStatus = "idle",
   initialErrorMessage = null,
@@ -374,16 +408,9 @@ export function BookshelfPage({
       setSeriesItems((prev) => {
         let changed = false;
         const next = prev.map((item) => {
-          if (item.seriesId !== event.series.id) {
-            return item;
-          }
           if (
-            item.title === event.series.title &&
-            item.titleReading === event.series.titleReading &&
-            areStringArraysEqual(item.authors, event.series.authors) &&
-            item.publisher === event.series.publisher &&
-            item.label === event.series.label &&
-            areStringArraysEqual(item.tags, event.series.tags)
+            item.seriesId !== event.series.id ||
+            !hasSeriesMetadataChanged(item, event.series)
           ) {
             return item;
           }
@@ -477,23 +504,19 @@ export function BookshelfPage({
           appliedFilter: currentAppliedFilter,
           searchDraftFilter: currentSearchDraftFilter,
         } = useBookshelfUiStateStore.getState();
-        if (
-          currentAppliedFilter.rootFolderId !== null &&
-          !enabledRootIds.has(currentAppliedFilter.rootFolderId)
-        ) {
-          setStoreAppliedFilter({
-            ...currentAppliedFilter,
-            rootFolderId: null,
-          });
+        const normalizedAppliedFilter = normalizeExpiredRootFilter(
+          currentAppliedFilter,
+          enabledRootIds,
+        );
+        if (normalizedAppliedFilter !== null) {
+          setStoreAppliedFilter(normalizedAppliedFilter);
         }
-        if (
-          currentSearchDraftFilter.rootFolderId !== null &&
-          !enabledRootIds.has(currentSearchDraftFilter.rootFolderId)
-        ) {
-          setStoreSearchDraftFilter({
-            ...currentSearchDraftFilter,
-            rootFolderId: null,
-          });
+        const normalizedSearchDraftFilter = normalizeExpiredRootFilter(
+          currentSearchDraftFilter,
+          enabledRootIds,
+        );
+        if (normalizedSearchDraftFilter !== null) {
+          setStoreSearchDraftFilter(normalizedSearchDraftFilter);
         }
         setSeriesItems(
           buildBookshelfSeriesItems({
