@@ -940,4 +940,257 @@ describe("MetadataEnrichmentSchedulerCore", () => {
     ctrl3.abort();
     await expect(pAbort).resolves.toBeUndefined();
   });
+
+  it("バックオフ待機中のsyncQueue()で待機を即時中断して再開・空キュー時idle復帰し、runLoop予期せぬ例外も.catchで捕捉すること (R1-19)", async () => {
+    await db.driveSyncRoots.put(makeRoot());
+    await db.series.put(makeSeries({ id: "s-bo", title: "バックオフ作品" }));
+    await db.volumes.put(makeVolume({ id: "v-bo", seriesId: "s-bo" }));
+
+    const logger = createDiagnosticLogger();
+    let mode: "fail" | "ok" = "fail";
+    const backoffSignals: AbortSignal[] = [];
+    const enteredBackoff = createDeferred<void>();
+
+    const scheduler = new MetadataEnrichmentSchedulerCore({
+      driveSyncRootsRepo: new DexieDriveSyncRootsRepository(db),
+      seriesRepo: new DexieSeriesRepository(db),
+      volumesRepo: new DexieVolumesRepository(db),
+      ndlClient: makeClient("ndl", async () => {
+        if (mode === "fail") {
+          throw new MetadataHttpError("NETWORK_ERROR", "offline");
+        }
+        return [
+          makeCandidate({ title: "バックオフ作品", publisher: "回復出版" }),
+        ];
+      }),
+      anilistClient: makeClient("anilist"),
+      googleBooksClient: makeClient("google-books"),
+      logger,
+      sleep: (_ms, signal) => {
+        backoffSignals.push(signal);
+        enteredBackoff.resolve();
+        return new Promise<void>((resolve) => {
+          if (signal.aborted) {
+            resolve();
+            return;
+          }
+          signal.addEventListener("abort", () => resolve(), { once: true });
+        });
+      },
+    });
+
+    // 1. 一過性障害で backoff 待機に入った状態で、回復後に syncQueue() を呼ぶと即時再開して resolved になること
+    await scheduler.syncQueue();
+    await enteredBackoff.promise;
+    expect(scheduler.getSnapshot().phase).toBe("backoff");
+    expect(backoffSignals[0]?.aborted).toBe(false);
+
+    mode = "ok";
+    await scheduler.syncQueue();
+    expect(backoffSignals[0]?.aborted).toBe(true);
+    await waitForSnapshot(scheduler, (s) => s.resolvedCount === 1);
+    expect(scheduler.getSnapshot().phase).toBe("idle");
+    expect((await db.series.get("s-bo"))?.publisher).toBe("回復出版");
+    scheduler.dispose();
+
+    // 2. backoff 待機中に pending が 0 件になった状態で syncQueue() を呼ぶと即時 idle 復帰すること
+    await resetTestDb();
+    await db.driveSyncRoots.put(makeRoot());
+    await db.series.put(makeSeries({ id: "s-bo-empty", title: "空化作品" }));
+    await db.volumes.put(
+      makeVolume({ id: "v-bo-empty", seriesId: "s-bo-empty" }),
+    );
+
+    const emptyBackoffSignals: AbortSignal[] = [];
+    const enteredEmptyBackoff = createDeferred<void>();
+    const emptyScheduler = new MetadataEnrichmentSchedulerCore({
+      driveSyncRootsRepo: new DexieDriveSyncRootsRepository(db),
+      seriesRepo: new DexieSeriesRepository(db),
+      volumesRepo: new DexieVolumesRepository(db),
+      ndlClient: makeClient("ndl", async () => {
+        throw new MetadataHttpError("NETWORK_ERROR", "offline");
+      }),
+      anilistClient: makeClient("anilist"),
+      googleBooksClient: makeClient("google-books"),
+      sleep: (_ms, signal) => {
+        emptyBackoffSignals.push(signal);
+        enteredEmptyBackoff.resolve();
+        return new Promise<void>((resolve) => {
+          signal.addEventListener("abort", () => resolve(), { once: true });
+        });
+      },
+    });
+
+    await emptyScheduler.syncQueue();
+    await enteredEmptyBackoff.promise;
+    expect(emptyScheduler.getSnapshot().phase).toBe("backoff");
+
+    await db.driveSyncRoots.update("root-on", { metadataFetchEnabled: 0 });
+    await emptyScheduler.syncQueue();
+    expect(emptyBackoffSignals[0]?.aborted).toBe(true);
+    expect(emptyScheduler.getSnapshot()).toMatchObject({
+      phase: "idle",
+      pendingCount: 0,
+    });
+    emptyScheduler.dispose();
+
+    // 3. runLoop 内で予期しない例外が発生しても未処理 rejection にならず診断エラーログを記録して継続すること
+    await resetTestDb();
+    await db.driveSyncRoots.put(makeRoot());
+    await db.series.put(
+      makeSeries({ id: "s-loop-err", title: "ループ例外作品" }),
+    );
+    await db.volumes.put(
+      makeVolume({ id: "v-loop-err", seriesId: "s-loop-err" }),
+    );
+
+    const loopLogger = createDiagnosticLogger();
+    let attempt = 0;
+    const loopErrScheduler = new MetadataEnrichmentSchedulerCore({
+      driveSyncRootsRepo: new DexieDriveSyncRootsRepository(db),
+      seriesRepo: new DexieSeriesRepository(db),
+      volumesRepo: new DexieVolumesRepository(db),
+      ndlClient: makeClient("ndl", async () => {
+        attempt += 1;
+        if (attempt === 1) {
+          throw new MetadataHttpError("NETWORK_ERROR", "first-fail");
+        }
+        return [makeCandidate({ title: "ループ例外作品" })];
+      }),
+      anilistClient: makeClient("anilist"),
+      googleBooksClient: makeClient("google-books"),
+      logger: loopLogger,
+      sleep: async () => {
+        throw new Error("unexpected metadata sleep failure");
+      },
+    });
+
+    await loopErrScheduler.syncQueue();
+    await waitForSnapshot(loopErrScheduler, (s) => s.resolvedCount === 1);
+    expect(
+      loopLogger
+        .getEntries()
+        .some(
+          (entry) =>
+            entry.level === "error" &&
+            entry.scope === "metadata-enrichment" &&
+            entry.detail?.includes("unexpected metadata sleep failure"),
+        ),
+    ).toBe(true);
+    loopErrScheduler.dispose();
+  });
+
+  it("syncQueue進行中のresetForTest()で新規runLoopが起動せず外部API照会が発生しないこと (R1-01)", async () => {
+    await db.driveSyncRoots.put(makeRoot());
+    await db.series.put(
+      makeSeries({ id: "s-race", title: "リセット競合作品" }),
+    );
+    await db.volumes.put(makeVolume({ id: "v-race", seriesId: "s-race" }));
+
+    const syncGate = createDeferred<readonly DriveSyncRootRecord[]>();
+    const ndlSearch = vi.fn(async () => [
+      makeCandidate({ title: "リセット競合作品" }),
+    ]);
+
+    const scheduler = new MetadataEnrichmentSchedulerCore({
+      driveSyncRootsRepo: { listActive: vi.fn(() => syncGate.promise) },
+      seriesRepo: new DexieSeriesRepository(db),
+      volumesRepo: new DexieVolumesRepository(db),
+      ndlClient: makeClient("ndl", ndlSearch),
+      anilistClient: makeClient("anilist"),
+      googleBooksClient: makeClient("google-books"),
+    });
+
+    // syncQueue が listActive で待機中に resetForTest() を呼ぶ
+    const pendingSync = scheduler.syncQueue();
+    const pendingReset = scheduler.resetForTest();
+    // resetForTest 待機中の resume() 呼び出しでもループが起動しないこと
+    scheduler.pause("reader");
+    scheduler.resume("reader");
+
+    syncGate.resolve([makeRoot()]);
+    await Promise.all([pendingSync, pendingReset]);
+
+    expect(ndlSearch).not.toHaveBeenCalled();
+    expect(scheduler.getSnapshot()).toMatchObject({
+      phase: "idle",
+      pendingCount: 0,
+      resolvedCount: 0,
+    });
+    scheduler.dispose();
+  });
+
+  it("書誌自動照会の進行中にロックなし手動編集が確定した場合は自動補完結果で上書きしないこと (R1-09)", async () => {
+    await db.driveSyncRoots.put(makeRoot());
+    await db.series.put(
+      makeSeries({
+        id: "s-manual-race",
+        title: "手動競合作品",
+        publisher: "",
+        metadataStatus: "pending",
+        metadataLocked: false,
+      }),
+    );
+    await db.volumes.put(
+      makeVolume({ id: "v-manual-race", seriesId: "s-manual-race" }),
+    );
+
+    const seriesRepo = new DexieSeriesRepository(db, { now: () => 5_000 });
+    const searchStarted = createDeferred<void>();
+    const searchGate = createDeferred<readonly MetadataCandidate[]>();
+
+    const scheduler = new MetadataEnrichmentSchedulerCore({
+      driveSyncRootsRepo: new DexieDriveSyncRootsRepository(db),
+      seriesRepo,
+      volumesRepo: new DexieVolumesRepository(db),
+      ndlClient: makeClient("ndl", () => {
+        searchStarted.resolve();
+        return searchGate.promise;
+      }),
+      anilistClient: makeClient("anilist"),
+      googleBooksClient: makeClient("google-books"),
+    });
+
+    const updatedEvents: MetadataEnrichmentSeriesUpdateEvent[] = [];
+    scheduler.subscribeSeriesUpdated((e) => updatedEvents.push(e));
+
+    await scheduler.syncQueue();
+    await searchStarted.promise;
+
+    // 照会進行中にロック OFF のまま手動編集を保存（metadataStatus -> "resolved"）
+    await seriesRepo.updateManualMetadata("s-manual-race", {
+      title: "手動競合作品",
+      titleReading: "しゅどうきょうごうさくひん",
+      authors: ["手動著者"],
+      publisher: "手動出版社",
+      label: "手動レーベル",
+      tags: ["手動タグ"],
+      synopsis: "手動あらすじ",
+      publicationStatus: "ongoing",
+      knownTotalVolumes: 5,
+      metadataLocked: false,
+    });
+
+    // その後、自動照会が完了しても手動編集を上書きしないこと
+    searchGate.resolve([
+      makeCandidate({
+        title: "手動競合作品",
+        publisher: "API出版社",
+        authors: ["API著者"],
+      }),
+    ]);
+
+    await waitForSnapshot(scheduler, (s) => s.phase === "idle");
+
+    const latest = await seriesRepo.getById("s-manual-race");
+    expect(latest).toMatchObject({
+      publisher: "手動出版社",
+      authors: ["手動著者"],
+      metadataStatus: "resolved",
+      metadataLocked: false,
+      updatedAt: 5_000,
+    });
+    expect(updatedEvents).toHaveLength(0);
+    scheduler.dispose();
+  });
 });

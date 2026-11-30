@@ -280,4 +280,58 @@ describe("GoogleBooksMetadataClient", () => {
     expect(report).not.toContain("AIzaSuperSecretKey");
     expect(report).toContain("key=[REDACTED]");
   });
+
+  it("items 配列に null・プリミティブ・不正型の id/volumeInfo/authors/industryIdentifiers が混在しても TypeError を送出せず安全にスキップする (R1-14, AC-MD-04)", async () => {
+    const { httpClient, client } = createClient();
+    httpClient.setResponse(
+      /^https:\/\/www\.googleapis\.com\/books\/v1\/volumes/,
+      {
+        status: 200,
+        bodyText: JSON.stringify({
+          items: [
+            null,
+            "primitive-item",
+            123,
+            ["array-item"],
+            { id: 999, volumeInfo: { title: "数値ID作品" } },
+            { id: "gb-bad-volinfo", volumeInfo: "not-object" },
+            { id: "gb-bad-title", volumeInfo: { title: 456 } },
+            {
+              id: "gb-valid-1",
+              volumeInfo: {
+                title: "正常作品",
+                authors: [null, 123, "  正常著者  ", "正常著者"],
+                publisher: 789,
+                description: 42,
+                industryIdentifiers: [
+                  null,
+                  "bad-entry",
+                  { type: "ISBN_13", identifier: 12345 },
+                  { type: "ISBN_13", identifier: "978-4-00-000001-0" },
+                ],
+              },
+            },
+          ],
+        }),
+      },
+    );
+
+    const candidates = await client.search({ title: "正常作品" });
+    expect(candidates).toEqual([
+      {
+        provider: "google-books",
+        externalId: "gb-valid-1",
+        title: "正常作品",
+        titleReading: null,
+        authors: ["正常著者"],
+        publisher: null,
+        label: null,
+        tags: [],
+        synopsis: null,
+        publicationStatus: "unknown",
+        knownTotalVolumes: null,
+        isbn: "9784000000010",
+      },
+    ]);
+  });
 });
