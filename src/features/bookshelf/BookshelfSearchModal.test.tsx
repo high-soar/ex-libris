@@ -401,6 +401,19 @@ describe("BookshelfSearchModal", () => {
     expect(
       screen.getByTestId("bookshelf-search-smart-error"),
     ).toHaveTextContent("非Error例外");
+
+    // フォーム表示中に保存中フラグが立つと保存中ラベルかつ非活性になること
+    rerender(
+      <SmartSaveReady
+        isSavingSmartCollection={true}
+        onSaveAsSmartCollection={onSaveAsSmartCollection}
+      />,
+    );
+    const savingConfirmButton = screen.getByTestId(
+      "bookshelf-search-smart-save-confirm-button",
+    );
+    expect(savingConfirmButton).toBeDisabled();
+    expect(savingConfirmButton).toHaveTextContent("保存中...");
   });
 
   it("編集モードでバナー表示・本棚適用/新規保存非表示・スマート棚更新と保存中閉鎖抑止・エラー表示が動作すること (AC-BS-20, AC-BS-21)", async () => {
