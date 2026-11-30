@@ -14,10 +14,11 @@ describe("bookshelfUiStateStore", () => {
     resetBookshelfUiState();
   });
 
-  it("初期状態ではscrollY=0・sortOrder='lastReadDesc'・seriesDetailScroll=null・検索フィルタ空であること", () => {
+  it("初期状態ではscrollY=0・sortOrder='lastReadDesc'・selectedCollectionId=null・seriesDetailScroll=null・検索フィルタ空であること", () => {
     const state = useBookshelfUiStateStore.getState();
     expect(state.scrollY).toBe(0);
     expect(state.sortOrder).toBe("lastReadDesc");
+    expect(state.selectedCollectionId).toBeNull();
     expect(state.seriesDetailScroll).toBeNull();
     expect(state.appliedFilter).toEqual(EMPTY_BOOKSHELF_FILTER_CRITERIA);
     expect(state.searchDraftFilter).toEqual(EMPTY_BOOKSHELF_FILTER_CRITERIA);
@@ -183,5 +184,37 @@ describe("bookshelfUiStateStore", () => {
     expect(result.current.searchDraftFilter).toEqual(
       EMPTY_BOOKSHELF_FILTER_CRITERIA,
     );
+  });
+
+  it("setSelectedCollectionIdが選択コレクションIDをトリム保持・空白/null正規化しresetBookshelfUiStateで初期化すること (AC-BS-18, AC-BS-20)", () => {
+    const { result } = renderHook(() => useBookshelfUiStateStore());
+
+    act(() => {
+      result.current.setSelectedCollectionId("  col-1  ");
+    });
+    expect(result.current.selectedCollectionId).toBe("col-1");
+
+    act(() => {
+      result.current.setSelectedCollectionId("   ");
+    });
+    expect(result.current.selectedCollectionId).toBeNull();
+
+    act(() => {
+      result.current.setSelectedCollectionId("col-2");
+    });
+    expect(result.current.selectedCollectionId).toBe("col-2");
+
+    act(() => {
+      result.current.setSelectedCollectionId(null);
+    });
+    expect(result.current.selectedCollectionId).toBeNull();
+
+    act(() => {
+      result.current.setSelectedCollectionId("col-3");
+    });
+    act(() => {
+      resetBookshelfUiState();
+    });
+    expect(result.current.selectedCollectionId).toBeNull();
   });
 });

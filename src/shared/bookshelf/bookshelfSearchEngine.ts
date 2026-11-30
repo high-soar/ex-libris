@@ -90,7 +90,7 @@ export function buildSeriesSearchIndex<T extends SearchableSeriesItem>(
   return { entries };
 }
 
-function matchesFilterCriteria<T extends SearchableSeriesItem>(
+export function matchesFilterCriteria<T extends SearchableSeriesItem>(
   entry: SeriesSearchIndexEntry<T>,
   criteria: BookshelfFilterCriteria,
   tokens: readonly string[],
