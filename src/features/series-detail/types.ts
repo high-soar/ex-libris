@@ -2,6 +2,7 @@ import type {
   MergedMetadataCandidate,
   MetadataProviderSearchError,
 } from "../../providers/metadata/types";
+import type { CollectionRecord } from "../../storage/types";
 import type { SeriesDetailViewModel } from "../bookshelf/bookshelfViewModel";
 
 export interface SeriesDetailSearchModalSnapshot {
@@ -22,6 +23,12 @@ export interface SeriesDetailEditModalSnapshot {
   readonly errorMessage?: string | null;
 }
 
+export interface SeriesDetailCollectionsModalSnapshot {
+  readonly isOpen: boolean;
+  readonly isSaving?: boolean;
+  readonly errorMessage?: string | null;
+}
+
 export type SeriesDetailPageInitialSnapshot =
   | { readonly kind: "loading" }
   | { readonly kind: "empty" }
@@ -30,8 +37,11 @@ export type SeriesDetailPageInitialSnapshot =
       readonly viewModel: SeriesDetailViewModel;
       readonly isGoogleConnected?: boolean;
       readonly isSyncing?: boolean;
+      readonly manualCollections?: readonly CollectionRecord[];
+      readonly assignedCollectionIds?: readonly string[];
       readonly searchModalState?: SeriesDetailSearchModalSnapshot;
       readonly editModalState?: SeriesDetailEditModalSnapshot;
+      readonly collectionsModalState?: SeriesDetailCollectionsModalSnapshot;
       readonly isSavingMetadata?: boolean;
       readonly metadataActionError?: string | null;
     };

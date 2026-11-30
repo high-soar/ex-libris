@@ -289,4 +289,76 @@ describe("SeriesSummaryCard", () => {
       "data-cover-volume-id",
     );
   });
+
+  it("所属手動コレクションチップ一覧（1件以上表示・0件非表示）とコレクション設定ボタン・保存中disabledが動作する (AC-SD-13, AC-SD-14)", () => {
+    const onOpenCollections = vi.fn();
+    const collectionsButtonRef = createRef<HTMLButtonElement | null>();
+
+    const { rerender } = render(
+      <SeriesSummaryCard
+        series={Reading.args.series!}
+        representativeVolume={Reading.args.representativeVolume!}
+        volumeCount={Reading.args.volumeCount!}
+        completedCount={Reading.args.completedCount!}
+        quickLaunch={Reading.args.quickLaunch!}
+        assignedCollections={Reading.args.assignedCollections}
+        collectionsButtonRef={collectionsButtonRef}
+        onQuickRead={vi.fn()}
+        onOpenCollections={onOpenCollections}
+        onOpenMetadataSearch={vi.fn()}
+        onOpenMetadataEdit={vi.fn()}
+        onToggleMetadataLock={vi.fn()}
+      />,
+    );
+
+    const chips = screen.getByTestId("series-detail-collections");
+    expect(chips).toHaveTextContent("お気に入り");
+    expect(chips).toHaveTextContent("再読したい名作");
+
+    const openCollectionsButton = screen.getByTestId(
+      "series-open-collections-button",
+    );
+    expect(collectionsButtonRef.current).toBe(openCollectionsButton);
+    expect(openCollectionsButton).not.toBeDisabled();
+    fireEvent.click(openCollectionsButton);
+    expect(onOpenCollections).toHaveBeenCalledTimes(1);
+
+    // コレクション保存中・0件時はチップ非表示＆ボタン disabled
+    rerender(
+      <SeriesSummaryCard
+        series={Reading.args.series!}
+        representativeVolume={Reading.args.representativeVolume!}
+        volumeCount={Reading.args.volumeCount!}
+        completedCount={Reading.args.completedCount!}
+        quickLaunch={Reading.args.quickLaunch!}
+        assignedCollections={[]}
+        isSavingCollections={true}
+        onQuickRead={vi.fn()}
+        onOpenCollections={onOpenCollections}
+        onOpenMetadataSearch={vi.fn()}
+        onOpenMetadataEdit={vi.fn()}
+        onToggleMetadataLock={vi.fn()}
+      />,
+    );
+    expect(screen.queryByTestId("series-detail-collections")).toBeNull();
+    expect(screen.getByTestId("series-open-collections-button")).toBeDisabled();
+
+    // 書誌保存中もコレクション設定ボタンが disabled
+    rerender(
+      <SeriesSummaryCard
+        series={Reading.args.series!}
+        representativeVolume={Reading.args.representativeVolume!}
+        volumeCount={Reading.args.volumeCount!}
+        completedCount={Reading.args.completedCount!}
+        quickLaunch={Reading.args.quickLaunch!}
+        isSavingMetadata={true}
+        onQuickRead={vi.fn()}
+        onOpenCollections={onOpenCollections}
+        onOpenMetadataSearch={vi.fn()}
+        onOpenMetadataEdit={vi.fn()}
+        onToggleMetadataLock={vi.fn()}
+      />,
+    );
+    expect(screen.getByTestId("series-open-collections-button")).toBeDisabled();
+  });
 });

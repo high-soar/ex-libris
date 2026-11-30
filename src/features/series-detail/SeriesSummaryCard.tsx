@@ -1,6 +1,7 @@
 import { type ReactNode, type RefObject, useEffect, useState } from "react";
 import { CoverThumbnail } from "../../shared/ui/CoverThumbnail";
 import type {
+  CollectionRecord,
   SeriesExternalIds,
   SeriesRecord,
   VolumeRecord,
@@ -20,11 +21,15 @@ export interface SeriesSummaryCardProps {
   readonly volumeCount: number;
   readonly completedCount: number;
   readonly quickLaunch: QuickLaunchTarget;
+  readonly assignedCollections?: readonly CollectionRecord[];
   readonly isSavingMetadata?: boolean;
+  readonly isSavingCollections?: boolean;
   readonly metadataActionError?: string | null;
+  readonly collectionsButtonRef?: RefObject<HTMLButtonElement | null>;
   readonly openSearchButtonRef?: RefObject<HTMLButtonElement | null>;
   readonly openEditButtonRef?: RefObject<HTMLButtonElement | null>;
   readonly onQuickRead: (volumeId: string) => void;
+  readonly onOpenCollections?: () => void;
   readonly onOpenMetadataSearch: () => void;
   readonly onOpenMetadataEdit: () => void;
   readonly onToggleMetadataLock: () => void;
