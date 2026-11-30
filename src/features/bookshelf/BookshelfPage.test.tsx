@@ -612,6 +612,7 @@ describe("BookshelfPage", () => {
       canSearch: false,
       hasActiveFilter: false,
       onOpenSearch: expect.any(Function),
+      searchButtonRef: expect.any(Object),
       onCopyDiagnostics: expect.any(Function),
       onOpenLocalZip: expect.any(Function),
       onOpenSettings: expect.any(Function),
@@ -3032,5 +3033,10 @@ describe("BookshelfPage", () => {
     expect(
       getLatestSearchModalProps().matchedItems.map((i) => i.seriesId),
     ).toEqual(["series-a"]);
+
+    // 5. 背面 inert によるフォーカス喪失防止のため Header と SearchModal に同一の searchButtonRef が接続されること (AC-BS-16)
+    const headerRef = getLatestHeaderProps().searchButtonRef;
+    expect(headerRef).toBeDefined();
+    expect(getLatestSearchModalProps().fallbackFocusRef).toBe(headerRef);
   });
 });

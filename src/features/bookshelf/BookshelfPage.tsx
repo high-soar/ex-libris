@@ -291,6 +291,7 @@ export function BookshelfPage({
     useState<boolean>(hasSnapshot);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const searchButtonRef = useRef<HTMLButtonElement | null>(null);
   const mainRef = useRef<HTMLElement | null>(null);
   const isMountedRef = useRef<boolean>(true);
 
@@ -947,6 +948,7 @@ export function BookshelfPage({
           canSearch={hasVisibleSeries}
           hasActiveFilter={hasActiveFilter}
           onOpenSearch={handleOpenSearch}
+          searchButtonRef={searchButtonRef}
           onSyncDrive={handleSyncDrive}
           onCopyDiagnostics={handleCopyDiagnostics}
           onOpenLocalZip={handleOpenLocalZip}
@@ -1088,6 +1090,7 @@ export function BookshelfPage({
         availableTags={availableTags}
         matchedItems={previewSeriesItems}
         totalSeriesCount={seriesItems.length}
+        fallbackFocusRef={searchButtonRef}
         onChangeCriteria={handleChangeSearchDraftFilter}
         onResetCriteria={handleResetSearchDraftFilter}
         onApplyToBookshelf={handleApplySearchFilter}

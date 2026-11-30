@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import type { ReactNode, RefObject } from "react";
 import { APP_NAME, APP_VERSION } from "../../shared/constants/app";
 
 export type CopyStatus = "idle" | "copied" | "failed";
@@ -14,6 +14,7 @@ export interface BookshelfHeaderProps {
   readonly canSearch?: boolean;
   readonly hasActiveFilter?: boolean;
   readonly onOpenSearch?: () => void;
+  readonly searchButtonRef?: RefObject<HTMLButtonElement | null>;
 }
 
 function SyncSpinner(): ReactNode {
@@ -71,6 +72,7 @@ export function BookshelfHeader({
   canSearch = false,
   hasActiveFilter = false,
   onOpenSearch,
+  searchButtonRef,
 }: BookshelfHeaderProps): ReactNode {
   const isSyncDisabled = !canSync || isSyncing;
 
@@ -110,6 +112,7 @@ export function BookshelfHeader({
           </span>
         )}
         <button
+          ref={searchButtonRef}
           type="button"
           data-testid="header-search-button"
           aria-label="蔵書を検索"
