@@ -81,6 +81,7 @@ related_tests:
   - test/it/cover-extraction.spec.ts
   - test/it/metadata-enrichment.spec.ts
   - test/it/bookshelf-search-sort.spec.ts
+  - test/it/bookshelf-collections.spec.ts
 ---
 
 # ExLibris 主要画面一覧（`SCR-xx`）と画面遷移（`TR-xx`）

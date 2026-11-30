@@ -80,6 +80,7 @@ related_tests:
   - test/it/cover-extraction.spec.ts
   - test/it/metadata-enrichment.spec.ts
   - test/it/bookshelf-search-sort.spec.ts
+  - test/it/bookshelf-collections.spec.ts
 ---
 
 # 仮想本棚ホーム画面仕様書（`SCR-01`: Bookshelf）

@@ -2,7 +2,7 @@
 type: spec-delta
 title: "Issue #126 差分仕様: カスタム / スマートコレクション基盤（Dexie v4・マイ書架データ＆管理 UI）"
 description: "Dexie version(4) 既存 collections/seriesCollections テーブルの FIFO/Tombstone Repository、プロトタイプ汚染耐性 smartFilterJson コーデック、AND 併用コレクション評価エンジン（5,000冊 NFR-03 回帰）、SCR-01 ピルバー・棚管理モーダル・検索ダイアログスマート棚保存/編集、SCR-02 所属設定モーダル、および SCN-09 IT 計画を定義する差分仕様"
-status: "Review (#126)"
+status: "Completed (Archived)"
 updated: "2026-11-29"
 issue: "#126"
 tags:
@@ -50,6 +50,7 @@ related_tests:
   - src/App.test.tsx
   - test/vrt/vrt.spec.ts
   - test/it/bookshelf-search-sort.spec.ts
+  - test/it/bookshelf-collections.spec.ts
 ---
 
 # Issue #126 差分仕様: カスタム / スマートコレクション基盤（Dexie v4・マイ書架データ＆管理 UI）
@@ -89,14 +90,14 @@ related_tests:
 
 ## 2. 新規作成・変更対象の App 全体正本一覧
 
-|   種別   | 正本ファイル                                                     | 変更概要                                                                                                                                                                                              |
-| :------: | :--------------------------------------------------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **更新** | [db-schema.md](../db-schema.md)                                  | §3.7 `collections` / `seriesCollections` のカラム定義・`CollectionsRepository` 契約（FIFO・単一 `rw` カスケード論理削除・`smartFilterJson` 保護）詳細化、§4 DI 反映                                   |
-| **更新** | [bookshelf.md](../features/bookshelf.md)                         | §1 コレクションピルバー（`BookshelfCollectionBar`）・棚管理モーダル（`CollectionManagerModal`）・`BookshelfSearchModal` スマート棚保存/編集・AND 併用、§2 状態復元、§3 構成、§4 `AC-BS-18`〜`21` 追加 |
-| **更新** | [series-detail.md](../features/series-detail.md)                 | §1 `SeriesSummaryCard` 所属コレクションチップ＆「コレクション設定」ボタン・`SeriesCollectionsModal` 新設、§2 戻る優先度 1/2 拡張、§3 構成、§4 `AC-SD-13`〜`14` 追加                                   |
-| **更新** | [screen-transitions.md](../screen-transitions.md)                | §3 `TR-02b`/`TR-03`/`TR-09` へ選択コレクション保持/復元追記、§4 優先度 1（コレクション保存中）・優先度 2（`CollectionManagerModal`/`SeriesCollectionsModal`）、§5 `SCN-09` 追加                       |
-| **更新** | [architecture.md](../architecture.md)                            | §1.1 Layer 3 に `CollectionsRepository`、Layer 4 に `collectionFilterCodec`/`collectionEvaluation`/`BookshelfCollectionBar`/`CollectionManagerModal`/`SeriesCollectionsModal` を追記                  |
-| **更新** | [bug-and-handover-log.md](../../quality/bug-and-handover-log.md) | `HO-18`（`#126` Android 実機検証・区分 B：`v0.3 Milestone 完了前`）を新規登録し、次回採番を `HO-19` へ更新                                                                                            |
+|   種別   | 正本ファイル                                                        | 変更概要                                                                                                                                                                                              |
+| :------: | :------------------------------------------------------------------ | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **更新** | [db-schema.md](../../db-schema.md)                                  | §3.7 `collections` / `seriesCollections` のカラム定義・`CollectionsRepository` 契約（FIFO・単一 `rw` カスケード論理削除・`smartFilterJson` 保護）詳細化、§4 DI 反映                                   |
+| **更新** | [bookshelf.md](../../features/bookshelf.md)                         | §1 コレクションピルバー（`BookshelfCollectionBar`）・棚管理モーダル（`CollectionManagerModal`）・`BookshelfSearchModal` スマート棚保存/編集・AND 併用、§2 状態復元、§3 構成、§4 `AC-BS-18`〜`21` 追加 |
+| **更新** | [series-detail.md](../../features/series-detail.md)                 | §1 `SeriesSummaryCard` 所属コレクションチップ＆「コレクション設定」ボタン・`SeriesCollectionsModal` 新設、§2 戻る優先度 1/2 拡張、§3 構成、§4 `AC-SD-13`〜`14` 追加                                   |
+| **更新** | [screen-transitions.md](../../screen-transitions.md)                | §3 `TR-02b`/`TR-03`/`TR-09` へ選択コレクション保持/復元追記、§4 優先度 1（コレクション保存中）・優先度 2（`CollectionManagerModal`/`SeriesCollectionsModal`）、§5 `SCN-09` 追加                       |
+| **更新** | [architecture.md](../../architecture.md)                            | §1.1 Layer 3 に `CollectionsRepository`、Layer 4 に `collectionFilterCodec`/`collectionEvaluation`/`BookshelfCollectionBar`/`CollectionManagerModal`/`SeriesCollectionsModal` を追記                  |
+| **更新** | [bug-and-handover-log.md](../../../quality/bug-and-handover-log.md) | `HO-18`（`#126` Android 実機検証・区分 B：`v0.3 Milestone 完了前`）を新規登録し、次回採番を `HO-19` へ更新                                                                                            |
 
 ---
 
@@ -196,8 +197,8 @@ related_tests:
 
 ### 5.1 Android 実機検証の実施判断（区分 B：`v0.3 Milestone 完了前`・`HO-18` 登録）
 
-- [workflow.md §2.2](../../guidelines/workflow.md#22-android-実機検証の実施判断基準と試験項目表フォーマット) の基準に基づき、本 Issue はネイティブ層・外部通信の変更を含まず 100% ローカル IndexedDB 完結であり、かつ `v0.3` 最後の機能親 Issue（4/4）であるため、**区分 B（`v0.3 Milestone 完了前` に一括実施）** とする。
-- 実機確認観点（① `SCR-01` コレクションピルバーのモバイル縦画面横スクロール・タップ操作、② `CollectionManagerModal` / `SeriesCollectionsModal` / `BookshelfSearchModal` スマート棚保存フォームでのソフトウェアキーボード併用操作、③ 保存中優先度 1 ブロックおよびモーダル表示中優先度 2 閉鎖）を **`HO-18`** として [bug-and-handover-log.md](../../quality/bug-and-handover-log.md) へ登録し、`v0.3` Milestone Step 2 で `HO-17` とまとめて一括実機検証する。
+- [workflow.md §2.2](../../../guidelines/workflow.md#22-android-実機検証の実施判断基準と試験項目表フォーマット) の基準に基づき、本 Issue はネイティブ層・外部通信の変更を含まず 100% ローカル IndexedDB 完結であり、かつ `v0.3` 最後の機能親 Issue（4/4）であるため、**区分 B（`v0.3 Milestone 完了前` に一括実施）** とする。
+- 実機確認観点（① `SCR-01` コレクションピルバーのモバイル縦画面横スクロール・タップ操作、② `CollectionManagerModal` / `SeriesCollectionsModal` / `BookshelfSearchModal` スマート棚保存フォームでのソフトウェアキーボード併用操作、③ 保存中優先度 1 ブロックおよびモーダル表示中優先度 2 閉鎖）を **`HO-18`** として [bug-and-handover-log.md](../../../quality/bug-and-handover-log.md) へ登録し、`v0.3` Milestone Step 2 で `HO-17` とまとめて一括実機検証する。
 
 ### 5.2 実装 Sub-issue 分割計画（Step 2 マージ後に起票）
 
