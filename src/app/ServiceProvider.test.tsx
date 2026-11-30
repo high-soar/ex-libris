@@ -66,6 +66,10 @@ import {
 } from "../shared/sync/metadataEnrichmentStateStore";
 import { db, resetTestDb } from "../storage/db";
 import {
+  DexieCollectionsRepository,
+  type CollectionsRepository,
+} from "../storage/repositories/collectionsRepository";
+import {
   DexieDriveSyncMetaRepository,
   type DriveSyncMetaRepository,
 } from "../storage/repositories/driveSyncMetaRepository";
@@ -206,6 +210,9 @@ describe("ServiceProvider", () => {
     );
     expect(captured[0]?.seriesRepo).toBeInstanceOf(DexieSeriesRepository);
     expect(captured[0]?.volumesRepo).toBeInstanceOf(DexieVolumesRepository);
+    expect(captured[0]?.collectionsRepo).toBeInstanceOf(
+      DexieCollectionsRepository,
+    );
     expect(captured[0]?.driveSyncMetaRepo).toBeInstanceOf(
       DexieDriveSyncMetaRepository,
     );
@@ -226,6 +233,7 @@ describe("ServiceProvider", () => {
       driveSyncEngine: captured[0]?.driveSyncEngine,
       seriesRepo: captured[0]?.seriesRepo,
       volumesRepo: captured[0]?.volumesRepo,
+      collectionsRepo: captured[0]?.collectionsRepo,
       driveSyncMetaRepo: captured[0]?.driveSyncMetaRepo,
       mockDriveSyncClient: captured[0]?.driveSyncClient,
       coverExtractionScheduler: captured[0]?.coverExtractionScheduler,
@@ -262,6 +270,7 @@ describe("ServiceProvider", () => {
     expect(captured[1]?.driveFolderClient).toBe(captured[0]?.driveFolderClient);
     expect(captured[1]?.seriesRepo).toBe(captured[0]?.seriesRepo);
     expect(captured[1]?.volumesRepo).toBe(captured[0]?.volumesRepo);
+    expect(captured[1]?.collectionsRepo).toBe(captured[0]?.collectionsRepo);
     expect(captured[1]?.driveSyncMetaRepo).toBe(captured[0]?.driveSyncMetaRepo);
     expect(captured[1]?.driveSyncClient).toBe(captured[0]?.driveSyncClient);
     expect(captured[1]?.driveSyncEngine).toBe(captured[0]?.driveSyncEngine);
@@ -391,6 +400,7 @@ describe("ServiceProvider", () => {
     expect("driveSyncEngine" in window.__exLibrisServices!).toBe(false);
     expect("seriesRepo" in window.__exLibrisServices!).toBe(false);
     expect("volumesRepo" in window.__exLibrisServices!).toBe(false);
+    expect("collectionsRepo" in window.__exLibrisServices!).toBe(false);
     expect("driveSyncMetaRepo" in window.__exLibrisServices!).toBe(false);
     expect("coverExtractionScheduler" in window.__exLibrisServices!).toBe(
       false,
@@ -525,6 +535,22 @@ describe("ServiceProvider", () => {
       ...customVolumesRepo1,
       markTrashedByDriveFileIds: vi.fn(async () => 1),
     };
+    const customCollectionsRepo1: CollectionsRepository = {
+      listActiveCollections: vi.fn(async () => []),
+      createManualCollection: vi.fn(),
+      createSmartCollection: vi.fn(),
+      renameCollection: vi.fn(async () => null),
+      updateSmartCollectionFilter: vi.fn(async () => null),
+      moveCollectionOrder: vi.fn(async () => false),
+      softDeleteCollection: vi.fn(async () => false),
+      listActiveMemberships: vi.fn(async () => []),
+      listCollectionIdsBySeriesId: vi.fn(async () => []),
+      setSeriesCollections: vi.fn(async () => []),
+    };
+    const customCollectionsRepo2: CollectionsRepository = {
+      ...customCollectionsRepo1,
+      softDeleteCollection: vi.fn(async () => true),
+    };
     const customSyncMetaRepo1: DriveSyncMetaRepository = {
       getSyncState: vi.fn(async () => ({
         startPageToken: null,
@@ -632,6 +658,7 @@ describe("ServiceProvider", () => {
         driveFolderClient={customFolderClient1}
         seriesRepo={customSeriesRepo1}
         volumesRepo={customVolumesRepo1}
+        collectionsRepo={customCollectionsRepo1}
         driveSyncMetaRepo={customSyncMetaRepo1}
         driveSyncClient={customSyncClient1}
         driveSyncEngine={customSyncEngine1}
@@ -652,6 +679,7 @@ describe("ServiceProvider", () => {
     expect(captured[0]?.driveFolderClient).toBe(customFolderClient1);
     expect(captured[0]?.seriesRepo).toBe(customSeriesRepo1);
     expect(captured[0]?.volumesRepo).toBe(customVolumesRepo1);
+    expect(captured[0]?.collectionsRepo).toBe(customCollectionsRepo1);
     expect(captured[0]?.driveSyncMetaRepo).toBe(customSyncMetaRepo1);
     expect(captured[0]?.driveSyncClient).toBe(customSyncClient1);
     expect(captured[0]?.driveSyncEngine).toBe(customSyncEngine1);
@@ -666,6 +694,7 @@ describe("ServiceProvider", () => {
       driveSyncEngine: customSyncEngine1,
       seriesRepo: customSeriesRepo1,
       volumesRepo: customVolumesRepo1,
+      collectionsRepo: customCollectionsRepo1,
       driveSyncMetaRepo: customSyncMetaRepo1,
       coverExtractionScheduler: customCoverScheduler1,
       mockMetadataHttpClient: captured[0]?.metadataHttpClient,
@@ -691,6 +720,7 @@ describe("ServiceProvider", () => {
         driveFolderClient={customFolderClient2}
         seriesRepo={customSeriesRepo2}
         volumesRepo={customVolumesRepo2}
+        collectionsRepo={customCollectionsRepo2}
         driveSyncMetaRepo={customSyncMetaRepo2}
         driveSyncClient={customSyncClient2}
         driveSyncEngine={customSyncEngine2}
@@ -710,6 +740,7 @@ describe("ServiceProvider", () => {
     expect(captured[1]?.driveFolderClient).toBe(customFolderClient2);
     expect(captured[1]?.seriesRepo).toBe(customSeriesRepo2);
     expect(captured[1]?.volumesRepo).toBe(customVolumesRepo2);
+    expect(captured[1]?.collectionsRepo).toBe(customCollectionsRepo2);
     expect(captured[1]?.driveSyncMetaRepo).toBe(customSyncMetaRepo2);
     expect(captured[1]?.driveSyncClient).toBe(customSyncClient2);
     expect(captured[1]?.driveSyncEngine).toBe(customSyncEngine2);
@@ -725,6 +756,7 @@ describe("ServiceProvider", () => {
       driveSyncEngine: customSyncEngine2,
       seriesRepo: customSeriesRepo2,
       volumesRepo: customVolumesRepo2,
+      collectionsRepo: customCollectionsRepo2,
       driveSyncMetaRepo: customSyncMetaRepo2,
       mockDriveSyncClient: customSyncClient2,
       coverExtractionScheduler: customCoverScheduler2,

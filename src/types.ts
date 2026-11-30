@@ -12,6 +12,7 @@ import type {
   MetadataEnrichmentScheduler,
   MetadataProviderClient,
 } from "./providers/metadata/types";
+import type { CollectionsRepository } from "./storage/repositories/collectionsRepository";
 import type { DriveSyncMetaRepository } from "./storage/repositories/driveSyncMetaRepository";
 import type { SeriesRepository } from "./storage/repositories/seriesRepository";
 import type { VolumesRepository } from "./storage/repositories/volumesRepository";
@@ -31,6 +32,8 @@ export interface ExLibrisServicesState {
   readonly seriesRepo?: SeriesRepository;
   /** 非ネイティブかつ DEV / test / WebDriver 環境でのみ公開される Volumes Repository */
   readonly volumesRepo?: VolumesRepository;
+  /** 非ネイティブかつ DEV / test / WebDriver 環境でのみ公開される Collections Repository */
+  readonly collectionsRepo?: CollectionsRepository;
   /** 非ネイティブかつ DEV / test / WebDriver 環境でのみ公開される DriveSyncMeta Repository */
   readonly driveSyncMetaRepo?: DriveSyncMetaRepository;
   /** 非ネイティブかつ DEV / test / WebDriver 環境でのみ公開される Drive 同期モッククライアント */

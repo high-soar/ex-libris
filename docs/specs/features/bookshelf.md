@@ -56,12 +56,15 @@ related_tests:
   - src/features/bookshelf/bookshelfViewModel.test.ts
   - src/features/reader/localReaderSessionStore.test.ts
   - src/shared/bookshelf/bookshelfSearchEngine.test.ts
+  - src/shared/bookshelf/collectionFilterCodec.test.ts
+  - src/shared/bookshelf/collectionEvaluation.test.ts
   - src/shared/bookshelf/seriesOrdering.test.ts
   - src/shared/sync/coverExtractionStateStore.test.ts
   - src/shared/sync/driveSyncStateStore.test.ts
   - src/shared/ui/CoverThumbnail.test.tsx
   - src/shared/ui/useModalFocusTrap.test.ts
   - src/shared/ui/useViewportVolumeObserver.test.ts
+  - src/storage/repositories/collectionsRepository.test.ts
   - src/storage/repositories/readingProgressRepository.test.ts
   - src/storage/repositories/seriesRepository.test.ts
   - src/storage/repositories/volumesRepository.test.ts

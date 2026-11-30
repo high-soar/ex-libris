@@ -62,6 +62,10 @@ import {
 } from "../shared/sync/metadataEnrichmentStateStore";
 import { db, resetTestDb } from "../storage/db";
 import {
+  DexieCollectionsRepository,
+  type CollectionsRepository,
+} from "../storage/repositories/collectionsRepository";
+import {
   DexieDriveSyncMetaRepository,
   type DriveSyncMetaRepository,
 } from "../storage/repositories/driveSyncMetaRepository";
@@ -113,6 +117,7 @@ export interface ServiceProviderProps {
   readonly driveFolderClient?: DriveFolderClient;
   readonly seriesRepo?: SeriesRepository;
   readonly volumesRepo?: VolumesRepository;
+  readonly collectionsRepo?: CollectionsRepository;
   readonly driveSyncMetaRepo?: DriveSyncMetaRepository;
   readonly driveSyncClient?: DriveSyncClient;
   readonly driveSyncEngine?: DriveSyncEngine;
@@ -145,6 +150,7 @@ interface GlobalServicesBuildParams {
   readonly driveSyncEngine: DriveSyncEngine;
   readonly seriesRepo: SeriesRepository;
   readonly volumesRepo: VolumesRepository;
+  readonly collectionsRepo: CollectionsRepository;
   readonly driveSyncMetaRepo: DriveSyncMetaRepository;
   readonly mockDriveSyncClient?: MockDriveSyncClient;
   readonly coverExtractionScheduler: CoverExtractionScheduler;
@@ -310,6 +316,7 @@ function buildGlobalServicesState(
     driveSyncEngine: params.driveSyncEngine,
     seriesRepo: params.seriesRepo,
     volumesRepo: params.volumesRepo,
+    collectionsRepo: params.collectionsRepo,
     driveSyncMetaRepo: params.driveSyncMetaRepo,
     ...(params.mockDriveSyncClient !== undefined
       ? { mockDriveSyncClient: params.mockDriveSyncClient }
@@ -392,6 +399,10 @@ function createDefaultSeriesRepo(): SeriesRepository {
 
 function createDefaultVolumesRepo(): VolumesRepository {
   return new DexieVolumesRepository(db);
+}
+
+function createDefaultCollectionsRepo(): CollectionsRepository {
+  return new DexieCollectionsRepository(db);
 }
 
 function createDefaultDriveSyncMetaRepo(): DriveSyncMetaRepository {
@@ -615,6 +626,7 @@ export function ServiceProvider({
   driveFolderClient,
   seriesRepo,
   volumesRepo,
+  collectionsRepo,
   driveSyncMetaRepo,
   driveSyncClient,
   driveSyncEngine,
@@ -681,6 +693,10 @@ export function ServiceProvider({
   const resolvedVolumesRepo = useStableService(
     volumesRepo,
     createDefaultVolumesRepo,
+  );
+  const resolvedCollectionsRepo = useStableService(
+    collectionsRepo,
+    createDefaultCollectionsRepo,
   );
   const resolvedDriveSyncMetaRepo = useStableService(
     driveSyncMetaRepo,
@@ -910,6 +926,7 @@ export function ServiceProvider({
       driveSyncEngine: resolvedDriveSyncEngine,
       seriesRepo: resolvedSeriesRepo,
       volumesRepo: resolvedVolumesRepo,
+      collectionsRepo: resolvedCollectionsRepo,
       driveSyncMetaRepo: resolvedDriveSyncMetaRepo,
       mockDriveSyncClient: resolvedMockDriveSyncClient,
       coverExtractionScheduler: resolvedCoverExtractionScheduler,
@@ -925,6 +942,7 @@ export function ServiceProvider({
     resolvedDriveSyncEngine,
     resolvedSeriesRepo,
     resolvedVolumesRepo,
+    resolvedCollectionsRepo,
     resolvedDriveSyncMetaRepo,
     resolvedMockDriveSyncClient,
     resolvedCoverExtractionScheduler,
@@ -962,6 +980,7 @@ export function ServiceProvider({
       driveFolderClient: resolvedDriveFolderClient,
       seriesRepo: resolvedSeriesRepo,
       volumesRepo: resolvedVolumesRepo,
+      collectionsRepo: resolvedCollectionsRepo,
       driveSyncMetaRepo: resolvedDriveSyncMetaRepo,
       driveSyncClient: resolvedDriveSyncClient,
       driveSyncEngine: resolvedDriveSyncEngine,
@@ -985,6 +1004,7 @@ export function ServiceProvider({
       resolvedDriveFolderClient,
       resolvedSeriesRepo,
       resolvedVolumesRepo,
+      resolvedCollectionsRepo,
       resolvedDriveSyncMetaRepo,
       resolvedDriveSyncClient,
       resolvedDriveSyncEngine,

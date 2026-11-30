@@ -33,7 +33,10 @@ related_specs:
   - docs/quality/bug-and-handover-log.md
 related_tests:
   - src/storage/db.test.ts
+  - src/storage/repositories/collectionsRepository.test.ts
   - src/shared/bookshelf/bookshelfSearchEngine.test.ts
+  - src/shared/bookshelf/collectionFilterCodec.test.ts
+  - src/shared/bookshelf/collectionEvaluation.test.ts
   - src/features/bookshelf/bookshelfUiStateStore.test.ts
   - src/features/bookshelf/BookshelfToolbar.test.tsx
   - src/features/bookshelf/BookshelfSearchModal.test.tsx

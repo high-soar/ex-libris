@@ -13,6 +13,7 @@ import type {
 import { NoopMetadataEnrichmentScheduler } from "../providers/metadata/MetadataEnrichmentSchedulerCore";
 import { MetadataRequestController } from "../providers/metadata/metadataRequestController";
 import type { MetadataProviderClient } from "../providers/metadata/types";
+import type { CollectionsRepository } from "../storage/repositories/collectionsRepository";
 import type { DriveSyncMetaRepository } from "../storage/repositories/driveSyncMetaRepository";
 import type { DriveSyncRootsRepository } from "../storage/repositories/driveSyncRootsRepository";
 import type { MetadataSettingsRepository } from "../storage/repositories/metadataSettingsRepository";
@@ -79,6 +80,18 @@ describe("serviceContext", () => {
       saveCoverReady: vi.fn(async () => null),
       saveCoverError: vi.fn(async () => null),
       resetErrorCoversToPending: vi.fn(async () => []),
+    };
+    const collectionsRepo: CollectionsRepository = {
+      listActiveCollections: vi.fn(async () => []),
+      createManualCollection: vi.fn(),
+      createSmartCollection: vi.fn(),
+      renameCollection: vi.fn(async () => null),
+      updateSmartCollectionFilter: vi.fn(async () => null),
+      moveCollectionOrder: vi.fn(async () => false),
+      softDeleteCollection: vi.fn(async () => false),
+      listActiveMemberships: vi.fn(async () => []),
+      listCollectionIdsBySeriesId: vi.fn(async () => []),
+      setSeriesCollections: vi.fn(async () => []),
     };
     const driveSyncMetaRepo: DriveSyncMetaRepository = {
       getSyncState: vi.fn(async () => ({
@@ -166,6 +179,7 @@ describe("serviceContext", () => {
       driveFolderClient,
       seriesRepo,
       volumesRepo,
+      collectionsRepo,
       driveSyncMetaRepo,
       driveSyncClient,
       driveSyncEngine,

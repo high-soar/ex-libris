@@ -73,6 +73,8 @@ related_tests:
   - src/providers/metadata/metadataMatcher.test.ts
   - src/providers/metadata/MetadataEnrichmentSchedulerCore.test.ts
   - src/shared/bookshelf/bookshelfSearchEngine.test.ts
+  - src/shared/bookshelf/collectionFilterCodec.test.ts
+  - src/shared/bookshelf/collectionEvaluation.test.ts
   - src/shared/bookshelf/seriesOrdering.test.ts
   - src/shared/constants/app.test.ts
   - src/shared/router/RouterProvider.test.tsx
@@ -85,6 +87,7 @@ related_tests:
   - src/shared/ui/useModalFocusTrap.test.ts
   - src/shared/ui/useViewportVolumeObserver.test.ts
   - src/storage/db.test.ts
+  - src/storage/repositories/collectionsRepository.test.ts
   - src/storage/repositories/driveSyncMetaRepository.test.ts
   - src/storage/repositories/driveSyncRootsRepository.test.ts
   - src/storage/repositories/seriesRepository.test.ts
