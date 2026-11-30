@@ -1,4 +1,10 @@
-import { expect, test, type Page } from "@playwright/test";
+import {
+  expect,
+  test,
+  type BrowserContext,
+  type Locator,
+  type Page,
+} from "@playwright/test";
 import type { MockAppBridge } from "../../src/bridges/app/mockAppBridge";
 import type {
   CollectionRecord,
@@ -9,10 +15,120 @@ import type {
   VolumeRecord,
 } from "../../src/storage/types";
 import {
+  buildSyntheticThreePageArchive,
   resetTestDatabase,
   trackPageErrors,
   waitForServicesReady,
 } from "./helpers";
+
+const CORS_HEADERS = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Methods": "GET, OPTIONS",
+  "Access-Control-Allow-Headers": "Authorization, Range",
+  "Access-Control-Expose-Headers":
+    "Content-Range, Content-Length, Accept-Ranges",
+};
+
+function parseRangeHeader(
+  rangeHeader: string | null,
+  totalLength: number,
+): { readonly start: number; readonly end: number } | null {
+  if (!rangeHeader) {
+    return null;
+  }
+  const match = /^bytes=(\d+)-(\d*)$/.exec(rangeHeader.trim());
+  if (!match) {
+    return null;
+  }
+  const start = Number(match[1]);
+  const end = match[2] === "" ? totalLength - 1 : Number(match[2]);
+  if (
+    !Number.isFinite(start) ||
+    !Number.isFinite(end) ||
+    start < 0 ||
+    end < start ||
+    end >= totalLength
+  ) {
+    return null;
+  }
+  return { start, end };
+}
+
+async function installDriveMediaRangeRoute(
+  context: BrowserContext,
+  archivesByFileId: ReadonlyMap<string, Uint8Array>,
+): Promise<void> {
+  await context.route(
+    "https://www.googleapis.com/drive/v3/files/**",
+    async (route) => {
+      const request = route.request();
+      if (request.method() === "OPTIONS") {
+        await route
+          .fulfill({ status: 204, headers: CORS_HEADERS })
+          .catch(() => {});
+        return;
+      }
+
+      const parsedUrl = new URL(request.url());
+      const segments = parsedUrl.pathname.split("/").filter(Boolean);
+      const fileId = decodeURIComponent(segments[segments.length - 1] ?? "");
+      const headers = await request.allHeaders();
+      const rangeHeader = headers["range"] ?? null;
+
+      const archive = archivesByFileId.get(fileId);
+      if (!archive) {
+        await route
+          .fulfill({ status: 404, headers: CORS_HEADERS, body: "Not Found" })
+          .catch(() => {});
+        return;
+      }
+
+      const parsedRange = parseRangeHeader(rangeHeader, archive.byteLength);
+      if (!parsedRange) {
+        await route
+          .fulfill({
+            status: 416,
+            headers: {
+              ...CORS_HEADERS,
+              "Content-Range": `bytes */${archive.byteLength}`,
+            },
+          })
+          .catch(() => {});
+        return;
+      }
+
+      const slice = archive.subarray(parsedRange.start, parsedRange.end + 1);
+      await route
+        .fulfill({
+          status: 206,
+          headers: {
+            ...CORS_HEADERS,
+            "Content-Type": "application/octet-stream",
+            "Accept-Ranges": "bytes",
+            "Content-Range": `bytes ${parsedRange.start}-${parsedRange.end}/${archive.byteLength}`,
+            "Content-Length": String(slice.byteLength),
+          },
+          body: Buffer.from(slice),
+        })
+        .catch(() => {});
+    },
+  );
+}
+
+async function signInMockGoogle(page: Page): Promise<void> {
+  await page.getByTestId("header-settings-button").click();
+  await expect(page).toHaveURL(/\/settings$/);
+  await page.getByTestId("google-signin-button").click();
+  await expect(page.getByTestId("google-auth-status-badge")).toHaveText(
+    "連携済み",
+  );
+  await page.getByTestId("settings-back-button").click();
+  await expect(page).toHaveURL(/\/$/);
+}
+
+function getCollectionPillCountBadge(pill: Locator): Locator {
+  return pill.locator(":scope > span").nth(2);
+}
 
 interface SeedCollectionsCatalogPayload {
   readonly roots: readonly DriveSyncRootRecord[];
@@ -446,14 +562,25 @@ test.describe("SCN-09: カスタム / スマートコレクション基盤・SCR
     expect(pageErrors).toEqual([]);
   });
 
-  test("(2) SCR-02 SeriesCollectionsModal での複数手動棚所属・その場新規作成・解除 ＆ SCR-01 ピルバー連動・TR-01/05/03/09 往復復元", async ({
+  test("(2) SCR-02 SeriesCollectionsModal での複数手動棚所属・その場新規作成・解除 ＆ SCR-01 ピルバー連動・TR-01/05/02b/08/03/09 往復 ＆ popstate 復元", async ({
     page,
+    context,
   }) => {
     const pageErrors = trackPageErrors(page);
     await page.setViewportSize({ width: 1280, height: 800 });
+
+    const archiveBytes = buildSyntheticThreePageArchive();
+    await installDriveMediaRangeRoute(
+      context,
+      new Map([["drive-v-sd-1", archiveBytes]]),
+    );
+
     await page.goto("/");
     await waitForServicesReady(page);
     await resetTestDatabase(page);
+
+    // TR-02b クイック起動で Drive 巻を開くためモック Google ログイン
+    await signInMockGoogle(page);
 
     await seedIndexedDbCatalog(page, {
       roots: [makeRoot("root-sd", "詳細連動本棚")],
@@ -463,7 +590,10 @@ test.describe("SCN-09: カスタム / スマートコレクション基盤・SCR
         makeSeries("s-sd-3", "名作シリーズ3", { titleReading: "めいさく3" }),
       ],
       volumes: [
-        makeVolume("v-sd-1", "s-sd-1", "root-sd", 1),
+        makeVolume("v-sd-1", "s-sd-1", "root-sd", 1, {
+          driveFileId: "drive-v-sd-1",
+          fileSize: archiveBytes.byteLength,
+        }),
         makeVolume("v-sd-2", "s-sd-2", "root-sd", 1),
         makeVolume("v-sd-3", "s-sd-3", "root-sd", 1),
       ],
@@ -541,7 +671,7 @@ test.describe("SCN-09: カスタム / スマートコレクション基盤・SCR
       "殿堂入り",
     );
 
-    // 5. SCR-01 へ復帰（TR-05）→ ピルバー件数バッジ確認＆絞り込み
+    // 5. SCR-01 へ復帰（TR-05）→ ピルバー件数バッジ完全一致検証（R1-15）＆絞り込み
     await page.getByTestId("series-detail-back-button").click();
     await expect(page).toHaveURL(/\/$/);
 
@@ -549,12 +679,12 @@ test.describe("SCN-09: カスタム / スマートコレクション基盤・SCR
       '[data-testid="collection-pill"][data-collection-id="col-masterpiece"]',
     );
     await expect(masterpiecePill).toContainText("名作棚");
-    await expect(masterpiecePill).toContainText("0");
+    await expect(getCollectionPillCountBadge(masterpiecePill)).toHaveText("0");
 
     const hallOfFamePill = page
       .getByTestId("collection-pill")
       .filter({ hasText: "殿堂入り" });
-    await expect(hallOfFamePill).toContainText("1");
+    await expect(getCollectionPillCountBadge(hallOfFamePill)).toHaveText("1");
     await hallOfFamePill.click();
 
     await expect(hallOfFamePill).toHaveAttribute("aria-pressed", "true");
@@ -563,7 +693,7 @@ test.describe("SCN-09: カスタム / スマートコレクション基盤・SCR
     );
     expect(await getSeriesCardIds(page)).toEqual(["s-sd-1"]);
 
-    // 6. TR-01 -> TR-05 往復で選択コレクションが復元される
+    // 6. TR-01 -> TR-05 往復 ＆ ブラウザ履歴 popstate (goForward/goBack) で選択コレクションが復元される（R1-23）
     await page
       .locator('[data-testid="series-card"][data-series-id="s-sd-1"]')
       .getByTestId("series-card-open-detail")
@@ -577,7 +707,36 @@ test.describe("SCN-09: カスタム / スマートコレクション基盤・SCR
     );
     expect(await getSeriesCardIds(page)).toEqual(["s-sd-1"]);
 
-    // 7. TR-03 -> TR-09 往復でも選択コレクションが復元される
+    await page.goForward();
+    await expect(page).toHaveURL(/\/series\/s-sd-1$/);
+    await page.goBack();
+    await expect(page).toHaveURL(/\/$/);
+    await expect(hallOfFamePill).toHaveAttribute("aria-pressed", "true");
+    await expect(page.getByTestId("bookshelf-series-count")).toHaveText(
+      "絞り込み中: 1 / 全 3 作品（1 / 3 冊）",
+    );
+    expect(await getSeriesCardIds(page)).toEqual(["s-sd-1"]);
+
+    // 7. R1-10: コレクション選択中からの SCR-03 クイック起動（TR-02b）→ TR-08 復帰で選択コレクション＆件数が復元される
+    await page
+      .locator('[data-testid="series-card"][data-series-id="s-sd-1"]')
+      .getByTestId("series-card-quick-read")
+      .click();
+    await expect(page).toHaveURL(/\/read\/volume\/v-sd-1$/);
+    await expect(page.getByTestId("reader-canvas")).toHaveAttribute(
+      "data-rendered-page",
+      "0",
+      { timeout: 15_000 },
+    );
+    await page.keyboard.press("Escape");
+    await expect(page).toHaveURL(/\/$/);
+    await expect(hallOfFamePill).toHaveAttribute("aria-pressed", "true");
+    await expect(page.getByTestId("bookshelf-series-count")).toHaveText(
+      "絞り込み中: 1 / 全 3 作品（1 / 3 冊）",
+    );
+    expect(await getSeriesCardIds(page)).toEqual(["s-sd-1"]);
+
+    // 8. TR-03 -> TR-09 往復でも選択コレクションが復元される
     await page.getByTestId("header-settings-button").click();
     await expect(page).toHaveURL(/\/settings$/);
     await page.getByTestId("settings-back-button").click();
@@ -678,7 +837,7 @@ test.describe("SCN-09: カスタム / スマートコレクション基盤・SCR
       .filter({ hasText: "読書中ファンタジー" });
     await expect(smartPill).toBeVisible();
     await expect(smartPill).toHaveAttribute("data-collection-kind", "smart");
-    await expect(smartPill).toContainText("2");
+    await expect(getCollectionPillCountBadge(smartPill)).toHaveText("2");
 
     await smartPill.click();
     await expect(page.getByTestId("bookshelf-series-count")).toHaveText(
@@ -738,7 +897,7 @@ test.describe("SCN-09: カスタム / スマートコレクション基盤・SCR
     await page.getByTestId("bookshelf-search-update-smart-button").click();
     await expect(page.getByTestId("bookshelf-search-modal")).toHaveCount(0);
 
-    await expect(smartPill).toContainText("1");
+    await expect(getCollectionPillCountBadge(smartPill)).toHaveText("1");
     await expect(page.getByTestId("bookshelf-series-count")).toHaveText(
       "絞り込み中: 1 / 全 3 作品（1 / 3 冊）",
     );
@@ -812,14 +971,14 @@ test.describe("SCN-09: カスタム / スマートコレクション基盤・SCR
     await expect(
       protoPill.getByTestId("collection-pill-broken-badge"),
     ).toHaveCount(0);
-    await expect(protoPill).toContainText("1");
+    await expect(getCollectionPillCountBadge(protoPill)).toHaveText("1");
     expect(await getSeriesCardIds(page)).toEqual(["s-dungeon"]);
 
     // 6. 失効 rootFolderId を参照するスマート棚：条件書き換えなしで 0 件評価 → ルート再有効化で自動復活
     const rootBPill = page.locator(
       '[data-testid="collection-pill"][data-collection-id="col-root-b"]',
     );
-    await expect(rootBPill).toContainText("1");
+    await expect(getCollectionPillCountBadge(rootBPill)).toHaveText("1");
     await rootBPill.click();
     expect(await getSeriesCardIds(page)).toEqual(["s-akira"]);
 
@@ -862,7 +1021,7 @@ test.describe("SCN-09: カスタム / スマートコレクション基盤・SCR
 
     await page.getByTestId("settings-back-button").click();
     await expect(page).toHaveURL(/\/$/);
-    await expect(rootBPill).toContainText("0");
+    await expect(getCollectionPillCountBadge(rootBPill)).toHaveText("0");
     await expect(
       page.getByTestId("bookshelf-filter-empty-state"),
     ).toBeVisible();
@@ -909,13 +1068,13 @@ test.describe("SCN-09: カスタム / スマートコレクション基盤・SCR
 
     await page.getByTestId("settings-back-button").click();
     await expect(page).toHaveURL(/\/$/);
-    await expect(rootBPill).toContainText("1");
+    await expect(getCollectionPillCountBadge(rootBPill)).toHaveText("1");
     expect(await getSeriesCardIds(page)).toEqual(["s-akira"]);
 
     expect(pageErrors).toEqual([]);
   });
 
-  test("(4) モーダル優先度 1（保存中ブロック）・優先度 2（Escape / バックドロップ / Android 戻る閉鎖）・優先度 5 minimizeApp()", async ({
+  test("(4) モーダル優先度 1（保存中・popstateブロック）・優先度 2（Escape / バックドロップ / Android 戻る閉鎖・フォーカス復帰）・優先度 5 minimizeApp()", async ({
     page,
   }) => {
     const pageErrors = trackPageErrors(page);
@@ -947,25 +1106,28 @@ test.describe("SCN-09: カスタム / スマートコレクション基盤・SCR
     await waitForServicesReady(page);
 
     const bookshelfMain = page.getByTestId("bookshelf-main-content");
+    const manageBtn = page.getByTestId("bookshelf-manage-collections-button");
     const managerModal = page.getByTestId("collection-manager-modal");
     const searchModal = page.getByTestId("bookshelf-search-modal");
 
-    // A) SCR-01 CollectionManagerModal: inert + Escape / バックドロップ / ハードウェア戻る優先度 2
-    await page.getByTestId("bookshelf-manage-collections-button").click();
+    // A) SCR-01 CollectionManagerModal: inert + Escape / バックドロップ / ハードウェア戻る優先度 2 + フォーカス復帰 (R1-23)
+    await manageBtn.click();
     await expect(managerModal).toBeVisible();
     await expect(bookshelfMain).toHaveAttribute("inert", "");
     await page.keyboard.press("Escape");
     await expect(managerModal).toHaveCount(0);
     await expect(bookshelfMain).not.toHaveAttribute("inert", "");
+    await expect(manageBtn).toBeFocused();
 
-    await page.getByTestId("bookshelf-manage-collections-button").click();
+    await manageBtn.click();
     await expect(managerModal).toBeVisible();
     await page
       .getByTestId("collection-manager-backdrop")
       .click({ position: { x: 8, y: 8 } });
     await expect(managerModal).toHaveCount(0);
+    await expect(manageBtn).toBeFocused();
 
-    await page.getByTestId("bookshelf-manage-collections-button").click();
+    await manageBtn.click();
     await expect(managerModal).toBeVisible();
     const minimizeAfterManagerBack = await page.evaluate(async () => {
       const bridge = window.__exLibrisServices?.appBridge as
@@ -978,9 +1140,15 @@ test.describe("SCN-09: カスタム / スマートコレクション基盤・SCR
     });
     await expect(managerModal).toHaveCount(0);
     expect(minimizeAfterManagerBack).toBe(0);
+    await expect(manageBtn).toBeFocused();
 
-    // B) SCR-01 CollectionManagerModal: 保存中優先度 1 ブロック
-    await page.getByTestId("bookshelf-manage-collections-button").click();
+    // B) SCR-01 CollectionManagerModal: 保存中優先度 1 ブロック（ブラウザ popstate 抑止含む）
+    await page.evaluate(() => {
+      window.history.replaceState(null, "", "/settings");
+      window.history.pushState(null, "", "/");
+    });
+
+    await manageBtn.click();
     await expect(managerModal).toBeVisible();
 
     await page.evaluate(() => {
@@ -1020,7 +1188,9 @@ test.describe("SCN-09: カスタム / スマートコレクション基盤・SCR
         MockAppBridge | undefined;
       await bridge?.triggerBackButton();
     });
+    await page.goBack();
     await expect(managerModal).toBeVisible();
+    await expect(page).toHaveURL(/\/$/);
 
     await page.evaluate(() => {
       (
@@ -1032,7 +1202,7 @@ test.describe("SCN-09: カスタム / スマートコレクション基盤・SCR
     ).toBeEnabled();
     await expect(page.getByTestId("collection-manager-item")).toHaveCount(3);
 
-    // C) SCR-01 BookshelfSearchModal（編集モード）: inert + 優先度 2 + 保存中優先度 1
+    // C) SCR-01 BookshelfSearchModal（編集モード）: inert + 優先度 2 + 保存中優先度 1 (popstate含む) + フォーカス復帰
     await page
       .locator(
         '[data-testid="collection-manager-item"][data-collection-id="col-back-smart"]',
@@ -1080,7 +1250,9 @@ test.describe("SCN-09: カスタム / スマートコレクション基盤・SCR
         MockAppBridge | undefined;
       await bridge?.triggerBackButton();
     });
+    await page.goBack();
     await expect(searchModal).toBeVisible();
+    await expect(page).toHaveURL(/\/$/);
 
     await page.evaluate(() => {
       (
@@ -1089,9 +1261,22 @@ test.describe("SCN-09: カスタム / スマートコレクション基盤・SCR
     });
     await expect(searchModal).toHaveCount(0);
     await expect(bookshelfMain).not.toHaveAttribute("inert", "");
+    await expect(manageBtn).toBeFocused();
 
-    // 編集モードの Escape / ハードウェア戻る優先度 2 閉鎖
-    await page.getByTestId("bookshelf-manage-collections-button").click();
+    // 編集モードの Escape / ハードウェア戻る優先度 2 閉鎖 ＆ manageBtn へのフォーカス復帰 (R1-23)
+    await manageBtn.click();
+    await page
+      .locator(
+        '[data-testid="collection-manager-item"][data-collection-id="col-back-smart"]',
+      )
+      .getByTestId("collection-edit-filter-button")
+      .click();
+    await expect(searchModal).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(searchModal).toHaveCount(0);
+    await expect(manageBtn).toBeFocused();
+
+    await manageBtn.click();
     await page
       .locator(
         '[data-testid="collection-manager-item"][data-collection-id="col-back-smart"]',
@@ -1110,6 +1295,7 @@ test.describe("SCN-09: カスタム / スマートコレクション基盤・SCR
     });
     await expect(searchModal).toHaveCount(0);
     expect(minimizeAfterEditModalBack).toBe(0);
+    await expect(manageBtn).toBeFocused();
 
     // モーダル閉鎖後の SCR-01 再戻る → 優先度 5 minimizeApp()
     const minimizeAfterAllClosed = await page.evaluate(async () => {
@@ -1123,7 +1309,7 @@ test.describe("SCN-09: カスタム / スマートコレクション基盤・SCR
     });
     expect(minimizeAfterAllClosed).toBe(1);
 
-    // D) SCR-02 SeriesCollectionsModal: inert + Escape / バックドロップ / ハードウェア戻る優先度 2 + 保存中優先度 1
+    // D) SCR-02 SeriesCollectionsModal: inert + Escape / バックドロップ / ハードウェア戻る優先度 2 + フォーカス復帰 + 保存中優先度 1 (popstate含む)
     await page
       .locator('[data-testid="series-card"][data-series-id="s-back-1"]')
       .getByTestId("series-card-open-detail")
@@ -1131,25 +1317,30 @@ test.describe("SCN-09: カスタム / スマートコレクション基盤・SCR
     await expect(page).toHaveURL(/\/series\/s-back-1$/);
 
     const detailMain = page.getByTestId("series-detail-main-content");
+    const openCollectionsBtn = page.getByTestId(
+      "series-open-collections-button",
+    );
     const seriesCollectionsDialog = page.getByRole("dialog", {
       name: "コレクション設定",
     });
 
-    await page.getByTestId("series-open-collections-button").click();
+    await openCollectionsBtn.click();
     await expect(seriesCollectionsDialog).toBeVisible();
     await expect(detailMain).toHaveAttribute("inert", "");
     await page.keyboard.press("Escape");
     await expect(seriesCollectionsDialog).toHaveCount(0);
     await expect(detailMain).not.toHaveAttribute("inert", "");
+    await expect(openCollectionsBtn).toBeFocused();
 
-    await page.getByTestId("series-open-collections-button").click();
+    await openCollectionsBtn.click();
     await expect(seriesCollectionsDialog).toBeVisible();
     await page
       .getByTestId("series-collections-backdrop")
       .click({ position: { x: 8, y: 8 } });
     await expect(seriesCollectionsDialog).toHaveCount(0);
+    await expect(openCollectionsBtn).toBeFocused();
 
-    await page.getByTestId("series-open-collections-button").click();
+    await openCollectionsBtn.click();
     await expect(seriesCollectionsDialog).toBeVisible();
     await page.evaluate(async () => {
       const bridge = window.__exLibrisServices?.appBridge as
@@ -1158,9 +1349,10 @@ test.describe("SCN-09: カスタム / スマートコレクション基盤・SCR
     });
     await expect(seriesCollectionsDialog).toHaveCount(0);
     await expect(page).toHaveURL(/\/series\/s-back-1$/);
+    await expect(openCollectionsBtn).toBeFocused();
 
-    // 保存中優先度 1 ブロック（setSeriesCollections）
-    await page.getByTestId("series-open-collections-button").click();
+    // 保存中優先度 1 ブロック（setSeriesCollections + popstate 抑止）
+    await openCollectionsBtn.click();
     await expect(seriesCollectionsDialog).toBeVisible();
     await page
       .locator(
@@ -1205,6 +1397,7 @@ test.describe("SCN-09: カスタム / スマートコレクション基盤・SCR
         MockAppBridge | undefined;
       await bridge?.triggerBackButton();
     });
+    await page.goBack();
     await expect(seriesCollectionsDialog).toBeVisible();
     await expect(page).toHaveURL(/\/series\/s-back-1$/);
 
@@ -1215,6 +1408,7 @@ test.describe("SCN-09: カスタム / スマートコレクション基盤・SCR
     });
     await expect(seriesCollectionsDialog).toHaveCount(0);
     await expect(page.getByTestId("series-detail-back-button")).toBeEnabled();
+    await expect(openCollectionsBtn).toBeFocused();
     await expect(page.getByTestId("series-detail-collections")).toContainText(
       "手動棚A",
     );
@@ -1468,7 +1662,7 @@ test.describe("SCN-09: カスタム / スマートコレクション基盤・SCR
         "絞り込み中: 100 / 全 500 作品（1000 / 5000 冊）",
       );
 
-      // 2. スマート棚切替（root-1 + reading + ファンタジー）応答計測
+      // 2. スマート棚切替（root-1 + reading + ファンタジー: i%8===0 [63件] ∪ i%8===6 [62件] = 125 作品 / 1,250 冊）応答計測
       const { smartSwitchMs, smartCountText } = await page.evaluate(
         async () => {
           const pill = document.querySelector<HTMLButtonElement>(
@@ -1509,9 +1703,11 @@ test.describe("SCN-09: カスタム / スマートコレクション基盤・SCR
           };
         },
       );
-      expect(smartCountText).toMatch(/^絞り込み中: \d+ \/ 全 500 作品/);
+      expect(smartCountText).toBe(
+        "絞り込み中: 125 / 全 500 作品（1250 / 5000 冊）",
+      );
 
-      // 3. 選択中スマート棚 × 検索フィルタ（「小学館」本棚に適用）AND 併用応答計測
+      // 3. 選択中スマート棚 × 検索フィルタ（「小学館」i%5===0: i%40===0 [13件] ∪ i%40===30 [12件] = 25 作品 / 250 冊）AND 併用応答計測
       await page.getByTestId("header-search-button").click();
       await expect(page.getByTestId("bookshelf-search-modal")).toBeVisible();
       await page.getByTestId("bookshelf-search-input").fill("小学館");
@@ -1559,8 +1755,10 @@ test.describe("SCN-09: カスタム / スマートコレクション基盤・SCR
           };
         },
       );
-      expect(andCountText).toMatch(/^絞り込み中: \d+ \/ 全 500 作品/);
-      expect(await getSeriesCardIds(page)).not.toHaveLength(0);
+      expect(andCountText).toBe(
+        "絞り込み中: 25 / 全 500 作品（250 / 5000 冊）",
+      );
+      expect(await getSeriesCardIds(page)).toHaveLength(25);
 
       // 実測値を test.info().annotations へ記録
       test.info().annotations.push(

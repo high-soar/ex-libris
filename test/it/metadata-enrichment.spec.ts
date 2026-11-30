@@ -4,6 +4,7 @@ import type { DriveSyncFileItem } from "../../src/providers/gdrive/types";
 import type { SeriesRecord } from "../../src/storage/types";
 import {
   buildSyntheticThreePageArchive,
+  createFileDataTransfer,
   resetTestDatabase,
   trackPageErrors,
   waitForServicesReady,
@@ -1190,7 +1191,7 @@ test.describe("SCN-07: 書誌自動名寄せ・SCR-02候補再検索/手動編�
     expect(pageErrors).toEqual([]);
   });
 
-  test("(5) モーダル戻る優先度2(Escape/バックドロップ/HW戻る)・保存中優先度1ブロック・SCR-03遷移時自動補完プリエンプション", async ({
+  test("(5) モーダル戻る優先度2(Escape/バックドロップ/HW戻る)・保存中優先度1ブロック(popstate含む)・SCR-03遷移(TR-04/TR-02b/popstate/TR-02a)時自動補完プリエンプションと復帰再開", async ({
     context,
     page,
   }) => {
@@ -1311,7 +1312,7 @@ test.describe("SCN-07: 書誌自動名寄せ・SCR-02候補再検索/手動編�
     await expect(page.getByTestId("series-metadata-edit-modal")).toHaveCount(0);
     await expect(openEditBtn).toBeFocused();
 
-    // C) 優先度 1: 候補適用中 (isApplying) の戻る・モーダル閉鎖ブロック
+    // C) 優先度 1: 候補適用中 (isApplying) の戻る・モーダル閉鎖・ブラウザ popstate ブロック
     await installMockMetadataCatalog(page, {
       閲覧対象シリーズ: {
         ndlXml: buildNdlXml({
@@ -1368,6 +1369,8 @@ test.describe("SCN-07: 書誌自動名寄せ・SCR-02候補再検索/手動編�
         MockAppBridge | undefined;
       await bridge?.triggerBackButton();
     });
+    // R1-22: 優先度 1 保存中（isBackBlocked = true）のブラウザ履歴 page.goBack() (popstate) 抑止
+    await page.goBack();
     await expect(page.getByTestId("metadata-search-modal")).toBeVisible();
     await expect(page).toHaveURL(new RegExp(`/series/${readerSeries.id}$`));
 
@@ -1382,9 +1385,9 @@ test.describe("SCN-07: 書誌自動名寄せ・SCR-02候補再検索/手動編�
       "書誌ロック中",
     );
 
-    // D) SCR-02 -> SCR-03 (TR-04) 遷移時の書誌自動補完プリエンプション pause("reader") -> TR-07 再開
-    // 残る pending シリーズ（裏方補完シリーズ）の応答を遅延させ、進行中に SCR-03 へ遷移して abort を検証
-    await installMockMetadataCatalog(page, {
+    // D) SCR-03 遷移（TR-04 / TR-02b / popstate / TR-02a）の書誌自動補完プリエンプション pause("reader") -> 復帰再開
+    // 残る pending シリーズ（裏方補完シリーズ）の応答を遅延させ、各遷移で進行中リクエスト即時 abort を検証
+    const bgCatalogDelayed: MockMetadataCatalog = {
       裏方補完シリーズ: {
         ndlXml: buildNdlXml({
           bibId: "ndl-bg-002",
@@ -1408,11 +1411,12 @@ test.describe("SCN-07: 書誌自動名寄せ・SCR-02候補再検索/手動編�
           title: "裏方補完シリーズ",
           authors: ["作者B"],
           publisher: "再開出版",
-          descriptionHtml: "<p>TR-07 復帰後に再開補完されたあらすじ。</p>",
+          descriptionHtml: "<p>TR-08 復帰後に再開補完されたあらすじ。</p>",
         }),
         delayMs: 5_000,
       },
-    });
+    };
+    await installMockMetadataCatalog(page, bgCatalogDelayed);
 
     await page.evaluate(() => {
       const client = window.__exLibrisServices?.mockMetadataHttpClient;
@@ -1443,105 +1447,173 @@ test.describe("SCN-07: 書誌自動名寄せ・SCR-02候補再検索/手動編�
       };
     });
 
-    await setMetadataEnrichmentAutoRun(page, true);
-    await expect
-      .poll(() =>
-        page.evaluate(
-          () =>
-            (window as unknown as { __enrichmentStartedCount?: number })
-              .__enrichmentStartedCount ?? 0,
-        ),
-      )
-      .toBeGreaterThanOrEqual(1);
+    const resetCounters = async () => {
+      await page.evaluate(() => {
+        const win = window as unknown as {
+          __enrichmentStartedCount?: number;
+          __enrichmentAbortedCount?: number;
+        };
+        win.__enrichmentStartedCount = 0;
+        win.__enrichmentAbortedCount = 0;
+      });
+    };
 
-    // TR-04 で SCR-03 (/read/volume/:volumeId) へ遷移 -> pause("reader") & 進行中リクエスト即座中断
+    const waitEnrichmentStarted = async () => {
+      await expect
+        .poll(
+          () =>
+            page.evaluate(
+              () =>
+                (window as unknown as { __enrichmentStartedCount?: number })
+                  .__enrichmentStartedCount ?? 0,
+            ),
+          { timeout: 15_000 },
+        )
+        .toBeGreaterThanOrEqual(1);
+    };
+
+    const assertReaderPreempted = async () => {
+      await expect
+        .poll(() =>
+          page.evaluate(
+            () =>
+              window.__exLibrisServices?.metadataEnrichmentScheduler?.getSnapshot()
+                .pauseReasons ?? [],
+          ),
+        )
+        .toContain("reader");
+      await expect
+        .poll(() =>
+          page.evaluate(
+            () =>
+              window.__exLibrisServices?.metadataRequestController?.isPaused() ??
+              false,
+          ),
+        )
+        .toBe(true);
+      await expect
+        .poll(() =>
+          page.evaluate(
+            () =>
+              (window as unknown as { __enrichmentAbortedCount?: number })
+                .__enrichmentAbortedCount ?? 0,
+          ),
+        )
+        .toBeGreaterThanOrEqual(1);
+
+      const readerCanvas = page.getByTestId("reader-canvas");
+      await expect(readerCanvas).toHaveAttribute("data-webgl-status", "ready", {
+        timeout: 15_000,
+      });
+      await expect(readerCanvas).toHaveAttribute("data-rendered-page", "0");
+
+      const bgWhileReading = (await readAllActiveSeries(page)).find(
+        (s) => s.id === bgSeries.id,
+      )!;
+      expect(bgWhileReading.metadataStatus).toBe("pending");
+      const reqCountA = await page.evaluate(
+        () =>
+          window.__exLibrisServices?.mockMetadataHttpClient?.getRequests()
+            .length ?? 0,
+      );
+      const reqCountB = await page.evaluate(
+        () =>
+          window.__exLibrisServices?.mockMetadataHttpClient?.getRequests()
+            .length ?? 0,
+      );
+      expect(reqCountB).toBe(reqCountA);
+    };
+
+    const assertReaderResumed = async () => {
+      await expect
+        .poll(() =>
+          page.evaluate(
+            () =>
+              window.__exLibrisServices?.metadataEnrichmentScheduler?.getSnapshot()
+                .pauseReasons ?? [],
+          ),
+        )
+        .not.toContain("reader");
+      await expect
+        .poll(() =>
+          page.evaluate(
+            () =>
+              window.__exLibrisServices?.metadataRequestController?.isPaused() ??
+              true,
+          ),
+        )
+        .toBe(false);
+    };
+
+    // D-1) TR-04 (SCR-02 -> SCR-03 /read/volume/:volumeId) -> TR-07 復帰
+    await setMetadataEnrichmentAutoRun(page, true);
+    await waitEnrichmentStarted();
+
     await page.getByTestId("series-detail-primary-read-button").click();
     await expect(page).toHaveURL(/\/read\/volume\/.+/);
-
-    await expect
-      .poll(() =>
-        page.evaluate(
-          () =>
-            window.__exLibrisServices?.metadataEnrichmentScheduler?.getSnapshot()
-              .pauseReasons ?? [],
-        ),
-      )
-      .toContain("reader");
-    await expect
-      .poll(() =>
-        page.evaluate(
-          () =>
-            (window as unknown as { __enrichmentAbortedCount?: number })
-              .__enrichmentAbortedCount ?? 0,
-        ),
-      )
-      .toBeGreaterThanOrEqual(1);
-
-    const canvas = page.getByTestId("reader-canvas");
-    await expect(canvas).toHaveAttribute("data-webgl-status", "ready", {
-      timeout: 15_000,
-    });
-    await expect(canvas).toHaveAttribute("data-rendered-page", "0");
-
-    // リーダー閲覧中は pending のままで新規通信が増えないこと
-    const bgWhileReading = (await readAllActiveSeries(page)).find(
-      (s) => s.id === bgSeries.id,
-    )!;
-    expect(bgWhileReading.metadataStatus).toBe("pending");
-    const requestCountWhileReading = await page.evaluate(
-      () =>
-        window.__exLibrisServices?.mockMetadataHttpClient?.getRequests()
-          .length ?? 0,
-    );
-
-    // 再開後の遅延を解除し、TR-07 で SCR-02 へ復帰すると自動補完が再開して完了すること
-    await installMockMetadataCatalog(page, {
-      裏方補完シリーズ: {
-        ndlXml: buildNdlXml({
-          bibId: "ndl-bg-002",
-          title: "裏方補完シリーズ",
-          titleTranscription: "ウラカタホカンシリーズ",
-          creators: ["作者B 著"],
-          publisher: "再開出版",
-          seriesTitle: "再開レーベル",
-        }),
-        anilistJson: buildAnilistJson({
-          id: 888002,
-          nativeTitle: "裏方補完シリーズ",
-          status: "RELEASING",
-          volumes: 7,
-          genres: ["Action"],
-          tags: [],
-          authors: ["作者B"],
-        }),
-        googleBooksJson: buildGoogleBooksJson({
-          id: "gb-bg-002",
-          title: "裏方補完シリーズ",
-          authors: ["作者B"],
-          publisher: "再開出版",
-          descriptionHtml: "<p>TR-07 復帰後に再開補完されたあらすじ。</p>",
-        }),
-      },
-    });
-    const requestCountBeforeExit = await page.evaluate(
-      () =>
-        window.__exLibrisServices?.mockMetadataHttpClient?.getRequests()
-          .length ?? 0,
-    );
-    expect(requestCountBeforeExit).toBe(requestCountWhileReading);
+    await assertReaderPreempted();
 
     await page.keyboard.press("Escape");
     await expect(page).toHaveURL(new RegExp(`/series/${readerSeries.id}$`));
+    await assertReaderResumed();
 
-    await expect
-      .poll(() =>
-        page.evaluate(
-          () =>
-            window.__exLibrisServices?.metadataEnrichmentScheduler?.getSnapshot()
-              .pauseReasons ?? [],
-        ),
-      )
-      .not.toContain("reader");
+    // D-2) SCR-01 -> TR-02b (/read/volume/:volumeId) -> page.goBack() (popstate再開) -> page.goForward() (popstateプリエンプション) -> TR-08 復帰
+    await page.getByTestId("series-detail-back-button").click();
+    await expect(page).toHaveURL(/\/$/);
+    await resetCounters();
+    await waitEnrichmentStarted();
+
+    await page
+      .getByTestId("series-card")
+      .filter({ hasText: "閲覧対象シリーズ" })
+      .getByTestId("series-card-quick-read")
+      .click();
+    await expect(page).toHaveURL(/\/read\/volume\/.+/);
+    await assertReaderPreempted();
+
+    // ブラウザ履歴 page.goBack() で SCR-01 へ復帰（resume("reader") 再開）
+    await resetCounters();
+    await page.goBack();
+    await expect(page).toHaveURL(/\/$/);
+    await assertReaderResumed();
+    await waitEnrichmentStarted();
+
+    // UI クリックを介さないブラウザ履歴 page.goForward() (popstate) で AppShell useLayoutEffect 同期 pause("reader") ＆ abort()
+    await page.goForward();
+    await expect(page).toHaveURL(/\/read\/volume\/.+/);
+    await assertReaderPreempted();
+
+    // TR-08 (Escape) で SCR-01 へ復帰
+    await resetCounters();
+    await page.keyboard.press("Escape");
+    await expect(page).toHaveURL(/\/$/);
+    await assertReaderResumed();
+
+    // D-3) SCR-01 -> TR-02a (/read/local) -> TR-08 復帰後に補完完了
+    await waitEnrichmentStarted();
+    const localZipTransfer = await createFileDataTransfer(page, {
+      name: "local-metadata-preempt.cbz",
+      mimeType: "application/octet-stream",
+      bytes: threePageZip,
+    });
+    await page
+      .locator("main")
+      .dispatchEvent("drop", { dataTransfer: localZipTransfer });
+    await expect(page).toHaveURL(/\/read\/local$/);
+    await assertReaderPreempted();
+
+    // 再開後の遅延を解除し、TR-08 で SCR-01 へ復帰すると自動補完が再開して完了すること
+    await installMockMetadataCatalog(page, {
+      裏方補完シリーズ: {
+        ndlXml: bgCatalogDelayed.裏方補完シリーズ!.ndlXml,
+        anilistJson: bgCatalogDelayed.裏方補完シリーズ!.anilistJson,
+        googleBooksJson: bgCatalogDelayed.裏方補完シリーズ!.googleBooksJson,
+      },
+    });
+
+    await page.keyboard.press("Escape");
+    await expect(page).toHaveURL(/\/$/);
+    await assertReaderResumed();
 
     await expect
       .poll(
@@ -1558,8 +1630,224 @@ test.describe("SCN-07: 書誌自動名寄せ・SCR-02候補再検索/手動編�
     expect(resumedBgSeries.publisher).toBe("再開出版");
     expect(resumedBgSeries.knownTotalVolumes).toBe(7);
     expect(resumedBgSeries.synopsis).toBe(
-      "TR-07 復帰後に再開補完されたあらすじ。",
+      "TR-08 復帰後に再開補完されたあらすじ。",
     );
+
+    expect(pageErrors).toEqual([]);
+  });
+
+  test("(6) キーレス Google Books 429 時の NDL/AniList 非ブロッキング resolved 保存、および一過性障害 (503 / retryable 429) 時の pending 維持・backoff 中 online 復帰自動回復", async ({
+    page,
+  }) => {
+    const pageErrors = trackPageErrors(page);
+    const baseTime = Date.parse("2026-11-28T09:00:00.000Z");
+
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto("/");
+    await waitForServicesReady(page);
+    await resetTestDatabase(page);
+
+    await signInAndRegisterRoots(page, ["mock-folder-comics"]);
+    await seedCleanDriveFiles(page, [
+      {
+        id: "gb429-vol1",
+        name: "[著者K] キーレス制限作品 第01巻.cbz",
+        parents: ["mock-folder-comics"],
+        size: 10_000,
+        md5Checksum: "md5-gb429-1",
+        modifiedTime: baseTime + 1_000,
+      },
+    ]);
+
+    // A) キーレス Google Books 429 (isRetryable: false) でも NDL + AniList 一致で resolved 保存され、Google Books はリトライされないこと
+    await installMockMetadataCatalog(page, {
+      キーレス制限作品: {
+        ndlXml: buildNdlXml({
+          bibId: "ndl-keyless-001",
+          title: "キーレス制限作品",
+          titleTranscription: "キーレスセイゲンサクヒン",
+          creators: ["著者K 著"],
+          publisher: "キーレス出版",
+          seriesTitle: "キーレスコミックス",
+        }),
+        anilistJson: buildAnilistJson({
+          id: 555001,
+          nativeTitle: "キーレス制限作品",
+          status: "FINISHED",
+          volumes: 6,
+          genres: ["Mystery"],
+          tags: [],
+          authors: ["著者K"],
+        }),
+        googleBooksStatus: 429,
+      },
+    });
+
+    await setMetadataEnrichmentAutoRun(page, true);
+    await page.getByTestId("settings-sync-incremental-button").click();
+    await expect(page.getByTestId("settings-sync-status-badge")).toHaveText(
+      "同期完了",
+    );
+    await expect(
+      page.getByTestId("settings-metadata-enrichment-status-badge"),
+    ).toHaveText("完了", { timeout: 15_000 });
+
+    const keylessSeries = (await readAllActiveSeries(page)).find((s) =>
+      s.title.includes("キーレス制限作品"),
+    )!;
+    expect(keylessSeries.metadataStatus).toBe("resolved");
+    expect(keylessSeries.publisher).toBe("キーレス出版");
+    expect(keylessSeries.knownTotalVolumes).toBe(6);
+    expect(keylessSeries.externalIds).toEqual({
+      ndlId: "ndl-keyless-001",
+      anilistId: "555001",
+    });
+
+    // キーレス 429 は isRetryable: false のため Google Books へのリクエストはリトライされず 1 回のみ
+    const gbRequestsForKeyless = await page.evaluate(
+      () =>
+        window.__exLibrisServices?.mockMetadataHttpClient
+          ?.getRequests()
+          .filter(
+            (r) =>
+              r.url.includes("googleapis.com/books/v1/volumes") &&
+              decodeURIComponent(r.url).includes("キーレス制限作品"),
+          ).length ?? 0,
+    );
+    expect(gbRequestsForKeyless).toBe(1);
+
+    // B) 一過性障害 (NDL 503 / AniList retryable 429 / Google Books 503) 時に not_found へ汚染せず pending を維持し、
+    // backoff 待機中の online 復帰 (R1-19) で即時再同期・自動回復すること
+    await installMockMetadataCatalog(page, {
+      一過性障害回復作品: {
+        ndlStatus: 503,
+        anilistStatus: 429,
+        googleBooksStatus: 503,
+      },
+    });
+
+    // phase === "backoff" 到達を購読フックで決定論的に捕捉し、その瞬間の pending 維持を検証
+    await page.evaluate(() => {
+      const scheduler = window.__exLibrisServices?.metadataEnrichmentScheduler;
+      if (!scheduler) {
+        throw new Error("metadataEnrichmentScheduler is not available");
+      }
+      const win = window as unknown as {
+        __observedBackoff?: boolean;
+        __unsubscribeBackoffObserver?: () => void;
+      };
+      win.__observedBackoff = false;
+      win.__unsubscribeBackoffObserver?.();
+      win.__unsubscribeBackoffObserver = scheduler.subscribeProgress((snap) => {
+        if (snap.phase === "backoff") {
+          win.__observedBackoff = true;
+        }
+      });
+    });
+
+    await page.evaluate((modifiedTime) => {
+      window.__exLibrisServices?.mockDriveSyncClient?.upsertItem(
+        {
+          id: "transient-vol1",
+          name: "[著者T] 一過性障害回復作品 第01巻.cbz",
+          mimeType: "application/zip",
+          parents: ["mock-folder-comics"],
+          size: 11_000,
+          md5Checksum: "md5-transient-1",
+          modifiedTime,
+          trashed: false,
+        },
+        true,
+      );
+    }, baseTime + 2_000);
+
+    await page.getByTestId("settings-sync-incremental-button").click();
+    await expect(page.getByTestId("settings-sync-status-badge")).toHaveText(
+      "同期完了",
+    );
+
+    // 一過性障害により backoff フェーズへ入るまで待機
+    await expect
+      .poll(
+        () =>
+          page.evaluate(
+            () =>
+              (window as unknown as { __observedBackoff?: boolean })
+                .__observedBackoff ?? false,
+          ),
+        { timeout: 15_000 },
+      )
+      .toBe(true);
+
+    // 一過性障害時は not_found で汚染されず pending を維持していること
+    const transientWhileFailed = (await readAllActiveSeries(page)).find((s) =>
+      s.title.includes("一過性障害回復作品"),
+    )!;
+    expect(transientWhileFailed.metadataStatus).toBe("pending");
+
+    // 正常応答へ切り替えた上で online イベント発火 -> backoff 中断＆即時自動回復 (R1-19)
+    await installMockMetadataCatalog(page, {
+      一過性障害回復作品: {
+        ndlXml: buildNdlXml({
+          bibId: "ndl-transient-001",
+          title: "一過性障害回復作品",
+          titleTranscription: "イッカセイショウガイカイフクサクヒン",
+          creators: ["著者T 著"],
+          publisher: "回復出版",
+          seriesTitle: "回復レーベル",
+        }),
+        anilistJson: buildAnilistJson({
+          id: 555002,
+          nativeTitle: "一過性障害回復作品",
+          status: "RELEASING",
+          volumes: 9,
+          genres: ["Drama"],
+          tags: [],
+          authors: ["著者T"],
+        }),
+        googleBooksJson: buildGoogleBooksJson({
+          id: "gb-transient-001",
+          title: "一過性障害回復作品",
+          authors: ["著者T"],
+          publisher: "回復出版",
+          descriptionHtml: "<p>一過性障害から自動回復したあらすじ。</p>",
+        }),
+      },
+    });
+
+    await page.evaluate(() => {
+      window.dispatchEvent(new Event("online"));
+    });
+
+    await expect
+      .poll(
+        async () =>
+          (await readAllActiveSeries(page)).find((s) =>
+            s.title.includes("一過性障害回復作品"),
+          )?.metadataStatus,
+        { timeout: 15_000 },
+      )
+      .toBe("resolved");
+
+    const recoveredSeries = (await readAllActiveSeries(page)).find((s) =>
+      s.title.includes("一過性障害回復作品"),
+    )!;
+    expect(recoveredSeries.publisher).toBe("回復出版");
+    expect(recoveredSeries.knownTotalVolumes).toBe(9);
+    expect(recoveredSeries.synopsis).toBe(
+      "一過性障害から自動回復したあらすじ。",
+    );
+    expect(recoveredSeries.externalIds).toEqual({
+      ndlId: "ndl-transient-001",
+      anilistId: "555002",
+      googleBooksId: "gb-transient-001",
+    });
+
+    await page.evaluate(() => {
+      (
+        window as unknown as { __unsubscribeBackoffObserver?: () => void }
+      ).__unsubscribeBackoffObserver?.();
+    });
 
     expect(pageErrors).toEqual([]);
   });
