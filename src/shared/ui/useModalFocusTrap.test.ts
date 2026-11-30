@@ -108,6 +108,10 @@ describe("useModalFocusTrap", () => {
   afterEach(() => {
     cleanup();
     vi.restoreAllMocks();
+    document.documentElement.style.overflow = "";
+    document.documentElement.style.overscrollBehavior = "";
+    document.body.style.overflow = "";
+    document.body.style.overscrollBehavior = "";
   });
 
   it("オープン時に先頭フォーカス可能要素へ初期フォーカスし、Tab/Shift+Tabで循環・外部からの引き戻しを行うこと", () => {
@@ -341,5 +345,79 @@ describe("useModalFocusTrap", () => {
     trigger.focus();
     fireEvent.keyDown(document, { key: "Tab" });
     expect(document.activeElement).toBe(trigger);
+    expect(document.documentElement.style.overflow).toBe("");
+    expect(document.body.style.overflow).toBe("");
+  });
+
+  it("オープン時に背面スクロールロックを適用し、クローズ時に元スタイルへ復元すること", () => {
+    const { rerender } = render(
+      createElement(FocusTrapHarness, { isOpen: false }),
+    );
+    expect(document.documentElement.style.overflow).toBe("");
+    expect(document.documentElement.style.overscrollBehavior).toBe("");
+    expect(document.body.style.overflow).toBe("");
+    expect(document.body.style.overscrollBehavior).toBe("");
+
+    rerender(createElement(FocusTrapHarness, { isOpen: true }));
+    expect(document.documentElement.style.overflow).toBe("hidden");
+    expect(document.documentElement.style.overscrollBehavior).toBe("none");
+    expect(document.body.style.overflow).toBe("hidden");
+    expect(document.body.style.overscrollBehavior).toBe("none");
+
+    rerender(createElement(FocusTrapHarness, { isOpen: false }));
+    expect(document.documentElement.style.overflow).toBe("");
+    expect(document.documentElement.style.overscrollBehavior).toBe("");
+    expect(document.body.style.overflow).toBe("");
+    expect(document.body.style.overscrollBehavior).toBe("");
+  });
+
+  it("既存のインラインスクロールスタイルを保持し、クローズ時に正確に復元すること", () => {
+    document.documentElement.style.overflow = "auto";
+    document.documentElement.style.overscrollBehavior = "contain";
+    document.body.style.overflow = "scroll";
+    document.body.style.overscrollBehavior = "auto";
+
+    const { rerender } = render(
+      createElement(FocusTrapHarness, { isOpen: true }),
+    );
+    expect(document.documentElement.style.overflow).toBe("hidden");
+    expect(document.documentElement.style.overscrollBehavior).toBe("none");
+    expect(document.body.style.overflow).toBe("hidden");
+    expect(document.body.style.overscrollBehavior).toBe("none");
+
+    rerender(createElement(FocusTrapHarness, { isOpen: false }));
+    expect(document.documentElement.style.overflow).toBe("auto");
+    expect(document.documentElement.style.overscrollBehavior).toBe("contain");
+    expect(document.body.style.overflow).toBe("scroll");
+    expect(document.body.style.overscrollBehavior).toBe("auto");
+  });
+
+  it("複数モーダルが重複オープンした場合は参照カウントでロックを維持し、全クローズ後に元スタイルへ復元すること", () => {
+    document.documentElement.style.overflow = "auto";
+    document.body.style.overscrollBehavior = "contain";
+
+    const first = render(createElement(FocusTrapHarness, { isOpen: true }));
+    expect(document.documentElement.style.overflow).toBe("hidden");
+    expect(document.documentElement.style.overscrollBehavior).toBe("none");
+    expect(document.body.style.overflow).toBe("hidden");
+    expect(document.body.style.overscrollBehavior).toBe("none");
+
+    const second = render(createElement(FocusTrapHarness, { isOpen: true }));
+    expect(document.documentElement.style.overflow).toBe("hidden");
+    expect(document.body.style.overflow).toBe("hidden");
+
+    // 1 つ目を閉じても 2 つ目が開いている間はロックを維持する
+    first.rerender(createElement(FocusTrapHarness, { isOpen: false }));
+    expect(document.documentElement.style.overflow).toBe("hidden");
+    expect(document.documentElement.style.overscrollBehavior).toBe("none");
+    expect(document.body.style.overflow).toBe("hidden");
+    expect(document.body.style.overscrollBehavior).toBe("none");
+
+    // すべて閉じた時点で初回ロック前の元スタイルへ復元する
+    second.rerender(createElement(FocusTrapHarness, { isOpen: false }));
+    expect(document.documentElement.style.overflow).toBe("auto");
+    expect(document.documentElement.style.overscrollBehavior).toBe("");
+    expect(document.body.style.overflow).toBe("");
+    expect(document.body.style.overscrollBehavior).toBe("contain");
   });
 });

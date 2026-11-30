@@ -18,6 +18,7 @@ import * as stories from "./BookshelfSearchModal.stories";
 const {
   Default,
   FilteredWithTags,
+  WithManyTags,
   OverflowPreview,
   EmptyResults,
   SmartSaveReady,
@@ -564,5 +565,50 @@ describe("BookshelfSearchModal", () => {
     ).toHaveTextContent(
       "他 5 件の結果があります。「スマート棚を更新」してピル選択すると本棚で全件確認できます",
     );
+  });
+
+  it("WithManyTagsストーリーで大量タグ領域が高さ制限・独立スクロールとなり、ダイアログとバックドロップのスクロール封じ込めクラスが付与されること (AC-BS-14, AC-BS-16)", () => {
+    render(<WithManyTags />);
+
+    const backdrop = screen.getByTestId("bookshelf-search-backdrop");
+    expect(backdrop).toHaveClass("touch-none");
+
+    const dialog = screen.getByTestId("bookshelf-search-modal");
+    expect(dialog).toHaveClass(
+      "max-h-[88dvh]",
+      "overflow-hidden",
+      "overscroll-contain",
+    );
+
+    const tagGroup = screen.getByRole("group", { name: "タグフィルタ" });
+    expect(tagGroup).toHaveClass(
+      "max-h-24",
+      "overflow-y-auto",
+      "overscroll-contain",
+    );
+    expect(screen.getAllByTestId("bookshelf-search-tag-chip")).toHaveLength(35);
+  });
+
+  it("検索キーワード入力欄に enterKeyHint='search' が付与され、非変換中の Enter キーで blur() される一方、IME変換中や他キーでは blur() されないこと (AC-BS-14)", () => {
+    render(<Default />);
+
+    const input = screen.getByTestId(
+      "bookshelf-search-input",
+    ) as HTMLInputElement;
+    expect(input).toHaveAttribute("enterkeyhint", "search");
+
+    const blurSpy = vi.spyOn(input, "blur");
+
+    // Enter 以外のキーでは blur されない
+    fireEvent.keyDown(input, { key: "a" });
+    expect(blurSpy).not.toHaveBeenCalled();
+
+    // IME 変換中の Enter では blur されない
+    fireEvent.keyDown(input, { key: "Enter", isComposing: true });
+    expect(blurSpy).not.toHaveBeenCalled();
+
+    // 非変換中の Enter でキーボードを閉じるため blur() される
+    fireEvent.keyDown(input, { key: "Enter", isComposing: false });
+    expect(blurSpy).toHaveBeenCalledTimes(1);
   });
 });
