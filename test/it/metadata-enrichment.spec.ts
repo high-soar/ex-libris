@@ -1553,6 +1553,7 @@ test.describe("SCN-07: 書誌自動名寄せ・SCR-02候補再検索/手動編�
     await expect(page).toHaveURL(/\/read\/volume\/.+/);
     await assertReaderPreempted();
 
+    await resetCounters();
     await page.keyboard.press("Escape");
     await expect(page).toHaveURL(new RegExp(`/series/${readerSeries.id}$`));
     await assertReaderResumed();
@@ -1560,7 +1561,6 @@ test.describe("SCN-07: 書誌自動名寄せ・SCR-02候補再検索/手動編�
     // D-2) SCR-01 -> TR-02b (/read/volume/:volumeId) -> page.goBack() (popstate再開) -> page.goForward() (popstateプリエンプション) -> TR-08 復帰
     await page.getByTestId("series-detail-back-button").click();
     await expect(page).toHaveURL(/\/$/);
-    await resetCounters();
     await waitEnrichmentStarted();
 
     await page
