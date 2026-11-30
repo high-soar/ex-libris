@@ -190,6 +190,7 @@ describe("CollectionManagerModal", () => {
       .mockResolvedValueOnce(undefined)
       .mockRejectedValueOnce(new Error("削除失敗"));
     const onEditSmartFilter = vi.fn();
+    const onClearError = vi.fn();
 
     render(
       <Default
@@ -197,6 +198,7 @@ describe("CollectionManagerModal", () => {
         onMoveOrder={onMoveOrder}
         onDelete={onDelete}
         onEditSmartFilter={onEditSmartFilter}
+        onClearError={onClearError}
       />,
     );
 
@@ -222,7 +224,7 @@ describe("CollectionManagerModal", () => {
     );
     expect(onEditSmartFilter).toHaveBeenCalledWith("col-smart-1");
 
-    // 3. リネーム開始 → 重複エラー → キャンセル → 再開して成功 → 非同期エラー
+    // 3. リネーム開始 → 重複エラー → キャンセル（親エラークリア） → 再開して成功 → 非同期エラー
     await user.click(within(items[0]!).getByTestId("collection-rename-button"));
     const renameInput = within(items[0]!).getByTestId(
       "collection-rename-input",
@@ -239,9 +241,11 @@ describe("CollectionManagerModal", () => {
     );
     expect(onRename).not.toHaveBeenCalled();
 
+    onClearError.mockClear();
     await user.click(
       within(items[0]!).getByTestId("collection-rename-cancel-button"),
     );
+    expect(onClearError).toHaveBeenCalledTimes(1);
     expect(
       within(items[0]!).queryByTestId("collection-rename-input"),
     ).toBeNull();

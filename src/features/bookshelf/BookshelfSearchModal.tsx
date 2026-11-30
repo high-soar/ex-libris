@@ -103,10 +103,12 @@ function getReadStatusMeta(item: BookshelfSeriesCardItem): {
 
 function SearchResultRow({
   item,
+  isDisabled,
   onOpenDetail,
   onQuickRead,
 }: {
   readonly item: BookshelfSeriesCardItem;
+  readonly isDisabled: boolean;
   readonly onOpenDetail: (seriesId: string) => void;
   readonly onQuickRead: (seriesId: string, volumeId: string) => void;
 }): ReactNode {
@@ -137,16 +139,18 @@ function SearchResultRow({
         <button
           type="button"
           data-testid="bookshelf-search-open-detail"
+          disabled={isDisabled}
           onClick={() => onOpenDetail(item.seriesId)}
-          className="touch-manipulation rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs font-medium text-slate-200 transition-colors hover:bg-slate-700"
+          className="touch-manipulation rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs font-medium text-slate-200 transition-colors hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-40"
         >
           詳細
         </button>
         <button
           type="button"
           data-testid="bookshelf-search-quick-read"
+          disabled={isDisabled}
           onClick={() => onQuickRead(item.seriesId, item.quickLaunchVolumeId)}
-          className="touch-manipulation rounded-lg bg-indigo-500 px-2.5 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-indigo-400"
+          className="touch-manipulation rounded-lg bg-indigo-500 px-2.5 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-indigo-400 disabled:cursor-not-allowed disabled:opacity-40"
         >
           {item.quickLaunchLabel}
         </button>
@@ -189,13 +193,15 @@ export function BookshelfSearchModal({
   useModalFocusTrap({ isOpen, containerRef: dialogRef, fallbackFocusRef });
 
   const editingSmartId = editingSmartCollection?.id ?? null;
+  const prevEditingSmartIdRef = useRef<string | null>(editingSmartId);
 
   useEffect(() => {
-    if (!isOpen) {
+    if (!isOpen || prevEditingSmartIdRef.current !== editingSmartId) {
       setIsSmartSaveFormOpen(false);
       setSmartNameInput("");
       setLocalSmartError(null);
     }
+    prevEditingSmartIdRef.current = editingSmartId;
   }, [isOpen, editingSmartId]);
 
   useEffect(() => {
@@ -239,6 +245,9 @@ export function BookshelfSearchModal({
     saveCallback: (name: string) => void | Promise<void>,
   ): Promise<void> => {
     event.preventDefault();
+    if (!hasActiveFilter || isSavingSmartCollection) {
+      return;
+    }
     const validation = validateCollectionName(smartNameInput, []);
     if (!validation.ok) {
       setLocalSmartError(validation.error);
@@ -456,6 +465,7 @@ export function BookshelfSearchModal({
                   <SearchResultRow
                     key={item.seriesId}
                     item={item}
+                    isDisabled={isSavingSmartCollection}
                     onOpenDetail={onOpenDetail}
                     onQuickRead={onQuickRead}
                   />
@@ -488,6 +498,7 @@ export function BookshelfSearchModal({
           onSaveAsSmartCollection !== undefined &&
           isSmartSaveFormOpen && (
             <form
+              data-testid="bookshelf-search-smart-save-form"
               onSubmit={(event) => {
                 void handleSaveSmartSubmit(event, onSaveAsSmartCollection);
               }}
@@ -513,7 +524,7 @@ export function BookshelfSearchModal({
                 <button
                   type="submit"
                   data-testid="bookshelf-search-smart-save-confirm-button"
-                  disabled={isSavingSmartCollection}
+                  disabled={!hasActiveFilter || isSavingSmartCollection}
                   className="touch-manipulation rounded-lg bg-sky-500 px-3 py-1.5 text-xs font-semibold text-slate-950 transition-colors hover:bg-sky-400 disabled:cursor-not-allowed disabled:opacity-40"
                 >
                   {isSavingSmartCollection ? "保存中..." : "保存"}
@@ -526,6 +537,7 @@ export function BookshelfSearchModal({
                     setIsSmartSaveFormOpen(false);
                     setSmartNameInput("");
                     setLocalSmartError(null);
+                    onClearSmartCollectionError?.();
                   }}
                   className="touch-manipulation rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 transition-colors hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-40"
                 >

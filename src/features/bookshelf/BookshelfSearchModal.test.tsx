@@ -350,13 +350,15 @@ describe("BookshelfSearchModal", () => {
     expect(errorEl).toHaveTextContent("コレクション名を入力してください。");
     expect(onSaveAsSmartCollection).not.toHaveBeenCalled();
 
-    // キャンセルでフォーム閉鎖
+    // キャンセルでフォーム閉鎖＆親エラークリア
+    onClearSmartCollectionError.mockClear();
     await user.click(
       screen.getByTestId("bookshelf-search-smart-save-cancel-button"),
     );
     expect(
       screen.queryByTestId("bookshelf-search-smart-name-input"),
     ).toBeNull();
+    expect(onClearSmartCollectionError).toHaveBeenCalledTimes(1);
 
     // 正常保存
     await user.click(screen.getByTestId("bookshelf-search-save-smart-button"));
@@ -402,7 +404,21 @@ describe("BookshelfSearchModal", () => {
       screen.getByTestId("bookshelf-search-smart-error"),
     ).toHaveTextContent("非Error例外");
 
-    // フォーム表示中に保存中フラグが立つと保存中ラベルかつ非活性になること
+    // フォーム展開中に検索条件が空へ変化すると確定ボタン非活性かつ直接送信も抑止されること
+    const callCountBeforeEmpty = onSaveAsSmartCollection.mock.calls.length;
+    rerender(
+      <SmartSaveReady
+        criteria={EMPTY_BOOKSHELF_FILTER_CRITERIA}
+        onSaveAsSmartCollection={onSaveAsSmartCollection}
+      />,
+    );
+    expect(
+      screen.getByTestId("bookshelf-search-smart-save-confirm-button"),
+    ).toBeDisabled();
+    fireEvent.submit(screen.getByTestId("bookshelf-search-smart-save-form"));
+    expect(onSaveAsSmartCollection).toHaveBeenCalledTimes(callCountBeforeEmpty);
+
+    // フォーム表示中に保存中フラグが立つと保存中ラベル・非活性かつ直接送信も抑止されること
     rerender(
       <SmartSaveReady
         isSavingSmartCollection={true}
@@ -414,6 +430,24 @@ describe("BookshelfSearchModal", () => {
     );
     expect(savingConfirmButton).toBeDisabled();
     expect(savingConfirmButton).toHaveTextContent("保存中...");
+    fireEvent.submit(screen.getByTestId("bookshelf-search-smart-save-form"));
+    expect(onSaveAsSmartCollection).toHaveBeenCalledTimes(callCountBeforeEmpty);
+
+    // 開いたまま editingSmartCollection が切り替わるとローカルフォーム状態・エラーがリセットされること
+    rerender(
+      <SmartSaveReady
+        editingSmartCollection={{ id: "col-smart-1", name: "編集対象棚" }}
+        onSaveAsSmartCollection={onSaveAsSmartCollection}
+      />,
+    );
+    rerender(
+      <SmartSaveReady
+        editingSmartCollection={null}
+        onSaveAsSmartCollection={onSaveAsSmartCollection}
+      />,
+    );
+    expect(screen.queryByTestId("bookshelf-search-smart-save-form")).toBeNull();
+    expect(screen.queryByTestId("bookshelf-search-smart-error")).toBeNull();
   });
 
   it("編集モードでバナー表示・本棚適用/新規保存非表示・スマート棚更新と保存中閉鎖抑止・エラー表示が動作すること (AC-BS-20, AC-BS-21)", async () => {
@@ -465,7 +499,7 @@ describe("BookshelfSearchModal", () => {
     ).toBeDisabled();
     unmountEmptyEdit();
 
-    // 保存中は閉じるボタン非活性・バックドロップクリック・Escape 抑止
+    // 保存中は閉じるボタン・結果行アクションボタン非活性・バックドロップクリック・Escape 抑止
     const onCloseSaving = vi.fn();
     const { unmount: unmountSaving } = render(
       <SavingSmartCollection onClose={onCloseSaving} />,
@@ -474,6 +508,8 @@ describe("BookshelfSearchModal", () => {
     expect(
       screen.getByTestId("bookshelf-search-update-smart-button"),
     ).toBeDisabled();
+    expect(screen.getByTestId("bookshelf-search-open-detail")).toBeDisabled();
+    expect(screen.getByTestId("bookshelf-search-quick-read")).toBeDisabled();
     await user.click(screen.getByTestId("bookshelf-search-backdrop"));
     fireEvent.keyDown(window, { key: "Escape" });
     expect(onCloseSaving).not.toHaveBeenCalled();
