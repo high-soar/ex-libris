@@ -3129,6 +3129,10 @@ describe("BookshelfPage", () => {
     expect(getLatestSearchModalProps().fallbackFocusRef).toBe(
       getLatestCollectionBarProps().manageButtonRef,
     );
+    fireEvent.click(
+      screen.getByTestId("bookshelf-filter-empty-show-all-button"),
+    );
+    expect(getLatestCollectionBarProps().selectedCollectionId).toBeNull();
     unmountBroken();
 
     const { unmount: unmountManager } = render(<WithCollectionManagerOpen />);
@@ -3532,11 +3536,13 @@ describe("BookshelfPage", () => {
     expect(useBookshelfUiStateStore.getState().selectedCollectionId).toBeNull();
 
     // 3. スマート棚編集モード起動（単一モーダル排他・searchDraftFilter 非汚染・プレビュー全件・更新）
-    useBookshelfUiStateStore.getState().setSearchDraftFilter({
-      query: "既存下書き",
-      rootFolderId: null,
-      readStatus: "all",
-      tags: [],
+    act(() => {
+      useBookshelfUiStateStore.getState().setSearchDraftFilter({
+        query: "既存下書き",
+        rootFolderId: null,
+        readStatus: "all",
+        tags: [],
+      });
     });
 
     // 存在しない ID や手動棚 ID での編集要求は無視されること
@@ -3744,6 +3750,66 @@ describe("BookshelfPage", () => {
     unmount();
     await act(async () => {
       createDeferred2.reject(new Error("unmounted error"));
+      await flushMicrotasks();
+    });
+
+    const createDeferred3 = createDeferred<CollectionRecord>();
+    const collectionsRepoResolveUnmount = createMockCollectionsRepo({
+      listActiveCollections: vi.fn(async () => []),
+      listActiveMemberships: vi.fn(async () => []),
+      createManualCollection: vi.fn(() => createDeferred3.promise),
+    });
+    const { unmount: unmount2 } = await renderAndFlush(
+      <TestServiceProvider
+        driveSyncRootsRepo={createMockDriveSyncRootsRepo({
+          listActive: vi.fn(async () => [
+            {
+              folderId: "root-1",
+              folderName: "Comics",
+              enabled: 1 as const,
+              metadataFetchEnabled: 1 as const,
+              addedAt: 1,
+              updatedAt: 1,
+              deletedAt: null,
+            },
+          ]),
+        })}
+        seriesRepo={createMockSeriesRepo({
+          listActive: vi.fn(async () => [seriesA]),
+        })}
+        volumesRepo={createMockVolumesRepo({
+          listVisibleByEnabledRoots: vi.fn(async () => [volA]),
+        })}
+        collectionsRepo={collectionsRepoResolveUnmount}
+      >
+        <RouterProvider initialPath="/">
+          <BookshelfPage
+            initialDriveSetupState={{ kind: "ready" }}
+            initialRecentHistory={[]}
+          />
+        </RouterProvider>
+      </TestServiceProvider>,
+    );
+    act(() => {
+      getLatestCollectionBarProps().onOpenManager();
+    });
+    act(() => {
+      void getLatestCollectionManagerProps().onCreateManual(
+        "解決前アンマウント",
+      );
+    });
+    unmount2();
+    await act(async () => {
+      createDeferred3.resolve({
+        id: "c3",
+        name: "解決前アンマウント",
+        kind: "manual",
+        smartFilterJson: null,
+        sortOrder: 0,
+        createdAt: 1,
+        updatedAt: 1,
+        deletedAt: null,
+      });
       await flushMicrotasks();
     });
   });
