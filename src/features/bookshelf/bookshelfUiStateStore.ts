@@ -96,19 +96,71 @@ export const useBookshelfUiStateStore = create<BookshelfUiState>((set) => ({
   searchDraftFilter: EMPTY_BOOKSHELF_FILTER_CRITERIA,
   hasSearchDraftEdits: false,
   saveScrollY: (scrollY: number) => {
-    set({ scrollY: normalizeScrollY(scrollY) });
+    const normalized = normalizeScrollY(scrollY);
+    set((state) =>
+      state.viewMode.kind === "entrance"
+        ? { scrollY: normalized, entranceScrollY: normalized }
+        : { scrollY: normalized, wingScrollY: normalized },
+    );
   },
   clearScrollY: () => {
-    set({ scrollY: 0 });
+    set((state) =>
+      state.viewMode.kind === "entrance"
+        ? { scrollY: 0, entranceScrollY: 0 }
+        : { scrollY: 0, wingScrollY: 0 },
+    );
   },
-  enterWing: () => {
-    throw new Error("Not implemented");
+  enterWing: (
+    rootFolderId: string,
+    nextAppliedFilter: BookshelfFilterCriteria = EMPTY_BOOKSHELF_FILTER_CRITERIA,
+  ) => {
+    const trimmedRootId = rootFolderId.trim();
+    if (trimmedRootId.length === 0) {
+      return;
+    }
+    set({
+      viewMode: { kind: "wing", rootFolderId: trimmedRootId },
+      wingScrollY: 0,
+      scrollY: 0,
+      appliedFilter: {
+        ...cloneFilterCriteria(nextAppliedFilter),
+        rootFolderId: null,
+      },
+      searchDraftFilter: {
+        ...cloneFilterCriteria(nextAppliedFilter),
+        rootFolderId: trimmedRootId,
+      },
+      hasSearchDraftEdits: false,
+    });
   },
-  enterAllFiltered: () => {
-    throw new Error("Not implemented");
+  enterAllFiltered: (
+    criteria: BookshelfFilterCriteria,
+    returnToEntranceOnClear: boolean,
+  ) => {
+    set({
+      viewMode: { kind: "all-filtered", returnToEntranceOnClear },
+      wingScrollY: 0,
+      scrollY: 0,
+      appliedFilter: {
+        ...cloneFilterCriteria(criteria),
+        rootFolderId: null,
+      },
+      searchDraftFilter: {
+        ...cloneFilterCriteria(criteria),
+        rootFolderId: null,
+      },
+      hasSearchDraftEdits: false,
+    });
   },
   returnToEntrance: () => {
-    throw new Error("Not implemented");
+    set((state) => ({
+      viewMode: INITIAL_BOOKSHELF_VIEW_MODE,
+      wingScrollY: 0,
+      scrollY: state.entranceScrollY,
+      appliedFilter: EMPTY_BOOKSHELF_FILTER_CRITERIA,
+      searchDraftFilter: EMPTY_BOOKSHELF_FILTER_CRITERIA,
+      hasSearchDraftEdits: false,
+    }));
   },
   setSortOrder: (sortOrder: BookshelfSortOrder) => {
     set({ sortOrder });
@@ -138,13 +190,20 @@ export const useBookshelfUiStateStore = create<BookshelfUiState>((set) => ({
   clearAppliedFilter: () => {
     set({ appliedFilter: EMPTY_BOOKSHELF_FILTER_CRITERIA });
   },
-  setSearchDraftFilter: (filter: BookshelfFilterCriteria) => {
-    set({ searchDraftFilter: cloneFilterCriteria(filter) });
+  setSearchDraftFilter: (
+    filter: BookshelfFilterCriteria,
+    options?: SetSearchDraftFilterOptions,
+  ) => {
+    set({
+      searchDraftFilter: cloneFilterCriteria(filter),
+      hasSearchDraftEdits: options?.markEdited !== false,
+    });
   },
   resetSearchFilters: () => {
     set({
       appliedFilter: EMPTY_BOOKSHELF_FILTER_CRITERIA,
       searchDraftFilter: EMPTY_BOOKSHELF_FILTER_CRITERIA,
+      hasSearchDraftEdits: false,
     });
   },
 }));
