@@ -74,6 +74,7 @@ const {
   Syncing,
   FolderPickerOpen,
   ErrorState,
+  WingSettingsEditing,
 } = composeStories(stories);
 
 interface Deferred<T> {
@@ -2747,5 +2748,225 @@ describe("SettingsPage", () => {
       await flushMicrotasks();
     });
     expect(syncQueueMock).toHaveBeenCalledTimes(5);
+  });
+
+  it("WingSettingsEditingストーリーの描画と、館メタ設定の開閉・保存(isBackBlocked連動)・null/例外ロールバック・排他ガードが動作すること (AC-ST-06, AC-ST-12)", async () => {
+    // 1. WingSettingsEditing ストーリーで editingWingFolderId が子へ配線されること
+    const { unmount: unmountStory } = await renderAndFlush(
+      <WingSettingsEditing />,
+    );
+    expect(getSyncRootsProps().editingWingFolderId).toBe(
+      "1AbCdEfGhIjKlMnOpQrStUvWxYz",
+    );
+    expect(getSyncRootsProps().isSavingSyncRoot).toBe(false);
+    unmountStory();
+
+    // 2. 実サービス統合: 未連携状態でも館設定の開閉・保存が動作すること
+    const rootA = createSampleRoot({
+      folderId: "folder-a",
+      folderName: "Comics",
+      displayName: null,
+      iconPreset: "manga",
+      themePreset: "amber",
+    });
+    const rootB = createSampleRoot({
+      folderId: "folder-b",
+      folderName: "Novels",
+      displayName: null,
+      iconPreset: "novel",
+      themePreset: "emerald",
+    });
+
+    const updateDeferred = createDeferred<DriveSyncRootRecord | null>();
+    const syncRootsRepo = createMockSyncRootsRepo({
+      listActive: vi.fn(async () => [rootA, rootB]),
+      updateWingSettings: vi.fn(() => updateDeferred.promise),
+    });
+    const logger = createDiagnosticLogger(20);
+    const blockedStates: boolean[] = [];
+
+    await renderSettings(
+      {
+        syncRootsRepo,
+        routerProbe: (blocked) => blockedStates.push(blocked),
+      },
+      { logger },
+    );
+
+    expect(getSyncRootsProps().editingWingFolderId).toBeNull();
+
+    // 展開トグル
+    act(() => {
+      getSyncRootsProps().onToggleWingEditor?.("folder-a");
+    });
+    expect(getSyncRootsProps().editingWingFolderId).toBe("folder-a");
+
+    // 保存実行中: isSavingSyncRoot=true, isBackBlocked=true、再入・他操作がブロックされること
+    act(() => {
+      getSyncRootsProps().onSaveWingSettings?.("folder-a", {
+        displayName: "少年マンガ館",
+        iconPreset: "hall",
+        themePreset: "sapphire",
+      });
+    });
+
+    expect(getSyncRootsProps().isSavingSyncRoot).toBe(true);
+    expect(getHeaderProps().isBackBlocked).toBe(true);
+    expect(blockedStates.at(-1)).toBe(true);
+
+    // 保存中の再入・開閉・他ルート操作はすべて抑止される
+    act(() => {
+      getSyncRootsProps().onToggleWingEditor?.(null);
+      getSyncRootsProps().onSaveWingSettings?.("folder-a", {
+        displayName: "重複送信",
+        iconPreset: "star",
+        themePreset: "rose",
+      });
+      getSyncRootsProps().onToggleRootEnabled("folder-a", false);
+      getSyncRootsProps().onToggleRootMetadataFetch("folder-a", false);
+      getSyncRootsProps().onRemoveRoot("folder-a");
+    });
+    expect(syncRootsRepo.updateWingSettings).toHaveBeenCalledTimes(1);
+    expect(syncRootsRepo.setEnabled).not.toHaveBeenCalled();
+    expect(syncRootsRepo.setMetadataFetchEnabled).not.toHaveBeenCalled();
+    expect(syncRootsRepo.removeRoot).not.toHaveBeenCalled();
+
+    // 保存成功: 更新後レコードが反映され、パネルが閉じ、isBackBlocked が解除される
+    const updatedRootA: DriveSyncRootRecord = {
+      ...rootA,
+      displayName: "少年マンガ館",
+      iconPreset: "hall",
+      themePreset: "sapphire",
+      updatedAt: 1_730_000_999_000,
+    };
+    await act(async () => {
+      updateDeferred.resolve(updatedRootA);
+      await flushMicrotasks();
+    });
+
+    expect(getSyncRootsProps().isSavingSyncRoot).toBe(false);
+    expect(getHeaderProps().isBackBlocked).toBe(false);
+    expect(getSyncRootsProps().editingWingFolderId).toBeNull();
+    expect(getSyncRootsProps().errorMessage).toBeNull();
+    expect(getSyncRootsProps().roots).toEqual([updatedRootA, rootB]);
+
+    // 3. null 返却時: 直前の状態へロールバック＋エラー表示＋logger.warn 記録
+    act(() => {
+      getSyncRootsProps().onToggleWingEditor?.("folder-a");
+    });
+    vi.mocked(syncRootsRepo.updateWingSettings).mockResolvedValueOnce(null);
+    await act(async () => {
+      getSyncRootsProps().onSaveWingSettings?.("folder-a", {
+        displayName: "消えた館",
+        iconPreset: "star",
+        themePreset: "rose",
+      });
+      await flushMicrotasks();
+    });
+
+    expect(getSyncRootsProps().roots).toEqual([updatedRootA, rootB]);
+    expect(getSyncRootsProps().editingWingFolderId).toBe("folder-a");
+    expect(getSyncRootsProps().errorMessage).toContain("館設定の保存に失敗");
+    expect(logger.getEntries().some((entry) => entry.level === "warn")).toBe(
+      true,
+    );
+
+    // 4. 例外送出時: 直前の状態へロールバック＋エラー表示＋logger.warn 記録
+    vi.mocked(syncRootsRepo.updateWingSettings).mockRejectedValueOnce(
+      new Error("DB write failed"),
+    );
+    await act(async () => {
+      getSyncRootsProps().onSaveWingSettings?.("folder-a", {
+        displayName: "例外の館",
+        iconPreset: "art",
+        themePreset: "violet",
+      });
+      await flushMicrotasks();
+    });
+
+    expect(getSyncRootsProps().roots).toEqual([updatedRootA, rootB]);
+    expect(getSyncRootsProps().editingWingFolderId).toBe("folder-a");
+    expect(getSyncRootsProps().errorMessage).toBe(
+      "館設定の保存に失敗しました。",
+    );
+
+    // 5. 同期中 (isSyncing=true) は開閉・保存を抑止
+    act(() => {
+      useDriveSyncStateStore.setState({ phase: "syncing" });
+    });
+    act(() => {
+      getSyncRootsProps().onToggleWingEditor?.(null);
+      getSyncRootsProps().onSaveWingSettings?.("folder-a", {
+        displayName: "同期中送信",
+        iconPreset: "manga",
+        themePreset: "amber",
+      });
+    });
+    expect(getSyncRootsProps().editingWingFolderId).toBe("folder-a");
+    expect(syncRootsRepo.updateWingSettings).toHaveBeenCalledTimes(3);
+
+    act(() => {
+      useDriveSyncStateStore.setState({ phase: "idle" });
+    });
+
+    // 6. 編集中ルートを削除した場合は編集パネルを閉じる（別ルート削除時は維持）
+    vi.mocked(syncRootsRepo.listActive).mockResolvedValueOnce([updatedRootA]);
+    await act(async () => {
+      getSyncRootsProps().onRemoveRoot("folder-b");
+      await flushMicrotasks();
+      await flushMicrotasks();
+    });
+    expect(getSyncRootsProps().editingWingFolderId).toBe("folder-a");
+
+    vi.mocked(syncRootsRepo.listActive).mockResolvedValueOnce([]);
+    await act(async () => {
+      getSyncRootsProps().onRemoveRoot("folder-a");
+      await flushMicrotasks();
+      await flushMicrotasks();
+    });
+    expect(getSyncRootsProps().editingWingFolderId).toBeNull();
+
+    // 7. アンマウント後に updateWingSettings が resolve / reject しても安全に破棄される
+    const lateResolve = createDeferred<DriveSyncRootRecord | null>();
+    const lateRepo1 = createMockSyncRootsRepo({
+      listActive: vi.fn(async () => [rootA]),
+      updateWingSettings: vi.fn(() => lateResolve.promise),
+    });
+    const { unmount: unmount1 } = await renderSettings({
+      syncRootsRepo: lateRepo1,
+    });
+    act(() => {
+      getSyncRootsProps().onSaveWingSettings?.("folder-a", {
+        displayName: "遅延成功",
+        iconPreset: "manga",
+        themePreset: "amber",
+      });
+    });
+    unmount1();
+    await act(async () => {
+      lateResolve.resolve(updatedRootA);
+      await flushMicrotasks();
+    });
+
+    const lateReject = createDeferred<DriveSyncRootRecord | null>();
+    const lateRepo2 = createMockSyncRootsRepo({
+      listActive: vi.fn(async () => [rootA]),
+      updateWingSettings: vi.fn(() => lateReject.promise),
+    });
+    const { unmount: unmount2 } = await renderSettings({
+      syncRootsRepo: lateRepo2,
+    });
+    act(() => {
+      getSyncRootsProps().onSaveWingSettings?.("folder-a", {
+        displayName: "遅延失敗",
+        iconPreset: "manga",
+        themePreset: "amber",
+      });
+    });
+    unmount2();
+    await act(async () => {
+      lateReject.reject(new Error("late failure"));
+      await flushMicrotasks();
+    });
   });
 });

@@ -34,7 +34,10 @@ import {
   useMetadataEnrichmentStateStore,
 } from "../../shared/sync/metadataEnrichmentStateStore";
 import { useDriveSyncStateStore } from "../../shared/sync/driveSyncStateStore";
-import type { DriveSyncRootRecord } from "../../storage/types";
+import type {
+  DriveSyncRootRecord,
+  UpdateWingSettingsInput,
+} from "../../storage/types";
 import { CoverExtractionSection } from "./CoverExtractionSection";
 import { DiagnosticsSection } from "./DiagnosticsSection";
 import { DriveFolderPickerModal } from "./DriveFolderPickerModal";
@@ -205,6 +208,12 @@ export function SettingsPage({
   const [isSubmittingRoot, setIsSubmittingRoot] = useState<boolean>(
     initialSnapshot?.isSubmittingRoot ?? false,
   );
+  const [isSavingWingSettings, setIsSavingWingSettings] = useState<boolean>(
+    initialSnapshot?.isSavingWingSettings ?? false,
+  );
+  const [editingWingFolderId, setEditingWingFolderId] = useState<string | null>(
+    initialSnapshot?.editingWingFolderId ?? null,
+  );
   const [syncRootsErrorMessage, setSyncRootsErrorMessage] = useState<
     string | null
   >(initialSnapshot?.syncRootsErrorMessage ?? null);
@@ -314,7 +323,8 @@ export function SettingsPage({
 
   const isAuthBusy =
     authStatus === "signing-in" || authStatus === "signing-out";
-  const isSavingSyncRoot = isSubmittingRoot || isPickerSaving;
+  const isSavingSyncRoot =
+    isSubmittingRoot || isPickerSaving || isSavingWingSettings;
   const isBackBlocked =
     isAuthBusy || isSavingSyncRoot || isSavingMetadataSettings;
 
@@ -729,7 +739,7 @@ export function SettingsPage({
 
   const handleToggleRootEnabled = useCallback(
     async (folderId: string, nextEnabled: boolean) => {
-      if (isSyncingRef.current) {
+      if (isSyncingRef.current || isSavingSyncRootRef.current) {
         return;
       }
       rootsMutationSeqRef.current += 1;
@@ -791,7 +801,7 @@ export function SettingsPage({
 
   const handleToggleRootMetadataFetch = useCallback(
     async (folderId: string, nextEnabled: boolean) => {
-      if (isSyncingRef.current) {
+      if (isSyncingRef.current || isSavingSyncRootRef.current) {
         return;
       }
       rootsMutationSeqRef.current += 1;
@@ -851,9 +861,87 @@ export function SettingsPage({
     ],
   );
 
+  const handleToggleWingEditor = useCallback((folderId: string | null) => {
+    if (isSyncingRef.current || isSavingSyncRootRef.current) {
+      return;
+    }
+    setSyncRootsErrorMessage(null);
+    setEditingWingFolderId(folderId);
+  }, []);
+
+  const handleUpdateWingSettings = useCallback(
+    async (folderId: string, input: UpdateWingSettingsInput) => {
+      if (isSyncingRef.current || isSavingSyncRootRef.current) {
+        return;
+      }
+      isSavingSyncRootRef.current = true;
+      setIsSavingWingSettings(true);
+      rootsMutationSeqRef.current += 1;
+      const previousRoots = syncRootsRef.current;
+
+      setSyncRoots((prev) =>
+        prev.map((root) =>
+          root.folderId === folderId
+            ? {
+                ...root,
+                displayName: input.displayName,
+                iconPreset: input.iconPreset,
+                themePreset: input.themePreset,
+              }
+            : root,
+        ),
+      );
+      setSyncRootsErrorMessage(null);
+
+      try {
+        const updated = await driveSyncRootsRepo.updateWingSettings(
+          folderId,
+          input,
+        );
+        if (!isMountedRef.current) {
+          return;
+        }
+        if (updated === null) {
+          setSyncRoots(previousRoots);
+          logger.warn(
+            "settings",
+            "館設定の更新対象ルートフォルダが見つかりませんでした",
+            folderId,
+          );
+          setSyncRootsErrorMessage(
+            "館設定の保存に失敗しました（対象フォルダが見つかりません）。",
+          );
+          return;
+        }
+        setSyncRoots((prev) =>
+          prev.map((root) => (root.folderId === folderId ? updated : root)),
+        );
+        setEditingWingFolderId(null);
+      } catch (error: unknown) {
+        if (!isMountedRef.current) {
+          return;
+        }
+        setSyncRoots(previousRoots);
+        logger.warn(
+          "settings",
+          "館設定の保存に失敗しました",
+          formatErrorMessage(error),
+        );
+        setSyncRootsErrorMessage("館設定の保存に失敗しました。");
+      } finally {
+        if (isMountedRef.current) {
+          isSavingSyncRootRef.current = false;
+          setIsSavingWingSettings(false);
+          syncDiagnosticsFromLogger();
+        }
+      }
+    },
+    [driveSyncRootsRepo, logger, syncDiagnosticsFromLogger],
+  );
+
   const handleRemoveRoot = useCallback(
     async (folderId: string) => {
-      if (isSyncingRef.current) {
+      if (isSyncingRef.current || isSavingSyncRootRef.current) {
         return;
       }
       rootsMutationSeqRef.current += 1;
@@ -879,6 +967,7 @@ export function SettingsPage({
           return;
         }
         setSyncRoots(nextRoots);
+        setEditingWingFolderId((prev) => (prev === folderId ? null : prev));
         syncBackgroundQueues();
       } catch (error: unknown) {
         if (
@@ -1277,6 +1366,8 @@ export function SettingsPage({
             folderInput={folderInput}
             isSubmitting={isSubmittingRoot}
             isSyncing={isSyncing}
+            isSavingSyncRoot={isSavingSyncRoot}
+            editingWingFolderId={editingWingFolderId}
             errorMessage={syncRootsErrorMessage}
             openFolderPickerButtonRef={openFolderPickerButtonRef}
             onChangeFolderInput={handleChangeFolderInput}
@@ -1284,6 +1375,8 @@ export function SettingsPage({
             onOpenFolderPicker={handleOpenFolderPicker}
             onToggleRootEnabled={handleToggleRootEnabled}
             onToggleRootMetadataFetch={handleToggleRootMetadataFetch}
+            onToggleWingEditor={handleToggleWingEditor}
+            onSaveWingSettings={handleUpdateWingSettings}
             onRemoveRoot={handleRemoveRoot}
           />
           <DriveSyncExecutionSection

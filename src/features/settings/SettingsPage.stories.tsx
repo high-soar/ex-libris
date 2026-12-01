@@ -47,7 +47,7 @@ const SAMPLE_SYNC_ROOTS: readonly DriveSyncRootRecord[] = [
   {
     folderId: "1AbCdEfGhIjKlMnOpQrStUvWxYz",
     folderName: "自炊マンガ（完結）",
-    displayName: null,
+    displayName: "少年・青年マンガ館",
     iconPreset: "manga",
     themePreset: "amber",
     enabled: 1,
@@ -60,8 +60,8 @@ const SAMPLE_SYNC_ROOTS: readonly DriveSyncRootRecord[] = [
     folderId: "2ZyXwVuTsRqPoNmLkJiHgFeDcBa",
     folderName: "週刊誌・定期購読フォルダ",
     displayName: null,
-    iconPreset: "manga",
-    themePreset: "amber",
+    iconPreset: "novel",
+    themePreset: "emerald",
     enabled: 0,
     metadataFetchEnabled: 0,
     addedAt: 1_730_000_100_000,
@@ -315,6 +315,24 @@ export const ErrorState: Story = {
       },
       diagnosticEntries: FIXED_DIAGNOSTIC_ENTRIES,
       copyStatus: "failed",
+    },
+  },
+};
+
+/** 登録済みルートフォルダの館設定インライン編集パネルを展開している状態 */
+export const WingSettingsEditing: Story = {
+  name: "館設定インライン編集中",
+  args: {
+    logger: createDeterministicStoryLogger(FIXED_DIAGNOSTIC_ENTRIES),
+    initialSnapshot: {
+      authState: {
+        status: "connected",
+        email: "reader@example.com",
+      },
+      syncRoots: SAMPLE_SYNC_ROOTS,
+      editingWingFolderId: SAMPLE_SYNC_ROOTS[0].folderId,
+      diagnosticEntries: FIXED_DIAGNOSTIC_ENTRIES,
+      copyStatus: "idle",
     },
   },
 };
