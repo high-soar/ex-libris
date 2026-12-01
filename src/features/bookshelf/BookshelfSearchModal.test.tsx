@@ -138,11 +138,31 @@ describe("BookshelfSearchModal", () => {
       query: "だんじょん",
     });
 
-    // ルートフォルダ選択
-    await user.selectOptions(
-      screen.getByTestId("bookshelf-search-root-select"),
-      "root-fantasy",
+    // 館スコープチップ選択（初期は全館が aria-pressed="true"）
+    const wingGroup = screen.getByRole("group", { name: "館スコープ" });
+    expect(wingGroup).toHaveAttribute(
+      "data-testid",
+      "bookshelf-search-wing-chips",
     );
+    expect(
+      within(wingGroup).getByTestId("bookshelf-search-wing-chip-all"),
+    ).toHaveAttribute("aria-pressed", "true");
+    expect(
+      screen.queryByTestId("bookshelf-search-root-select"),
+    ).not.toBeInTheDocument();
+
+    const wingChips = within(wingGroup).getAllByTestId(
+      "bookshelf-search-wing-chip",
+    );
+    expect(wingChips).toHaveLength(2);
+    expect(wingChips[0]).toHaveTextContent("📚 マンガ本館");
+    expect(wingChips[0]).toHaveAttribute("data-root-folder-id", "root-main");
+    expect(wingChips[0]).toHaveAttribute("aria-pressed", "false");
+    expect(wingChips[1]).toHaveTextContent("✨ ファンタジー館");
+    expect(wingChips[1]).toHaveAttribute("data-root-folder-id", "root-fantasy");
+    expect(wingChips[1]).toHaveAttribute("aria-pressed", "false");
+
+    await user.click(wingChips[1]!);
     expect(onChangeCriteria).toHaveBeenLastCalledWith({
       ...EMPTY_BOOKSHELF_FILTER_CRITERIA,
       rootFolderId: "root-fantasy",
@@ -179,13 +199,23 @@ describe("BookshelfSearchModal", () => {
       tags: ["ファンタジー"],
     });
 
-    // FilteredWithTags 状態でクリアボタン・ルート全解除・タグ除外トグル・リセットを検証
+    // FilteredWithTags 状態でクリアボタン・全館切替・タグ除外トグル・リセットを検証
     rerender(
       <FilteredWithTags
         onChangeCriteria={onChangeCriteria}
         onResetCriteria={onResetCriteria}
       />,
     );
+
+    expect(
+      screen.getByTestId("bookshelf-search-wing-chip-all"),
+    ).toHaveAttribute("aria-pressed", "false");
+    const selectedWingChip = screen
+      .getAllByTestId("bookshelf-search-wing-chip")
+      .find(
+        (chip) => chip.getAttribute("data-root-folder-id") === "root-fantasy",
+      )!;
+    expect(selectedWingChip).toHaveAttribute("aria-pressed", "true");
 
     expect(
       screen.getByTestId("bookshelf-search-status-reading"),
@@ -203,10 +233,7 @@ describe("BookshelfSearchModal", () => {
       tags: ["ファンタジー", "グルメ"],
     });
 
-    await user.selectOptions(
-      screen.getByTestId("bookshelf-search-root-select"),
-      "",
-    );
+    await user.click(screen.getByTestId("bookshelf-search-wing-chip-all"));
     expect(onChangeCriteria).toHaveBeenLastCalledWith({
       query: "ダンジョン",
       rootFolderId: null,
@@ -524,7 +551,7 @@ describe("BookshelfSearchModal", () => {
     expect(errorEl).toHaveTextContent("スマート棚の更新に失敗しました。");
   });
 
-  it("失効済み rootFolderId および失効タグ保持時はフォールバック表示し全ルート再選択・失効タグ個別解除で onChangeCriteria が発火すること (AC-BS-14, AC-BS-20, R1-20)", async () => {
+  it("失効済み rootFolderId および失効タグ保持時は警告チップを先頭表示し全館再選択・失効タグ個別解除で onChangeCriteria が発火すること (AC-BS-14, AC-BS-20, R1-20)", async () => {
     const user = userEvent.setup();
     const onChangeCriteria = vi.fn();
 
@@ -534,16 +561,21 @@ describe("BookshelfSearchModal", () => {
       />,
     );
 
-    const rootSelect = screen.getByTestId(
-      "bookshelf-search-root-select",
-    ) as HTMLSelectElement;
-    expect(rootSelect.value).toBe("root-deleted");
-    const fallbackOption = within(rootSelect).getByRole("option", {
-      name: "無効または未登録のルート（root-deleted）",
-    });
-    expect(fallbackOption).toHaveAttribute("value", "root-deleted");
+    const wingGroup = screen.getByTestId("bookshelf-search-wing-chips");
+    const missingChip = within(wingGroup).getByTestId(
+      "bookshelf-search-wing-chip-missing",
+    );
+    expect(missingChip).toHaveAttribute("aria-pressed", "true");
+    expect(missingChip).toHaveTextContent(
+      "無効または未登録の館（root-deleted）",
+    );
+    expect(wingGroup.firstElementChild).toBe(missingChip);
 
-    await user.selectOptions(rootSelect, "");
+    const allChip = within(wingGroup).getByTestId(
+      "bookshelf-search-wing-chip-all",
+    );
+    expect(allChip).toHaveAttribute("aria-pressed", "false");
+    await user.click(allChip);
     expect(onChangeCriteria).toHaveBeenLastCalledWith({
       ...EMPTY_BOOKSHELF_FILTER_CRITERIA,
       rootFolderId: null,

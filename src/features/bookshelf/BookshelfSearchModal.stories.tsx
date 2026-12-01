@@ -96,18 +96,18 @@ const SAMPLE_ROOTS: readonly BookshelfRootOption[] = [
   {
     folderId: "root-main",
     folderName: "メイン書庫",
-    displayName: null,
-    resolvedName: "メイン書庫",
+    displayName: "マンガ本館",
+    resolvedName: "マンガ本館",
     iconPreset: "manga",
     themePreset: "amber",
   },
   {
     folderId: "root-fantasy",
     folderName: "ファンタジー書庫",
-    displayName: null,
-    resolvedName: "ファンタジー書庫",
-    iconPreset: "manga",
-    themePreset: "amber",
+    displayName: "ファンタジー館",
+    resolvedName: "ファンタジー館",
+    iconPreset: "star",
+    themePreset: "emerald",
   },
 ];
 

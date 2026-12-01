@@ -48,7 +48,7 @@ describe("BookshelfToolbar", () => {
     );
     const activeFilters = screen.getByTestId("bookshelf-active-filters");
     expect(activeFilters).toHaveTextContent("キーワード: ダンジョン");
-    expect(activeFilters).toHaveTextContent("フォルダ: ファンタジー書庫");
+    expect(activeFilters).toHaveTextContent("館: ファンタジー館");
     expect(activeFilters).toHaveTextContent("状態: 読書中");
     expect(activeFilters).toHaveTextContent("#ファンタジー");
     expect(activeFilters).toHaveTextContent("#グルメ");
@@ -196,7 +196,7 @@ describe("BookshelfToolbar", () => {
     );
 
     const activeFilters = screen.getByTestId("bookshelf-active-filters");
-    expect(activeFilters).toHaveTextContent("フォルダ: unknown-root-id");
+    expect(activeFilters).toHaveTextContent("館: unknown-root-id");
     expect(activeFilters).toHaveTextContent("状態: 未読");
 
     await user.click(screen.getByTestId("bookshelf-clear-filter-button"));
