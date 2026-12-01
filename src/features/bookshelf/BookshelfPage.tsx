@@ -1,4 +1,5 @@
 import {
+  type CSSProperties,
   type ChangeEvent,
   type DragEvent,
   useCallback,
@@ -12,6 +13,27 @@ import type { GoogleAuthSession } from "../../bridges/oauth/types";
 import { diagnosticLogger } from "../../diagnostics/diagnosticLogger";
 import type { CoverExtractionProgressSnapshot } from "../../engine/cover/types";
 import type { DriveSyncResult } from "../../providers/gdrive/types";
+import {
+  EMPTY_BOOKSHELF_FILTER_CRITERIA,
+  type BookshelfFilterCriteria,
+  buildSeriesSearchIndex,
+  collectAvailableTags,
+  hasActiveBookshelfFilter,
+  searchAndSortSeries,
+} from "../../shared/bookshelf/bookshelfSearchEngine";
+import {
+  buildMembershipSeriesMap,
+  evaluateCollectionItem,
+  filterSeriesByCollectionAndCriteria,
+} from "../../shared/bookshelf/collectionEvaluation";
+import { parseSmartFilterJson } from "../../shared/bookshelf/collectionFilterCodec";
+import {
+  DEFAULT_WING_ICON_PRESET,
+  DEFAULT_WING_THEME_PRESET,
+  getWingIconPresetMeta,
+  getWingThemePresetMeta,
+  resolveWingDisplayName,
+} from "../../shared/bookshelf/wingTheme";
 import {
   SETTINGS_ROUTE,
   buildReaderVolumePath,
@@ -31,9 +53,13 @@ import {
   type LocalReadingHistoryItem,
   RECENT_LOCAL_HISTORY_DEFAULT_LIMIT,
 } from "../../storage/repositories/readingProgressRepository";
+import type {
+  CollectionRecord,
+  SeriesCollectionRecord,
+} from "../../storage/types";
 import { useLocalReaderSessionStore } from "../reader/localReaderSessionStore";
 import { BookshelfCollectionBar } from "./BookshelfCollectionBar";
-import { BookshelfHeader, type CopyStatus } from "./BookshelfHeader";
+import { BookshelfHeader } from "./BookshelfHeader";
 import {
   BookshelfSearchModal,
   type EditingSmartCollectionInfo,
@@ -45,38 +71,30 @@ import {
   type DriveSetupBannerState,
 } from "./DriveSetupBanner";
 import { DriveSyncEmptyState } from "./DriveSyncEmptyState";
+import { LibraryBreadcrumbBar } from "./LibraryBreadcrumbBar";
+import { LibraryLocalArchiveCard } from "./LibraryLocalArchiveCard";
+import { LibraryQuickResumeBar } from "./LibraryQuickResumeBar";
+import { LibraryWingGateList } from "./LibraryWingGateList";
 import { LocalArchiveEmptyState } from "./LocalArchiveEmptyState";
 import { RecentLocalHistorySection } from "./RecentLocalHistorySection";
 import { SeriesGridSection } from "./SeriesGridSection";
-import { useBookshelfUiStateStore } from "./bookshelfUiStateStore";
 import {
-  EMPTY_BOOKSHELF_FILTER_CRITERIA,
-  type BookshelfFilterCriteria,
-  buildSeriesSearchIndex,
-  collectAvailableTags,
-  hasActiveBookshelfFilter,
-  searchAndSortSeries,
-} from "../../shared/bookshelf/bookshelfSearchEngine";
-import {
-  buildMembershipSeriesMap,
-  evaluateCollectionItem,
-  filterSeriesByCollectionAndCriteria,
-} from "../../shared/bookshelf/collectionEvaluation";
-import { parseSmartFilterJson } from "../../shared/bookshelf/collectionFilterCodec";
-import { resolveWingDisplayName } from "../../shared/bookshelf/wingTheme";
-import type {
-  CollectionRecord,
-  SeriesCollectionRecord,
-} from "../../storage/types";
+  type BookshelfViewMode,
+  INITIAL_BOOKSHELF_VIEW_MODE,
+  useBookshelfUiStateStore,
+} from "./bookshelfUiStateStore";
 import {
   type BookshelfRootOption,
   type BookshelfSeriesCardItem,
   type BookshelfSortOrder,
   buildBookshelfSeriesItems,
+  buildLibraryWingGateItems,
+  resolveEntranceQuickResume,
 } from "./bookshelfViewModel";
 
 export interface BookshelfPageInitialSnapshot {
   readonly driveSetupState: DriveSetupBannerState;
+  readonly initialViewMode?: BookshelfViewMode;
   readonly seriesItems: readonly BookshelfSeriesCardItem[];
   readonly activeRoots?: readonly BookshelfRootOption[];
   readonly collections?: readonly CollectionRecord[];
@@ -93,19 +111,18 @@ export interface BookshelfPageInitialSnapshot {
   readonly syncErrorMessage?: string | null;
   readonly coverExtractionState?: CoverExtractionProgressSnapshot;
   readonly recentHistory?: readonly LocalReadingHistoryItem[];
-  readonly copyStatus?: CopyStatus;
   readonly errorMessage?: string | null;
   readonly isDragActive?: boolean;
 }
 
 export interface BookshelfPageProps {
-  readonly initialCopyStatus?: CopyStatus;
   readonly initialErrorMessage?: string | null;
   readonly initialDragActive?: boolean;
   readonly initialRecentHistory?: readonly LocalReadingHistoryItem[];
   readonly initialDriveSetupState?: DriveSetupBannerState;
   readonly initialSnapshot?: BookshelfPageInitialSnapshot;
   readonly onRegisterModalBack?: (handler: (() => void) | null) => void;
+  readonly onRegisterLayerBack?: (handler: (() => void) | null) => void;
 }
 
 const LOCAL_ARCHIVE_INPUT_ACCEPT =
@@ -193,13 +210,13 @@ function logBrokenSmartCollections(
 }
 
 export function BookshelfPage({
-  initialCopyStatus = "idle",
   initialErrorMessage = null,
   initialDragActive = false,
   initialRecentHistory,
   initialDriveSetupState,
   initialSnapshot,
   onRegisterModalBack,
+  onRegisterLayerBack,
 }: BookshelfPageProps) {
   const {
     readingProgressRepo,
@@ -217,6 +234,14 @@ export function BookshelfPage({
   const { navigate, setBackBlocked } = useRouter();
   const openLocalFile = useLocalReaderSessionStore(
     (state) => state.openLocalFile,
+  );
+  const storeViewMode = useBookshelfUiStateStore((state) => state.viewMode);
+  const enterWing = useBookshelfUiStateStore((state) => state.enterWing);
+  const enterAllFiltered = useBookshelfUiStateStore(
+    (state) => state.enterAllFiltered,
+  );
+  const returnToEntrance = useBookshelfUiStateStore(
+    (state) => state.returnToEntrance,
   );
   const saveScrollY = useBookshelfUiStateStore((state) => state.saveScrollY);
   const clearScrollY = useBookshelfUiStateStore((state) => state.clearScrollY);
@@ -296,9 +321,6 @@ export function BookshelfPage({
       EMPTY_RECENT_HISTORY)
     : initialRecentHistory;
 
-  const [copyStatus, setCopyStatus] = useState<CopyStatus>(
-    initialSnapshot?.copyStatus ?? initialCopyStatus,
-  );
   const [errorMessage, setErrorMessage] = useState<string | null>(
     initialSnapshot?.errorMessage ?? initialErrorMessage,
   );
@@ -323,6 +345,9 @@ export function BookshelfPage({
   const [memberships, setMemberships] = useState<
     readonly SeriesCollectionRecord[]
   >(() => initialSnapshot?.memberships ?? []);
+  const [snapshotViewMode, setSnapshotViewMode] = useState<
+    BookshelfViewMode | undefined
+  >(initialSnapshot?.initialViewMode);
   const [snapshotSelectedCollectionId, setSnapshotSelectedCollectionId] =
     useState<string | null | undefined>(initialSnapshot?.selectedCollectionId);
   const [isSearchModalOpen, setIsSearchModalOpen] = useState<boolean>(
@@ -370,6 +395,9 @@ export function BookshelfPage({
   const isSavingCollectionRef = useRef<boolean>(isSavingCollection);
   isSavingCollectionRef.current = isSavingCollection;
 
+  const activeViewMode =
+    snapshotViewMode ??
+    (hasSnapshot ? INITIAL_BOOKSHELF_VIEW_MODE : storeViewMode);
   const activeSortOrder = snapshotSortOrder ?? storeSortOrder;
   const activeSelectedCollectionId =
     snapshotSelectedCollectionId !== undefined
@@ -412,6 +440,42 @@ export function BookshelfPage({
         };
   const isSyncing = effectiveSyncPhase === "syncing";
 
+  const isInitialLoading =
+    !isShelfDataSettled || driveSetupState.kind === "loading";
+  const hasVisibleSeries = seriesItems.length > 0;
+  const isBranchA = !isInitialLoading && hasVisibleSeries;
+  const isBranchB =
+    !isInitialLoading && !hasVisibleSeries && driveSetupState.kind === "ready";
+  const isBranchC =
+    !isInitialLoading && !hasVisibleSeries && driveSetupState.kind !== "ready";
+  const hasSyncError =
+    effectiveSyncErrorMessage !== null && effectiveSyncErrorMessage.length > 0;
+
+  const activeWingRoot = useMemo(
+    () =>
+      activeViewMode.kind === "wing"
+        ? (activeRoots.find(
+            (root) => root.folderId === activeViewMode.rootFolderId,
+          ) ?? null)
+        : null,
+    [activeRoots, activeViewMode],
+  );
+  const currentThemePreset =
+    isBranchA && activeViewMode.kind === "wing" && activeWingRoot !== null
+      ? activeWingRoot.themePreset
+      : DEFAULT_WING_THEME_PRESET;
+  const currentThemeMeta = getWingThemePresetMeta(currentThemePreset);
+  const activeWingIcon =
+    activeWingRoot !== null
+      ? getWingIconPresetMeta(activeWingRoot.iconPreset).emoji
+      : getWingIconPresetMeta(DEFAULT_WING_ICON_PRESET).emoji;
+  const activeWingName =
+    activeWingRoot !== null
+      ? activeWingRoot.resolvedName
+      : activeViewMode.kind === "wing"
+        ? activeViewMode.rootFolderId
+        : "";
+
   const searchIndex = useMemo(
     () => buildSeriesSearchIndex(seriesItems),
     [seriesItems],
@@ -431,21 +495,45 @@ export function BookshelfPage({
       ),
     [collections, membershipMap, searchIndex],
   );
+  const wingScopedSeriesItems = useMemo(
+    () =>
+      activeViewMode.kind === "wing"
+        ? seriesItems.filter((item) =>
+            item.rootFolderIds.includes(activeViewMode.rootFolderId),
+          )
+        : seriesItems,
+    [activeViewMode, seriesItems],
+  );
+  const wingScopedSearchIndex = useMemo(
+    () => buildSeriesSearchIndex(wingScopedSeriesItems),
+    [wingScopedSeriesItems],
+  );
+  const wingEvaluatedCollections = useMemo(
+    () =>
+      collections.map((collection) =>
+        evaluateCollectionItem(
+          wingScopedSearchIndex,
+          collection,
+          membershipMap,
+        ),
+      ),
+    [collections, membershipMap, wingScopedSearchIndex],
+  );
   const selectedEvaluatedCollection = useMemo(
     () =>
       activeSelectedCollectionId === null
         ? null
-        : (evaluatedCollections.find(
+        : (wingEvaluatedCollections.find(
             (item) => item.collection.id === activeSelectedCollectionId,
           ) ?? null),
-    [activeSelectedCollectionId, evaluatedCollections],
+    [activeSelectedCollectionId, wingEvaluatedCollections],
   );
   const selectedCollection = selectedEvaluatedCollection?.collection ?? null;
   const isCollectionFiltered = selectedCollection !== null;
   const displayedSeriesItems = useMemo(
     () =>
       filterSeriesByCollectionAndCriteria(
-        searchIndex,
+        wingScopedSearchIndex,
         selectedCollection,
         membershipMap,
         activeAppliedFilter,
@@ -455,8 +543,8 @@ export function BookshelfPage({
       activeAppliedFilter,
       activeSortOrder,
       membershipMap,
-      searchIndex,
       selectedCollection,
+      wingScopedSearchIndex,
     ],
   );
   const previewSeriesItems = useMemo(
@@ -468,23 +556,65 @@ export function BookshelfPage({
     () => seriesItems.reduce((sum, item) => sum + item.volumeCount, 0),
     [seriesItems],
   );
+  const wingScopedTotalVolumeCount = useMemo(
+    () =>
+      wingScopedSeriesItems.reduce((sum, item) => sum + item.volumeCount, 0),
+    [wingScopedSeriesItems],
+  );
   const filteredVolumeCount = useMemo(
     () => displayedSeriesItems.reduce((sum, item) => sum + item.volumeCount, 0),
     [displayedSeriesItems],
   );
-  const pendingRepresentativeVolumeIds = useMemo(
-    () =>
-      displayedSeriesItems
-        .filter((item) => item.representativeVolume.coverStatus === "pending")
-        .map((item) => item.representativeVolume.id),
-    [displayedSeriesItems],
+  const entranceQuickResume = useMemo(
+    () => resolveEntranceQuickResume(seriesItems, activeRoots),
+    [activeRoots, seriesItems],
   );
+  const wingGateItems = useMemo(
+    () => buildLibraryWingGateItems(activeRoots, seriesItems),
+    [activeRoots, seriesItems],
+  );
+  const pendingViewportVolumeIds = useMemo(() => {
+    if (!isBranchA) {
+      return [];
+    }
+    if (activeViewMode.kind === "entrance") {
+      const ids = new Set<string>();
+      if (
+        entranceQuickResume !== null &&
+        entranceQuickResume.volume.coverStatus === "pending"
+      ) {
+        ids.add(entranceQuickResume.volume.id);
+      }
+      for (const gate of wingGateItems) {
+        for (const volume of gate.previewVolumes) {
+          if (volume.coverStatus === "pending") {
+            ids.add(volume.id);
+          }
+        }
+      }
+      return Array.from(ids);
+    }
+    return displayedSeriesItems
+      .filter((item) => item.representativeVolume.coverStatus === "pending")
+      .map((item) => item.representativeVolume.id);
+  }, [
+    activeViewMode.kind,
+    displayedSeriesItems,
+    entranceQuickResume,
+    isBranchA,
+    wingGateItems,
+  ]);
+  const viewportScanKey =
+    activeViewMode.kind === "wing"
+      ? `wing:${activeViewMode.rootFolderId}`
+      : activeViewMode.kind;
 
   useViewportVolumeObserver({
     containerRef: mainRef,
     screenKey: "bookshelf",
     scheduler: coverExtractionScheduler,
-    pendingVolumeIds: pendingRepresentativeVolumeIds,
+    pendingVolumeIds: pendingViewportVolumeIds,
+    scanKey: viewportScanKey,
     enabled: !hasSnapshot,
   });
 
@@ -496,18 +626,34 @@ export function BookshelfPage({
       setSeriesItems((prev) => {
         let changed = false;
         const next = prev.map((item) => {
-          if (item.representativeVolume.id !== event.volumeId) {
+          const matchesRep = item.representativeVolume.id === event.volumeId;
+          const matchesQuick = item.quickLaunchVolume.id === event.volumeId;
+          if (!matchesRep && !matchesQuick) {
             return item;
           }
           changed = true;
           return {
             ...item,
-            representativeVolume: {
-              ...item.representativeVolume,
-              coverStatus: event.coverStatus,
-              coverBlob: event.coverBlob,
-              coverUpdatedAt: event.coverUpdatedAt,
-            },
+            ...(matchesRep
+              ? {
+                  representativeVolume: {
+                    ...item.representativeVolume,
+                    coverStatus: event.coverStatus,
+                    coverBlob: event.coverBlob,
+                    coverUpdatedAt: event.coverUpdatedAt,
+                  },
+                }
+              : {}),
+            ...(matchesQuick
+              ? {
+                  quickLaunchVolume: {
+                    ...item.quickLaunchVolume,
+                    coverStatus: event.coverStatus,
+                    coverBlob: event.coverBlob,
+                    coverUpdatedAt: event.coverUpdatedAt,
+                  },
+                }
+              : {}),
           };
         });
         return changed ? next : prev;
@@ -640,8 +786,10 @@ export function BookshelfPage({
         setCollections(activeCollections);
         setMemberships(activeMemberships);
         const {
+          viewMode: currentViewMode,
           appliedFilter: currentAppliedFilter,
           searchDraftFilter: currentSearchDraftFilter,
+          hasSearchDraftEdits: currentHasSearchDraftEdits,
           selectedCollectionId: currentSelectedCollectionId,
         } = useBookshelfUiStateStore.getState();
         if (
@@ -652,19 +800,28 @@ export function BookshelfPage({
         ) {
           setStoreSelectedCollectionId(null);
         }
-        const normalizedAppliedFilter = normalizeExpiredRootFilter(
-          currentAppliedFilter,
-          enabledRootIds,
-        );
-        if (normalizedAppliedFilter !== null) {
-          setStoreAppliedFilter(normalizedAppliedFilter);
-        }
-        const normalizedSearchDraftFilter = normalizeExpiredRootFilter(
-          currentSearchDraftFilter,
-          enabledRootIds,
-        );
-        if (normalizedSearchDraftFilter !== null) {
-          setStoreSearchDraftFilter(normalizedSearchDraftFilter);
+        if (
+          currentViewMode.kind === "wing" &&
+          !enabledRootIds.has(currentViewMode.rootFolderId)
+        ) {
+          returnToEntrance();
+        } else {
+          const normalizedAppliedFilter = normalizeExpiredRootFilter(
+            currentAppliedFilter,
+            enabledRootIds,
+          );
+          if (normalizedAppliedFilter !== null) {
+            setStoreAppliedFilter(normalizedAppliedFilter);
+          }
+          const normalizedSearchDraftFilter = normalizeExpiredRootFilter(
+            currentSearchDraftFilter,
+            enabledRootIds,
+          );
+          if (normalizedSearchDraftFilter !== null) {
+            setStoreSearchDraftFilter(normalizedSearchDraftFilter, {
+              markEdited: currentHasSearchDraftEdits,
+            });
+          }
         }
         setSeriesItems(
           buildBookshelfSeriesItems({
@@ -698,6 +855,7 @@ export function BookshelfPage({
     driveSyncRootsRepo,
     hasSnapshot,
     readingProgressRepo,
+    returnToEntrance,
     seriesRepo,
     setStoreAppliedFilter,
     setStoreSearchDraftFilter,
@@ -831,6 +989,26 @@ export function BookshelfPage({
     void runDriveSync({ driveSyncEngine });
   }, [driveSetupState.kind, driveSyncEngine, runDriveSync]);
 
+  const handleEnterWing = useCallback(
+    (folderId: string) => {
+      saveScrollY(window.scrollY);
+      setSnapshotViewMode(undefined);
+      setSnapshotAppliedFilter(undefined);
+      setSnapshotSearchDraftFilter(undefined);
+      enterWing(folderId);
+      window.scrollTo(0, 0);
+    },
+    [enterWing, saveScrollY],
+  );
+
+  const handleReturnToEntrance = useCallback(() => {
+    setSnapshotViewMode(undefined);
+    setSnapshotAppliedFilter(undefined);
+    setSnapshotSearchDraftFilter(undefined);
+    returnToEntrance();
+    window.scrollTo(0, useBookshelfUiStateStore.getState().entranceScrollY);
+  }, [returnToEntrance]);
+
   const handleChangeSortOrder = useCallback(
     (nextOrder: BookshelfSortOrder) => {
       setSnapshotSortOrder(undefined);
@@ -881,15 +1059,20 @@ export function BookshelfPage({
     setIsCollectionManagerOpen(false);
     setEditingSmartCollection(null);
     setSmartCollectionErrorMessage(null);
-    if (
-      !hasActiveBookshelfFilter(activeSearchDraftFilter) &&
-      hasActiveBookshelfFilter(activeAppliedFilter)
-    ) {
+    if (!useBookshelfUiStateStore.getState().hasSearchDraftEdits) {
+      const defaultRootFolderId =
+        activeViewMode.kind === "wing" ? activeViewMode.rootFolderId : null;
       setSnapshotSearchDraftFilter(undefined);
-      setStoreSearchDraftFilter(activeAppliedFilter);
+      setStoreSearchDraftFilter(
+        {
+          ...activeAppliedFilter,
+          rootFolderId: defaultRootFolderId,
+        },
+        { markEdited: false },
+      );
     }
     setIsSearchModalOpen(true);
-  }, [activeAppliedFilter, activeSearchDraftFilter, setStoreSearchDraftFilter]);
+  }, [activeAppliedFilter, activeViewMode, setStoreSearchDraftFilter]);
 
   const handleCloseSearch = useCallback(() => {
     if (isSavingCollectionRef.current) {
@@ -907,7 +1090,7 @@ export function BookshelfPage({
         return;
       }
       setSnapshotSearchDraftFilter(undefined);
-      setStoreSearchDraftFilter(nextCriteria);
+      setStoreSearchDraftFilter(nextCriteria, { markEdited: true });
     },
     [isEditingSmartCollection, setStoreSearchDraftFilter],
   );
@@ -918,21 +1101,47 @@ export function BookshelfPage({
       return;
     }
     setSnapshotSearchDraftFilter(undefined);
-    setStoreSearchDraftFilter(EMPTY_BOOKSHELF_FILTER_CRITERIA);
+    setStoreSearchDraftFilter(EMPTY_BOOKSHELF_FILTER_CRITERIA, {
+      markEdited: false,
+    });
   }, [isEditingSmartCollection, setStoreSearchDraftFilter]);
 
   const handleApplySearchFilter = useCallback(() => {
+    if (activeViewMode.kind === "entrance") {
+      saveScrollY(window.scrollY);
+    }
+    setSnapshotViewMode(undefined);
     setSnapshotAppliedFilter(undefined);
-    setStoreAppliedFilter(activeSearchDraftFilter);
+    setSnapshotSearchDraftFilter(undefined);
+    if (activeSearchDraftFilter.rootFolderId !== null) {
+      enterWing(activeSearchDraftFilter.rootFolderId, activeSearchDraftFilter);
+    } else {
+      enterAllFiltered(
+        activeSearchDraftFilter,
+        activeViewMode.kind === "entrance",
+      );
+    }
     setIsSearchModalOpen(false);
     window.scrollTo(0, 0);
-  }, [activeSearchDraftFilter, setStoreAppliedFilter]);
+  }, [
+    activeSearchDraftFilter,
+    activeViewMode.kind,
+    enterAllFiltered,
+    enterWing,
+    saveScrollY,
+  ]);
 
   const handleClearFilter = useCallback(() => {
     setSnapshotAppliedFilter(undefined);
     setSnapshotSearchDraftFilter(undefined);
     resetStoreSearchFilters();
-  }, [resetStoreSearchFilters]);
+    if (
+      activeViewMode.kind === "all-filtered" &&
+      activeViewMode.returnToEntranceOnClear
+    ) {
+      handleReturnToEntrance();
+    }
+  }, [activeViewMode, handleReturnToEntrance, resetStoreSearchFilters]);
 
   const handleSelectCollection = useCallback(
     (collectionId: string | null) => {
@@ -1185,6 +1394,36 @@ export function BookshelfPage({
     };
   }, [handleCloseActiveModal, isAnyModalOpen, onRegisterModalBack]);
 
+  const canReturnToEntrance = isBranchA && activeViewMode.kind !== "entrance";
+
+  useEffect(() => {
+    if (!canReturnToEntrance) {
+      onRegisterLayerBack?.(null);
+      return;
+    }
+    onRegisterLayerBack?.(handleReturnToEntrance);
+    return () => {
+      onRegisterLayerBack?.(null);
+    };
+  }, [canReturnToEntrance, handleReturnToEntrance, onRegisterLayerBack]);
+
+  useEffect(() => {
+    if (!canReturnToEntrance || isAnyModalOpen) {
+      return;
+    }
+    const handleKeyDown = (event: KeyboardEvent): void => {
+      if (event.key !== "Escape") {
+        return;
+      }
+      event.preventDefault();
+      handleReturnToEntrance();
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => {
+      window.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [canReturnToEntrance, handleReturnToEntrance, isAnyModalOpen]);
+
   const handleOpenLocalZip = useCallback(() => {
     (fileInputRef.current as HTMLInputElement).click();
   }, []);
@@ -1243,21 +1482,6 @@ export function BookshelfPage({
     [handleSelectedFile],
   );
 
-  const handleCopyDiagnostics = useCallback(async () => {
-    const report = diagnosticLogger.formatReport();
-    if (!navigator.clipboard) {
-      setCopyStatus("failed");
-      return;
-    }
-
-    try {
-      await navigator.clipboard.writeText(report);
-      setCopyStatus("copied");
-    } catch {
-      setCopyStatus("failed");
-    }
-  }, []);
-
   const runMountedHistoryMutation = useCallback(
     async (
       operation: () => Promise<void>,
@@ -1312,20 +1536,25 @@ export function BookshelfPage({
     [readingProgressRepo, runMountedHistoryMutation],
   );
 
-  const isInitialLoading =
-    !isShelfDataSettled || driveSetupState.kind === "loading";
-  const hasVisibleSeries = seriesItems.length > 0;
-  const isBranchA = !isInitialLoading && hasVisibleSeries;
-  const isBranchB =
-    !isInitialLoading && !hasVisibleSeries && driveSetupState.kind === "ready";
-  const isBranchC =
-    !isInitialLoading && !hasVisibleSeries && driveSetupState.kind !== "ready";
-  const hasSyncError =
-    effectiveSyncErrorMessage !== null && effectiveSyncErrorMessage.length > 0;
+  const isEntranceView = isBranchA && activeViewMode.kind === "entrance";
+  const isWingView = isBranchA && activeViewMode.kind === "wing";
+  const isAllFilteredView = isBranchA && activeViewMode.kind === "all-filtered";
+  const isEmptyWingView = isWingView && wingScopedSeriesItems.length === 0;
+  const isGridView =
+    (isWingView && wingScopedSeriesItems.length > 0) || isAllFilteredView;
+
+  const rootStyle = {
+    "--wing-accent": currentThemeMeta.accentColor,
+    "--wing-light": currentThemeMeta.wingLight,
+    background: `radial-gradient(circle at 50% 0%, ${currentThemeMeta.wingLight} 0%, #090d16 55%, #05070c 100%)`,
+  } as CSSProperties;
 
   return (
     <div
       data-testid="bookshelf-page"
+      data-wing-mode={activeViewMode.kind}
+      data-wing-theme={currentThemePreset}
+      style={rootStyle}
       className="min-h-screen bg-slate-950 text-slate-100 flex flex-col"
     >
       <div
@@ -1334,7 +1563,8 @@ export function BookshelfPage({
         className="flex flex-1 flex-col"
       >
         <BookshelfHeader
-          copyStatus={copyStatus}
+          showEntranceButton={canReturnToEntrance}
+          onReturnToEntrance={handleReturnToEntrance}
           canSync={driveSetupState.kind === "ready"}
           isSyncing={isSyncing}
           canSearch={hasVisibleSeries}
@@ -1342,10 +1572,22 @@ export function BookshelfPage({
           onOpenSearch={handleOpenSearch}
           searchButtonRef={searchButtonRef}
           onSyncDrive={handleSyncDrive}
-          onCopyDiagnostics={handleCopyDiagnostics}
-          onOpenLocalZip={handleOpenLocalZip}
           onOpenSettings={handleOpenSettings}
         />
+        {isWingView && (
+          <LibraryBreadcrumbBar
+            mode="wing"
+            wingIcon={activeWingIcon}
+            wingName={activeWingName}
+            onReturnToEntrance={handleReturnToEntrance}
+          />
+        )}
+        {isAllFilteredView && (
+          <LibraryBreadcrumbBar
+            mode="all-filtered"
+            onReturnToEntrance={handleReturnToEntrance}
+          />
+        )}
         <main
           ref={mainRef}
           data-drag-active={String(isDragActive)}
@@ -1353,7 +1595,7 @@ export function BookshelfPage({
             paddingBottom: "calc(2rem + env(safe-area-inset-bottom, 0px))",
           }}
           className={`flex-1 flex flex-col items-center gap-6 p-4 sm:p-6 transition-colors ${
-            isBranchA ? "justify-start" : "justify-center"
+            isBranchA && !isEmptyWingView ? "justify-start" : "justify-center"
           } ${isDragActive ? "ring-2 ring-inset ring-indigo-400/70 bg-indigo-950/15" : ""}`}
           onDragOver={handleDragOver}
           onDragLeave={handleDragLeave}
@@ -1374,7 +1616,7 @@ export function BookshelfPage({
             </p>
           )}
 
-          {hasSyncError && !isBranchA && (
+          {hasSyncError && (!isBranchA || isEmptyWingView) && (
             <p
               role="alert"
               data-testid="bookshelf-sync-error"
@@ -1395,19 +1637,65 @@ export function BookshelfPage({
             </div>
           )}
 
-          {isBranchA && (
+          {isEntranceView && (
+            <div
+              data-testid="library-entrance-view"
+              className="flex w-full max-w-6xl flex-col gap-5"
+            >
+              {hasSyncError && (
+                <p
+                  role="alert"
+                  data-testid="bookshelf-sync-error"
+                  className="w-full rounded-xl border border-rose-500/40 bg-rose-950/50 px-4 py-2.5 text-xs font-medium text-rose-300"
+                >
+                  {effectiveSyncErrorMessage}
+                </p>
+              )}
+              <LibraryQuickResumeBar
+                item={entranceQuickResume}
+                onQuickRead={handleQuickRead}
+              />
+              <LibraryWingGateList
+                items={wingGateItems}
+                totalSeriesCount={seriesItems.length}
+                totalVolumeCount={totalVolumeCount}
+                onSelectWing={handleEnterWing}
+              />
+              <LibraryLocalArchiveCard
+                isDragActive={isDragActive}
+                onOpenLocalZip={handleOpenLocalZip}
+              />
+              <RecentLocalHistorySection
+                items={recentHistory}
+                onReopenLocalFile={handleOpenLocalZip}
+                onDeleteItem={handleDeleteHistoryItem}
+                onClearAll={handleClearHistory}
+              />
+            </div>
+          )}
+
+          {isEmptyWingView && (
+            <DriveSyncEmptyState
+              isSyncing={isSyncing}
+              isDragActive={isDragActive}
+              onSyncDrive={handleSyncDrive}
+              onOpenLocalZip={handleOpenLocalZip}
+            />
+          )}
+
+          {isGridView && (
             <div className="flex w-full max-w-6xl flex-col gap-5">
               <BookshelfCollectionBar
-                items={evaluatedCollections}
-                totalSeriesCount={seriesItems.length}
+                items={wingEvaluatedCollections}
+                totalSeriesCount={wingScopedSeriesItems.length}
                 selectedCollectionId={activeSelectedCollectionId}
                 manageButtonRef={manageButtonRef}
                 onSelectCollection={handleSelectCollection}
                 onOpenManager={handleOpenCollectionManager}
               />
               <BookshelfToolbar
-                seriesCount={seriesItems.length}
-                totalVolumeCount={totalVolumeCount}
+                seriesCount={wingScopedSeriesItems.length}
+                totalVolumeCount={wingScopedTotalVolumeCount}
                 filteredSeriesCount={displayedSeriesItems.length}
                 filteredVolumeCount={filteredVolumeCount}
                 isCollectionFiltered={isCollectionFiltered}
@@ -1522,12 +1810,14 @@ export function BookshelfPage({
             />
           )}
 
-          <RecentLocalHistorySection
-            items={recentHistory}
-            onReopenLocalFile={handleOpenLocalZip}
-            onDeleteItem={handleDeleteHistoryItem}
-            onClearAll={handleClearHistory}
-          />
+          {!isBranchA && (
+            <RecentLocalHistorySection
+              items={recentHistory}
+              onReopenLocalFile={handleOpenLocalZip}
+              onDeleteItem={handleDeleteHistoryItem}
+              onClearAll={handleClearHistory}
+            />
+          )}
           <input
             ref={fileInputRef}
             type="file"

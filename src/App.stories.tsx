@@ -45,30 +45,6 @@ export const Default: Story = {
   },
 };
 
-/** 診断ログのクリップボードコピー成功時のフィードバック表示 */
-export const CopiedFeedback: Story = {
-  name: "診断ログコピー完了状態",
-  args: {
-    initialCopyStatus: "copied",
-    initialBookshelfSnapshot: {
-      ...READY_EMPTY_BOOKSHELF_SNAPSHOT,
-      copyStatus: "copied",
-    },
-  },
-};
-
-/** クリップボードAPI非対応または拒否時のエラー通知表示 */
-export const CopyFailedFeedback: Story = {
-  name: "診断ログコピー失敗状態",
-  args: {
-    initialCopyStatus: "failed",
-    initialBookshelfSnapshot: {
-      ...READY_EMPTY_BOOKSHELF_SNAPSHOT,
-      copyStatus: "failed",
-    },
-  },
-};
-
 /** 設定画面（/settings）表示 */
 export const SettingsRoute: Story = {
   name: "設定画面（/settings）",

@@ -1,12 +1,9 @@
 import type { ReactNode, RefObject } from "react";
 import { APP_NAME, APP_VERSION } from "../../shared/constants/app";
 
-export type CopyStatus = "idle" | "copied" | "failed";
-
 export interface BookshelfHeaderProps {
-  readonly copyStatus: CopyStatus;
-  readonly onCopyDiagnostics: () => void;
-  readonly onOpenLocalZip: () => void;
+  readonly showEntranceButton?: boolean;
+  readonly onReturnToEntrance?: () => void;
   readonly onOpenSettings?: () => void;
   readonly canSync?: boolean;
   readonly isSyncing?: boolean;
@@ -62,9 +59,8 @@ function SearchIcon(): ReactNode {
 }
 
 export function BookshelfHeader({
-  copyStatus,
-  onCopyDiagnostics,
-  onOpenLocalZip,
+  showEntranceButton = false,
+  onReturnToEntrance,
   onOpenSettings,
   canSync = false,
   isSyncing = false,
@@ -79,37 +75,40 @@ export function BookshelfHeader({
   return (
     <header
       style={{ paddingTop: "calc(1rem + env(safe-area-inset-top, 0px))" }}
-      className="border-b border-slate-800 bg-slate-900/90 px-4 py-4 sm:px-6 flex flex-wrap items-center justify-between gap-3 sm:gap-4"
+      className="flex flex-wrap items-center justify-between gap-2.5 border-b border-slate-800/80 bg-slate-950/90 px-4 py-4 backdrop-blur-sm sm:gap-4 sm:px-6"
     >
-      <div className="flex items-baseline gap-3">
-        <h1 className="text-xl font-bold tracking-tight text-white">
+      <div className="flex items-center gap-2.5">
+        <span
+          aria-hidden="true"
+          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-[#f6d59e]/75 text-xs font-extrabold tracking-tight text-[#161007] shadow-sm"
+          style={{
+            background:
+              "linear-gradient(135deg, #e7bc7c 0%, #b67d39 48%, #8f5e24 100%)",
+          }}
+        >
+          Ex
+        </span>
+        <h1 className="text-lg font-bold tracking-tight text-slate-100 sm:text-xl">
           {APP_NAME}
         </h1>
         <span
           data-testid="app-version"
-          className="rounded-full bg-indigo-500/20 px-2.5 py-0.5 text-xs font-medium text-indigo-300"
+          className="rounded-full border border-[#d9a05b]/35 bg-[#d9a05b]/15 px-2 py-0.5 font-mono text-[11px] font-medium text-amber-200"
         >
           v{APP_VERSION}
         </span>
       </div>
-      <div className="flex flex-wrap items-center gap-2 sm:gap-3">
-        {copyStatus === "copied" && (
-          <span
-            data-testid="copy-diagnostics-status"
-            role="status"
-            className="text-xs font-medium text-emerald-400"
+      <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+        {showEntranceButton && (
+          <button
+            type="button"
+            data-testid="header-entrance-button"
+            onClick={onReturnToEntrance}
+            className="inline-flex items-center gap-1 touch-manipulation rounded-lg border border-[#d9a05b]/45 bg-[#d9a05b]/15 px-2.5 py-1.5 text-xs font-semibold text-amber-200 transition-colors hover:border-[#d9a05b]/80 hover:bg-[#d9a05b]/25"
           >
-            診断ログをコピーしました
-          </span>
-        )}
-        {copyStatus === "failed" && (
-          <span
-            data-testid="copy-diagnostics-status"
-            role="alert"
-            className="text-xs font-medium text-rose-400"
-          >
-            クリップボードへコピーできませんでした
-          </span>
+            <span aria-hidden="true">⌂</span>
+            <span>エントランス</span>
+          </button>
         )}
         <button
           ref={searchButtonRef}
@@ -118,10 +117,10 @@ export function BookshelfHeader({
           aria-label="蔵書を検索"
           disabled={!canSearch}
           onClick={onOpenSearch}
-          className={`inline-flex items-center gap-1.5 touch-manipulation rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
+          className={`inline-flex items-center gap-1.5 touch-manipulation rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-40 sm:px-3 ${
             hasActiveFilter
               ? "border-amber-400/70 bg-amber-500/20 text-amber-200 hover:bg-amber-500/30"
-              : "border-slate-700 bg-slate-800 text-slate-200 hover:bg-slate-700"
+              : "border-slate-700 bg-slate-900/90 text-slate-200 hover:bg-slate-800"
           }`}
         >
           <SearchIcon />
@@ -139,34 +138,19 @@ export function BookshelfHeader({
           data-testid="header-sync-drive-button"
           disabled={isSyncDisabled}
           onClick={onSyncDrive}
-          className="inline-flex items-center gap-1.5 touch-manipulation rounded-lg border border-indigo-400/50 bg-indigo-500/20 px-3 py-1.5 text-xs font-semibold text-indigo-200 hover:bg-indigo-500/30 disabled:cursor-not-allowed disabled:opacity-40 transition-colors"
+          className="inline-flex items-center gap-1.5 touch-manipulation rounded-lg border border-indigo-400/50 bg-indigo-500/20 px-2.5 py-1.5 text-xs font-semibold text-indigo-200 transition-colors hover:bg-indigo-500/30 disabled:cursor-not-allowed disabled:opacity-40 sm:px-3"
         >
-          {isSyncing && <SyncSpinner />}
+          {isSyncing ? <SyncSpinner /> : <span aria-hidden="true">↻</span>}
           <span>{isSyncing ? "同期中..." : "同期"}</span>
-        </button>
-        <button
-          type="button"
-          data-testid="header-open-local-zip-button"
-          onClick={onOpenLocalZip}
-          className="touch-manipulation rounded-lg bg-indigo-500 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-indigo-400 transition-colors"
-        >
-          ローカル ZIP を開く
-        </button>
-        <button
-          type="button"
-          data-testid="copy-diagnostics-button"
-          onClick={onCopyDiagnostics}
-          className="touch-manipulation rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700 transition-colors"
-        >
-          診断ログをコピー
         </button>
         <button
           type="button"
           data-testid="header-settings-button"
           onClick={onOpenSettings}
-          className="touch-manipulation rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700 transition-colors"
+          className="inline-flex items-center gap-1 touch-manipulation rounded-lg border border-slate-700 bg-slate-900/90 px-2.5 py-1.5 text-xs font-medium text-slate-200 transition-colors hover:bg-slate-800 sm:px-3"
         >
-          設定
+          <span aria-hidden="true">⚙</span>
+          <span>設定</span>
         </button>
       </div>
     </header>
