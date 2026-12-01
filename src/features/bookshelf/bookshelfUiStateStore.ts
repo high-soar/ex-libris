@@ -10,22 +10,54 @@ export interface SeriesDetailScrollState {
   readonly scrollY: number;
 }
 
+export type BookshelfViewMode =
+  | { readonly kind: "entrance" }
+  | { readonly kind: "wing"; readonly rootFolderId: string }
+  | {
+      readonly kind: "all-filtered";
+      readonly returnToEntranceOnClear: boolean;
+    };
+
+export interface SetSearchDraftFilterOptions {
+  readonly markEdited?: boolean;
+}
+
+export const INITIAL_BOOKSHELF_VIEW_MODE: BookshelfViewMode = {
+  kind: "entrance",
+};
+
 export interface BookshelfUiState {
+  readonly viewMode: BookshelfViewMode;
+  readonly entranceScrollY: number;
+  readonly wingScrollY: number;
   readonly scrollY: number;
   readonly sortOrder: BookshelfSortOrder;
   readonly selectedCollectionId: string | null;
   readonly seriesDetailScroll: SeriesDetailScrollState | null;
   readonly appliedFilter: BookshelfFilterCriteria;
   readonly searchDraftFilter: BookshelfFilterCriteria;
+  readonly hasSearchDraftEdits: boolean;
   readonly saveScrollY: (scrollY: number) => void;
   readonly clearScrollY: () => void;
+  readonly enterWing: (
+    rootFolderId: string,
+    nextAppliedFilter?: BookshelfFilterCriteria,
+  ) => void;
+  readonly enterAllFiltered: (
+    criteria: BookshelfFilterCriteria,
+    returnToEntranceOnClear: boolean,
+  ) => void;
+  readonly returnToEntrance: () => void;
   readonly setSortOrder: (sortOrder: BookshelfSortOrder) => void;
   readonly setSelectedCollectionId: (collectionId: string | null) => void;
   readonly saveSeriesDetailScroll: (seriesId: string, scrollY: number) => void;
   readonly clearSeriesDetailScroll: () => void;
   readonly setAppliedFilter: (filter: BookshelfFilterCriteria) => void;
   readonly clearAppliedFilter: () => void;
-  readonly setSearchDraftFilter: (filter: BookshelfFilterCriteria) => void;
+  readonly setSearchDraftFilter: (
+    filter: BookshelfFilterCriteria,
+    options?: SetSearchDraftFilterOptions,
+  ) => void;
   readonly resetSearchFilters: () => void;
 }
 
@@ -53,17 +85,30 @@ function cloneFilterCriteria(
 }
 
 export const useBookshelfUiStateStore = create<BookshelfUiState>((set) => ({
+  viewMode: INITIAL_BOOKSHELF_VIEW_MODE,
+  entranceScrollY: 0,
+  wingScrollY: 0,
   scrollY: 0,
   sortOrder: "lastReadDesc",
   selectedCollectionId: null,
   seriesDetailScroll: null,
   appliedFilter: EMPTY_BOOKSHELF_FILTER_CRITERIA,
   searchDraftFilter: EMPTY_BOOKSHELF_FILTER_CRITERIA,
+  hasSearchDraftEdits: false,
   saveScrollY: (scrollY: number) => {
     set({ scrollY: normalizeScrollY(scrollY) });
   },
   clearScrollY: () => {
     set({ scrollY: 0 });
+  },
+  enterWing: () => {
+    throw new Error("Not implemented");
+  },
+  enterAllFiltered: () => {
+    throw new Error("Not implemented");
+  },
+  returnToEntrance: () => {
+    throw new Error("Not implemented");
   },
   setSortOrder: (sortOrder: BookshelfSortOrder) => {
     set({ sortOrder });
@@ -106,11 +151,15 @@ export const useBookshelfUiStateStore = create<BookshelfUiState>((set) => ({
 
 export function resetBookshelfUiState(): void {
   useBookshelfUiStateStore.setState({
+    viewMode: INITIAL_BOOKSHELF_VIEW_MODE,
+    entranceScrollY: 0,
+    wingScrollY: 0,
     scrollY: 0,
     sortOrder: "lastReadDesc",
     selectedCollectionId: null,
     seriesDetailScroll: null,
     appliedFilter: EMPTY_BOOKSHELF_FILTER_CRITERIA,
     searchDraftFilter: EMPTY_BOOKSHELF_FILTER_CRITERIA,
+    hasSearchDraftEdits: false,
   });
 }
