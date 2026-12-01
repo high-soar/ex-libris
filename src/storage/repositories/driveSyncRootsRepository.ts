@@ -1,5 +1,7 @@
 import { ExLibrisDatabase, db } from "../db";
-import type { DriveSyncRootRecord } from "../types";
+import type { DriveSyncRootRecord, UpdateWingSettingsInput } from "../types";
+
+export type { UpdateWingSettingsInput };
 
 export interface UpsertDriveSyncRootInput {
   readonly folderId: string;
@@ -18,6 +20,10 @@ export interface DriveSyncRootsRepository {
   setMetadataFetchEnabled(
     folderId: string,
     enabled: boolean,
+  ): Promise<DriveSyncRootRecord | null>;
+  updateWingSettings(
+    folderId: string,
+    input: UpdateWingSettingsInput,
   ): Promise<DriveSyncRootRecord | null>;
   removeRoot(folderId: string): Promise<void>;
 }
@@ -40,6 +46,12 @@ export function isValidDriveSyncRootRecord(
     Number.isFinite(record.updatedAt) &&
     (record.deletedAt === null || Number.isFinite(record.deletedAt))
   );
+}
+
+export function normalizeDriveSyncRootRecordOnRead(
+  record: DriveSyncRootRecord,
+): DriveSyncRootRecord | null {
+  return isValidDriveSyncRootRecord(record) ? record : null;
 }
 
 export function compareDriveSyncRootsAsc(
@@ -161,6 +173,9 @@ export class DexieDriveSyncRootsRepository implements DriveSyncRootsRepository {
           const nextRecord: DriveSyncRootRecord = {
             folderId,
             folderName,
+            displayName: null,
+            iconPreset: "manga",
+            themePreset: "amber",
             enabled: 1,
             metadataFetchEnabled: resolvedMetadataFetchEnabled,
             addedAt: validExisting !== null ? validExisting.addedAt : timestamp,
@@ -232,6 +247,15 @@ export class DexieDriveSyncRootsRepository implements DriveSyncRootsRepository {
         },
       );
     });
+  }
+
+  updateWingSettings(
+    folderId: string,
+    input: UpdateWingSettingsInput,
+  ): Promise<DriveSyncRootRecord | null> {
+    void folderId;
+    void input;
+    return Promise.resolve(null);
   }
 
   removeRoot(folderId: string): Promise<void> {

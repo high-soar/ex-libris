@@ -123,6 +123,9 @@ function makeRoot(
   return {
     folderId,
     folderName,
+    displayName: null,
+    iconPreset: "manga",
+    themePreset: "amber",
     enabled: 1,
     metadataFetchEnabled: 0,
     addedAt: now,

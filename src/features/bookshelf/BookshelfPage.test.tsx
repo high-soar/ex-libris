@@ -247,6 +247,7 @@ function createMockDriveSyncRootsRepo(
     upsertRoot: vi.fn(),
     setEnabled: vi.fn(async () => null),
     setMetadataFetchEnabled: vi.fn(async () => null),
+    updateWingSettings: vi.fn(async () => null),
     removeRoot: vi.fn(async () => undefined),
     ...overrides,
   };
@@ -1740,6 +1741,9 @@ describe("BookshelfPage", () => {
     const root1: DriveSyncRootRecord = {
       folderId: "root-1",
       folderName: "Comics",
+      displayName: null,
+      iconPreset: "manga",
+      themePreset: "amber",
       enabled: 1,
       metadataFetchEnabled: 1,
       addedAt: 1_730_000_000_000,
@@ -1749,6 +1753,9 @@ describe("BookshelfPage", () => {
     const rootDisabled: DriveSyncRootRecord = {
       folderId: "root-disabled",
       folderName: "Disabled",
+      displayName: null,
+      iconPreset: "manga",
+      themePreset: "amber",
       enabled: 0,
       metadataFetchEnabled: 1,
       addedAt: 1_730_000_000_000,
@@ -2159,6 +2166,9 @@ describe("BookshelfPage", () => {
             {
               folderId: "root-1",
               folderName: "Comics",
+              displayName: null,
+              iconPreset: "manga" as const,
+              themePreset: "amber" as const,
               enabled: 1 as const,
               metadataFetchEnabled: 1 as const,
               addedAt: 1,
@@ -2352,6 +2362,9 @@ describe("BookshelfPage", () => {
             {
               folderId: "root-1",
               folderName: "Comics",
+              displayName: null,
+              iconPreset: "manga" as const,
+              themePreset: "amber" as const,
               enabled: 1 as const,
               metadataFetchEnabled: 1 as const,
               addedAt: 1,
@@ -2515,6 +2528,9 @@ describe("BookshelfPage", () => {
             {
               folderId: "root-1",
               folderName: "マンガ本棚",
+              displayName: null,
+              iconPreset: "manga" as const,
+              themePreset: "amber" as const,
               enabled: 1 as const,
               metadataFetchEnabled: 1 as const,
               addedAt: 1,
@@ -2524,6 +2540,9 @@ describe("BookshelfPage", () => {
             {
               folderId: "root-2",
               folderName: "SF棚",
+              displayName: null,
+              iconPreset: "manga" as const,
+              themePreset: "amber" as const,
               enabled: 1 as const,
               metadataFetchEnabled: 1 as const,
               addedAt: 2,
@@ -2760,6 +2779,9 @@ describe("BookshelfPage", () => {
             {
               folderId: "root-1",
               folderName: "マンガ本棚",
+              displayName: null,
+              iconPreset: "manga" as const,
+              themePreset: "amber" as const,
               enabled: 1 as const,
               metadataFetchEnabled: 1 as const,
               addedAt: 1,
@@ -2869,6 +2891,9 @@ describe("BookshelfPage", () => {
             {
               folderId: "root-active",
               folderName: "有効棚",
+              displayName: null,
+              iconPreset: "manga" as const,
+              themePreset: "amber" as const,
               enabled: 1 as const,
               metadataFetchEnabled: 1 as const,
               addedAt: 1,
@@ -2878,6 +2903,9 @@ describe("BookshelfPage", () => {
             {
               folderId: "root-disabled",
               folderName: "無効棚",
+              displayName: null,
+              iconPreset: "manga" as const,
+              themePreset: "amber" as const,
               enabled: 0 as const,
               metadataFetchEnabled: 1 as const,
               addedAt: 2,
@@ -2946,6 +2974,9 @@ describe("BookshelfPage", () => {
             {
               folderId: "root-active",
               folderName: "有効棚",
+              displayName: null,
+              iconPreset: "manga" as const,
+              themePreset: "amber" as const,
               enabled: 1 as const,
               metadataFetchEnabled: 1 as const,
               addedAt: 1,
@@ -3002,6 +3033,9 @@ describe("BookshelfPage", () => {
             {
               folderId: "root-1",
               folderName: "Comics",
+              displayName: null,
+              iconPreset: "manga" as const,
+              themePreset: "amber" as const,
               enabled: 1 as const,
               metadataFetchEnabled: 1 as const,
               addedAt: 1,
@@ -3246,6 +3280,9 @@ describe("BookshelfPage", () => {
             {
               folderId: "root-1",
               folderName: "Comics",
+              displayName: null,
+              iconPreset: "manga" as const,
+              themePreset: "amber" as const,
               enabled: 1 as const,
               metadataFetchEnabled: 1 as const,
               addedAt: 1,
@@ -3461,6 +3498,9 @@ describe("BookshelfPage", () => {
             {
               folderId: "root-1",
               folderName: "Comics",
+              displayName: null,
+              iconPreset: "manga" as const,
+              themePreset: "amber" as const,
               enabled: 1 as const,
               metadataFetchEnabled: 1 as const,
               addedAt: 1,
@@ -3679,6 +3719,9 @@ describe("BookshelfPage", () => {
             {
               folderId: "root-1",
               folderName: "Comics",
+              displayName: null,
+              iconPreset: "manga" as const,
+              themePreset: "amber" as const,
               enabled: 1 as const,
               metadataFetchEnabled: 1 as const,
               addedAt: 1,
@@ -3768,6 +3811,9 @@ describe("BookshelfPage", () => {
             {
               folderId: "root-1",
               folderName: "Comics",
+              displayName: null,
+              iconPreset: "manga" as const,
+              themePreset: "amber" as const,
               enabled: 1 as const,
               metadataFetchEnabled: 1 as const,
               addedAt: 1,

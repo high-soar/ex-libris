@@ -139,6 +139,9 @@ function createRoot(
   return {
     folderId: "root-1",
     folderName: "Comics",
+    displayName: null,
+    iconPreset: "manga",
+    themePreset: "amber",
     enabled: 1,
     metadataFetchEnabled: 1,
     addedAt: 1_730_000_000_000,
@@ -647,6 +650,7 @@ describe("SeriesDetailPage", () => {
         upsertRoot: vi.fn(),
         setEnabled: vi.fn(),
         setMetadataFetchEnabled: vi.fn(),
+        updateWingSettings: vi.fn(),
         removeRoot: vi.fn(),
       },
     });

@@ -40,6 +40,9 @@ function makeRoot(
   return {
     folderId: "root-on",
     folderName: "商業コミック",
+    displayName: null,
+    iconPreset: "manga",
+    themePreset: "amber",
     enabled: 1,
     metadataFetchEnabled: 1,
     addedAt: 1_000,

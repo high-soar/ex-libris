@@ -55,6 +55,9 @@ function createSampleRoot(folderId = "folder-1"): DriveSyncRootRecord {
   return {
     folderId,
     folderName: "Comics",
+    displayName: null,
+    iconPreset: "manga",
+    themePreset: "amber",
     enabled: 1,
     metadataFetchEnabled: 1,
     addedAt: 1000,

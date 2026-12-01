@@ -104,6 +104,9 @@ function createSampleRoot(
   return {
     folderId: "folder-comics",
     folderName: "Comics",
+    displayName: null,
+    iconPreset: "manga",
+    themePreset: "amber",
     enabled: 1,
     metadataFetchEnabled: 1,
     addedAt: 1_730_000_000_000,
@@ -161,6 +164,14 @@ function createMockSyncRootsRepo(
     ),
     setMetadataFetchEnabled: vi.fn(async (folderId, enabled) =>
       createSampleRoot({ folderId, metadataFetchEnabled: enabled ? 1 : 0 }),
+    ),
+    updateWingSettings: vi.fn(async (folderId, input) =>
+      createSampleRoot({
+        folderId,
+        displayName: input.displayName,
+        iconPreset: input.iconPreset,
+        themePreset: input.themePreset,
+      }),
     ),
     removeRoot: vi.fn(async () => undefined),
     ...overrides,

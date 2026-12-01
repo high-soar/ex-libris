@@ -4831,6 +4831,9 @@ describe("ReaderPage", () => {
     const activeRoot: DriveSyncRootRecord = {
       folderId: "root-1",
       folderName: "Comics",
+      displayName: null,
+      iconPreset: "manga",
+      themePreset: "amber",
       enabled: 1,
       metadataFetchEnabled: 1,
       addedAt: 1_730_000_000_000,
@@ -5009,6 +5012,9 @@ describe("ReaderPage", () => {
     const activeRoot: DriveSyncRootRecord = {
       folderId: "root-1",
       folderName: "Comics",
+      displayName: null,
+      iconPreset: "manga",
+      themePreset: "amber",
       enabled: 1,
       metadataFetchEnabled: 1,
       addedAt: 1_730_000_000_000,
@@ -5220,6 +5226,9 @@ describe("ReaderPage", () => {
     const activeRoot: DriveSyncRootRecord = {
       folderId: "root-1",
       folderName: "Comics",
+      displayName: null,
+      iconPreset: "manga",
+      themePreset: "amber",
       enabled: 1,
       metadataFetchEnabled: 1,
       addedAt: 1_730_000_000_000,
@@ -5505,6 +5514,9 @@ describe("ReaderPage", () => {
     const activeRoot: DriveSyncRootRecord = {
       folderId: "root-1",
       folderName: "Comics",
+      displayName: null,
+      iconPreset: "manga",
+      themePreset: "amber",
       enabled: 1,
       metadataFetchEnabled: 1,
       addedAt: 1_730_000_000_000,

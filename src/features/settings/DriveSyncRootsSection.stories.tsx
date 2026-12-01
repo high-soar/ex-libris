@@ -6,6 +6,9 @@ const MIXED_SYNC_ROOTS: readonly DriveSyncRootRecord[] = [
   {
     folderId: "1AbCdEfGhIjKlMnOpQrStUvWxYz",
     folderName: "自炊マンガ（完結）",
+    displayName: null,
+    iconPreset: "manga",
+    themePreset: "amber",
     enabled: 1,
     metadataFetchEnabled: 1,
     addedAt: 1_730_000_000_000,
@@ -15,6 +18,9 @@ const MIXED_SYNC_ROOTS: readonly DriveSyncRootRecord[] = [
   {
     folderId: "2ZyXwVuTsRqPoNmLkJiHgFeDcBa",
     folderName: "週刊誌・定期購読フォルダ（長期タイトル確認用のサンプル表示）",
+    displayName: null,
+    iconPreset: "manga",
+    themePreset: "amber",
     enabled: 0,
     metadataFetchEnabled: 0,
     addedAt: 1_730_000_100_000,
