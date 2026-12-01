@@ -51,6 +51,10 @@ related_tests:
   - src/features/bookshelf/CollectionManagerModal.test.tsx
   - src/features/bookshelf/DriveSetupBanner.test.tsx
   - src/features/bookshelf/DriveSyncEmptyState.test.tsx
+  - src/features/bookshelf/LibraryBreadcrumbBar.test.tsx
+  - src/features/bookshelf/LibraryLocalArchiveCard.test.tsx
+  - src/features/bookshelf/LibraryQuickResumeBar.test.tsx
+  - src/features/bookshelf/LibraryWingGateList.test.tsx
   - src/features/bookshelf/LocalArchiveEmptyState.test.tsx
   - src/features/bookshelf/RecentLocalHistorySection.test.tsx
   - src/features/bookshelf/SeriesCard.test.tsx
@@ -62,6 +66,7 @@ related_tests:
   - src/shared/bookshelf/collectionFilterCodec.test.ts
   - src/shared/bookshelf/collectionEvaluation.test.ts
   - src/shared/bookshelf/seriesOrdering.test.ts
+  - src/shared/bookshelf/wingTheme.test.ts
   - src/shared/sync/coverExtractionStateStore.test.ts
   - src/shared/sync/driveSyncStateStore.test.ts
   - src/shared/ui/CoverThumbnail.test.tsx
@@ -82,6 +87,7 @@ related_tests:
   - test/it/metadata-enrichment.spec.ts
   - test/it/bookshelf-search-sort.spec.ts
   - test/it/bookshelf-collections.spec.ts
+  - test/it/library-entrance.spec.ts
 ---
 
 # 仮想本棚ホーム画面仕様書（`SCR-01`: Bookshelf）

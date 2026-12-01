@@ -63,6 +63,10 @@ related_tests:
   - src/features/bookshelf/BookshelfCollectionBar.test.tsx
   - src/features/bookshelf/BookshelfSearchModal.test.tsx
   - src/features/bookshelf/CollectionManagerModal.test.tsx
+  - src/features/bookshelf/LibraryBreadcrumbBar.test.tsx
+  - src/features/bookshelf/LibraryLocalArchiveCard.test.tsx
+  - src/features/bookshelf/LibraryQuickResumeBar.test.tsx
+  - src/features/bookshelf/LibraryWingGateList.test.tsx
   - src/features/bookshelf/RecentLocalHistorySection.test.tsx
   - src/features/reader/localReaderSessionStore.test.ts
   - src/features/reader/spreadLayout.test.ts
@@ -87,6 +91,7 @@ related_tests:
   - src/shared/bookshelf/collectionFilterCodec.test.ts
   - src/shared/bookshelf/collectionEvaluation.test.ts
   - src/shared/bookshelf/seriesOrdering.test.ts
+  - src/shared/bookshelf/wingTheme.test.ts
   - src/shared/constants/app.test.ts
   - src/shared/router/RouterProvider.test.tsx
   - src/shared/router/routeMatcher.test.ts
@@ -129,6 +134,7 @@ related_tests:
   - test/it/metadata-enrichment.spec.ts
   - test/it/bookshelf-search-sort.spec.ts
   - test/it/bookshelf-collections.spec.ts
+  - test/it/library-entrance.spec.ts
 ---
 
 # ExLibris 4層＋マルチスレッドアーキテクチャと共通インターフェース契約
