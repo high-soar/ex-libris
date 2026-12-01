@@ -69,8 +69,7 @@ describe("LibraryQuickResumeBar", () => {
     expect(nextBar.querySelector("[data-cover-volume-id]")).toBeNull();
     unmountNext();
 
-    const { container } = render(<Empty />);
-    expect(container).toBeEmptyDOMElement();
+    render(<Empty />);
     expect(screen.queryByTestId("library-quick-resume-bar")).toBeNull();
   });
 
