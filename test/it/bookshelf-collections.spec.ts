@@ -16,10 +16,18 @@ import type {
 } from "../../src/storage/types";
 import {
   buildSyntheticThreePageArchive,
+  enterWingFromEntrance,
   resetTestDatabase,
   trackPageErrors,
   waitForServicesReady,
 } from "./helpers";
+
+async function openAllWingsView(page: Page): Promise<void> {
+  await expect(page.getByTestId("library-entrance-view")).toBeVisible();
+  await page.getByTestId("header-search-button").click();
+  await page.getByTestId("bookshelf-search-apply-button").click();
+  await expect(page.getByTestId("library-breadcrumb-bar")).toBeVisible();
+}
 
 const CORS_HEADERS = {
   "Access-Control-Allow-Origin": "*",
@@ -397,6 +405,7 @@ test.describe("SCN-09: カスタム / スマートコレクション基盤・SCR
     });
     await page.reload();
     await waitForServicesReady(page);
+    await enterWingFromEntrance(page);
     await expect(page.getByTestId("bookshelf-series-count")).toHaveText(
       "全 2 作品 / 2 冊",
     );
@@ -470,6 +479,7 @@ test.describe("SCN-09: カスタム / スマートコレクション基盤・SCR
     // 6. リロード後の永続化確認
     await page.reload();
     await waitForServicesReady(page);
+    await enterWingFromEntrance(page);
     await expect(page.getByTestId("collection-pill")).toHaveCount(3);
     expect(await getCollectionPillNames(page)).toEqual([
       "週末イッキ読み",
@@ -494,6 +504,7 @@ test.describe("SCN-09: カスタム / スマートコレクション基盤・SCR
     }, targetCollectionId);
     await page.reload();
     await waitForServicesReady(page);
+    await enterWingFromEntrance(page);
 
     const reloadedTargetPill = page.locator(
       `[data-testid="collection-pill"][data-collection-id="${targetCollectionId}"]`,
@@ -556,6 +567,7 @@ test.describe("SCN-09: カスタム / スマートコレクション基盤・SCR
     // リロード後も削除状態が永続化
     await page.reload();
     await waitForServicesReady(page);
+    await enterWingFromEntrance(page);
     await expect(page.getByTestId("collection-pill")).toHaveCount(2);
     expect(await getCollectionPillNames(page)).toEqual([
       "週末イッキ読み",
@@ -604,6 +616,7 @@ test.describe("SCN-09: カスタム / スマートコレクション基盤・SCR
     });
     await page.reload();
     await waitForServicesReady(page);
+    await enterWingFromEntrance(page);
 
     // 1. SCR-01 -> SCR-02 (TR-01)
     await page
@@ -677,6 +690,7 @@ test.describe("SCN-09: カスタム / スマートコレクション基盤・SCR
     // 5. SCR-01 へ復帰（TR-05）→ ピルバー件数バッジ完全一致検証（R1-15）＆絞り込み
     await page.getByTestId("series-detail-back-button").click();
     await expect(page).toHaveURL(/\/$/);
+    await enterWingFromEntrance(page);
 
     const masterpiecePill = page.locator(
       '[data-testid="collection-pill"][data-collection-id="col-masterpiece"]',
@@ -795,6 +809,7 @@ test.describe("SCN-09: カスタム / スマートコレクション基盤・SCR
     });
     await page.reload();
     await waitForServicesReady(page);
+    await openAllWingsView(page);
 
     // 1. BookshelfSearchModal: 空条件時は「スマート棚として保存」が disabled
     await page.getByTestId("header-search-button").click();
@@ -933,6 +948,7 @@ test.describe("SCN-09: カスタム / スマートコレクション基盤・SCR
     });
     await page.reload();
     await waitForServicesReady(page);
+    await openAllWingsView(page);
 
     // Object.prototype が汚染されていないこと
     const isPolluted = await page.evaluate(
@@ -1107,6 +1123,7 @@ test.describe("SCN-09: カスタム / スマートコレクション基盤・SCR
     });
     await page.reload();
     await waitForServicesReady(page);
+    await enterWingFromEntrance(page);
 
     const bookshelfMain = page.getByTestId("bookshelf-main-content");
     const manageBtn = page.getByTestId("bookshelf-manage-collections-button");
@@ -1300,7 +1317,19 @@ test.describe("SCN-09: カスタム / スマートコレクション基盤・SCR
     expect(minimizeAfterEditModalBack).toBe(0);
     await expect(manageBtn).toBeFocused();
 
-    // モーダル閉鎖後の SCR-01 再戻る → 優先度 5 minimizeApp()
+    // モーダル閉鎖後の SCR-01 再戻る → 優先度 4.5 で L0 エントランスへ復帰（minimizeApp 未呼出）、L0 での再戻るで優先度 5 minimizeApp()
+    const minimizeAfterLayerBack = await page.evaluate(async () => {
+      const bridge = window.__exLibrisServices?.appBridge as
+        MockAppBridge | undefined;
+      if (!bridge) {
+        throw new Error("MockAppBridge is not available");
+      }
+      await bridge.triggerBackButton();
+      return bridge.getMinimizeAppCallCount();
+    });
+    expect(minimizeAfterLayerBack).toBe(0);
+    await expect(page.getByTestId("library-entrance-view")).toBeVisible();
+
     const minimizeAfterAllClosed = await page.evaluate(async () => {
       const bridge = window.__exLibrisServices?.appBridge as
         MockAppBridge | undefined;
@@ -1313,6 +1342,7 @@ test.describe("SCN-09: カスタム / スマートコレクション基盤・SCR
     expect(minimizeAfterAllClosed).toBe(1);
 
     // D) SCR-02 SeriesCollectionsModal: inert + Escape / バックドロップ / ハードウェア戻る優先度 2 + フォーカス復帰 + 保存中優先度 1 (popstate含む)
+    await enterWingFromEntrance(page);
     await page
       .locator('[data-testid="series-card"][data-series-id="s-back-1"]')
       .getByTestId("series-card-open-detail")
@@ -1616,6 +1646,7 @@ test.describe("SCN-09: カスタム / スマートコレクション基盤・SCR
 
     await page.reload();
     await waitForServicesReady(page);
+    await openAllWingsView(page);
     await expect(page.getByTestId("bookshelf-series-count")).toHaveText(
       "全 500 作品 / 5000 冊",
       { timeout: 15_000 },

@@ -12,6 +12,7 @@ import {
   buildSyntheticShaderTestArchive,
   buildSyntheticThreePageArchive,
   buildSyntheticZip64Archive,
+  copyDiagnosticsViaSettings,
   deleteReadingProgressRecord,
   readPngCenterPixel,
   readPngHorizontalContrastRange,
@@ -634,13 +635,8 @@ test.describe("SCN-02: ローカルZIP/CBZストリーミングリーダー結�
     await expect(page).toHaveURL(/\/$/);
     await expect(page.getByTestId("bookshelf-empty")).toBeVisible();
 
-    await page.getByTestId("copy-diagnostics-button").click();
-    await expect
-      .poll(async () => page.evaluate(() => navigator.clipboard.readText()))
-      .toContain("fromIndexCache=false");
-    const firstReport = await page.evaluate(() =>
-      navigator.clipboard.readText(),
-    );
+    const firstReport = await copyDiagnosticsViaSettings(page);
+    expect(firstReport).toContain("fromIndexCache=false");
     expect(firstReport).toMatch(
       /\[\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z\] \[INFO\] \[reader\] Central Directory解析でアーカイブを開きました \| local:cache-0rtt\.cbz:\d+ \(pages=3, fromIndexCache=false\)/,
     );
@@ -689,12 +685,9 @@ test.describe("SCN-02: ローカルZIP/CBZストリーミングリーダー結�
 
     await page.keyboard.press("Escape");
     await expect(page).toHaveURL(/\/$/);
-    await page.getByTestId("copy-diagnostics-button").click();
-    await expect
-      .poll(async () => page.evaluate(() => navigator.clipboard.readText()))
-      .toContain("目次キャッシュからアーカイブを開きました (0RTT)");
-    const secondReport = await page.evaluate(() =>
-      navigator.clipboard.readText(),
+    const secondReport = await copyDiagnosticsViaSettings(page);
+    expect(secondReport).toContain(
+      "目次キャッシュからアーカイブを開きました (0RTT)",
     );
     expect(secondReport).toContain(
       `${cacheKey} (pages=3, fromIndexCache=true)`,
@@ -842,11 +835,7 @@ test.describe("SCN-02: ローカルZIP/CBZストリーミングリーダー結�
 
     await page.keyboard.press("Escape");
     await expect(page).toHaveURL(/\/$/);
-    await page.getByTestId("copy-diagnostics-button").click();
-    await expect
-      .poll(async () => page.evaluate(() => navigator.clipboard.readText()))
-      .toContain("# ExLibris Diagnostic Report");
-    const report = await page.evaluate(() => navigator.clipboard.readText());
+    const report = await copyDiagnosticsViaSettings(page);
     expect(report).not.toContain("[ERROR]");
 
     expect(pageErrors).toEqual([]);
@@ -1445,11 +1434,7 @@ test.describe("SCN-02: ローカルZIP/CBZストリーミングリーダー結�
     // '/' 復帰後に診断ログをコピーし、[WARN] [webgl2] MAX_TEXTURE_SIZE が記録され [ERROR] が無いことを確認
     await page.keyboard.press("Escape");
     await expect(page).toHaveURL(/\/$/);
-    await page.getByTestId("copy-diagnostics-button").click();
-    await expect
-      .poll(async () => page.evaluate(() => navigator.clipboard.readText()))
-      .toContain("# ExLibris Diagnostic Report");
-    const report = await page.evaluate(() => navigator.clipboard.readText());
+    const report = await copyDiagnosticsViaSettings(page);
     expect(report).toContain("[WARN]");
     expect(report).toContain("[webgl2]");
     expect(report).toContain("MAX_TEXTURE_SIZE");
@@ -2377,11 +2362,10 @@ test.describe("SCN-02: ローカルZIP/CBZストリーミングリーダー結�
 
     await page.keyboard.press("Escape");
     await expect(page).toHaveURL(/\/$/);
-    await page.getByTestId("copy-diagnostics-button").click();
-    await expect
-      .poll(async () => page.evaluate(() => navigator.clipboard.readText()))
-      .toContain("[WARN] [webgl2] WebGL2 コンテキストがロストしました");
-    const report = await page.evaluate(() => navigator.clipboard.readText());
+    const report = await copyDiagnosticsViaSettings(page);
+    expect(report).toContain(
+      "[WARN] [webgl2] WebGL2 コンテキストがロストしました",
+    );
     expect(report).not.toContain("[ERROR]");
 
     expect(pageErrors).toEqual([]);

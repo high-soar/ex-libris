@@ -9,7 +9,7 @@ import {
 } from "./helpers";
 
 test.describe("SCN-01: 初期シェル起動・WebGL2環境・診断ログ・ローカルZIP導線検証", () => {
-  test("初期シェルがゼロコンフィグで起動しWebGL2コンテキスト・診断ログコピー・ヘッダーCTAからのfilechooser非対応拡張子警告が動作すること", async ({
+  test("初期シェルがゼロコンフィグで起動しWebGL2コンテキスト・空状態CTAからのfilechooser非対応拡張子警告・SCR-04経由の診断ログコピーが動作すること", async ({
     context,
     page,
   }) => {
@@ -32,9 +32,13 @@ test.describe("SCN-01: 初期シェル起動・WebGL2環境・診断ログ・ロ
     await expect(page.getByTestId("recent-local-history-section")).toHaveCount(
       0,
     );
-    await expect(
-      page.getByTestId("header-open-local-zip-button"),
-    ).toBeVisible();
+    await expect(page.getByTestId("header-entrance-button")).toHaveCount(0);
+    await expect(page.getByTestId("header-open-local-zip-button")).toHaveCount(
+      0,
+    );
+    await expect(page.getByTestId("copy-diagnostics-button")).toHaveCount(0);
+    await expect(page.getByTestId("header-search-button")).toBeVisible();
+    await expect(page.getByTestId("header-sync-drive-button")).toBeVisible();
     await expect(page.getByTestId("header-settings-button")).toBeVisible();
     await expect(page.getByTestId("open-local-zip-button")).toBeVisible();
 
@@ -52,23 +56,11 @@ test.describe("SCN-01: 初期シェル起動・WebGL2環境・診断ログ・ロ
     });
     expect(hasWebGL2).toBe(true);
 
-    await page.getByTestId("copy-diagnostics-button").click();
-    await expect(page.getByTestId("copy-diagnostics-status")).toHaveText(
-      "診断ログをコピーしました",
-    );
-    const initialClipboardText = await page.evaluate(() =>
-      navigator.clipboard.readText(),
-    );
-    expect(initialClipboardText).toContain("# ExLibris Diagnostic Report");
-    expect(initialClipboardText).toContain(
-      "[INFO] [app] ExLibris shell initialized",
-    );
-
-    const [headerFileChooser] = await Promise.all([
+    const [cardFileChooser] = await Promise.all([
       page.waitForEvent("filechooser"),
-      page.getByTestId("header-open-local-zip-button").click(),
+      page.getByTestId("open-local-zip-button").click(),
     ]);
-    await headerFileChooser.setFiles({
+    await cardFileChooser.setFiles({
       name: "unsupported.pdf",
       mimeType: "application/pdf",
       buffer: Buffer.from("%PDF-1.4\n"),
@@ -82,7 +74,9 @@ test.describe("SCN-01: 初期シェル起動・WebGL2環境・診断ログ・ロ
       "対応形式は .zip または .cbz ファイルのみです",
     );
 
-    await page.getByTestId("copy-diagnostics-button").click();
+    await page.getByTestId("header-settings-button").click();
+    await expect(page).toHaveURL(/\/settings$/);
+    await page.getByTestId("settings-copy-diagnostics-button").click();
     await expect
       .poll(async () => page.evaluate(() => navigator.clipboard.readText()))
       .toContain("[WARN] [bookshelf] Unsupported archive extension");

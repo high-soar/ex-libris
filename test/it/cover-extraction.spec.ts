@@ -3,8 +3,10 @@ import { buildSyntheticZip } from "../../src/engine/zip/__fixtures__/zipBuilder"
 import {
   buildCorruptZipBytes,
   buildSyntheticThreePageArchive,
+  copyDiagnosticsViaSettings,
   createFileDataTransfer,
   createSyntheticPng,
+  enterWingFromEntrance,
   readPngCenterPixel,
   readZipIndexCacheRecord,
   resetTestDatabase,
@@ -552,6 +554,7 @@ test.describe("SCN-06: 2段優先度・表紙WebP自動抽出＆閲覧優先プ�
     await expect(page).toHaveURL(/\/$/);
     await expect(page.getByTestId("drive-sync-empty-state")).toBeVisible();
     await page.getByTestId("empty-state-sync-drive-button").click();
+    await enterWingFromEntrance(page);
     await expect(page.getByTestId("series-card")).toHaveCount(10);
 
     // 並び順をタイトル昇順（A, B が画面内最上段、G〜J が画面外最下段）へ変更
@@ -630,6 +633,7 @@ test.describe("SCN-06: 2段優先度・表紙WebP自動抽出＆閲覧優先プ�
     reloadGate.release();
     await page.reload();
     await waitForServicesReady(page);
+    await enterWingFromEntrance(page);
     await expect(page.getByTestId("series-card")).toHaveCount(10);
 
     // 全10巻が自動で ready に到達し、ツールバーの表紙ステータス行が非表示になること
@@ -787,6 +791,7 @@ test.describe("SCN-06: 2段優先度・表紙WebP自動抽出＆閲覧優先プ�
     );
     await page.getByTestId("settings-back-button").click();
     await expect(page).toHaveURL(/\/$/);
+    await enterWingFromEntrance(page);
 
     await expect(page.getByTestId("cover-thumbnail-image")).toBeVisible({
       timeout: 15_000,
@@ -825,8 +830,7 @@ test.describe("SCN-06: 2段優先度・表紙WebP自動抽出＆閲覧優先プ�
     // TR-08 復帰後に診断ログで fromIndexCache=true を確認
     await page.keyboard.press("Escape");
     await expect(page).toHaveURL(/\/$/);
-    await page.getByTestId("copy-diagnostics-button").click();
-    const diagText = await page.evaluate(() => navigator.clipboard.readText());
+    const diagText = await copyDiagnosticsViaSettings(page);
     expect(diagText).toContain(
       `目次キャッシュからアーカイブを開きました (0RTT) | ${cacheKey} (pages=3, fromIndexCache=true)`,
     );
@@ -912,6 +916,7 @@ test.describe("SCN-06: 2段優先度・表紙WebP自動抽出＆閲覧優先プ�
     );
     await page.getByTestId("settings-back-button").click();
     await expect(page).toHaveURL(/\/$/);
+    await enterWingFromEntrance(page);
     await expect(page.getByTestId("series-card")).toHaveCount(3);
 
     // 進行中表紙通信を順不同で確実に捕捉するため、読込対象巻 (preempt-op-1) 以外の最初の通信をゲート保持
@@ -1219,6 +1224,7 @@ test.describe("SCN-06: 2段優先度・表紙WebP自動抽出＆閲覧優先プ�
     );
     await page.getByTestId("settings-back-button").click();
     await expect(page).toHaveURL(/\/$/);
+    await enterWingFromEntrance(page);
     await expect(page.getByTestId("series-card")).toHaveCount(5);
 
     // 初期パス完了を待機: Rate Limit 2件は自動回復(ready)、破損/404 3件は error で停止

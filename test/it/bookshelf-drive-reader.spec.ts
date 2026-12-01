@@ -2,7 +2,9 @@ import { expect, test, type BrowserContext, type Page } from "@playwright/test";
 import type { MockAppBridge } from "../../src/bridges/app/mockAppBridge";
 import {
   buildSyntheticThreePageArchive,
+  copyDiagnosticsViaSettings,
   createFileDataTransfer,
+  enterWingFromEntrance,
   readPngCenterPixel,
   readReadingProgressRecord,
   readZipIndexCacheRecord,
@@ -348,8 +350,9 @@ test.describe("SCN-05: 仮想本棚・シリーズ詳細・Drive巻リーダー�
     });
     expect(lastSyncBeforeManual).toBeNull();
 
-    // SCR-01 DriveSyncEmptyState の「今すぐ同期」から初回フルスキャンを実行
+    // SCR-01 DriveSyncEmptyState の「今すぐ同期」から初回フルスキャンを実行 -> L0 書庫エントランスから入館
     await page.getByTestId("empty-state-sync-drive-button").click();
+    await enterWingFromEntrance(page);
     await expect(page.getByTestId("series-grid-section")).toBeVisible();
     await expect(page.getByTestId("drive-sync-empty-state")).toHaveCount(0);
     await expect(page.getByTestId("bookshelf-empty")).toHaveCount(0);
@@ -695,6 +698,10 @@ test.describe("SCN-05: 仮想本棚・シリーズ詳細・Drive巻リーダー�
 
     await page.getByTestId("settings-back-button").click();
     await expect(page).toHaveURL(/\/$/);
+    await expect(page.getByTestId("library-entrance-view")).toBeVisible();
+    await expect(page.getByTestId("library-wing-gate-card")).toHaveCount(2);
+    await page.getByTestId("header-search-button").click();
+    await page.getByTestId("bookshelf-search-apply-button").click();
     await expect(page.getByTestId("series-card")).toHaveCount(6);
 
     // 4軸ソート切替検証（全4軸で実カード並び順を検証）
@@ -1032,6 +1039,7 @@ test.describe("SCN-05: 仮想本棚・シリーズ詳細・Drive巻リーダー�
     );
     await page.getByTestId("settings-back-button").click();
     await expect(page).toHaveURL(/\/$/);
+    await enterWingFromEntrance(page);
 
     // TR-01: AKIRA カード本体タップで SCR-02 へ遷移（モバイル縦画面でピルバー分スクロールした遷移前位置を記録）
     const akiraCard = page
@@ -1153,8 +1161,7 @@ test.describe("SCN-05: 仮想本棚・シリーズ詳細・Drive巻リーダー�
     await expect
       .poll(() => page.evaluate(() => Math.round(window.scrollY)))
       .toBe(expectedBookshelfScrollY);
-    await page.getByTestId("copy-diagnostics-button").click();
-    const diagText = await page.evaluate(() => navigator.clipboard.readText());
+    const diagText = await copyDiagnosticsViaSettings(page);
     expect(diagText).toMatch(
       new RegExp(
         `\\[\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z\\] \\[INFO\\] \\[reader\\] Central Directory解析でアーカイブを開きました \\| ${cacheKey} \\(pages=3, fromIndexCache=false\\)`,
@@ -1199,6 +1206,7 @@ test.describe("SCN-05: 仮想本棚・シリーズ詳細・Drive巻リーダー�
       await bridge?.triggerBackButton();
     });
     await expect(page).toHaveURL(/\/$/);
+    await enterWingFromEntrance(page);
 
     // SCR-01 -> TR-01 -> SCR-02 -> TR-04 -> SCR-03
     const onePieceCard = page
@@ -1294,7 +1302,11 @@ test.describe("SCN-05: 仮想本棚・シリーズ詳細・Drive巻リーダー�
     );
     await page.getByTestId("settings-back-button").click();
     await expect(page).toHaveURL(/\/$/);
-    await expect(page.getByTestId("series-card")).toHaveCount(4);
+    await expect(page.getByTestId("library-entrance-view")).toBeVisible();
+    await expect(page.getByTestId("library-wing-gate-card")).toHaveCount(2);
+    await expect(
+      page.getByTestId("library-entrance-total-badge"),
+    ).toContainText("全 4 作品");
 
     const ids = await page.evaluate(async () => {
       const vol1 =
@@ -1358,6 +1370,8 @@ test.describe("SCN-05: 仮想本棚・シリーズ詳細・Drive巻リーダー�
 
     await page.getByTestId("settings-back-button").click();
     await expect(page).toHaveURL(/\/$/);
+    await expect(page.getByTestId("library-wing-gate-card")).toHaveCount(1);
+    await enterWingFromEntrance(page, "mock-folder-manga");
     await expect(page.getByTestId("series-card")).toHaveCount(1);
     await expect(page.getByTestId("series-card").first()).toContainText(
       "ジョジョの奇妙な冒険",
@@ -1389,7 +1403,7 @@ test.describe("SCN-05: 仮想本棚・シリーズ詳細・Drive巻リーダー�
     await page.getByTestId("series-detail-empty-back-button").click();
     await expect(page).toHaveURL(/\/$/);
 
-    // SCR-04 で Comics ルートを再有効化 -> SCR-01 に全 4 シリーズが復帰
+    // SCR-04 で Comics ルートを再有効化 -> L0 に 2 館復帰、Comics 館へ入館
     await page.getByTestId("header-settings-button").click();
     await expect(page).toHaveURL(/\/settings$/);
     await page
@@ -1400,7 +1414,12 @@ test.describe("SCN-05: 仮想本棚・シリーズ詳細・Drive巻リーダー�
     ).toHaveAttribute("aria-pressed", "true");
     await page.getByTestId("settings-back-button").click();
     await expect(page).toHaveURL(/\/$/);
-    await expect(page.getByTestId("series-card")).toHaveCount(4);
+    await expect(page.getByTestId("library-wing-gate-card")).toHaveCount(2);
+    await expect(
+      page.getByTestId("library-entrance-total-badge"),
+    ).toContainText("全 4 作品");
+    await enterWingFromEntrance(page, "mock-folder-comics");
+    await expect(page.getByTestId("series-card")).toHaveCount(3);
 
     // SCR-04 でログアウト -> SCR-01 で unauthenticated バナー + ローカル蔵書閲覧維持
     await page.getByTestId("header-settings-button").click();
@@ -1415,7 +1434,7 @@ test.describe("SCN-05: 仮想本棚・シリーズ詳細・Drive巻リーダー�
       "data-banner-kind",
       "unauthenticated",
     );
-    await expect(page.getByTestId("series-card")).toHaveCount(4);
+    await expect(page.getByTestId("series-card")).toHaveCount(3);
 
     // 未連携状態で SCR-01 クイック起動 (TR-02b) -> AUTH_REQUIRED + ホームへ戻る (TR-08)
     routeController.clearRequests();
