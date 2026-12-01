@@ -232,6 +232,11 @@ export function BookshelfSearchModal({
     !activeRoots.some((root) => root.folderId === criteria.rootFolderId)
       ? criteria.rootFolderId
       : null;
+  const availableTagSet = new Set(availableTags);
+  const missingSelectedTags = Array.from(
+    new Set(criteria.tags.filter((tag) => !availableTagSet.has(tag))),
+  );
+  const displayedTags = [...missingSelectedTags, ...availableTags];
   const previewItems = matchedItems.slice(0, SEARCH_MODAL_MAX_PREVIEW_ITEMS);
   const overflowCount = matchedItems.length - previewItems.length;
   const displayedSmartError = localSmartError ?? smartCollectionErrorMessage;
@@ -427,14 +432,15 @@ export function BookshelfSearchModal({
             })}
           </div>
 
-          {availableTags.length > 0 && (
+          {displayedTags.length > 0 && (
             <div
               role="group"
               aria-label="タグフィルタ"
               className="flex max-h-24 flex-wrap items-center gap-1.5 overflow-y-auto overscroll-contain rounded-lg border border-slate-800/80 bg-slate-950/40 p-1.5"
             >
-              {availableTags.map((tag) => {
+              {displayedTags.map((tag) => {
                 const isSelected = criteria.tags.includes(tag);
+                const isMissingTag = !availableTagSet.has(tag);
                 return (
                   <button
                     key={tag}
@@ -444,12 +450,14 @@ export function BookshelfSearchModal({
                     aria-pressed={isSelected}
                     onClick={() => handleToggleTag(tag)}
                     className={`touch-manipulation rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition-colors ${
-                      isSelected
-                        ? "border-amber-400/80 bg-amber-500/25 text-amber-100"
-                        : "border-slate-700 bg-slate-950/60 text-slate-300 hover:bg-slate-800"
+                      isMissingTag
+                        ? "border-rose-400/80 bg-rose-500/20 text-rose-100"
+                        : isSelected
+                          ? "border-amber-400/80 bg-amber-500/25 text-amber-100"
+                          : "border-slate-700 bg-slate-950/60 text-slate-300 hover:bg-slate-800"
                     }`}
                   >
-                    #{tag}
+                    {isMissingTag ? `#${tag}（該当なし）` : `#${tag}`}
                   </button>
                 );
               })}
