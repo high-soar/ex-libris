@@ -2,7 +2,7 @@
 type: spec-engine
 title: "2段優先度・表紙 WebP 自動抽出スケジューラ ＆ 閲覧優先プリエンプション仕様書"
 description: "専用 cover.worker（長辺350px WebP縮小・即時 bitmap.close()）、CoverExtractionSchedulerCore（viewport-high 即時優先＋background-low 最大2冊/秒）、zipIndexCache 0RTT共有・自己修復、429/403指数バックオフ、およびSCR-03/Drive同期プリエンプションの正本"
-status: "Review (#127)"
+status: "Review (#128)"
 updated: "2026-12-01"
 tags:
   [
@@ -219,8 +219,8 @@ export interface CoverExtractionScheduler {
      1. **第 1 優先（シリーズ代表表紙巻）**: 有効シリーズ一覧（`src/shared/bookshelf/seriesOrdering.ts` の `sortSeriesItems(..., "lastReadDesc")` 順）の各代表表紙巻（`resolveRepresentativeVolumeNonEmpty` により `representativeVolumeId` が所属有効巻内にあればその巻、なければ先頭巻）のうち `coverStatus === "pending"` のもの。
      2. **第 2 優先（残りの収録巻）**: 上記以外の `coverStatus === "pending"` 有効巻（所属シリーズの並び順 → `compareVolumesForDisplay` 昇順。所属シリーズ未解決の孤立有効巻がある場合は末尾に `compareVolumesForDisplay` 昇順で付加）。
 3. **`viewport-high`（画面内即時優先）への昇格・画面外降格・動的再監視境界**:
-   - `SCR-01`（L0 書庫エントランスで `pending` の `LibraryQuickResumeBar` 対象巻・`LibraryWingGateList` 最大 3 冊プレビュー代表巻、および館内／全館絞り込みビューで代表表紙が `pending` の `SeriesCard`）および `SCR-02`（`pending` の `SeriesSummaryCard` 代表巻・`SeriesVolumeListSection` 各巻行）は、`useViewportVolumeObserver`（`IntersectionObserver` `rootMargin: "200px 0px"`、`typeof IntersectionObserver === "undefined"` の JSDOM 等では安全に no-op フォールバック）で可視集合を検知し、`setViewportVolumeIds(screen, visibleIds)` へ通知する。
-   - **動的属性変化およびレイヤー切替（`scanKey`）への追従**: 初回非同期読込完了・ソート変更・`pending -> ready/error` 完了・`error -> pending` 再試行により描画中の `pending` 巻 ID リストが変化した際、およびオプショナル `scanKey`（`SCR-01` の L0 ↔ 館内 / 全館絞り込み切替など、`pending` 巻 ID 集合が同一のまま DOM 構造が差し替わるケース）が変化した際、`useViewportVolumeObserver` はコンテナ配下の `data-cover-volume-id` 要素群を再走査して監視対象を更新し、`pending` 対象外になった ID を可視集合から即時除外して通知する（アンマウント時は `observer.disconnect()` の上、空 `Set` でクリアする）。
+   - `SCR-01`（L0 書庫エントランスで `pending` の `LibraryQuickResumeBar` 対象巻・`LibraryWingGateList` 最大 3 冊プレビュー代表巻、館内 3D 集密書架ビューでは **正面アクティブ書架 `offset === 0` に属する `pending` 巻のみ**［待機書架 `offset !== 0` は監視対象外］、および全館絞り込みビューの `SeriesCard` 代表表紙）および `SCR-02`（`pending` の `SeriesSummaryCard` 代表巻・`SeriesVolumeListSection` 各巻行）は、`useViewportVolumeObserver`（`IntersectionObserver` `rootMargin: "200px 0px"`、`typeof IntersectionObserver === "undefined"` の JSDOM 等では安全に no-op フォールバック）で可視集合を検知し、`setViewportVolumeIds(screen, visibleIds)` へ通知する。
+   - **動的属性変化およびレイヤー／書架切替（`scanKey`）への追従**: 初回非同期読込完了・ソート変更・`pending -> ready/error` 完了・`error -> pending` 再試行により描画中の `pending` 巻 ID リストが変化した際、およびオプショナル `scanKey`（`SCR-01` の L0 ↔ 館内 / 全館絞り込み切替や館内 3D 書架切替・L1↔L2 ダイブ `wing:${rootFolderId}:L${depth}:${activeStack.id}` など、`pending` 巻 ID 集合が同一のまま DOM 構造が差し替わるケース）が変化した際、`useViewportVolumeObserver` はコンテナ配下の `data-cover-volume-id` 要素群を再走査して監視対象を更新し、`pending` 対象外になった ID を可視集合から即時除外して通知する（アンマウント時は `observer.disconnect()` の上、空 `Set` でクリアする）。
    - 全画面の可視集合の和集合 `activeViewportIds` に含まれる未着手の `pending` 巻は即座に `viewport-high` キューへ昇格する。
    - 高速スクロールや画面遷移により着手前に `activeViewportIds` から外れた巻は、`viewport-high` に滞留させず即座に `background-low`（代表表紙巻なら第 1 優先先頭側、収録巻なら第 2 優先側）へ降格させる。
 
