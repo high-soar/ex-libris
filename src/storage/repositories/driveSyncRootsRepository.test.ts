@@ -4,6 +4,7 @@ import type { DriveSyncRootRecord } from "../types";
 import {
   DexieDriveSyncRootsRepository,
   compareDriveSyncRootsAsc,
+  normalizeDriveSyncRootRecordOnRead,
 } from "./driveSyncRootsRepository";
 
 function createDeferred<T>() {
@@ -52,6 +53,9 @@ describe("DexieDriveSyncRootsRepository", () => {
     expect(r2).toEqual({
       folderId: "folder-b",
       folderName: "マンガB",
+      displayName: null,
+      iconPreset: "manga",
+      themePreset: "amber",
       enabled: 1,
       metadataFetchEnabled: 1,
       addedAt: 2000,
@@ -91,6 +95,9 @@ describe("DexieDriveSyncRootsRepository", () => {
     expect(renamedA).toEqual({
       folderId: "folder-a",
       folderName: "マンガA改",
+      displayName: null,
+      iconPreset: "manga",
+      themePreset: "amber",
       enabled: 1,
       metadataFetchEnabled: 1,
       addedAt: 2000,
@@ -109,6 +116,9 @@ describe("DexieDriveSyncRootsRepository", () => {
     expect(disabledA).toEqual({
       folderId: "folder-a",
       folderName: "マンガA",
+      displayName: null,
+      iconPreset: "manga",
+      themePreset: "amber",
       enabled: 0,
       metadataFetchEnabled: 1,
       addedAt: 2000,
@@ -137,6 +147,9 @@ describe("DexieDriveSyncRootsRepository", () => {
     expect(tombstoned).toEqual({
       folderId: "folder-b",
       folderName: "マンガB",
+      displayName: null,
+      iconPreset: "manga",
+      themePreset: "amber",
       enabled: 0,
       metadataFetchEnabled: 1,
       addedAt: 2000,
@@ -164,6 +177,9 @@ describe("DexieDriveSyncRootsRepository", () => {
     expect(revived).toEqual({
       folderId: "folder-b",
       folderName: "マンガB（再登録）",
+      displayName: null,
+      iconPreset: "manga",
+      themePreset: "amber",
       enabled: 1,
       metadataFetchEnabled: 1,
       addedAt: 2000,
@@ -208,6 +224,9 @@ describe("DexieDriveSyncRootsRepository", () => {
     expect(toggledOff).toEqual({
       folderId: "root-default",
       folderName: "商業マンガ",
+      displayName: null,
+      iconPreset: "manga",
+      themePreset: "amber",
       enabled: 1,
       metadataFetchEnabled: 0,
       addedAt: 1000,
@@ -251,6 +270,9 @@ describe("DexieDriveSyncRootsRepository", () => {
     expect(revivedKeepOff).toEqual({
       folderId: "root-default",
       folderName: "商業マンガ復活",
+      displayName: null,
+      iconPreset: "manga",
+      themePreset: "amber",
       enabled: 1,
       metadataFetchEnabled: 0,
       addedAt: 1000,
@@ -268,7 +290,222 @@ describe("DexieDriveSyncRootsRepository", () => {
     expect(overriddenOn.metadataFetchEnabled).toBe(1);
   });
 
-  it("破損レコードをlistActive/countEnabled/setEnabled/setMetadataFetchEnabled/removeRoot/upsertRootで除外・自動削除し、deletedAt!==nullかつenabled===1の不整合行をcountEnabledから除外すること", async () => {
+  it("updateWingSettingsで館メタ設定を更新し、バリデーション・LWW updatedAt・未存在/Tombstone・再登録引き継ぎが正しく動作すること (AC-ST-12)", async () => {
+    let clock = 1000;
+    const repo = new DexieDriveSyncRootsRepository(db, {
+      now: () => clock,
+    });
+
+    await repo.upsertRoot({
+      folderId: "wing-1",
+      folderName: "Comics",
+    });
+
+    // 正常更新: 前後トリム・NFKC・制御文字除去・アイコン/照明プリセット更新・updatedAt 更新
+    clock = 2000;
+    const updated = await repo.updateWingSettings(" wing-1 ", {
+      displayName: "  ＡＢＣマンガ館\u0007  ",
+      iconPreset: "hall",
+      themePreset: "sapphire",
+    });
+    expect(updated).toEqual({
+      folderId: "wing-1",
+      folderName: "Comics",
+      displayName: "ABCマンガ館",
+      iconPreset: "hall",
+      themePreset: "sapphire",
+      enabled: 1,
+      metadataFetchEnabled: 1,
+      addedAt: 1000,
+      updatedAt: 2000,
+      deletedAt: null,
+    });
+
+    // 30文字ちょうどは成功
+    clock = 2500;
+    const exact30 = "あ".repeat(30);
+    const updated30 = await repo.updateWingSettings("wing-1", {
+      displayName: exact30,
+      iconPreset: "novel",
+      themePreset: "emerald",
+    });
+    expect(updated30?.displayName).toBe(exact30);
+    expect(updated30?.updatedAt).toBe(2500);
+
+    // 31文字超過・不正プリセットは例外送出し DB を変更しないこと
+    clock = 2600;
+    await expect(
+      repo.updateWingSettings("wing-1", {
+        displayName: "あ".repeat(31),
+        iconPreset: "novel",
+        themePreset: "emerald",
+      }),
+    ).rejects.toThrow("30文字以内");
+    await expect(
+      repo.updateWingSettings("wing-1", {
+        displayName: "有効名",
+        iconPreset: "unknown-icon" as unknown as "manga",
+        themePreset: "emerald",
+      }),
+    ).rejects.toThrow("iconPreset");
+    await expect(
+      repo.updateWingSettings("wing-1", {
+        displayName: "有効名",
+        iconPreset: "manga",
+        themePreset: "unknown-theme" as unknown as "amber",
+      }),
+    ).rejects.toThrow("themePreset");
+    const afterInvalid = await db.driveSyncRoots.get("wing-1");
+    expect(afterInvalid?.displayName).toBe(exact30);
+    expect(afterInvalid?.updatedAt).toBe(2500);
+
+    // 未存在・空IDは null を返すこと
+    expect(
+      await repo.updateWingSettings("missing-wing", {
+        displayName: "館",
+        iconPreset: "art",
+        themePreset: "rose",
+      }),
+    ).toBeNull();
+    expect(
+      await repo.updateWingSettings("   ", {
+        displayName: "館",
+        iconPreset: "art",
+        themePreset: "rose",
+      }),
+    ).toBeNull();
+
+    // アクティブ既存ルートへ upsertRoot しても館メタ設定を維持すること
+    clock = 3000;
+    const renamedActive = await repo.upsertRoot({
+      folderId: "wing-1",
+      folderName: "ComicsRenamed",
+    });
+    expect(renamedActive).toEqual({
+      folderId: "wing-1",
+      folderName: "ComicsRenamed",
+      displayName: exact30,
+      iconPreset: "novel",
+      themePreset: "emerald",
+      enabled: 1,
+      metadataFetchEnabled: 1,
+      addedAt: 1000,
+      updatedAt: 3000,
+      deletedAt: null,
+    });
+
+    // 論理削除（Tombstone）後は updateWingSettings が null を返し、再登録（upsertRoot）で館メタ設定を引き継いで復活すること
+    clock = 3500;
+    await repo.removeRoot("wing-1");
+    expect(
+      await repo.updateWingSettings("wing-1", {
+        displayName: "削除後更新",
+        iconPreset: "star",
+        themePreset: "violet",
+      }),
+    ).toBeNull();
+
+    clock = 4000;
+    const revived = await repo.upsertRoot({
+      folderId: "wing-1",
+      folderName: "ComicsRevived",
+    });
+    expect(revived).toEqual({
+      folderId: "wing-1",
+      folderName: "ComicsRevived",
+      displayName: exact30,
+      iconPreset: "novel",
+      themePreset: "emerald",
+      enabled: 1,
+      metadataFetchEnabled: 1,
+      addedAt: 1000,
+      updatedAt: 4000,
+      deletedAt: null,
+    });
+
+    // 空文字・空白・null 指定時は displayName を null に正規化すること
+    clock = 4500;
+    const cleared = await repo.updateWingSettings("wing-1", {
+      displayName: "   ",
+      iconPreset: "art",
+      themePreset: "rose",
+    });
+    expect(cleared?.displayName).toBeNull();
+    expect(cleared?.iconPreset).toBe("art");
+    expect(cleared?.themePreset).toBe("rose");
+    expect(cleared?.updatedAt).toBe(4500);
+  });
+
+  it("version(4)既存レコードの館メタ3属性欠落(undefined)を破損削除せず透過補完しupdatedAtを汚染しないこと", async () => {
+    let clock = 5000;
+    const repo = new DexieDriveSyncRootsRepository(db, {
+      now: () => clock,
+    });
+
+    // 既存 v0.3 形式（displayName / iconPreset / themePreset が undefined）
+    const legacyRecord = {
+      folderId: "legacy-root",
+      folderName: "旧マンガフォルダ",
+      enabled: 1,
+      metadataFetchEnabled: 1,
+      addedAt: 100,
+      updatedAt: 250,
+      deletedAt: null,
+    } as unknown as DriveSyncRootRecord;
+
+    expect(normalizeDriveSyncRootRecordOnRead(legacyRecord)).toEqual({
+      folderId: "legacy-root",
+      folderName: "旧マンガフォルダ",
+      displayName: null,
+      iconPreset: "manga",
+      themePreset: "amber",
+      enabled: 1,
+      metadataFetchEnabled: 1,
+      addedAt: 100,
+      updatedAt: 250,
+      deletedAt: null,
+    });
+
+    await db.driveSyncRoots.put(legacyRecord);
+
+    // listActive / countEnabled が透過補完して返却し、DB の updatedAt を汚染しないこと
+    const listed = await repo.listActive();
+    expect(listed).toEqual([
+      {
+        folderId: "legacy-root",
+        folderName: "旧マンガフォルダ",
+        displayName: null,
+        iconPreset: "manga",
+        themePreset: "amber",
+        enabled: 1,
+        metadataFetchEnabled: 1,
+        addedAt: 100,
+        updatedAt: 250,
+        deletedAt: null,
+      },
+    ]);
+    expect(await repo.countEnabled()).toBe(1);
+    const rawAfterRead = await db.driveSyncRoots.get("legacy-root");
+    expect(rawAfterRead?.updatedAt).toBe(250);
+
+    // legacy レコードに対する setEnabled / updateWingSettings も正常動作すること
+    clock = 6000;
+    const disabledLegacy = await repo.setEnabled("legacy-root", false);
+    expect(disabledLegacy).toEqual({
+      folderId: "legacy-root",
+      folderName: "旧マンガフォルダ",
+      displayName: null,
+      iconPreset: "manga",
+      themePreset: "amber",
+      enabled: 0,
+      metadataFetchEnabled: 1,
+      addedAt: 100,
+      updatedAt: 6000,
+      deletedAt: null,
+    });
+  });
+
+  it("破損レコードをlistActive/countEnabled/setEnabled/setMetadataFetchEnabled/updateWingSettings/removeRoot/upsertRootで除外・自動削除し、deletedAt!==nullかつenabled===1の不整合行をcountEnabledから除外すること", async () => {
     let clock = 9000;
     const repo = new DexieDriveSyncRootsRepository(undefined, {
       now: () => clock,
@@ -278,6 +515,9 @@ describe("DexieDriveSyncRootsRepository", () => {
       {
         folderId: "   ",
         folderName: "BlankId",
+        displayName: null,
+        iconPreset: "manga",
+        themePreset: "amber",
         enabled: 1,
         metadataFetchEnabled: 1,
         addedAt: 100,
@@ -287,6 +527,9 @@ describe("DexieDriveSyncRootsRepository", () => {
       {
         folderId: "bad-name",
         folderName: "   ",
+        displayName: null,
+        iconPreset: "manga",
+        themePreset: "amber",
         enabled: 1,
         metadataFetchEnabled: 1,
         addedAt: 100,
@@ -296,6 +539,9 @@ describe("DexieDriveSyncRootsRepository", () => {
       {
         folderId: "bad-enabled",
         folderName: "BadEnabled",
+        displayName: null,
+        iconPreset: "manga",
+        themePreset: "amber",
         enabled: 2 as 0 | 1,
         metadataFetchEnabled: 1,
         addedAt: 100,
@@ -305,6 +551,9 @@ describe("DexieDriveSyncRootsRepository", () => {
       {
         folderId: "bad-metadata-fetch",
         folderName: "BadMetadataFetch",
+        displayName: null,
+        iconPreset: "manga",
+        themePreset: "amber",
         enabled: 1,
         metadataFetchEnabled: 2 as 0 | 1,
         addedAt: 100,
@@ -314,6 +563,9 @@ describe("DexieDriveSyncRootsRepository", () => {
       {
         folderId: "bad-addedAt",
         folderName: "BadAdded",
+        displayName: null,
+        iconPreset: "manga",
+        themePreset: "amber",
         enabled: 1,
         metadataFetchEnabled: 1,
         addedAt: Number.NaN,
@@ -323,6 +575,9 @@ describe("DexieDriveSyncRootsRepository", () => {
       {
         folderId: "bad-updatedAt",
         folderName: "BadUpdated",
+        displayName: null,
+        iconPreset: "manga",
+        themePreset: "amber",
         enabled: 1,
         metadataFetchEnabled: 1,
         addedAt: 100,
@@ -332,6 +587,9 @@ describe("DexieDriveSyncRootsRepository", () => {
       {
         folderId: "bad-deletedAt",
         folderName: "BadDeleted",
+        displayName: null,
+        iconPreset: "manga",
+        themePreset: "amber",
         enabled: 1,
         metadataFetchEnabled: 1,
         addedAt: 100,
@@ -341,6 +599,9 @@ describe("DexieDriveSyncRootsRepository", () => {
       {
         folderId: 123 as unknown as string,
         folderName: "NumericId",
+        displayName: null,
+        iconPreset: "manga",
+        themePreset: "amber",
         enabled: 1,
         metadataFetchEnabled: 1,
         addedAt: 100,
@@ -350,6 +611,69 @@ describe("DexieDriveSyncRootsRepository", () => {
       {
         folderId: "bad-nonstring-name",
         folderName: 456 as unknown as string,
+        displayName: null,
+        iconPreset: "manga",
+        themePreset: "amber",
+        enabled: 1,
+        metadataFetchEnabled: 1,
+        addedAt: 100,
+        updatedAt: 100,
+        deletedAt: null,
+      },
+      {
+        folderId: "bad-displayName-type",
+        folderName: "BadDisplayNameType",
+        displayName: 999 as unknown as string,
+        iconPreset: "manga",
+        themePreset: "amber",
+        enabled: 1,
+        metadataFetchEnabled: 1,
+        addedAt: 100,
+        updatedAt: 100,
+        deletedAt: null,
+      },
+      {
+        folderId: "bad-displayName-blank",
+        folderName: "BadDisplayNameBlank",
+        displayName: "   ",
+        iconPreset: "manga",
+        themePreset: "amber",
+        enabled: 1,
+        metadataFetchEnabled: 1,
+        addedAt: 100,
+        updatedAt: 100,
+        deletedAt: null,
+      },
+      {
+        folderId: "bad-displayName-long",
+        folderName: "BadDisplayNameLong",
+        displayName: "あ".repeat(31),
+        iconPreset: "manga",
+        themePreset: "amber",
+        enabled: 1,
+        metadataFetchEnabled: 1,
+        addedAt: 100,
+        updatedAt: 100,
+        deletedAt: null,
+      },
+      {
+        folderId: "bad-iconPreset",
+        folderName: "BadIconPreset",
+        displayName: null,
+        iconPreset: "unknown" as unknown as "manga",
+        themePreset: "amber",
+        enabled: 1,
+        metadataFetchEnabled: 1,
+        addedAt: 100,
+        updatedAt: 100,
+        deletedAt: null,
+      },
+      {
+        folderId: "bad-themePreset",
+        folderName: "BadThemePreset",
+        displayName: null,
+        iconPreset: "manga",
+        themePreset: "neon" as unknown as "amber",
         enabled: 1,
         metadataFetchEnabled: 1,
         addedAt: 100,
@@ -363,6 +687,9 @@ describe("DexieDriveSyncRootsRepository", () => {
     await db.driveSyncRoots.put({
       folderId: "tombstone-enabled-1",
       folderName: "DeletedButOne",
+      displayName: null,
+      iconPreset: "manga",
+      themePreset: "amber",
       enabled: 1,
       metadataFetchEnabled: 1,
       addedAt: 100,
@@ -372,6 +699,9 @@ describe("DexieDriveSyncRootsRepository", () => {
     await db.driveSyncRoots.put({
       folderId: "valid-enabled",
       folderName: "ValidEnabled",
+      displayName: "マンガ本館",
+      iconPreset: "manga",
+      themePreset: "amber",
       enabled: 1,
       metadataFetchEnabled: 1,
       addedAt: 300,
@@ -381,6 +711,9 @@ describe("DexieDriveSyncRootsRepository", () => {
     await db.driveSyncRoots.put({
       folderId: "valid-disabled",
       folderName: "ValidDisabled",
+      displayName: null,
+      iconPreset: "archive",
+      themePreset: "violet",
       enabled: 0,
       metadataFetchEnabled: 0,
       addedAt: 400,
@@ -392,6 +725,9 @@ describe("DexieDriveSyncRootsRepository", () => {
     expect(await repo.countEnabled()).toBe(1);
     expect(await db.driveSyncRoots.get("bad-name")).toBeUndefined();
     expect(await db.driveSyncRoots.get("bad-metadata-fetch")).toBeUndefined();
+    expect(await db.driveSyncRoots.get("bad-displayName-long")).toBeUndefined();
+    expect(await db.driveSyncRoots.get("bad-iconPreset")).toBeUndefined();
+    expect(await db.driveSyncRoots.get("bad-themePreset")).toBeUndefined();
     expect(await db.driveSyncRoots.get("tombstone-enabled-1")).toBeDefined();
 
     // listActive でも破損行が混在していた場合に除外・自動削除する
@@ -402,7 +738,7 @@ describe("DexieDriveSyncRootsRepository", () => {
     ]);
     expect(await db.driveSyncRoots.get("bad-name")).toBeUndefined();
 
-    // 個別 setEnabled / setMetadataFetchEnabled / removeRoot / upsertRoot も破損レコードを安全処理する
+    // 個別 setEnabled / setMetadataFetchEnabled / updateWingSettings / removeRoot / upsertRoot も破損レコードを安全処理する
     await db.driveSyncRoots.put(corruptedRows[2]!);
     expect(await repo.setEnabled("bad-enabled", true)).toBeNull();
     expect(await db.driveSyncRoots.get("bad-enabled")).toBeUndefined();
@@ -412,6 +748,16 @@ describe("DexieDriveSyncRootsRepository", () => {
       await repo.setMetadataFetchEnabled("bad-metadata-fetch", false),
     ).toBeNull();
     expect(await db.driveSyncRoots.get("bad-metadata-fetch")).toBeUndefined();
+
+    await db.driveSyncRoots.put(corruptedRows[12]!);
+    expect(
+      await repo.updateWingSettings("bad-iconPreset", {
+        displayName: "修復試行",
+        iconPreset: "manga",
+        themePreset: "amber",
+      }),
+    ).toBeNull();
+    expect(await db.driveSyncRoots.get("bad-iconPreset")).toBeUndefined();
 
     await db.driveSyncRoots.put(corruptedRows[4]!);
     await repo.removeRoot("bad-addedAt");
@@ -426,6 +772,9 @@ describe("DexieDriveSyncRootsRepository", () => {
     expect(fixedUpsert).toEqual({
       folderId: "bad-updatedAt",
       folderName: "RepairedFolder",
+      displayName: null,
+      iconPreset: "manga",
+      themePreset: "amber",
       enabled: 1,
       metadataFetchEnabled: 1,
       addedAt: 9500,
@@ -452,14 +801,23 @@ describe("DexieDriveSyncRootsRepository", () => {
       .then(() => {
         order.push("upsert");
       });
-    const op2 = repo.setEnabled("fifo-root", false).then(() => {
+    const op2 = repo
+      .updateWingSettings("fifo-root", {
+        displayName: "FIFO館",
+        iconPreset: "star",
+        themePreset: "violet",
+      })
+      .then(() => {
+        order.push("wing");
+      });
+    const op3 = repo.setEnabled("fifo-root", false).then(() => {
       order.push("disable");
     });
-    const op3 = repo.countEnabled().then((count) => {
+    const op4 = repo.countEnabled().then((count) => {
       order.push("count");
       return count;
     });
-    const op4 = repo.listActive().then((items) => {
+    const op5 = repo.listActive().then((items) => {
       order.push("list");
       return items;
     });
@@ -470,13 +828,15 @@ describe("DexieDriveSyncRootsRepository", () => {
     txGate.resolve();
     await op1;
     await op2;
-    const count = await op3;
-    const list = await op4;
+    await op3;
+    const count = await op4;
+    const list = await op5;
 
-    expect(order).toEqual(["upsert", "disable", "count", "list"]);
+    expect(order).toEqual(["upsert", "wing", "disable", "count", "list"]);
     expect(count).toBe(0);
     expect(list).toHaveLength(1);
     expect(list[0]?.enabled).toBe(0);
+    expect(list[0]?.displayName).toBe("FIFO館");
 
     // 前段操作が失敗しても後続キューが継続実行されること
     const failGate = createDeferred<never>();

@@ -14,14 +14,18 @@ describe("bookshelfUiStateStore", () => {
     resetBookshelfUiState();
   });
 
-  it("初期状態ではscrollY=0・sortOrder='lastReadDesc'・selectedCollectionId=null・seriesDetailScroll=null・検索フィルタ空であること", () => {
+  it("初期状態ではviewMode='entrance'・scrollY/entranceScrollY/wingScrollY=0・sortOrder='lastReadDesc'・selectedCollectionId=null・seriesDetailScroll=null・検索フィルタ空・hasSearchDraftEdits=falseであること", () => {
     const state = useBookshelfUiStateStore.getState();
+    expect(state.viewMode).toEqual({ kind: "entrance" });
+    expect(state.entranceScrollY).toBe(0);
+    expect(state.wingScrollY).toBe(0);
     expect(state.scrollY).toBe(0);
     expect(state.sortOrder).toBe("lastReadDesc");
     expect(state.selectedCollectionId).toBeNull();
     expect(state.seriesDetailScroll).toBeNull();
     expect(state.appliedFilter).toEqual(EMPTY_BOOKSHELF_FILTER_CRITERIA);
     expect(state.searchDraftFilter).toEqual(EMPTY_BOOKSHELF_FILTER_CRITERIA);
+    expect(state.hasSearchDraftEdits).toBe(false);
   });
 
   it("saveScrollYで正のスクロール位置を保存・更新し、非正数や非有限値は0へ正規化すること (TR-03, TR-09)", () => {
@@ -216,5 +220,241 @@ describe("bookshelfUiStateStore", () => {
       resetBookshelfUiState();
     });
     expect(result.current.selectedCollectionId).toBeNull();
+  });
+
+  it("enterWing・enterAllFiltered・returnToEntranceがviewMode・フィルタ正規化・hasSearchDraftEdits・スクロール分離を正しく管理すること (AC-BS-22, AC-BS-24, AC-BS-25)", () => {
+    const { result } = renderHook(() => useBookshelfUiStateStore());
+
+    // L0 エントランスでのスクロール保存は entranceScrollY と scrollY を更新
+    act(() => {
+      result.current.saveScrollY(280);
+    });
+    expect(result.current.entranceScrollY).toBe(280);
+    expect(result.current.wingScrollY).toBe(0);
+    expect(result.current.scrollY).toBe(280);
+
+    // 空白のみの rootFolderId で enterWing を呼んでも no-op であること
+    act(() => {
+      result.current.enterWing("   ");
+    });
+    expect(result.current.viewMode).toEqual({ kind: "entrance" });
+    expect(result.current.entranceScrollY).toBe(280);
+
+    // ゲートカード選択入館（第2引数省略）: トリム済み rootFolderId で入館し appliedFilter は空、searchDraftFilter は現在館スコープ、entranceScrollY は保持
+    act(() => {
+      result.current.setSearchDraftFilter({
+        query: "下書き",
+        rootFolderId: null,
+        readStatus: "all",
+        tags: [],
+      });
+    });
+    expect(result.current.hasSearchDraftEdits).toBe(true);
+
+    act(() => {
+      result.current.enterWing("  root-manga  ");
+    });
+    expect(result.current.viewMode).toEqual({
+      kind: "wing",
+      rootFolderId: "root-manga",
+    });
+    expect(result.current.entranceScrollY).toBe(280);
+    expect(result.current.wingScrollY).toBe(0);
+    expect(result.current.scrollY).toBe(0);
+    expect(result.current.appliedFilter).toEqual(
+      EMPTY_BOOKSHELF_FILTER_CRITERIA,
+    );
+    expect(result.current.searchDraftFilter).toEqual({
+      ...EMPTY_BOOKSHELF_FILTER_CRITERIA,
+      rootFolderId: "root-manga",
+    });
+    expect(result.current.hasSearchDraftEdits).toBe(false);
+
+    // 館内でのスクロール保存・クリアは wingScrollY と scrollY のみを更新し entranceScrollY を維持
+    act(() => {
+      result.current.saveScrollY(640);
+    });
+    expect(result.current.entranceScrollY).toBe(280);
+    expect(result.current.wingScrollY).toBe(640);
+    expect(result.current.scrollY).toBe(640);
+
+    act(() => {
+      result.current.clearScrollY();
+    });
+    expect(result.current.entranceScrollY).toBe(280);
+    expect(result.current.wingScrollY).toBe(0);
+    expect(result.current.scrollY).toBe(0);
+
+    // 検索モーダルから特定館＋条件付き入館: appliedFilter は rootFolderId=null へ正規化、searchDraftFilter は入館先 rootFolderId を保持
+    const wingTags = ["ファンタジー"];
+    act(() => {
+      result.current.saveScrollY(420);
+      result.current.enterWing("root-novel", {
+        query: "魔法",
+        rootFolderId: "root-novel",
+        readStatus: "reading",
+        tags: wingTags,
+      });
+    });
+    wingTags.push("外部変更");
+    expect(result.current.viewMode).toEqual({
+      kind: "wing",
+      rootFolderId: "root-novel",
+    });
+    expect(result.current.wingScrollY).toBe(0);
+    expect(result.current.appliedFilter).toEqual({
+      query: "魔法",
+      rootFolderId: null,
+      readStatus: "reading",
+      tags: ["ファンタジー"],
+    });
+    expect(result.current.searchDraftFilter).toEqual({
+      query: "魔法",
+      rootFolderId: "root-novel",
+      readStatus: "reading",
+      tags: ["ファンタジー"],
+    });
+    expect(result.current.hasSearchDraftEdits).toBe(false);
+
+    // enterAllFiltered: rootFolderId を null へ正規化し returnToEntranceOnClear を保持、wingScrollY を 0 へリセット
+    const allTags = ["SF"];
+    act(() => {
+      result.current.saveScrollY(310);
+      result.current.enterAllFiltered(
+        {
+          query: "宇宙",
+          rootFolderId: "root-novel",
+          readStatus: "unread",
+          tags: allTags,
+        },
+        true,
+      );
+    });
+    allTags.push("外部変更");
+    expect(result.current.viewMode).toEqual({
+      kind: "all-filtered",
+      returnToEntranceOnClear: true,
+    });
+    expect(result.current.wingScrollY).toBe(0);
+    expect(result.current.scrollY).toBe(0);
+    expect(result.current.entranceScrollY).toBe(280);
+    expect(result.current.appliedFilter).toEqual({
+      query: "宇宙",
+      rootFolderId: null,
+      readStatus: "unread",
+      tags: ["SF"],
+    });
+    expect(result.current.searchDraftFilter).toEqual({
+      query: "宇宙",
+      rootFolderId: null,
+      readStatus: "unread",
+      tags: ["SF"],
+    });
+    expect(result.current.hasSearchDraftEdits).toBe(false);
+
+    // returnToEntrance: L0 へ復帰し wingScrollY=0・フィルタ全クリア・hasSearchDraftEdits=false、entranceScrollY は保持＆scrollY に復元
+    act(() => {
+      result.current.saveScrollY(500);
+      result.current.setSearchDraftFilter({
+        query: "編集中",
+        rootFolderId: null,
+        readStatus: "all",
+        tags: [],
+      });
+    });
+    expect(result.current.hasSearchDraftEdits).toBe(true);
+
+    act(() => {
+      result.current.returnToEntrance();
+    });
+    expect(result.current.viewMode).toEqual({ kind: "entrance" });
+    expect(result.current.entranceScrollY).toBe(280);
+    expect(result.current.wingScrollY).toBe(0);
+    expect(result.current.scrollY).toBe(280);
+    expect(result.current.appliedFilter).toEqual(
+      EMPTY_BOOKSHELF_FILTER_CRITERIA,
+    );
+    expect(result.current.searchDraftFilter).toEqual(
+      EMPTY_BOOKSHELF_FILTER_CRITERIA,
+    );
+    expect(result.current.hasSearchDraftEdits).toBe(false);
+
+    // L0 で clearScrollY を呼ぶと entranceScrollY と scrollY が 0 になる
+    act(() => {
+      result.current.clearScrollY();
+    });
+    expect(result.current.entranceScrollY).toBe(0);
+    expect(result.current.scrollY).toBe(0);
+
+    // resetBookshelfUiState で viewMode・スクロール・hasSearchDraftEdits も初期化される
+    act(() => {
+      result.current.saveScrollY(150);
+      result.current.enterWing("root-manga");
+      result.current.saveScrollY(330);
+      result.current.setSearchDraftFilter({
+        query: "テスト",
+        rootFolderId: "root-manga",
+        readStatus: "all",
+        tags: [],
+      });
+    });
+    act(() => {
+      resetBookshelfUiState();
+    });
+    expect(result.current.viewMode).toEqual({ kind: "entrance" });
+    expect(result.current.entranceScrollY).toBe(0);
+    expect(result.current.wingScrollY).toBe(0);
+    expect(result.current.scrollY).toBe(0);
+    expect(result.current.hasSearchDraftEdits).toBe(false);
+  });
+
+  it("setSearchDraftFilterのmarkEditedオプションとresetSearchFiltersがhasSearchDraftEditsを正しく制御すること (AC-BS-24)", () => {
+    const { result } = renderHook(() => useBookshelfUiStateStore());
+
+    // options 省略（デフォルト）では hasSearchDraftEdits = true
+    act(() => {
+      result.current.setSearchDraftFilter({
+        query: "冒険",
+        rootFolderId: null,
+        readStatus: "all",
+        tags: [],
+      });
+    });
+    expect(result.current.hasSearchDraftEdits).toBe(true);
+
+    // markEdited: false で初期同期すると hasSearchDraftEdits = false
+    act(() => {
+      result.current.setSearchDraftFilter(
+        {
+          query: "",
+          rootFolderId: "root-manga",
+          readStatus: "all",
+          tags: [],
+        },
+        { markEdited: false },
+      );
+    });
+    expect(result.current.hasSearchDraftEdits).toBe(false);
+    expect(result.current.searchDraftFilter.rootFolderId).toBe("root-manga");
+
+    // markEdited: true を明示すると hasSearchDraftEdits = true
+    act(() => {
+      result.current.setSearchDraftFilter(
+        {
+          query: "SF",
+          rootFolderId: "root-manga",
+          readStatus: "all",
+          tags: [],
+        },
+        { markEdited: true },
+      );
+    });
+    expect(result.current.hasSearchDraftEdits).toBe(true);
+
+    // resetSearchFilters で hasSearchDraftEdits = false に戻る
+    act(() => {
+      result.current.resetSearchFilters();
+    });
+    expect(result.current.hasSearchDraftEdits).toBe(false);
   });
 });

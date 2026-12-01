@@ -1,4 +1,8 @@
 import type { ZipPageEntry } from "../engine/types";
+import type {
+  WingIconPreset,
+  WingThemePreset,
+} from "../shared/bookshelf/wingTheme";
 
 export interface SyncMetaRecord {
   key: string;
@@ -25,9 +29,18 @@ export interface ReadingProgressRecord {
   updatedAt: number;
 }
 
+export interface UpdateWingSettingsInput {
+  readonly displayName: string | null;
+  readonly iconPreset: WingIconPreset;
+  readonly themePreset: WingThemePreset;
+}
+
 export interface DriveSyncRootRecord {
   folderId: string;
   folderName: string;
+  displayName: string | null;
+  iconPreset: WingIconPreset;
+  themePreset: WingThemePreset;
   enabled: 0 | 1;
   metadataFetchEnabled: 0 | 1;
   addedAt: number;

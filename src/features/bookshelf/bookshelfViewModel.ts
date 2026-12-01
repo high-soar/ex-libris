@@ -5,6 +5,10 @@ import {
   sortSeriesItems,
   type BookshelfSortOrder,
 } from "../../shared/bookshelf/seriesOrdering";
+import type {
+  WingIconPreset,
+  WingThemePreset,
+} from "../../shared/bookshelf/wingTheme";
 import { compareVolumesForDisplay } from "../../storage/repositories/volumesRepository";
 import type {
   ReadingProgressRecord,
@@ -27,13 +31,42 @@ export interface QuickLaunchTarget {
 export interface BookshelfRootOption {
   readonly folderId: string;
   readonly folderName: string;
+  readonly displayName: string | null;
+  readonly resolvedName: string;
+  readonly iconPreset: WingIconPreset;
+  readonly themePreset: WingThemePreset;
 }
 
 export interface BookshelfSeriesCardItem extends SearchableSeriesItem {
   readonly completedCount: number;
   readonly representativeVolume: VolumeRecord;
+  readonly quickLaunchVolume: VolumeRecord;
   readonly quickLaunchVolumeId: string;
+  readonly quickLaunchKind: QuickLaunchKind;
+  readonly quickLaunchProgressPercent: number | null;
   readonly quickLaunchLabel: string;
+  readonly volumeCountByRootFolderId: Readonly<Record<string, number>>;
+}
+
+export interface EntranceQuickResumeItem {
+  readonly seriesId: string;
+  readonly seriesTitle: string;
+  readonly volume: VolumeRecord;
+  readonly kind: "continue" | "next";
+  readonly progressPercent: number | null;
+  readonly wingName: string;
+}
+
+export interface LibraryWingGateItem {
+  readonly folderId: string;
+  readonly folderName: string;
+  readonly displayName: string | null;
+  readonly resolvedName: string;
+  readonly iconPreset: WingIconPreset;
+  readonly themePreset: WingThemePreset;
+  readonly seriesCount: number;
+  readonly volumeCount: number;
+  readonly previewVolumes: readonly VolumeRecord[];
 }
 
 export interface BuildBookshelfSeriesItemsInput {
@@ -202,8 +235,11 @@ export function buildBookshelfSeriesItems(
     let hasReading = false;
     let latestVolumeAddedAt = sortedVolumes[0].addedAt;
     const rootFolderIdSet = new Set<string>();
+    const volumeCountByRootFolderId: Record<string, number> = {};
     for (const volume of sortedVolumes) {
       rootFolderIdSet.add(volume.rootFolderId);
+      volumeCountByRootFolderId[volume.rootFolderId] =
+        (volumeCountByRootFolderId[volume.rootFolderId] ?? 0) + 1;
       if (volume.addedAt > latestVolumeAddedAt) {
         latestVolumeAddedAt = volume.addedAt;
       }
@@ -230,6 +266,16 @@ export function buildBookshelfSeriesItems(
       sortedVolumes,
       input.progressByVolumeId,
     );
+    let quickLaunchProgressPercent: number | null = null;
+    if (quickLaunch.kind === "continue") {
+      const quickLaunchProgress = input.progressByVolumeId.get(
+        quickLaunch.volume.id,
+      )!;
+      if (quickLaunchProgress.totalPageCount > 0) {
+        quickLaunchProgressPercent =
+          computeProgressPercent(quickLaunchProgress);
+      }
+    }
 
     items.push({
       seriesId: series.id,
@@ -247,12 +293,82 @@ export function buildBookshelfSeriesItems(
       latestVolumeAddedAt,
       seriesAddedAt: series.addedAt,
       representativeVolume,
+      quickLaunchVolume: quickLaunch.volume,
       quickLaunchVolumeId: quickLaunch.volume.id,
+      quickLaunchKind: quickLaunch.kind,
+      quickLaunchProgressPercent,
       quickLaunchLabel: quickLaunch.bookshelfLabel,
+      volumeCountByRootFolderId,
     });
   }
 
   return items;
+}
+
+export function resolveEntranceQuickResume(
+  seriesItems: readonly BookshelfSeriesCardItem[],
+  activeRoots: readonly BookshelfRootOption[],
+): EntranceQuickResumeItem | null {
+  const readCandidates = seriesItems.filter((item) => item.lastReadAt !== null);
+  const orderedCandidates = sortSeriesItems(readCandidates, "titleAsc").sort(
+    (a, b) => b.lastReadAt! - a.lastReadAt!,
+  );
+
+  for (const candidate of orderedCandidates) {
+    if (
+      candidate.quickLaunchKind !== "continue" &&
+      candidate.quickLaunchKind !== "next"
+    ) {
+      continue;
+    }
+    const matchedRoot = activeRoots.find(
+      (root) => root.folderId === candidate.quickLaunchVolume.rootFolderId,
+    );
+    return {
+      seriesId: candidate.seriesId,
+      seriesTitle: candidate.title,
+      volume: candidate.quickLaunchVolume,
+      kind: candidate.quickLaunchKind,
+      progressPercent: candidate.quickLaunchProgressPercent,
+      wingName:
+        matchedRoot !== undefined
+          ? matchedRoot.resolvedName
+          : candidate.quickLaunchVolume.rootFolderId,
+    };
+  }
+
+  return null;
+}
+
+export function buildLibraryWingGateItems(
+  activeRoots: readonly BookshelfRootOption[],
+  seriesItems: readonly BookshelfSeriesCardItem[],
+): LibraryWingGateItem[] {
+  return activeRoots.map((root) => {
+    const wingSeries = seriesItems.filter((item) =>
+      item.rootFolderIds.includes(root.folderId),
+    );
+    const volumeCount = wingSeries.reduce(
+      (total, item) =>
+        total + (item.volumeCountByRootFolderId[root.folderId] ?? 0),
+      0,
+    );
+    const previewVolumes = sortSeriesItems(wingSeries, "lastReadDesc")
+      .slice(0, 3)
+      .map((item) => item.representativeVolume);
+
+    return {
+      folderId: root.folderId,
+      folderName: root.folderName,
+      displayName: root.displayName,
+      resolvedName: root.resolvedName,
+      iconPreset: root.iconPreset,
+      themePreset: root.themePreset,
+      seriesCount: wingSeries.length,
+      volumeCount,
+      previewVolumes,
+    };
+  });
 }
 
 export function sortBookshelfSeriesItems(

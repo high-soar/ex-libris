@@ -247,6 +247,7 @@ function createMockDriveSyncRootsRepo(
     upsertRoot: vi.fn(),
     setEnabled: vi.fn(async () => null),
     setMetadataFetchEnabled: vi.fn(async () => null),
+    updateWingSettings: vi.fn(async () => null),
     removeRoot: vi.fn(async () => undefined),
     ...overrides,
   };
@@ -783,8 +784,22 @@ describe("BookshelfPage", () => {
         filteredSeriesCount: 2,
         filteredVolumeCount: 26,
         activeRoots: [
-          { folderId: "root-1", folderName: "マンガ本棚" },
-          { folderId: "root-2", folderName: "SF・青年誌" },
+          {
+            folderId: "root-1",
+            folderName: "マンガ本棚",
+            displayName: null,
+            resolvedName: "マンガ本棚",
+            iconPreset: "manga",
+            themePreset: "amber",
+          },
+          {
+            folderId: "root-2",
+            folderName: "SF・青年誌",
+            displayName: null,
+            resolvedName: "SF・青年誌",
+            iconPreset: "manga",
+            themePreset: "amber",
+          },
         ],
       }),
     );
@@ -815,8 +830,22 @@ describe("BookshelfPage", () => {
         isOpen: true,
         totalSeriesCount: 3,
         activeRoots: [
-          { folderId: "root-1", folderName: "マンガ本棚" },
-          { folderId: "root-2", folderName: "SF・青年誌" },
+          {
+            folderId: "root-1",
+            folderName: "マンガ本棚",
+            displayName: null,
+            resolvedName: "マンガ本棚",
+            iconPreset: "manga",
+            themePreset: "amber",
+          },
+          {
+            folderId: "root-2",
+            folderName: "SF・青年誌",
+            displayName: null,
+            resolvedName: "SF・青年誌",
+            iconPreset: "manga",
+            themePreset: "amber",
+          },
         ],
         availableTags: ["SF", "グルメ", "ファンタジー", "冒険"],
       }),
@@ -1740,6 +1769,9 @@ describe("BookshelfPage", () => {
     const root1: DriveSyncRootRecord = {
       folderId: "root-1",
       folderName: "Comics",
+      displayName: null,
+      iconPreset: "manga",
+      themePreset: "amber",
       enabled: 1,
       metadataFetchEnabled: 1,
       addedAt: 1_730_000_000_000,
@@ -1749,6 +1781,9 @@ describe("BookshelfPage", () => {
     const rootDisabled: DriveSyncRootRecord = {
       folderId: "root-disabled",
       folderName: "Disabled",
+      displayName: null,
+      iconPreset: "manga",
+      themePreset: "amber",
       enabled: 0,
       metadataFetchEnabled: 1,
       addedAt: 1_730_000_000_000,
@@ -2159,6 +2194,9 @@ describe("BookshelfPage", () => {
             {
               folderId: "root-1",
               folderName: "Comics",
+              displayName: null,
+              iconPreset: "manga" as const,
+              themePreset: "amber" as const,
               enabled: 1 as const,
               metadataFetchEnabled: 1 as const,
               addedAt: 1,
@@ -2352,6 +2390,9 @@ describe("BookshelfPage", () => {
             {
               folderId: "root-1",
               folderName: "Comics",
+              displayName: null,
+              iconPreset: "manga" as const,
+              themePreset: "amber" as const,
               enabled: 1 as const,
               metadataFetchEnabled: 1 as const,
               addedAt: 1,
@@ -2515,6 +2556,9 @@ describe("BookshelfPage", () => {
             {
               folderId: "root-1",
               folderName: "マンガ本棚",
+              displayName: null,
+              iconPreset: "manga" as const,
+              themePreset: "amber" as const,
               enabled: 1 as const,
               metadataFetchEnabled: 1 as const,
               addedAt: 1,
@@ -2524,6 +2568,9 @@ describe("BookshelfPage", () => {
             {
               folderId: "root-2",
               folderName: "SF棚",
+              displayName: null,
+              iconPreset: "manga" as const,
+              themePreset: "amber" as const,
               enabled: 1 as const,
               metadataFetchEnabled: 1 as const,
               addedAt: 2,
@@ -2760,6 +2807,9 @@ describe("BookshelfPage", () => {
             {
               folderId: "root-1",
               folderName: "マンガ本棚",
+              displayName: null,
+              iconPreset: "manga" as const,
+              themePreset: "amber" as const,
               enabled: 1 as const,
               metadataFetchEnabled: 1 as const,
               addedAt: 1,
@@ -2869,6 +2919,9 @@ describe("BookshelfPage", () => {
             {
               folderId: "root-active",
               folderName: "有効棚",
+              displayName: null,
+              iconPreset: "manga" as const,
+              themePreset: "amber" as const,
               enabled: 1 as const,
               metadataFetchEnabled: 1 as const,
               addedAt: 1,
@@ -2878,6 +2931,9 @@ describe("BookshelfPage", () => {
             {
               folderId: "root-disabled",
               folderName: "無効棚",
+              displayName: null,
+              iconPreset: "manga" as const,
+              themePreset: "amber" as const,
               enabled: 0 as const,
               metadataFetchEnabled: 1 as const,
               addedAt: 2,
@@ -2904,10 +2960,24 @@ describe("BookshelfPage", () => {
 
     // activeRoots には enabled === 1 のルートのみ保持される
     expect(getLatestToolbarProps().activeRoots).toEqual([
-      { folderId: "root-active", folderName: "有効棚" },
+      {
+        folderId: "root-active",
+        folderName: "有効棚",
+        displayName: null,
+        resolvedName: "有効棚",
+        iconPreset: "manga",
+        themePreset: "amber",
+      },
     ]);
     expect(getLatestSearchModalProps().activeRoots).toEqual([
-      { folderId: "root-active", folderName: "有効棚" },
+      {
+        folderId: "root-active",
+        folderName: "有効棚",
+        displayName: null,
+        resolvedName: "有効棚",
+        iconPreset: "manga",
+        themePreset: "amber",
+      },
     ]);
 
     // 失効した rootFolderId のみ null 化され、他条件は維持される
@@ -2946,6 +3016,9 @@ describe("BookshelfPage", () => {
             {
               folderId: "root-active",
               folderName: "有効棚",
+              displayName: null,
+              iconPreset: "manga" as const,
+              themePreset: "amber" as const,
               enabled: 1 as const,
               metadataFetchEnabled: 1 as const,
               addedAt: 1,
@@ -3002,6 +3075,9 @@ describe("BookshelfPage", () => {
             {
               folderId: "root-1",
               folderName: "Comics",
+              displayName: null,
+              iconPreset: "manga" as const,
+              themePreset: "amber" as const,
               enabled: 1 as const,
               metadataFetchEnabled: 1 as const,
               addedAt: 1,
@@ -3246,6 +3322,9 @@ describe("BookshelfPage", () => {
             {
               folderId: "root-1",
               folderName: "Comics",
+              displayName: null,
+              iconPreset: "manga" as const,
+              themePreset: "amber" as const,
               enabled: 1 as const,
               metadataFetchEnabled: 1 as const,
               addedAt: 1,
@@ -3461,6 +3540,9 @@ describe("BookshelfPage", () => {
             {
               folderId: "root-1",
               folderName: "Comics",
+              displayName: null,
+              iconPreset: "manga" as const,
+              themePreset: "amber" as const,
               enabled: 1 as const,
               metadataFetchEnabled: 1 as const,
               addedAt: 1,
@@ -3679,6 +3761,9 @@ describe("BookshelfPage", () => {
             {
               folderId: "root-1",
               folderName: "Comics",
+              displayName: null,
+              iconPreset: "manga" as const,
+              themePreset: "amber" as const,
               enabled: 1 as const,
               metadataFetchEnabled: 1 as const,
               addedAt: 1,
@@ -3768,6 +3853,9 @@ describe("BookshelfPage", () => {
             {
               folderId: "root-1",
               folderName: "Comics",
+              displayName: null,
+              iconPreset: "manga" as const,
+              themePreset: "amber" as const,
               enabled: 1 as const,
               metadataFetchEnabled: 1 as const,
               addedAt: 1,

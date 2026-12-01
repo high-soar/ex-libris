@@ -64,8 +64,12 @@ const SAMPLE_SERIES_ITEMS: readonly BookshelfSeriesCardItem[] = [
     latestVolumeAddedAt: 1_730_100_000_000,
     seriesAddedAt: 1_730_000_000_000,
     representativeVolume: makeSampleVolume("vol-f1", "series-frieren", "第1巻"),
+    quickLaunchVolume: makeSampleVolume("vol-f6", "series-frieren", "第6巻"),
     quickLaunchVolumeId: "vol-f6",
+    quickLaunchKind: "continue",
+    quickLaunchProgressPercent: 42,
     quickLaunchLabel: "続きを読む (第6巻)",
+    volumeCountByRootFolderId: { "root-1": 12 },
   },
   {
     seriesId: "series-dungeon",
@@ -83,8 +87,12 @@ const SAMPLE_SERIES_ITEMS: readonly BookshelfSeriesCardItem[] = [
     latestVolumeAddedAt: 1_730_200_000_000,
     seriesAddedAt: 1_730_000_000_000,
     representativeVolume: makeSampleVolume("vol-d1", "series-dungeon", "第1巻"),
+    quickLaunchVolume: makeSampleVolume("vol-d1", "series-dungeon", "第1巻"),
     quickLaunchVolumeId: "vol-d1",
+    quickLaunchKind: "start",
+    quickLaunchProgressPercent: null,
     quickLaunchLabel: "読む (第1巻)",
+    volumeCountByRootFolderId: { "root-1": 14 },
   },
   {
     seriesId: "series-akira",
@@ -102,8 +110,12 @@ const SAMPLE_SERIES_ITEMS: readonly BookshelfSeriesCardItem[] = [
     latestVolumeAddedAt: 1_730_050_000_000,
     seriesAddedAt: 1_730_000_000_000,
     representativeVolume: makeSampleVolume("vol-a1", "series-akira", "第1巻"),
+    quickLaunchVolume: makeSampleVolume("vol-a1", "series-akira", "第1巻"),
     quickLaunchVolumeId: "vol-a1",
+    quickLaunchKind: "reread",
+    quickLaunchProgressPercent: null,
     quickLaunchLabel: "最初から読む",
+    volumeCountByRootFolderId: { "root-1": 6 },
   },
 ];
 
@@ -315,8 +327,22 @@ export const WithRecentHistory: Story = {
 };
 
 const SAMPLE_ACTIVE_ROOTS = [
-  { folderId: "root-1", folderName: "マンガ本棚" },
-  { folderId: "root-2", folderName: "SF・青年誌" },
+  {
+    folderId: "root-1",
+    folderName: "マンガ本棚",
+    displayName: null,
+    resolvedName: "マンガ本棚",
+    iconPreset: "manga",
+    themePreset: "amber",
+  },
+  {
+    folderId: "root-2",
+    folderName: "SF・青年誌",
+    displayName: null,
+    resolvedName: "SF・青年誌",
+    iconPreset: "manga",
+    themePreset: "amber",
+  },
 ] as const;
 
 /** 検索フィルタ適用中の本棚グリッド表示状態 */

@@ -1,5 +1,15 @@
+import {
+  DEFAULT_WING_ICON_PRESET,
+  DEFAULT_WING_THEME_PRESET,
+  WING_DISPLAY_NAME_MAX_LENGTH,
+  isWingIconPreset,
+  isWingThemePreset,
+  normalizeWingDisplayNameInput,
+} from "../../shared/bookshelf/wingTheme";
 import { ExLibrisDatabase, db } from "../db";
-import type { DriveSyncRootRecord } from "../types";
+import type { DriveSyncRootRecord, UpdateWingSettingsInput } from "../types";
+
+export type { UpdateWingSettingsInput };
 
 export interface UpsertDriveSyncRootInput {
   readonly folderId: string;
@@ -19,11 +29,26 @@ export interface DriveSyncRootsRepository {
     folderId: string,
     enabled: boolean,
   ): Promise<DriveSyncRootRecord | null>;
+  updateWingSettings(
+    folderId: string,
+    input: UpdateWingSettingsInput,
+  ): Promise<DriveSyncRootRecord | null>;
   removeRoot(folderId: string): Promise<void>;
 }
 
 export interface DexieDriveSyncRootsRepositoryOptions {
   readonly now?: () => number;
+}
+
+function isValidDisplayName(value: unknown): value is string | null {
+  if (value === null) {
+    return true;
+  }
+  if (typeof value !== "string") {
+    return false;
+  }
+  const trimmed = value.trim();
+  return trimmed.length > 0 && trimmed.length <= WING_DISPLAY_NAME_MAX_LENGTH;
 }
 
 export function isValidDriveSyncRootRecord(
@@ -34,12 +59,33 @@ export function isValidDriveSyncRootRecord(
     record.folderId.trim().length > 0 &&
     typeof record.folderName === "string" &&
     record.folderName.trim().length > 0 &&
+    isValidDisplayName(record.displayName) &&
+    isWingIconPreset(record.iconPreset) &&
+    isWingThemePreset(record.themePreset) &&
     (record.enabled === 0 || record.enabled === 1) &&
     (record.metadataFetchEnabled === 0 || record.metadataFetchEnabled === 1) &&
     Number.isFinite(record.addedAt) &&
     Number.isFinite(record.updatedAt) &&
     (record.deletedAt === null || Number.isFinite(record.deletedAt))
   );
+}
+
+export function normalizeDriveSyncRootRecordOnRead(
+  record: DriveSyncRootRecord,
+): DriveSyncRootRecord | null {
+  const candidate: DriveSyncRootRecord = {
+    ...record,
+    displayName: record.displayName === undefined ? null : record.displayName,
+    iconPreset:
+      record.iconPreset === undefined
+        ? DEFAULT_WING_ICON_PRESET
+        : record.iconPreset,
+    themePreset:
+      record.themePreset === undefined
+        ? DEFAULT_WING_THEME_PRESET
+        : record.themePreset,
+  };
+  return isValidDriveSyncRootRecord(candidate) ? candidate : null;
 }
 
 export function compareDriveSyncRootsAsc(
@@ -85,11 +131,12 @@ export class DexieDriveSyncRootsRepository implements DriveSyncRootsRepository {
     const corruptKeys: string[] = [];
     const valid: DriveSyncRootRecord[] = [];
     for (const record of records) {
-      if (!isValidDriveSyncRootRecord(record)) {
+      const normalized = normalizeDriveSyncRootRecordOnRead(record);
+      if (normalized === null) {
         corruptKeys.push(record.folderId);
         continue;
       }
-      valid.push(record);
+      valid.push(normalized);
     }
     if (corruptKeys.length > 0) {
       await this.database.driveSyncRoots.bulkDelete(corruptKeys);
@@ -104,14 +151,15 @@ export class DexieDriveSyncRootsRepository implements DriveSyncRootsRepository {
     if (!existing) {
       return null;
     }
-    if (!isValidDriveSyncRootRecord(existing)) {
+    const normalized = normalizeDriveSyncRootRecordOnRead(existing);
+    if (normalized === null) {
       await this.database.driveSyncRoots.delete(normalizedId);
       return null;
     }
-    if (existing.deletedAt !== null) {
+    if (normalized.deletedAt !== null) {
       return null;
     }
-    return existing;
+    return normalized;
   }
 
   listActive(): Promise<readonly DriveSyncRootRecord[]> {
@@ -149,8 +197,9 @@ export class DexieDriveSyncRootsRepository implements DriveSyncRootsRepository {
         this.database.driveSyncRoots,
         async () => {
           const existing = await this.database.driveSyncRoots.get(folderId);
-          const validExisting =
-            existing && isValidDriveSyncRootRecord(existing) ? existing : null;
+          const validExisting = existing
+            ? normalizeDriveSyncRootRecordOnRead(existing)
+            : null;
           const timestamp = this.now();
           const resolvedMetadataFetchEnabled: 0 | 1 =
             input.metadataFetchEnabled === 0 || input.metadataFetchEnabled === 1
@@ -161,6 +210,16 @@ export class DexieDriveSyncRootsRepository implements DriveSyncRootsRepository {
           const nextRecord: DriveSyncRootRecord = {
             folderId,
             folderName,
+            displayName:
+              validExisting !== null ? validExisting.displayName : null,
+            iconPreset:
+              validExisting !== null
+                ? validExisting.iconPreset
+                : DEFAULT_WING_ICON_PRESET,
+            themePreset:
+              validExisting !== null
+                ? validExisting.themePreset
+                : DEFAULT_WING_THEME_PRESET,
             enabled: 1,
             metadataFetchEnabled: resolvedMetadataFetchEnabled,
             addedAt: validExisting !== null ? validExisting.addedAt : timestamp,
@@ -225,6 +284,51 @@ export class DexieDriveSyncRootsRepository implements DriveSyncRootsRepository {
           const updated: DriveSyncRootRecord = {
             ...existing,
             metadataFetchEnabled: enabled ? 1 : 0,
+            updatedAt: this.now(),
+          };
+          await this.database.driveSyncRoots.put(updated);
+          return updated;
+        },
+      );
+    });
+  }
+
+  updateWingSettings(
+    folderId: string,
+    input: UpdateWingSettingsInput,
+  ): Promise<DriveSyncRootRecord | null> {
+    return this.enqueue(async () => {
+      const normalizedDisplayName = normalizeWingDisplayNameInput(
+        input.displayName,
+      );
+      if (!normalizedDisplayName.ok) {
+        throw new Error(normalizedDisplayName.error);
+      }
+      if (!isWingIconPreset(input.iconPreset)) {
+        throw new Error("Invalid iconPreset");
+      }
+      if (!isWingThemePreset(input.themePreset)) {
+        throw new Error("Invalid themePreset");
+      }
+
+      const normalizedId = folderId.trim();
+      if (normalizedId.length === 0) {
+        return null;
+      }
+
+      return this.database.transaction(
+        "rw",
+        this.database.driveSyncRoots,
+        async () => {
+          const existing = await this.findActiveMutableRoot(normalizedId);
+          if (existing === null) {
+            return null;
+          }
+          const updated: DriveSyncRootRecord = {
+            ...existing,
+            displayName: normalizedDisplayName.value,
+            iconPreset: input.iconPreset,
+            themePreset: input.themePreset,
             updatedAt: this.now(),
           };
           await this.database.driveSyncRoots.put(updated);
