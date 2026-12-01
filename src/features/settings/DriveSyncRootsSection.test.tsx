@@ -1,5 +1,11 @@
 import { composeStories } from "@storybook/react";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { DriveSyncRootsSection } from "./DriveSyncRootsSection";
@@ -345,6 +351,13 @@ describe("DriveSyncRootsSection", () => {
 
     await user.click(within(rows[0]).getByTestId("edit-wing-settings-button"));
     expect(onToggleWingEditor).toHaveBeenLastCalledWith(null);
+
+    // displayName === null のルートを展開した場合は空文字で初期化される
+    cleanup();
+    render(
+      <EditingWingSettings editingWingFolderId="2ZyXwVuTsRqPoNmLkJiHgFeDcBa" />,
+    );
+    expect(screen.getByTestId("wing-display-name-input")).toHaveValue("");
   });
 
   it("SavingWingSettingsストーリー(isSavingSyncRoot=true)で全ルート行アクションと展開中パネル内全要素がdisabledになること (AC-ST-06, AC-ST-12)", async () => {
