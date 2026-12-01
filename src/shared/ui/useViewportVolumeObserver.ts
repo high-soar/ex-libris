@@ -13,6 +13,7 @@ export interface UseViewportVolumeObserverParams {
   readonly scheduler: Pick<CoverExtractionScheduler, "setViewportVolumeIds">;
   readonly pendingVolumeIds: readonly string[];
   readonly enabled?: boolean;
+  readonly scanKey?: string;
 }
 
 function areSetsEqual(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
