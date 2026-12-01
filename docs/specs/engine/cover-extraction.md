@@ -2,8 +2,8 @@
 type: spec-engine
 title: "2段優先度・表紙 WebP 自動抽出スケジューラ ＆ 閲覧優先プリエンプション仕様書"
 description: "専用 cover.worker（長辺350px WebP縮小・即時 bitmap.close()）、CoverExtractionSchedulerCore（viewport-high 即時優先＋background-low 最大2冊/秒）、zipIndexCache 0RTT共有・自己修復、429/403指数バックオフ、およびSCR-03/Drive同期プリエンプションの正本"
-status: "Approved"
-updated: "2026-11-28"
+status: "Review (#127)"
+updated: "2026-12-01"
 tags:
   [
     engine,
@@ -73,19 +73,19 @@ related_tests:
 
 ## 2. モジュール構成と責務境界（4層・純粋テスト規約）
 
-| モジュールパス                                     |  レイヤー  | 責務                                                                                                                                                                                                                      |
-| :------------------------------------------------- | :--------: | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `src/engine/constants.ts`                          |  共通定数  | 表紙抽出関連定数（`COVER_BG_MAX_PER_SECOND`, `COVER_MAX_LONG_EDGE_PX`, `COVER_WEBP_QUALITY`, `COVER_RATE_LIMIT_MAX_RETRIES`, `COVER_RATE_LIMIT_BASE_BACKOFF_MS`）を `ENGINE_BUDGETS` で一元管理                           |
-| `src/engine/zip/decompressSlice.ts`                |  Layer 2   | Store (`0`) / Deflate (`8`: `DecompressionStream("deflate-raw")` ＋ `fflate.Inflate` ストリーミングフォールバック) 伸長純関数および伸長サイズ上限ガード（`DecodeWorkerCore` / `CoverResizeWorkerCore` 共用）              |
-| `src/engine/cover/types.ts`                        |  Layer 2   | `CoverResizeWorkerApi`, `CoverWorkerClientHandle`, `CoverExtractionPauseReason`, `CoverExtractionPhase`, `CoverExtractionProgressSnapshot`, `CoverExtractionVolumeUpdateEvent`, `CoverExtractionScheduler` 等の純粋型定義 |
-| `src/engine/cover/CoverResizeWorkerCore.ts`        |  Layer 2   | Worker グローバル非依存の伸長（`expectedUncompressedSize` 上限ガード付き）・`createImageBitmap`・`OffscreenCanvas` 長辺上限 350px 縮小・WebP `Blob` 変換・`finally` 即時 `bitmap.close()` 実装                            |
-| `src/engine/cover/cover.worker.ts`                 |  Layer 2   | `registerZipArchiveErrorTransferHandler()` 登録、`CoverResizeWorkerCore` 初期化、および `Comlink.expose` のみの薄いブートストラップ（条件分岐ゼロ）                                                                       |
-| `src/engine/cover/CoverExtractionSchedulerCore.ts` |  Layer 2   | 2 段優先度キュー（`viewport-high` / `background-low`）、優先度跨ぎレート制御、理由別 `pause`/`resume`、`429`/`403`・一時通信障害指数バックオフ、`zipIndexCache` 自己修復、DB 保存連携・耐障害性状態機械                   |
-| `src/engine/cover/MockCoverArchiveRangeReader.ts`  |  Layer 2   | 通常 Web プレビュー（非ネイティブ・非 WebDriver）で外部通信ゼロ（`NFR-05`）のまま決定論的モック ZIP バイナリを返す表紙抽出用 `ArchiveRangeReader`                                                                         |
-| `src/shared/bookshelf/seriesOrdering.ts`           | 共有純関数 | シリーズ並び順（`sortSeriesItems`）および代表表紙巻解決（`resolveRepresentativeVolume`）の UI 非依存 SSOT（`CoverExtractionSchedulerCore` と `bookshelfViewModel` の双方から参照）                                        |
-| `src/app/coverWorkerClient.ts`                     |  Layer 4   | `cover.worker.ts` の生成・Comlink ラップ・`prepareDecodeTransfer` 送信バッファ分離・`error`/`messageerror` クラッシュ検知時即時 `DECODE_FAILED` reject・`dispose()` 時保留中/破棄後 RPC 即時 `AbortError` reject          |
-| `src/shared/sync/coverExtractionStateStore.ts`     |  Layer 4   | `SCR-01` / `SCR-02` / `SCR-04` 横断の表紙抽出進捗スナップショット（`phase`, `totalCount`, `readyCount`, `pendingCount`, `errorCount`, `activeVolumeId`, `pauseReasons`）を保持する Zustand ストア                         |
-| `src/shared/ui/useViewportVolumeObserver.ts`       |  Layer 4   | `SCR-01` / `SCR-02` の `data-cover-volume-id` 要素を `IntersectionObserver`（`rootMargin: "200px 0px"`）で監視し、`viewport-high` 対象巻 ID 集合をスケジューラへ通知する共通フック                                        |
+| モジュールパス                                     |  レイヤー  | 責務                                                                                                                                                                                                                       |
+| :------------------------------------------------- | :--------: | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `src/engine/constants.ts`                          |  共通定数  | 表紙抽出関連定数（`COVER_BG_MAX_PER_SECOND`, `COVER_MAX_LONG_EDGE_PX`, `COVER_WEBP_QUALITY`, `COVER_RATE_LIMIT_MAX_RETRIES`, `COVER_RATE_LIMIT_BASE_BACKOFF_MS`）を `ENGINE_BUDGETS` で一元管理                            |
+| `src/engine/zip/decompressSlice.ts`                |  Layer 2   | Store (`0`) / Deflate (`8`: `DecompressionStream("deflate-raw")` ＋ `fflate.Inflate` ストリーミングフォールバック) 伸長純関数および伸長サイズ上限ガード（`DecodeWorkerCore` / `CoverResizeWorkerCore` 共用）               |
+| `src/engine/cover/types.ts`                        |  Layer 2   | `CoverResizeWorkerApi`, `CoverWorkerClientHandle`, `CoverExtractionPauseReason`, `CoverExtractionPhase`, `CoverExtractionProgressSnapshot`, `CoverExtractionVolumeUpdateEvent`, `CoverExtractionScheduler` 等の純粋型定義  |
+| `src/engine/cover/CoverResizeWorkerCore.ts`        |  Layer 2   | Worker グローバル非依存の伸長（`expectedUncompressedSize` 上限ガード付き）・`createImageBitmap`・`OffscreenCanvas` 長辺上限 350px 縮小・WebP `Blob` 変換・`finally` 即時 `bitmap.close()` 実装                             |
+| `src/engine/cover/cover.worker.ts`                 |  Layer 2   | `registerZipArchiveErrorTransferHandler()` 登録、`CoverResizeWorkerCore` 初期化、および `Comlink.expose` のみの薄いブートストラップ（条件分岐ゼロ）                                                                        |
+| `src/engine/cover/CoverExtractionSchedulerCore.ts` |  Layer 2   | 2 段優先度キュー（`viewport-high` / `background-low`）、優先度跨ぎレート制御、理由別 `pause`/`resume`、`429`/`403`・一時通信障害指数バックオフ、`zipIndexCache` 自己修復、DB 保存連携・耐障害性状態機械                    |
+| `src/engine/cover/MockCoverArchiveRangeReader.ts`  |  Layer 2   | 通常 Web プレビュー（非ネイティブ・非 WebDriver）で外部通信ゼロ（`NFR-05`）のまま決定論的モック ZIP バイナリを返す表紙抽出用 `ArchiveRangeReader`                                                                          |
+| `src/shared/bookshelf/seriesOrdering.ts`           | 共有純関数 | シリーズ並び順（`sortSeriesItems`）および代表表紙巻解決（`resolveRepresentativeVolume`）の UI 非依存 SSOT（`CoverExtractionSchedulerCore` と `bookshelfViewModel` の双方から参照）                                         |
+| `src/app/coverWorkerClient.ts`                     |  Layer 4   | `cover.worker.ts` の生成・Comlink ラップ・`prepareDecodeTransfer` 送信バッファ分離・`error`/`messageerror` クラッシュ検知時即時 `DECODE_FAILED` reject・`dispose()` 時保留中/破棄後 RPC 即時 `AbortError` reject           |
+| `src/shared/sync/coverExtractionStateStore.ts`     |  Layer 4   | `SCR-01` / `SCR-02` / `SCR-04` 横断の表紙抽出進捗スナップショット（`phase`, `totalCount`, `readyCount`, `pendingCount`, `errorCount`, `activeVolumeId`, `pauseReasons`）を保持する Zustand ストア                          |
+| `src/shared/ui/useViewportVolumeObserver.ts`       |  Layer 4   | `SCR-01` / `SCR-02` の `data-cover-volume-id` 要素を `IntersectionObserver`（`rootMargin: "200px 0px"`、`scanKey` によるレイヤー切替再走査対応）で監視し、`viewport-high` 対象巻 ID 集合をスケジューラへ通知する共通フック |
 
 ---
 
@@ -219,8 +219,8 @@ export interface CoverExtractionScheduler {
      1. **第 1 優先（シリーズ代表表紙巻）**: 有効シリーズ一覧（`src/shared/bookshelf/seriesOrdering.ts` の `sortSeriesItems(..., "lastReadDesc")` 順）の各代表表紙巻（`resolveRepresentativeVolumeNonEmpty` により `representativeVolumeId` が所属有効巻内にあればその巻、なければ先頭巻）のうち `coverStatus === "pending"` のもの。
      2. **第 2 優先（残りの収録巻）**: 上記以外の `coverStatus === "pending"` 有効巻（所属シリーズの並び順 → `compareVolumesForDisplay` 昇順。所属シリーズ未解決の孤立有効巻がある場合は末尾に `compareVolumesForDisplay` 昇順で付加）。
 3. **`viewport-high`（画面内即時優先）への昇格・画面外降格・動的再監視境界**:
-   - `SCR-01`（代表表紙が `pending` の `SeriesCard`）および `SCR-02`（`pending` の `SeriesSummaryCard` 代表巻・`SeriesVolumeListSection` 各巻行）は、`useViewportVolumeObserver`（`IntersectionObserver` `rootMargin: "200px 0px"`、`typeof IntersectionObserver === "undefined"` の JSDOM 等では安全に no-op フォールバック）で可視集合を検知し、`setViewportVolumeIds(screen, visibleIds)` へ通知する。
-   - **動的属性変化への追従**: 初回非同期読込完了・ソート変更・`pending -> ready/error` 完了・`error -> pending` 再試行により描画中の `pending` 巻 ID リストが変化した際、`useViewportVolumeObserver` はコンテナ配下の `data-cover-volume-id` 要素群を再走査して監視対象を更新し、`pending` 対象外になった ID を可視集合から即時除外して通知する（アンマウント時は `observer.disconnect()` の上、空 `Set` でクリアする）。
+   - `SCR-01`（L0 書庫エントランスで `pending` の `LibraryQuickResumeBar` 対象巻・`LibraryWingGateList` 最大 3 冊プレビュー代表巻、および館内／全館絞り込みビューで代表表紙が `pending` の `SeriesCard`）および `SCR-02`（`pending` の `SeriesSummaryCard` 代表巻・`SeriesVolumeListSection` 各巻行）は、`useViewportVolumeObserver`（`IntersectionObserver` `rootMargin: "200px 0px"`、`typeof IntersectionObserver === "undefined"` の JSDOM 等では安全に no-op フォールバック）で可視集合を検知し、`setViewportVolumeIds(screen, visibleIds)` へ通知する。
+   - **動的属性変化およびレイヤー切替（`scanKey`）への追従**: 初回非同期読込完了・ソート変更・`pending -> ready/error` 完了・`error -> pending` 再試行により描画中の `pending` 巻 ID リストが変化した際、およびオプショナル `scanKey`（`SCR-01` の L0 ↔ 館内 / 全館絞り込み切替など、`pending` 巻 ID 集合が同一のまま DOM 構造が差し替わるケース）が変化した際、`useViewportVolumeObserver` はコンテナ配下の `data-cover-volume-id` 要素群を再走査して監視対象を更新し、`pending` 対象外になった ID を可視集合から即時除外して通知する（アンマウント時は `observer.disconnect()` の上、空 `Set` でクリアする）。
    - 全画面の可視集合の和集合 `activeViewportIds` に含まれる未着手の `pending` 巻は即座に `viewport-high` キューへ昇格する。
    - 高速スクロールや画面遷移により着手前に `activeViewportIds` から外れた巻は、`viewport-high` に滞留させず即座に `background-low`（代表表紙巻なら第 1 優先先頭側、収録巻なら第 2 優先側）へ降格させる。
 

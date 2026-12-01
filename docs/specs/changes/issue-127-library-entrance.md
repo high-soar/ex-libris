@@ -26,7 +26,9 @@ related_specs:
   - docs/specs/architecture.md
   - docs/specs/db-schema.md
   - docs/specs/screen-transitions.md
+  - docs/specs/engine/cover-extraction.md
   - docs/specs/features/bookshelf.md
+  - docs/specs/features/series-detail.md
   - docs/specs/features/settings.md
   - docs/guidelines/workflow.md
   - docs/guidelines/testing.md
@@ -42,6 +44,7 @@ related_tests:
   - src/features/bookshelf/BookshelfPage.test.tsx
   - src/features/settings/DriveSyncRootsSection.test.tsx
   - src/features/settings/SettingsPage.test.tsx
+  - src/shared/ui/useViewportVolumeObserver.test.ts
   - src/App.test.tsx
   - test/vrt/vrt.spec.ts
   - test/it/smoke.spec.ts
@@ -70,15 +73,15 @@ related_tests:
      - `themePreset: WingThemePreset`（照明カラープリセット 5 色：`amber`［`#d9a05b`：既定］/ `emerald`［`#7cc49b`］/ `sapphire`［`#9bb8ff`］/ `rose`［`#e88b9c`］/ `violet`［`#c4a1ff`］）
    - `SCR-04`（`/settings`）の `DriveSyncRootsSection` 各ルート行に館プレビュー表示と **「館設定」ボタン** を設け、タップでインライン展開フォームを開いて編集・保存できるようにする（Google 未連携時も編集可、Drive 同期実行中は `disabled`、保存中は優先度 1 `isBackBlocked`）。
 3. **「さっき読んでいた本（1 タップ再開）」バー（Q3）**:
-   - エントランス最上部に配置し、有効表示シリーズのうち `lastReadAt` が最新の閲覧済みシリーズから **①読書中（`readStatus === "reading"`）の最新閲覧巻（進捗 `%` 表示＋`▶ 続き`）**、または **②前巻読了直後の未読次巻（`kind === "next"`：`▶ 次巻を読む`）** を選出し、1 タップで直接 `/read/volume/:volumeId`（`TR-02b`）を起動する。該当する巻が存在しない場合（全巻未読、または閲覧済みシリーズがすべて全巻読了済みの場合）はバーを非表示とする。
+   - エントランス最上部に配置し、有効表示シリーズのうち `lastReadAt` が最新の閲覧済みシリーズから **①読書中（`readStatus === "reading"`）の最新閲覧巻（進捗 `%` 表示＋`▶ 続き`）**、または **②前巻読了直後の未読次巻（`kind === "next"`：`▶ 次巻`）** を選出し、1 タップで直接 `/read/volume/:volumeId`（`TR-02b`）を起動する。該当する巻が存在しない場合（全巻未読、または閲覧済みシリーズがすべて全巻読了済みの場合）はバーを非表示とする。
 4. **`#127` 時点の館内ビュー構成・0 冊館ゲート・ローカル履歴配置（Q4）**:
    - `#128`（90°回転書架）導入前の `#127` において館ゲートをタップして入館（`mode: "wing"`）した際は、選択した館の照明テーマ（`--wing-accent` / `--wing-light`）と **図書館パンくずバー（`エントランス › アイコン 館名`）** を適用し、当該館所属シリーズ（`rootFolderIds.includes(rootFolderId)`）に絞った既存の `BookshelfCollectionBar` ＋ `BookshelfToolbar` ＋ `SeriesGridSection` を表示する。
    - 有効ルートが複数あり一部ルートが新規追加直後等で 0 冊の場合も、L0 エントランスには `0 作品 / 0 冊` のゲートカードを表示し、その館へ入館した際は館内に `DriveSyncEmptyState`（「今すぐ同期」導線）を表示する。
    - ローカル一時 ZIP オープン導線および `RecentLocalHistorySection`（`local:*` 履歴）は、分岐 A では **L0 エントランス下部** に配置し、館内ビューには表示しない。
 5. **検索ダイアログ（🔍）の館スコープチップ連動と「本棚に適用」挙動（Q5）**:
    - `BookshelfSearchModal` のルート選択 `<select>` を廃止し、**「`全館` ＋ 各有効館（`アイコン + 館表示名`）」の横スクロール可能なスコープチップ群**（スマート棚編集時の失効ルート ID フォールバックチップ含む）へ刷新する。
-   - 通常検索ダイアログ起動時（未編集の下書き状態かつ `appliedFilter` 未適用時）の初期スコープは、**L0 エントランスからの起動時は `全館`（`rootFolderId: null`）**、**館内からの起動時は現在の館（`rootFolderId: activeWingRootId`）** とする。
-   - 「本棚に適用」押下時は、`criteria.rootFolderId !== null`（特定館指定）ならその館へ入館（`mode: "wing"`）して絞り込み結果を表示し、`criteria.rootFolderId === null`（`全館` 指定）なら **全館横断絞り込み一覧（`mode: "all-filtered"`、パンくず `エントランス › 🔍 全館絞り込み`）** を表示する。
+   - 通常検索ダイアログ起動時（同一レイヤー内で下書き未編集時）の初期スコープは、**L0 エントランス（および `all-filtered`）からの起動時は `全館`（`rootFolderId: null`）**、**館内からの起動時は現在の館（`rootFolderId: activeWingRootId`）** とする。
+   - 「本棚に適用」押下時は、`criteria.rootFolderId !== null`（特定館指定）なら `enterWing(criteria.rootFolderId, criteria)` でその館へ入館（`mode: "wing"`）して館以外の条件（`{ ...criteria, rootFolderId: null }`）のみを館内フィルタとして適用（他条件が無ければフィルタ未適用で入館）し、`criteria.rootFolderId === null`（`全館` 指定）なら **全館横断絞り込み一覧（`mode: "all-filtered"`、パンくず `エントランス › 🔍 全館絞り込み`）** を表示する。またゲート選択入館時および L0 エントランス復帰時はレイヤー切替に伴い `appliedFilter` / `searchDraftFilter` をクリアする。
 6. **上部ヘッダー（`BookshelfHeader`）の簡素化と各導線の整理（Q6・Q7）**:
    - `BookshelfHeader` の右側アクションは **`⌂ エントランス`（館内・全館絞り込み表示中のみ）・`🔍 検索`・`↻ 同期`・`⚙ 設定` の 4 要素のみ** に絞り、縦画面でもスッキリした 1 行構成とする。
    - 従来ヘッダーにあった「ローカル ZIP を開く」は **L0 エントランス下部の控えめなローカル書庫カード**（および分岐 B/C 空状態カードの既存ボタン）へ集約し、「診断ログをコピー」は 1 タップで遷移できる **設定画面（`SCR-04` `DiagnosticsSection`）へ一本化** する。
@@ -101,11 +104,13 @@ related_tests:
 |   種別   | 正本ファイル                                                     | 変更概要                                                                                                                                                                                                                            |
 | :------: | :--------------------------------------------------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **更新** | [db-schema.md](../db-schema.md)                                  | §3.4 `driveSyncRoots` に `displayName`・`iconPreset`・`themePreset`（`version(4)` 非インデックス後方互換拡張）および `DriveSyncRootsRepository.updateWingSettings`・再登録引き継ぎ・LWW `updatedAt` 契約を追記                      |
-| **更新** | [settings.md](../features/settings.md)                           | §1 セクション② `DriveSyncRootsSection` の館プレビュー＆「館設定」インライン展開編集 UI、§2 優先度 1 `isBackBlocked` 条件、§3 決定論スナップショット、§4 `AC-ST-04`・`AC-ST-06` 更新＆`AC-ST-12` 追加                                |
+| **更新** | [settings.md](../features/settings.md)                           | §1 セクション② `DriveSyncRootsSection` の館プレビュー＆「館設定」インライン展開編集 UI（保存中排他含む）、§2 優先度 1 `isBackBlocked` 条件、§3 決定論スナップショット、§4 `AC-ST-04`・`AC-ST-06` 更新＆`AC-ST-12` 追加              |
 | **更新** | [bookshelf.md](../features/bookshelf.md)                         | §1 ヘッダー 4 要素整理・ダーク図書館照明テーマ・L0 書庫エントランス（1タップ再開バー・館ゲート一覧・ローカル書庫導線）・館内/全館絞り込みビュー・検索スコープチップ連動、§2 往復復元＆戻る制御、§3 構成、§4 `AC-BS-22`〜`25` 追加等 |
+| **更新** | [series-detail.md](../features/series-detail.md)                 | §1 `bookshelf.md §1` 参照アンカー更新、§2 `TR-01`/`TR-05` および §4 `AC-SD-05` に `SCR-01` 表示モード（L0/館内/全館絞り込み）＆対応スクロール位置の保持・復元を同期                                                                 |
+| **更新** | [cover-extraction.md](../engine/cover-extraction.md)             | §4.2 `SCR-01` の `viewport-high` 監視対象（L0 クイック再開バー・館ゲート 3 冊プレビュー・館内カード）および `useViewportVolumeObserver` `scanKey` によるレイヤー切替時 DOM 再走査契約を同期                                         |
 | **更新** | [screen-transitions.md](../screen-transitions.md)                | §1 ヘッダー原則、§2 `SCR-01`/`SCR-04` 責務、§3 `TR-01`/`TR-02b`/`TR-03`/`TR-05`/`TR-08`/`TR-09` の L0/館内状態保持・復元、§4 戻る優先度（館内→L0 復帰）追加、§5 `SCN-01`/`03`/`05`/`06`/`08`/`09` 同期＆`SCN-10` 定義追加           |
 | **更新** | [architecture.md](../architecture.md)                            | §1.1 Layer 3（`DriveSyncRootsRepository.updateWingSettings`）および Layer 4（`wingTheme.ts`、L0 エントランス UI コンポーネント群、`AppShell` `onRegisterLayerBack`）を追記                                                          |
-| **更新** | [bug-and-handover-log.md](../../quality/bug-and-handover-log.md) | `HO-19`（`#127` Android 実機検証・区分 B：`v0.4 Milestone 完了前`）を新規登録し、次回採番を `HO-20` へ更新                                                                                                                          |
+| **更新** | [bug-and-handover-log.md](../../quality/bug-and-handover-log.md) | `HO-19`（`#127` Android 実機検証・区分 B：`v0.4 Milestone 完了前`）を新規登録し、次回採番を `HO-20` へ更新（＋Step 2 独立レビュー検出事項の記録）                                                                                   |
 
 ---
 
@@ -130,24 +135,32 @@ related_tests:
    - **`updateWingSettings(folderId, { displayName, iconPreset, themePreset })`**: FIFO キュー＋単一 `rw` トランザクションでアクティブ行（`deletedAt === null`）を更新し、**`updatedAt = now`（LWW 同期用）** を更新して更新後レコードを返す（未存在・削除済みは `null`、`displayName` 30 文字超過や不正プリセット時は例外送出）。
 3. **`bookshelfViewModel.ts` 拡張**:
    - `BookshelfRootOption` を拡張し、`folderId`・`folderName`・`displayName`・`resolvedName`・`iconPreset`・`themePreset` を保持させる。
-   - **`resolveEntranceQuickResume(input)`（純関数）**:
-     - 有効表示シリーズ（`seriesItems`）のうち `lastReadAt !== null` のシリーズを `lastReadAt` 降順（同値時は `titleAsc` タイブレーク）で走査し、最初の「クイック起動種別が `"continue"`（読書中最新巻：進捗 `%` 付き）または `"next"`（前巻読了直後の未読次巻）」に該当するシリーズ＆対象 `VolumeRecord`・所属館表示名（複数ルート跨ぎ時は対象巻 `volume.rootFolderId` の館名）を返す。該当なし（全シリーズ未閲覧、または閲覧済みシリーズがすべて `"reread"` 全巻読了済み）の場合は `null` を返す。
-   - **`buildLibraryWingGateItems(activeRoots, seriesItems, visibleVolumes)`（純関数）**:
+   - **`BookshelfSeriesCardItem` 拡張（`BookshelfPageInitialSnapshot` 決定論注入との完全整合）**:
+     - 既存プロパティに加え、クイック起動対象 `quickLaunchVolume: VolumeRecord`・`quickLaunchKind: QuickLaunchKind`・`quickLaunchProgressPercent: number | null`（`kind === "continue"` 時は `Math.round(((progress.currentPageIndex + 1) / progress.totalPageCount) * 100)`、それ以外は `null`）およびルート別有効巻数マップ `volumeCountByRootFolderId: Readonly<Record<string, number>>` を保持させる。これにより `BookshelfPageInitialSnapshot`（`seriesItems` ＋ `activeRoots`）単体で L0 エントランス表示（1 タップ再開バー・複数ルート跨ぎシリーズを含む館別冊数）を 100% 決定論的に構築できる。
+   - **`resolveEntranceQuickResume(seriesItems, activeRoots)`（純関数）**:
+     - 有効表示シリーズ（`seriesItems`）のうち `lastReadAt !== null` のシリーズを `lastReadAt` 降順（同値時は `titleAsc` タイブレーク）で走査し、最初の「`quickLaunchKind` が `"continue"`（読書中最新巻：`quickLaunchProgressPercent` 付き）または `"next"`（前巻読了直後の未読次巻）」に該当するシリーズ＆`quickLaunchVolume`・所属館表示名（複数ルート跨ぎ時は `quickLaunchVolume.rootFolderId` の館名）を返す。該当なし（全シリーズ未閲覧、または閲覧済みシリーズがすべて `"reread"` 全巻読了済み）の場合は `null` を返す。
+   - **`buildLibraryWingGateItems(activeRoots, seriesItems)`（純関数）**:
      - `activeRoots`（`enabled === 1`、`addedAt` 昇順）の順序を維持して各館の `LibraryWingGateItem` を生成する：
-       - 当該 `folderId` に有効巻を持つシリーズ数（`seriesCount`）および当該 `folderId` 帰属の有効巻数（`volumeCount`）を集計（0 冊の有効ルートも `seriesCount: 0, volumeCount: 0` として含める）。
+       - 当該 `folderId` に有効巻を持つシリーズ数（`seriesCount`）および `item.volumeCountByRootFolderId[folderId] ?? 0` の合計冊数（`volumeCount`）を集計（0 冊の有効ルートも `seriesCount: 0, volumeCount: 0` として含める）。
        - 当該館所属シリーズを `"lastReadDesc"` で整列した先頭最大 3 作品の `representativeVolume` を `previewVolumes` として選出する。
 4. **`bookshelfUiStateStore.ts` 拡張**:
    - `BookshelfViewMode`:
      - `{ readonly kind: "entrance" }`（初期値）
      - `{ readonly kind: "wing"; readonly rootFolderId: string }`
      - `{ readonly kind: "all-filtered"; readonly returnToEntranceOnClear: boolean }`
-   - スクロール位置を `entranceScrollY: number` と `wingScrollY: number` に分離保持し（既存 `saveScrollY` / `clearScrollY` またはモード連動ヘルパーで管理）、`enterWing(rootFolderId)`・`enterAllFiltered(returnToEntranceOnClear)`・`returnToEntrance()`・`resetBookshelfUiState()` を提供する。
+   - スクロール位置を `entranceScrollY: number` と `wingScrollY: number` に分離保持し、さらに同一レイヤー内での検索モーダル下書き編集有無 `hasSearchDraftEdits: boolean`（初期値 `false`）を保持する。
+   - **レイヤー遷移メソッドとフィルタ状態遷移契約**:
+     - `enterWing(rootFolderId, nextAppliedFilter = EMPTY_BOOKSHELF_FILTER_CRITERIA)`: `viewMode` を `{ kind: "wing", rootFolderId }`・`wingScrollY` を `0` に設定し、`appliedFilter` を `{ ...nextAppliedFilter, rootFolderId: null }`（館スコープ自体は `viewMode` とパンくずで表現し、館内重複チップや別館移動後の 0 件衝突を防止）、`searchDraftFilter` を `{ ...nextAppliedFilter, rootFolderId }`、`hasSearchDraftEdits` を `false` に設定する（ゲートカード選択時は引数省略により `appliedFilter` 未適用状態で入館）。
+     - `enterAllFiltered(criteria, returnToEntranceOnClear)`: `viewMode` を `{ kind: "all-filtered", returnToEntranceOnClear }`・`wingScrollY` を `0`、`appliedFilter` および `searchDraftFilter` を `{ ...criteria, rootFolderId: null }`、`hasSearchDraftEdits` を `false` に設定する。
+     - `returnToEntrance()`: `viewMode` を `{ kind: "entrance" }`・`wingScrollY` を `0` に設定し、あわせて **`appliedFilter`・`searchDraftFilter` を `EMPTY_BOOKSHELF_FILTER_CRITERIA`、`hasSearchDraftEdits` を `false` へリセット** する（L0 上での 🔍 強調残存および次回入館時への旧フィルタ持ち越しを防止。一方、`SCR-02` / `SCR-03` / `SCR-04` との画面往復 `TR-05` / `TR-08` / `TR-09` で同一有効レイヤーへ復帰する場合は従来通り `viewMode`・`appliedFilter`・`searchDraftFilter`・スクロール位置を保持・復元する）。
+     - `setSearchDraftFilter(filter, options?: { markEdited?: boolean })`: モーダル内でのユーザー条件変更時は `hasSearchDraftEdits: true` とし、「条件をリセット」押下時は `EMPTY_BOOKSHELF_FILTER_CRITERIA` かつ `hasSearchDraftEdits: false` とする。`resetSearchFilters()` および `resetBookshelfUiState()` も `hasSearchDraftEdits: false` に戻す。
 
 ### 3.2 `SCR-04` ルートフォルダ別「館設定」インライン展開編集 UI ＆ VRT（MK-2）
 
 1. **`DriveSyncRootsSection.tsx` 拡張**:
    - 各登録済みルート行（`data-testid="sync-root-item"`）の左側に、現在の館アイコン絵文字・照明カラードット・解決済み館表示名（`displayName !== null` のときは実フォルダ名 `フォルダ: ${root.folderName}` も併記）を表示する。
-   - アクションボタン群に **「館設定」ボタン**（`data-testid="edit-wing-settings-button"`, `aria-expanded={isExpanded}`, Drive 同期中または保存中は `disabled`、Google 未連携時も操作可）を追加する。
+   - アクションボタン群に **「館設定」ボタン**（`data-testid="edit-wing-settings-button"`, `aria-expanded={isExpanded}`, Google 未連携時も操作可）を追加する。
+   - **保存中・同期中の排他制御**: Drive 同期実行中（`isSyncing === true`）またはルート追加／館メタ設定保存中（`isSavingSyncRoot === true`）の間は、全ルート行のアクションボタン（`館設定`・`同期: 有効/無効`・`書誌連携: ON/OFF`・`削除`）および展開中のインライン編集パネル内要素（表示名入力・アイコン/照明プリセットボタン・保存・キャンセル）をすべて `disabled` とし、非同期更新の競合を防止する。
    - 展開時（単一行アコーディオン展開：`editingWingFolderId === root.folderId`）は行下部にインライン編集パネル（`data-testid="wing-settings-editor"`）を表示する：
      - **館表示名入力**（`data-testid="wing-display-name-input"`, `maxLength={30}`, プレースホルダ `${root.folderName}（未入力時はフォルダ名を使用）`）＋「フォルダ名に戻す」クリア補助または空欄保存対応。
      - **アイコンプリセット選択ボタン群**（`data-testid="wing-icon-preset-button"`, `data-icon-preset={preset}`, `aria-pressed`）：6 種（`📚` / `📖` / `🎨` / `🗂️` / `🏛️` / `✨`）。
@@ -183,13 +196,16 @@ related_tests:
      - `全館` チップ（`data-testid="bookshelf-search-wing-chip-all"`, `aria-pressed={criteria.rootFolderId === null}`）
      - 各有効館チップ（`data-testid="bookshelf-search-wing-chip"`, `data-root-folder-id={root.folderId}`, `aria-pressed={criteria.rootFolderId === root.folderId}`）：`${icon} ${resolvedName}` を表示。
      - スマート棚編集時等で `criteria.rootFolderId` が `activeRoots` に存在しない失効 ID の場合は、先頭に警告チップ `無効または未登録の館（${missingRootFolderId}）`（`data-testid="bookshelf-search-wing-chip-missing"`）を表示し、`全館` や他館チップへの切替を可能にする。
-4. **`BookshelfPage.tsx` ＆ `App.tsx` 統合（照明テーマ・スコープ・階層戻る制御）**:
+4. **`useViewportVolumeObserver.ts`・`BookshelfPage.tsx`・`App.tsx` 統合（照明テーマ・表紙再走査・スコープ・階層戻る制御）**:
    - **ダーク図書館シェル＆照明テーマ切替**: ルートラッパー（`data-wing-mode="entrance" | "wing" | "all-filtered"`, `data-wing-theme={currentThemePreset}`）に CSS カスタムプロパティ（`--wing-accent`, `--wing-light`）を注入し、L0 エントランスおよび `all-filtered` は標準 `amber`、館内（`wing`）は当該館の `themePreset` で空間照明を切り替える。
-   - **検索起動時の初期スコープ連動**: 通常検索モーダルを開く際、`!hasActiveBookshelfFilter(searchDraftFilter)` の場合、`appliedFilter` が有効なら `appliedFilter` を同期し、`appliedFilter` も未適用なら `viewMode.kind === "wing"` 時は `{ ...EMPTY_BOOKSHELF_FILTER_CRITERIA, rootFolderId: viewMode.rootFolderId }`、それ以外（L0 `entrance` 等）は `EMPTY_BOOKSHELF_FILTER_CRITERIA`（`全館`）で初期化する。
-   - **「本棚に適用」時のモード遷移と館内スコープ評価**:
-     - 「本棚に適用」押下時、`searchDraftFilter.rootFolderId !== null`（有効館指定）の場合は `enterWing(searchDraftFilter.rootFolderId)` でその館へ入館しつつ `appliedFilter`（館内重複チップを避けるか、または明示条件として一貫評価）を適用する。`searchDraftFilter.rootFolderId === null`（`全館` 指定）の場合は `enterAllFiltered(viewMode.kind === "entrance")` で全館横断絞り込みビューへ遷移して `window.scrollTo(0, 0)` する。
-     - 館内（`viewMode.kind === "wing"`）表示時は、母集団を当該館所属シリーズ（`rootFolderIds.includes(viewMode.rootFolderId)`）にスコープした上で `selectedCollection` × `appliedFilter` の AND 評価を行う（館自体の蔵書が 0 冊の場合は館内に `DriveSyncEmptyState` を表示）。`all-filtered` で `returnToEntranceOnClear === true` の状態から「絞り込み解除」を実行した場合は、フィルタ解除と同時に L0 エントランスへ自動復帰する。
-   - **失効ルート時の安全フォールバック**: `loadShelfData()` 完了時、もし `viewMode.kind === "wing"` の `rootFolderId` が `enabledRootIds` に存在しなくなっていた場合（`SCR-04` で無効化・削除後 `TR-09` 復帰した場合等）は、自動的に `returnToEntrance()` で L0 エントランスへフォールバックする。
+   - **L0 ＆ 館内の表紙インプレース更新とレイヤー切替時 `IntersectionObserver` 再走査**:
+     - `BookshelfPage` の `subscribeVolumeUpdated` は、`representativeVolume.id === event.volumeId` に加えて **`quickLaunchVolume.id === event.volumeId`（2 巻目以降の読書中巻／未読次巻を含む）もインプレース更新対象** とし、L0 `LibraryQuickResumeBar` の表紙完了時も IndexedDB 再読込なしで即時反映する。
+     - `useViewportVolumeObserver` にオプショナル `scanKey?: string` を追加して `BookshelfPage` から現在レイヤー識別子（例: `viewMode.kind === "wing" ? "wing:" + viewMode.rootFolderId : viewMode.kind`）を渡し、1〜3 作品の館など L0 と館内で `pendingVolumeIds` が同一の場合でもレイヤー切替時に確実に `[data-cover-volume-id]` を再走査して `viewport-high` へ昇格させる。
+   - **検索起動時の初期スコープ連動**: 通常検索モーダルを開く際、`!hasSearchDraftEdits`（同一レイヤー内で下書き未編集）の場合は `defaultRootFolderId = viewMode.kind === "wing" ? viewMode.rootFolderId : null` として `searchDraftFilter` を `{ ...appliedFilter, rootFolderId: defaultRootFolderId }`（`hasSearchDraftEdits: false`）へ同期する。これにより、館 A で検索を開いて適用せずに閉じた後、L0 へ戻るか館 B へ移って再度開いても旧館スコープが固着せず、常に現在のレイヤー（L0/`all-filtered`＝`全館`、館内＝`現在の館`）に初期連動する（同一レイヤー内で入力途中の下書きがある場合はそのまま再開）。
+   - **「本棚に適用」時のモード遷移・フィルタ正規化・館内スコープ評価**:
+     - 「本棚に適用」押下時、`searchDraftFilter.rootFolderId !== null`（特定館指定）の場合は `enterWing(searchDraftFilter.rootFolderId, searchDraftFilter)` を実行して対象館へ入館し、`appliedFilter` は `{ ...searchDraftFilter, rootFolderId: null }`（キーワード・読書状態・タグのみ）へ正規化する（他条件が無ければフィルタ未適用状態で入館し、`BookshelfToolbar` に重複館チップや不要な 🔍 強調を出さない。単体 Story 等で `BookshelfToolbar` に `rootFolderId` が渡された場合は `館: ${resolvedName}` 表記で描画する）。`searchDraftFilter.rootFolderId === null`（`全館` 指定）の場合は `enterAllFiltered(searchDraftFilter, viewMode.kind === "entrance")` で全館横断絞り込みビューへ遷移して `window.scrollTo(0, 0)` する。
+     - 館内（`viewMode.kind === "wing"`）表示時は、母集団を当該館所属シリーズ（`rootFolderIds.includes(viewMode.rootFolderId)`）にスコープした上で `selectedCollection` × `appliedFilter` の AND 評価を行う（館自体の蔵書が 0 冊の場合は館内に `DriveSyncEmptyState` を表示）。`all-filtered` で `returnToEntranceOnClear === true` の状態から「絞り込み解除」を実行した場合は、フィルタ解除と同時に `returnToEntrance()` で L0 エントランスへ自動復帰する。
+   - **失効ルート時の安全フォールバック**: `loadShelfData()` 完了時、もし `viewMode.kind === "wing"` の `rootFolderId` が `enabledRootIds` に存在しなくなっていた場合（`SCR-04` で入館中ルートを無効化・削除後 `TR-09` 復帰した場合等）は、自動的に `returnToEntrance()` で L0 エントランスへフォールバック（`appliedFilter` / `searchDraftFilter` もクリア）する。一方、L0 や別館滞在中に編集中の `searchDraftFilter.rootFolderId` のみが失効していた場合は該当 `rootFolderId` のみを `null`（`全館`）へリセットし他条件を維持する。
    - **優先度 4.5（館内・全館絞り込み → L0 エントランス戻る制御）**:
      - `AppShell`（`src/App.tsx`）に `onRegisterLayerBack?: (handler: (() => void) | null) => void` を追加し、`backButton` リスナーでモーダル閉鎖（優先度 2）・サブ画面復帰（優先度 4）の後、`routeName === "bookshelf" && bookshelfLayerBackRef.current !== null` であれば `bookshelfLayerBackRef.current()` を呼んで L0 エントランスへ戻し、`null`（L0 エントランス表示中）のときのみ `appBridge.minimizeApp()` を呼ぶ。
      - Web キーボードの `Escape` キーでも、モーダル閉鎖中かつ `viewMode.kind !== "entrance"` の場合は L0 エントランスへ復帰する。
@@ -201,23 +217,24 @@ related_tests:
   1. 複数ルート（例: マンガ館・ノベル館・未同期 0 冊の画集館）および単一有効ルートそれぞれで `SCR-01` が第 0 層「書庫エントランス」を初期表示すること、および `SCR-04` での館メタ設定（表示名・アイコン・照明カラープリセット編集・保存中優先度 1 ブロック・リロード永続化）がエントランスのゲートカード・館内照明テーマ・パンくず・検索スコープチップへ即時連動することを検証。
   2. エントランス最上部「さっき読んでいた本（1タップ再開）」バーの非表示（全巻未読時）→ 途中まで閲覧後の表示（進捗 `%`）＆ 1 タップ `TR-02b` リーダー直接レジューム → 巻読了後の「未読の次巻」自動切替 → 全巻読了後の非表示化を検証。
   3. 館ゲートタップによる入館（照明切替・当該館シリーズのみ表示・0 冊館での同期ガイド表示）、`SCR-02` / `SCR-03` / `SCR-04` 往復（`TR-05` / `TR-08` / `TR-09`）での入館状態＆スクロール位置復元、`SCR-04` で入館中ルートを無効化した際の L0 安全フォールバック、および館内でのヘッダー `⌂ エントランス`・パンくず・`Escape`・Android ハードウェア戻る（優先度 4.5 → L0 で再戻る時のみ `minimizeApp()`）を検証。
-  4. L0 起動時（初期スコープ `全館` → 「本棚に適用」で全館横断絞り込み → 解除で L0 復帰）と館内起動時（初期スコープ `現在の館` → 他館チップ選択「本棚に適用」で対象館へ入館）の検索ダイアログ連動、ならびに L0 下部からのローカル `.zip` オープン＆ローカル履歴表示（館内では非表示）を検証。
+  4. L0 起動時（初期スコープ `全館` → 「本棚に適用」で全館横断絞り込み → 解除で L0 復帰）と館内起動時（初期スコープ `現在の館` → 適用せず閉じて別館/L0 へ移動した際の初期スコープ追従 → 他館チップ選択「本棚に適用」で対象館へフィルタ未適用入館）の検索ダイアログ連動、ならびに L0 下部からのローカル `.zip` オープン＆ローカル履歴表示（館内では非表示）を検証。
 - **既存 IT シナリオ（`SCN-01`, `SCN-03`, `SCN-05`, `SCN-06`, `SCN-08`, `SCN-09`）の仕様同期**:
   - `SCN-01` (`smoke.spec.ts`): ヘッダー簡素化に伴い、非対応拡張子 `.pdf` 警告検証を空状態カードの `open-local-zip-button` 経由に更新し、診断ログコピー検証を `header-settings-button` → `SCR-04` `settings-copy-diagnostics-button` 経路で検証する。
   - `SCN-03` (`settings-oauth.spec.ts`): ルートフォルダ設定の回帰と整合を確認。
-  - `SCN-05` / `SCN-06` / `SCN-08` / `SCN-09`: Drive 同期後の `SCR-01` が L0 エントランス初期表示となることに合わせ、L0 ゲート表示確認および入館操作（`library-wing-gate-card` クリック）と検索モーダルの館スコープチップ（`bookshelf-search-wing-chip`）操作へ更新し、全シナリオ 100% PASS を確認する。
+  - `SCN-05` / `SCN-06` / `SCN-09`: Drive 同期後の `SCR-01` が L0 エントランス初期表示となることに合わせ、L0 ゲート表示確認および入館操作（`library-wing-gate-card` クリック）へ更新する。
+  - `SCN-08` (`bookshelf-search-sort.spec.ts`): 検索モーダルの館スコープチップ（`bookshelf-search-wing-chip` / `bookshelf-search-wing-chip-all`）操作へ更新する。特に `(3)` では、特定館チップ＋キーワード/状態/タグの「本棚に適用」による対象館への入館（パンくず館名表示＋館以外の条件チップ表示）・`SCR-02`/`SCR-03`/`SCR-04` 往復および `popstate` での入館状態＆適用フィルタ＆スクロール位置復元・入館中ルートを `SCR-04` で無効化した際の L0 エントランス安全フォールバック（および `all-filtered` / 下書きでの失効ルート `null` 正規化）を検証し、全シナリオ 100% PASS を確認する。
 - 完了後、本差分仕様の `status` を `"Completed (Archived)"` に更新し `docs/specs/changes/archive/issue-127-library-entrance.md` へ `git mv` する。
 
 ---
 
 ## 4. テスト計画（4層 TDD・100% カバレッジ・VRT・IT）
 
-| レイヤー / 区分              | 対象モジュール・検証観点                                                                                                                                                                                                                                                                                                                                                       |
-| :--------------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Layer 3 Storage UT**       | `driveSyncRootsRepository.test.ts`（`version(4)` 既存レコードの `displayName`/`iconPreset`/`themePreset` 透過デフォルト正規化・不正値削除・`updateWingSettings` の FIFO 直列化/表示名 30 文字バリデーション/空文字 `null` 正規化/`updatedAt` 更新/未存在・削除済み `null`・`upsertRoot` Tombstone 再登録時の館設定維持）                                                       |
-| **Layer 4 Pure Logic UT**    | `wingTheme.test.ts`（全アイコン・5 色照明プリセット解決・表示名正規化/30 文字境界/フォールバック）、`bookshelfViewModel.test.ts`（`resolveEntranceQuickResume` の未読/読書中/次巻/全読了/複数ルート跨ぎ判定、`buildLibraryWingGateItems` の件数集計・`"lastReadDesc"` 3 冊選出・0 冊ルート保持）、`bookshelfUiStateStore.test.ts`（`entrance`/`wing`/`all-filtered` 状態遷移） |
-| **Layer 4 UI / VRT**         | `DriveSyncRootsSection.test.tsx`、`SettingsPage.test.tsx`、`BookshelfHeader.test.tsx`、`LibraryQuickResumeBar.test.tsx`、`LibraryWingGateList.test.tsx`、`LibraryLocalArchiveCard.test.tsx`、`LibraryBreadcrumbBar.test.tsx`、`BookshelfSearchModal.test.tsx`、`BookshelfPage.test.tsx`、`App.test.tsx`（全件 1 対 1 `.stories.tsx`・親子 `vi.spyOn` 完全分離・100%・VRT）     |
-| **Playwright IT (`SCN-10`)** | `test/it/library-entrance.spec.ts` 新設（L0 初期表示・館メタ設定連動・1タップ再開・入館/往復復元・優先度 4.5 戻る・検索スコープチップ連動・L0 ローカル ZIP 導線）＋ 既存 `SCN-01`〜`SCN-09` 全件回帰 100% PASS                                                                                                                                                                 |
+| レイヤー / 区分              | 対象モジュール・検証観点                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| :--------------------------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Layer 3 Storage UT**       | `driveSyncRootsRepository.test.ts`（`version(4)` 既存レコードの `displayName`/`iconPreset`/`themePreset` 透過デフォルト正規化・不正値削除・`updateWingSettings` の FIFO 直列化/表示名 30 文字バリデーション/空文字 `null` 正規化/`updatedAt` 更新/未存在・削除済み `null`・`upsertRoot` Tombstone 再登録時の館設定維持）                                                                                                                                         |
+| **Layer 4 Pure Logic UT**    | `wingTheme.test.ts`（全アイコン・5 色照明プリセット解決・表示名正規化/30 文字境界/フォールバック）、`bookshelfViewModel.test.ts`（`resolveEntranceQuickResume` の未読/読書中/次巻/全読了/複数ルート跨ぎ判定、`buildLibraryWingGateItems` の件数集計・`"lastReadDesc"` 3 冊選出・0 冊ルート保持）、`bookshelfUiStateStore.test.ts`（`entrance`/`wing`/`all-filtered` 状態遷移）                                                                                   |
+| **Layer 4 UI / VRT**         | `DriveSyncRootsSection.test.tsx`、`SettingsPage.test.tsx`、`useViewportVolumeObserver.test.ts`（`scanKey` 再走査）、`BookshelfHeader.test.tsx`、`LibraryQuickResumeBar.test.tsx`、`LibraryWingGateList.test.tsx`、`LibraryLocalArchiveCard.test.tsx`、`LibraryBreadcrumbBar.test.tsx`、`BookshelfToolbar.test.tsx`、`BookshelfSearchModal.test.tsx`、`BookshelfPage.test.tsx`、`App.test.tsx`（全件 1 対 1 `.stories.tsx`・親子 `vi.spyOn` 完全分離・100%・VRT） |
+| **Playwright IT (`SCN-10`)** | `test/it/library-entrance.spec.ts` 新設（L0 初期表示・館メタ設定連動・1タップ再開・入館/往復復元・優先度 4.5 戻る・検索スコープチップ連動・L0 ローカル ZIP 導線）＋ 既存 `SCN-01`〜`SCN-09` 全件回帰 100% PASS                                                                                                                                                                                                                                                   |
 
 ---
 
