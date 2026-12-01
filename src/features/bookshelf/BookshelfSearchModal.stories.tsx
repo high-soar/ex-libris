@@ -140,6 +140,44 @@ const OVERFLOW_ITEMS: readonly BookshelfSeriesCardItem[] = Array.from(
     }),
 );
 
+const MANY_TAGS: readonly string[] = [
+  "SF",
+  "アクション",
+  "アドベンチャー",
+  "異世界",
+  "医療",
+  "音楽",
+  "学園",
+  "ギャグ",
+  "グルメ",
+  "群像劇",
+  "現代劇",
+  "コメディ",
+  "サスペンス",
+  "時代劇",
+  "社会派",
+  "青春",
+  "スポーツ",
+  "ダークファンタジー",
+  "短編集",
+  "伝奇",
+  "動物",
+  "日常",
+  "人間ドラマ",
+  "バトル",
+  "ファンタジー",
+  "ホラー",
+  "ミステリー",
+  "メカ",
+  "モンスター",
+  "料理",
+  "歴史",
+  "恋愛",
+  "ロボット",
+  "ワンショット",
+  "4コマ",
+];
+
 const meta: Meta<typeof BookshelfSearchModal> = {
   title: "Bookshelf/BookshelfSearchModal",
   component: BookshelfSearchModal,
@@ -188,6 +226,22 @@ export const FilteredWithTags: Story = {
       tags: ["ファンタジー", "グルメ"],
     },
     matchedItems: [SAMPLE_ITEMS[0]!],
+    totalSeriesCount: SAMPLE_ITEMS.length,
+  },
+};
+
+/** 大量タグ（35件）存在時のタグ領域独立スクロール＆ダイアログ内収容状態 */
+export const WithManyTags: Story = {
+  name: "大量タグ表示（独立スクロール）",
+  args: {
+    criteria: {
+      query: "",
+      rootFolderId: null,
+      readStatus: "all",
+      tags: ["ファンタジー", "グルメ"],
+    },
+    availableTags: MANY_TAGS,
+    matchedItems: SAMPLE_ITEMS,
     totalSeriesCount: SAMPLE_ITEMS.length,
   },
 };

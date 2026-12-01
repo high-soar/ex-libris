@@ -36,6 +36,49 @@ function canRestoreFocus(element: HTMLElement | null): element is HTMLElement {
   return true;
 }
 
+interface SavedScrollStyles {
+  readonly htmlOverflow: string;
+  readonly htmlOverscrollBehavior: string;
+  readonly bodyOverflow: string;
+  readonly bodyOverscrollBehavior: string;
+}
+
+let activeScrollLockCount = 0;
+let savedScrollStyles: SavedScrollStyles = {
+  htmlOverflow: "",
+  htmlOverscrollBehavior: "",
+  bodyOverflow: "",
+  bodyOverscrollBehavior: "",
+};
+
+function acquireBackgroundScrollLock(): void {
+  if (activeScrollLockCount === 0) {
+    savedScrollStyles = {
+      htmlOverflow: document.documentElement.style.overflow,
+      htmlOverscrollBehavior: document.documentElement.style.overscrollBehavior,
+      bodyOverflow: document.body.style.overflow,
+      bodyOverscrollBehavior: document.body.style.overscrollBehavior,
+    };
+    document.documentElement.style.overflow = "hidden";
+    document.documentElement.style.overscrollBehavior = "none";
+    document.body.style.overflow = "hidden";
+    document.body.style.overscrollBehavior = "none";
+  }
+  activeScrollLockCount += 1;
+}
+
+function releaseBackgroundScrollLock(): void {
+  activeScrollLockCount -= 1;
+  if (activeScrollLockCount === 0) {
+    document.documentElement.style.overflow = savedScrollStyles.htmlOverflow;
+    document.documentElement.style.overscrollBehavior =
+      savedScrollStyles.htmlOverscrollBehavior;
+    document.body.style.overflow = savedScrollStyles.bodyOverflow;
+    document.body.style.overscrollBehavior =
+      savedScrollStyles.bodyOverscrollBehavior;
+  }
+}
+
 export function useModalFocusTrap({
   isOpen,
   containerRef,
@@ -50,6 +93,8 @@ export function useModalFocusTrap({
     if (container === null) {
       return;
     }
+
+    acquireBackgroundScrollLock();
 
     const previouslyFocused =
       document.activeElement instanceof HTMLElement
@@ -99,6 +144,7 @@ export function useModalFocusTrap({
 
     return () => {
       document.removeEventListener("keydown", handleKeyDown);
+      releaseBackgroundScrollLock();
       if (canRestoreFocus(previouslyFocused)) {
         previouslyFocused.focus();
         return;
