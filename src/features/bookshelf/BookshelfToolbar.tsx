@@ -77,7 +77,7 @@ function ActiveFilterChipsBar({
     appliedFilter.rootFolderId !== null
       ? (activeRoots.find(
           (root) => root.folderId === appliedFilter.rootFolderId,
-        )?.folderName ?? appliedFilter.rootFolderId)
+        )?.resolvedName ?? appliedFilter.rootFolderId)
       : null;
 
   return (
@@ -93,7 +93,7 @@ function ActiveFilterChipsBar({
         )}
         {activeRootLabel !== null && (
           <span className="rounded-full border border-sky-400/40 bg-sky-500/15 px-2.5 py-0.5 text-sky-200">
-            フォルダ: {activeRootLabel}
+            館: {activeRootLabel}
           </span>
         )}
         {appliedFilter.readStatus !== "all" && (

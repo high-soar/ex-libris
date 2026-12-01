@@ -57,8 +57,8 @@ export const FilteredWithChips: Story = {
       {
         folderId: "root-fantasy",
         folderName: "ファンタジー書庫",
-        displayName: null,
-        resolvedName: "ファンタジー書庫",
+        displayName: "ファンタジー館",
+        resolvedName: "ファンタジー館",
         iconPreset: "manga",
         themePreset: "amber",
       },

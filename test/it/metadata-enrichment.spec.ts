@@ -5,6 +5,7 @@ import type { SeriesRecord } from "../../src/storage/types";
 import {
   buildSyntheticThreePageArchive,
   createFileDataTransfer,
+  enterWingFromEntrance,
   resetTestDatabase,
   trackPageErrors,
   waitForServicesReady,
@@ -535,9 +536,12 @@ test.describe("SCN-07: 書誌自動名寄せ・SCR-02候補再検索/手動編�
       },
     });
 
-    // SCR-01 へ戻り autoRun を有効化 -> ON ルート作品のみ自動補完され、カードもインプレース更新される
+    // SCR-01 へ戻り全館一覧を表示して autoRun を有効化 -> ON ルート作品のみ自動補完され、カードもインプレース更新される
     await page.getByTestId("settings-back-button").click();
     await expect(page).toHaveURL(/\/$/);
+    await expect(page.getByTestId("library-entrance-view")).toBeVisible();
+    await page.getByTestId("header-search-button").click();
+    await page.getByTestId("bookshelf-search-apply-button").click();
     await expect(page.getByTestId("series-card")).toHaveCount(2);
 
     await setMetadataEnrichmentAutoRun(page, true);
@@ -826,6 +830,7 @@ test.describe("SCN-07: 書誌自動名寄せ・SCR-02候補再検索/手動編�
     // SCR-01 -> SCR-02 (TR-01)
     await page.getByTestId("settings-back-button").click();
     await expect(page).toHaveURL(/\/$/);
+    await enterWingFromEntrance(page);
     await page.getByTestId("series-card-open-detail").click();
     await expect(page).toHaveURL(/\/series\/.+/);
 
@@ -1049,6 +1054,7 @@ test.describe("SCN-07: 書誌自動名寄せ・SCR-02候補再検索/手動編�
     );
     await page.getByTestId("settings-back-button").click();
     await expect(page).toHaveURL(/\/$/);
+    await enterWingFromEntrance(page);
     await page.getByTestId("series-card-open-detail").click();
     await expect(page).toHaveURL(/\/series\/.+/);
 
@@ -1168,6 +1174,7 @@ test.describe("SCN-07: 書誌自動名寄せ・SCR-02候補再検索/手動編�
 
     await page.getByTestId("series-detail-back-button").click();
     await expect(page).toHaveURL(/\/$/);
+    await enterWingFromEntrance(page);
     await page.getByTestId("header-sync-drive-button").click();
     await expect(page.getByTestId("bookshelf-series-count")).toHaveText(
       "全 1 作品 / 2 冊",
@@ -1245,6 +1252,7 @@ test.describe("SCN-07: 書誌自動名寄せ・SCR-02候補再検索/手動編�
 
     await page.getByTestId("settings-back-button").click();
     await expect(page).toHaveURL(/\/$/);
+    await enterWingFromEntrance(page);
     await page
       .getByTestId("series-card")
       .filter({ hasText: "閲覧対象シリーズ" })

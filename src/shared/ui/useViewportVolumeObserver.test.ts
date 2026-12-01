@@ -101,6 +101,7 @@ interface HarnessProps {
     readonly coverVolumeId?: string;
   }>;
   readonly enabled?: boolean;
+  readonly scanKey?: string;
   readonly mountContainer?: boolean;
 }
 
@@ -110,6 +111,7 @@ function ObserverHarness({
   pendingVolumeIds,
   renderedItems,
   enabled,
+  scanKey,
   mountContainer = true,
 }: HarnessProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -119,6 +121,7 @@ function ObserverHarness({
     scheduler,
     pendingVolumeIds,
     enabled,
+    scanKey,
   });
 
   if (!mountContainer) {
@@ -407,6 +410,63 @@ describe("useViewportVolumeObserver", () => {
     expect(setViewportVolumeIds).toHaveBeenLastCalledWith(
       "series-detail",
       new Set(),
+    );
+  });
+
+  it("pendingVolumeIds が同一のまま scanKey が変化した場合に DOM を再走査し旧要素の監視解除と新要素の再監視を行うこと (AC-COV-03)", () => {
+    const observers = installMockIntersectionObserver();
+    const setViewportVolumeIds = vi.fn();
+    const scheduler = { setViewportVolumeIds };
+
+    const { getByTestId, rerender } = render(
+      createElement(ObserverHarness, {
+        screenKey: "bookshelf",
+        scheduler,
+        pendingVolumeIds: ["vol-1"],
+        scanKey: "entrance",
+        renderedItems: [{ key: "entrance-vol-1", coverVolumeId: "vol-1" }],
+      }),
+    );
+
+    const observer = observers[0]!;
+    const entranceEl = getByTestId("item-entrance-vol-1");
+    expect(observer.observed.has(entranceEl)).toBe(true);
+
+    observer.trigger([{ target: entranceEl, isIntersecting: true }]);
+    expect(setViewportVolumeIds).toHaveBeenCalledTimes(1);
+    expect(setViewportVolumeIds).toHaveBeenLastCalledWith(
+      "bookshelf",
+      new Set(["vol-1"]),
+    );
+
+    // pendingVolumeIds は同一 ["vol-1"] のまま、レイヤー切替により scanKey と DOM 要素が差し替わる
+    rerender(
+      createElement(ObserverHarness, {
+        screenKey: "bookshelf",
+        scheduler,
+        pendingVolumeIds: ["vol-1"],
+        scanKey: "wing:root-manga",
+        renderedItems: [{ key: "wing-vol-1", coverVolumeId: "vol-1" }],
+      }),
+    );
+
+    const wingEl = getByTestId("item-wing-vol-1");
+    expect(observer.unobserveSpy).toHaveBeenCalledWith(entranceEl);
+    expect(observer.observeSpy).toHaveBeenCalledWith(wingEl);
+    expect(observer.observed.has(entranceEl)).toBe(false);
+    expect(observer.observed.has(wingEl)).toBe(true);
+    // 旧要素の可視状態がクリアされ、新要素が交差した際に再通知されること
+    expect(setViewportVolumeIds).toHaveBeenCalledTimes(2);
+    expect(setViewportVolumeIds).toHaveBeenLastCalledWith(
+      "bookshelf",
+      new Set(),
+    );
+
+    observer.trigger([{ target: wingEl, isIntersecting: true }]);
+    expect(setViewportVolumeIds).toHaveBeenCalledTimes(3);
+    expect(setViewportVolumeIds).toHaveBeenLastCalledWith(
+      "bookshelf",
+      new Set(["vol-1"]),
     );
   });
 });

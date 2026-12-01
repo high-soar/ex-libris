@@ -8,7 +8,6 @@ import type { DiagnosticLogger } from "./diagnostics/types";
 import type { CoverExtractionScheduler } from "./engine/cover/types";
 import type { MetadataRequestController } from "./providers/metadata/metadataRequestController";
 import type { MetadataEnrichmentScheduler } from "./providers/metadata/types";
-import type { CopyStatus as BookshelfCopyStatus } from "./features/bookshelf/BookshelfHeader";
 import {
   BookshelfPage,
   type BookshelfPageInitialSnapshot,
@@ -22,8 +21,6 @@ import type { SettingsPageInitialSnapshot } from "./features/settings/types";
 import { RouterProvider } from "./shared/router/RouterProvider";
 import { useRouter } from "./shared/router/routerContext";
 
-export type CopyStatus = BookshelfCopyStatus;
-
 export interface AppProps {
   readonly initialPath?: string;
   readonly appBridge?: AppBridge;
@@ -31,7 +28,6 @@ export interface AppProps {
   readonly coverExtractionScheduler?: CoverExtractionScheduler;
   readonly metadataRequestController?: MetadataRequestController;
   readonly metadataEnrichmentScheduler?: MetadataEnrichmentScheduler;
-  readonly initialCopyStatus?: CopyStatus;
   readonly initialDriveSetupState?: DriveSetupBannerState;
   readonly initialBookshelfSnapshot?: BookshelfPageInitialSnapshot;
   readonly initialSeriesDetailSnapshot?: SeriesDetailPageInitialSnapshot;
@@ -40,7 +36,6 @@ export interface AppProps {
 }
 
 interface AppShellProps {
-  readonly initialCopyStatus: CopyStatus;
   readonly initialDriveSetupState?: DriveSetupBannerState;
   readonly initialBookshelfSnapshot?: BookshelfPageInitialSnapshot;
   readonly initialSeriesDetailSnapshot?: SeriesDetailPageInitialSnapshot;
@@ -49,7 +44,6 @@ interface AppShellProps {
 }
 
 function AppShell({
-  initialCopyStatus,
   initialDriveSetupState,
   initialBookshelfSnapshot,
   initialSeriesDetailSnapshot,
@@ -65,6 +59,7 @@ function AppShell({
   const { route, back, isBackBlocked } = useRouter();
   const readerExitRef = useRef<(() => void) | null>(null);
   const bookshelfModalBackRef = useRef<(() => void) | null>(null);
+  const bookshelfLayerBackRef = useRef<(() => void) | null>(null);
   const seriesDetailModalBackRef = useRef<(() => void) | null>(null);
   const settingsModalBackRef = useRef<(() => void) | null>(null);
   const routeNameRef = useRef(route.name);
@@ -132,6 +127,13 @@ function AppShell({
         backRef.current();
         return;
       }
+      if (
+        routeNameRef.current === "bookshelf" &&
+        bookshelfLayerBackRef.current
+      ) {
+        bookshelfLayerBackRef.current();
+        return;
+      }
       void appBridge.minimizeApp().catch(() => {});
     });
   }, [appBridge]);
@@ -146,6 +148,13 @@ function AppShell({
   const handleRegisterBookshelfModalBack = useCallback(
     (closeModalFn: (() => void) | null) => {
       bookshelfModalBackRef.current = closeModalFn;
+    },
+    [],
+  );
+
+  const handleRegisterBookshelfLayerBack = useCallback(
+    (layerBackFn: (() => void) | null) => {
+      bookshelfLayerBackRef.current = layerBackFn;
     },
     [],
   );
@@ -194,8 +203,8 @@ function AppShell({
         />
       ) : (
         <BookshelfPage
-          initialCopyStatus={initialCopyStatus}
           onRegisterModalBack={handleRegisterBookshelfModalBack}
+          onRegisterLayerBack={handleRegisterBookshelfLayerBack}
           {...(initialDriveSetupState !== undefined
             ? { initialDriveSetupState }
             : {})}
@@ -215,7 +224,6 @@ export function App({
   coverExtractionScheduler,
   metadataRequestController,
   metadataEnrichmentScheduler,
-  initialCopyStatus = "idle",
   initialDriveSetupState,
   initialBookshelfSnapshot,
   initialSeriesDetailSnapshot,
@@ -232,7 +240,6 @@ export function App({
     >
       <RouterProvider initialPath={initialPath}>
         <AppShell
-          initialCopyStatus={initialCopyStatus}
           initialDriveSetupState={initialDriveSetupState}
           initialBookshelfSnapshot={initialBookshelfSnapshot}
           initialSeriesDetailSnapshot={initialSeriesDetailSnapshot}

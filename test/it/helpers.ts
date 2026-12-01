@@ -944,3 +944,38 @@ export function readPngCenterPixel(pngBytes: Uint8Array): {
 } {
   return readPngPixelAtRatio(pngBytes, 0.5, 0.5);
 }
+
+/**
+ * SCR-01 から SCR-04 (/settings) へ遷移して診断ログをクリップボードへコピーし、SCR-01 へ戻す。
+ */
+export async function copyDiagnosticsViaSettings(page: Page): Promise<string> {
+  await page.getByTestId("header-settings-button").click();
+  await expect(page).toHaveURL(/\/settings$/);
+  await page.getByTestId("settings-copy-diagnostics-button").click();
+  await expect
+    .poll(async () => page.evaluate(() => navigator.clipboard.readText()))
+    .toContain("# ExLibris Diagnostic Report");
+  const report = await page.evaluate(() => navigator.clipboard.readText());
+  await page.getByTestId("settings-back-button").click();
+  await expect(page).toHaveURL(/\/$/);
+  return report;
+}
+
+/**
+ * L0 書庫エントランスから指定ルート（省略時は先頭ゲート）の館へ入館する。
+ */
+export async function enterWingFromEntrance(
+  page: Page,
+  rootFolderId?: string,
+): Promise<void> {
+  await expect(page.getByTestId("library-entrance-view")).toBeVisible();
+  const gate =
+    rootFolderId !== undefined
+      ? page.locator(
+          `[data-testid="library-wing-gate-card"][data-root-folder-id="${rootFolderId}"]`,
+        )
+      : page.getByTestId("library-wing-gate-card").first();
+  await expect(gate).toBeVisible();
+  await gate.click();
+  await expect(page.getByTestId("library-breadcrumb-bar")).toBeVisible();
+}

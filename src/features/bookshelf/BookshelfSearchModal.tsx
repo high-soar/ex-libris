@@ -15,6 +15,7 @@ import {
   COLLECTION_NAME_MAX_LENGTH,
   validateCollectionName,
 } from "../../shared/bookshelf/collectionFilterCodec";
+import { formatWingChipLabel } from "../../shared/bookshelf/wingTheme";
 import { useModalFocusTrap } from "../../shared/ui/useModalFocusTrap";
 import type {
   BookshelfRootOption,
@@ -342,66 +343,96 @@ export function BookshelfSearchModal({
         )}
 
         <div className="mt-3 shrink-0 space-y-3">
-          <div className="flex flex-col gap-2 sm:flex-row">
-            <div className="relative min-w-0 flex-1">
-              <input
-                type="text"
-                enterKeyHint="search"
-                data-testid="bookshelf-search-input"
-                aria-label="検索キーワード"
-                value={criteria.query}
-                onChange={(event) =>
-                  onChangeCriteria({
-                    ...criteria,
-                    query: event.currentTarget.value,
-                  })
-                }
-                onKeyDown={(event) => {
-                  if (event.key === "Enter" && !event.nativeEvent.isComposing) {
-                    event.currentTarget.blur();
-                  }
-                }}
-                placeholder="タイトル・読み・著者・出版社・タグで検索..."
-                className="w-full rounded-lg border border-slate-700 bg-slate-950 py-2 pl-3 pr-14 text-xs text-slate-100 placeholder:text-slate-500 focus:border-indigo-400 focus:outline-none sm:text-sm"
-              />
-              {criteria.query.length > 0 && (
-                <button
-                  type="button"
-                  data-testid="bookshelf-search-clear-query-button"
-                  aria-label="キーワードをクリア"
-                  onClick={() => onChangeCriteria({ ...criteria, query: "" })}
-                  className="absolute right-2 top-1/2 -translate-y-1/2 touch-manipulation rounded border border-slate-700 bg-slate-800 px-2 py-0.5 text-[11px] font-medium text-slate-300 transition-colors hover:bg-slate-700 hover:text-white"
-                >
-                  クリア
-                </button>
-              )}
-            </div>
-
-            <select
-              data-testid="bookshelf-search-root-select"
-              aria-label="ルートフォルダ"
-              value={criteria.rootFolderId ?? ""}
-              onChange={(event) => {
-                const value = event.currentTarget.value;
+          <div className="relative min-w-0">
+            <input
+              type="text"
+              enterKeyHint="search"
+              data-testid="bookshelf-search-input"
+              aria-label="検索キーワード"
+              value={criteria.query}
+              onChange={(event) =>
                 onChangeCriteria({
                   ...criteria,
-                  rootFolderId: value === "" ? null : value,
-                });
+                  query: event.currentTarget.value,
+                })
+              }
+              onKeyDown={(event) => {
+                if (event.key === "Enter" && !event.nativeEvent.isComposing) {
+                  event.currentTarget.blur();
+                }
               }}
-              className="shrink-0 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs font-medium text-slate-100 focus:border-indigo-400 focus:outline-none sm:w-44 sm:text-sm"
+              placeholder="タイトル・読み・著者・出版社・タグで検索..."
+              className="w-full rounded-lg border border-slate-700 bg-slate-950 py-2 pl-3 pr-14 text-xs text-slate-100 placeholder:text-slate-500 focus:border-indigo-400 focus:outline-none sm:text-sm"
+            />
+            {criteria.query.length > 0 && (
+              <button
+                type="button"
+                data-testid="bookshelf-search-clear-query-button"
+                aria-label="キーワードをクリア"
+                onClick={() => onChangeCriteria({ ...criteria, query: "" })}
+                className="absolute right-2 top-1/2 -translate-y-1/2 touch-manipulation rounded border border-slate-700 bg-slate-800 px-2 py-0.5 text-[11px] font-medium text-slate-300 transition-colors hover:bg-slate-700 hover:text-white"
+              >
+                クリア
+              </button>
+            )}
+          </div>
+
+          <div
+            role="group"
+            aria-label="館スコープ"
+            data-testid="bookshelf-search-wing-chips"
+            className="flex items-center gap-1.5 overflow-x-auto pb-0.5"
+          >
+            {missingRootFolderId !== null && (
+              <button
+                type="button"
+                data-testid="bookshelf-search-wing-chip-missing"
+                aria-pressed="true"
+                className="shrink-0 whitespace-nowrap touch-manipulation rounded-full border border-rose-400/80 bg-rose-500/20 px-3 py-1 text-xs font-medium text-rose-100"
+              >
+                無効または未登録の館（{missingRootFolderId}）
+              </button>
+            )}
+            <button
+              type="button"
+              data-testid="bookshelf-search-wing-chip-all"
+              aria-pressed={criteria.rootFolderId === null}
+              onClick={() =>
+                onChangeCriteria({ ...criteria, rootFolderId: null })
+              }
+              className={`shrink-0 whitespace-nowrap touch-manipulation rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
+                criteria.rootFolderId === null
+                  ? "border-[#d9a05b]/80 bg-[#d9a05b]/20 text-amber-100"
+                  : "border-slate-700 bg-slate-950/70 text-slate-300 hover:bg-slate-800"
+              }`}
             >
-              <option value="">全ルート</option>
-              {missingRootFolderId !== null && (
-                <option value={missingRootFolderId}>
-                  無効または未登録のルート（{missingRootFolderId}）
-                </option>
-              )}
-              {activeRoots.map((root) => (
-                <option key={root.folderId} value={root.folderId}>
-                  {root.folderName}
-                </option>
-              ))}
-            </select>
+              全館
+            </button>
+            {activeRoots.map((root) => {
+              const isSelected = criteria.rootFolderId === root.folderId;
+              return (
+                <button
+                  key={root.folderId}
+                  type="button"
+                  data-testid="bookshelf-search-wing-chip"
+                  data-root-folder-id={root.folderId}
+                  aria-pressed={isSelected}
+                  onClick={() =>
+                    onChangeCriteria({
+                      ...criteria,
+                      rootFolderId: root.folderId,
+                    })
+                  }
+                  className={`shrink-0 whitespace-nowrap touch-manipulation rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
+                    isSelected
+                      ? "border-[#d9a05b]/80 bg-[#d9a05b]/20 text-amber-100"
+                      : "border-slate-700 bg-slate-950/70 text-slate-300 hover:bg-slate-800"
+                  }`}
+                >
+                  {formatWingChipLabel(root)}
+                </button>
+              );
+            })}
           </div>
 
           <div

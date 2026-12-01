@@ -30,14 +30,8 @@ import * as SeriesDetailPageModule from "./features/series-detail/SeriesDetailPa
 import * as SettingsPageModule from "./features/settings/SettingsPage";
 import { useRouter } from "./shared/router/routerContext";
 
-const {
-  Default,
-  CopiedFeedback,
-  CopyFailedFeedback,
-  SettingsRoute,
-  ReaderLocalFallback,
-  SeriesDetailRoute,
-} = composeStories(stories);
+const { Default, SettingsRoute, ReaderLocalFallback, SeriesDetailRoute } =
+  composeStories(stories);
 
 function flushMicrotasks(): Promise<void> {
   return new Promise((resolve) => {
@@ -115,8 +109,8 @@ describe("App", () => {
     );
     expect(window.__exLibrisServices?.isReady).toBe(true);
     expect(getLatestBookshelfProps()).toEqual({
-      initialCopyStatus: "idle",
       onRegisterModalBack: expect.any(Function),
+      onRegisterLayerBack: expect.any(Function),
       initialSnapshot: {
         driveSetupState: { kind: "ready" },
         seriesItems: [],
@@ -134,34 +128,6 @@ describe("App", () => {
       ]),
     );
     unmountDefault();
-
-    bookshelfSpy.mockClear();
-    const { unmount: unmountCopied } = render(<CopiedFeedback />);
-    expect(getLatestBookshelfProps()).toEqual({
-      initialCopyStatus: "copied",
-      onRegisterModalBack: expect.any(Function),
-      initialSnapshot: {
-        driveSetupState: { kind: "ready" },
-        seriesItems: [],
-        recentHistory: [],
-        copyStatus: "copied",
-      },
-    });
-    unmountCopied();
-
-    bookshelfSpy.mockClear();
-    const { unmount: unmountFailed } = render(<CopyFailedFeedback />);
-    expect(getLatestBookshelfProps()).toEqual({
-      initialCopyStatus: "failed",
-      onRegisterModalBack: expect.any(Function),
-      initialSnapshot: {
-        driveSetupState: { kind: "ready" },
-        seriesItems: [],
-        recentHistory: [],
-        copyStatus: "failed",
-      },
-    });
-    unmountFailed();
 
     bookshelfSpy.mockClear();
     settingsSpy.mockClear();
@@ -215,8 +181,8 @@ describe("App", () => {
     );
     expect(bookshelfSpy).toHaveBeenCalledTimes(1);
     expect(getLatestBookshelfProps()).toEqual({
-      initialCopyStatus: "idle",
       onRegisterModalBack: expect.any(Function),
+      onRegisterLayerBack: expect.any(Function),
     });
     expect(readerSpy).not.toHaveBeenCalled();
     expect(settingsSpy).not.toHaveBeenCalled();
@@ -253,8 +219,8 @@ describe("App", () => {
       />,
     );
     expect(getLatestBookshelfProps()).toEqual({
-      initialCopyStatus: "idle",
       onRegisterModalBack: expect.any(Function),
+      onRegisterLayerBack: expect.any(Function),
       initialDriveSetupState: { kind: "unauthenticated" },
     });
 
@@ -848,7 +814,7 @@ describe("App", () => {
     unmount();
   });
 
-  it("SCR-01で検索モーダル閉鎖ハンドラ登録中はハードウェア戻るボタンが優先度2でモーダルのみ閉じ、解除後は優先度5でminimizeAppを呼ぶこと (AC-BS-16)", async () => {
+  it("SCR-01で優先度1(isBackBlocked)・2(モーダル閉鎖)・4.5(館内→L0階層戻る)・5(minimizeApp)が順序通りに動作すること (AC-BS-16, AC-BS-24)", async () => {
     const bridge = new MockAppBridge();
     let setBackBlockedRef: ((blocked: boolean) => void) | null = null;
 
@@ -861,19 +827,22 @@ describe("App", () => {
     const { unmount } = render(<App initialPath="/" appBridge={bridge} />);
 
     const bookshelfModalBackSpy = vi.fn();
+    const bookshelfLayerBackSpy = vi.fn();
     act(() => {
       getLatestBookshelfProps().onRegisterModalBack?.(bookshelfModalBackSpy);
+      getLatestBookshelfProps().onRegisterLayerBack?.(bookshelfLayerBackSpy);
       setBackBlockedRef?.(true);
     });
 
-    // 優先度 1: isBackBlocked=true 中はモーダル閉鎖も minimizeApp も実行しない
+    // 優先度 1: isBackBlocked=true 中はモーダル閉鎖・階層戻る・minimizeApp のいずれも実行しない
     await act(async () => {
       await bridge.triggerBackButton();
     });
     expect(bookshelfModalBackSpy).not.toHaveBeenCalled();
+    expect(bookshelfLayerBackSpy).not.toHaveBeenCalled();
     expect(bridge.getMinimizeAppCallCount()).toBe(0);
 
-    // 優先度 2: isBackBlocked=false かつモーダル登録中はモーダル閉鎖ハンドラのみ実行
+    // 優先度 2: isBackBlocked=false かつモーダル登録中はモーダル閉鎖ハンドラのみ実行（階層戻るは未実行）
     act(() => {
       setBackBlockedRef?.(false);
     });
@@ -881,9 +850,10 @@ describe("App", () => {
       await bridge.triggerBackButton();
     });
     expect(bookshelfModalBackSpy).toHaveBeenCalledTimes(1);
+    expect(bookshelfLayerBackSpy).not.toHaveBeenCalled();
     expect(bridge.getMinimizeAppCallCount()).toBe(0);
 
-    // 優先度 5: モーダル登録解除後は minimizeApp を実行
+    // 優先度 4.5: モーダル登録解除後かつ階層戻る登録中は L0 エントランス復帰を実行し minimizeApp は呼ばない
     act(() => {
       getLatestBookshelfProps().onRegisterModalBack?.(null);
     });
@@ -891,6 +861,18 @@ describe("App", () => {
       await bridge.triggerBackButton();
     });
     expect(bookshelfModalBackSpy).toHaveBeenCalledTimes(1);
+    expect(bookshelfLayerBackSpy).toHaveBeenCalledTimes(1);
+    expect(bridge.getMinimizeAppCallCount()).toBe(0);
+
+    // 優先度 5: 階層戻る登録解除後（L0 エントランス表示中）のみ minimizeApp を実行
+    act(() => {
+      getLatestBookshelfProps().onRegisterLayerBack?.(null);
+    });
+    await act(async () => {
+      await bridge.triggerBackButton();
+    });
+    expect(bookshelfModalBackSpy).toHaveBeenCalledTimes(1);
+    expect(bookshelfLayerBackSpy).toHaveBeenCalledTimes(1);
     expect(bridge.getMinimizeAppCallCount()).toBe(1);
 
     unmount();

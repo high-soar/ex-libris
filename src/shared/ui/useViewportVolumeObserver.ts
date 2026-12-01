@@ -13,6 +13,7 @@ export interface UseViewportVolumeObserverParams {
   readonly scheduler: Pick<CoverExtractionScheduler, "setViewportVolumeIds">;
   readonly pendingVolumeIds: readonly string[];
   readonly enabled?: boolean;
+  readonly scanKey?: string;
 }
 
 function areSetsEqual(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
@@ -46,6 +47,7 @@ export function useViewportVolumeObserver({
   scheduler,
   pendingVolumeIds,
   enabled = true,
+  scanKey,
 }: UseViewportVolumeObserverParams): void {
   const observerRef = useRef<IntersectionObserver | null>(null);
   const observedElementsRef = useRef<Set<Element>>(new Set());
@@ -104,6 +106,7 @@ export function useViewportVolumeObserver({
   }, [enabled, scheduler, screenKey]);
 
   useEffect(() => {
+    void scanKey;
     const observer = observerRef.current;
     const container = containerRef.current;
     if (!enabled || observer === null || container === null) {
@@ -146,5 +149,5 @@ export function useViewportVolumeObserver({
       }
     }
     notifyIfChanged(visibleElements, lastReportedIdsRef, scheduler, screenKey);
-  }, [containerRef, enabled, pendingKey, scheduler, screenKey]);
+  }, [containerRef, enabled, pendingKey, scanKey, scheduler, screenKey]);
 }

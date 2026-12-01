@@ -10,7 +10,10 @@ import type {
   VolumeRecord,
 } from "../../storage/types";
 import { BookshelfPage } from "./BookshelfPage";
-import type { BookshelfSeriesCardItem } from "./bookshelfViewModel";
+import type {
+  BookshelfRootOption,
+  BookshelfSeriesCardItem,
+} from "./bookshelfViewModel";
 
 const STORY_COVER_SCHEDULER = new NoopCoverExtractionScheduler();
 const STORY_METADATA_ENRICHMENT_SCHEDULER =
@@ -23,6 +26,7 @@ function makeSampleVolume(
   id: string,
   seriesId: string,
   volumeLabel: string,
+  rootFolderId = "root-1",
 ): VolumeRecord {
   return {
     id,
@@ -31,8 +35,8 @@ function makeSampleVolume(
     volumeLabel,
     rawFileName: `${volumeLabel}.cbz`,
     driveFileId: `drive-${id}`,
-    parentFolderId: "folder-comics",
-    rootFolderId: "root-comics",
+    parentFolderId: rootFolderId,
+    rootFolderId,
     fileSize: 42_000_000,
     md5Checksum: `md5-${id}`,
     driveModifiedTime: 1_730_000_000_000,
@@ -46,6 +50,25 @@ function makeSampleVolume(
     updatedAt: 1_730_000_000_000,
   };
 }
+
+const SAMPLE_ACTIVE_ROOTS: readonly BookshelfRootOption[] = [
+  {
+    folderId: "root-1",
+    folderName: "マンガ本棚",
+    displayName: "マンガ本館",
+    resolvedName: "マンガ本館",
+    iconPreset: "manga",
+    themePreset: "amber",
+  },
+  {
+    folderId: "root-2",
+    folderName: "SF・青年誌",
+    displayName: "画集・特設館",
+    resolvedName: "画集・特設館",
+    iconPreset: "art",
+    themePreset: "emerald",
+  },
+];
 
 const SAMPLE_SERIES_ITEMS: readonly BookshelfSeriesCardItem[] = [
   {
@@ -187,13 +210,30 @@ export const Default: Story = {
   name: "初期状態（Drive連携済み・未同期）",
 };
 
-/** 同期済みの Drive シリーズカードグリッド表示状態 */
-export const WithSeriesGrid: Story = {
-  name: "Drive蔵書シリーズ一覧（最終読書順）",
+/** 第0層「書庫エントランス」（1タップ再開バー・館ゲート一覧・ローカル書庫導線・履歴） */
+export const LibraryEntrance: Story = {
+  name: "第0層 書庫エントランス",
   args: {
     initialSnapshot: {
       driveSetupState: { kind: "ready" },
       seriesItems: SAMPLE_SERIES_ITEMS,
+      activeRoots: SAMPLE_ACTIVE_ROOTS,
+      syncPhase: "completed",
+      lastSyncedAt: FIXED_SYNCED_AT,
+      recentHistory: RECENT_HISTORY_SAMPLE_ITEMS,
+    },
+  },
+};
+
+/** 館内ビュー（同期済み Drive シリーズカードグリッド表示状態） */
+export const WithSeriesGrid: Story = {
+  name: "館内ビュー（Drive蔵書シリーズ一覧）",
+  args: {
+    initialSnapshot: {
+      driveSetupState: { kind: "ready" },
+      initialViewMode: { kind: "wing", rootFolderId: "root-1" },
+      seriesItems: SAMPLE_SERIES_ITEMS,
+      activeRoots: SAMPLE_ACTIVE_ROOTS,
       sortOrder: "lastReadDesc",
       syncPhase: "completed",
       lastSyncedAt: FIXED_SYNCED_AT,
@@ -210,13 +250,31 @@ export const WithSeriesGrid: Story = {
   },
 };
 
+/** 蔵書0冊の新規館に入館した際の同期ガイド表示（エメラルド照明テーマ） */
+export const EmptyWing: Story = {
+  name: "館内ビュー（0冊館の同期ガイド）",
+  args: {
+    initialSnapshot: {
+      driveSetupState: { kind: "ready" },
+      initialViewMode: { kind: "wing", rootFolderId: "root-2" },
+      seriesItems: SAMPLE_SERIES_ITEMS,
+      activeRoots: SAMPLE_ACTIVE_ROOTS,
+      syncPhase: "completed",
+      lastSyncedAt: FIXED_SYNCED_AT,
+      recentHistory: [],
+    },
+  },
+};
+
 /** 表紙 WebP 自動抽出進行中・未取得エラーありの Drive 蔵書表示状態 */
 export const WithCoverExtraction: Story = {
   name: "表紙抽出中・未取得エラーあり",
   args: {
     initialSnapshot: {
       driveSetupState: { kind: "ready" },
+      initialViewMode: { kind: "wing", rootFolderId: "root-1" },
       seriesItems: SAMPLE_SERIES_ITEMS,
+      activeRoots: SAMPLE_ACTIVE_ROOTS,
       sortOrder: "lastReadDesc",
       syncPhase: "completed",
       lastSyncedAt: FIXED_SYNCED_AT,
@@ -240,7 +298,9 @@ export const OfflineCachedSeries: Story = {
   args: {
     initialSnapshot: {
       driveSetupState: { kind: "unauthenticated" },
+      initialViewMode: { kind: "wing", rootFolderId: "root-1" },
       seriesItems: SAMPLE_SERIES_ITEMS,
+      activeRoots: SAMPLE_ACTIVE_ROOTS,
       sortOrder: "titleAsc",
       syncPhase: "error",
       lastSyncedAt: FIXED_SYNCED_AT,
@@ -301,19 +361,6 @@ export const UnsupportedExtensionError: Story = {
   },
 };
 
-/** 診断ログコピー完了時のフィードバック表示状態 */
-export const CopiedFeedback: Story = {
-  name: "診断ログコピー完了状態",
-  args: {
-    initialSnapshot: {
-      driveSetupState: { kind: "ready" },
-      seriesItems: [],
-      recentHistory: [],
-      copyStatus: "copied",
-    },
-  },
-};
-
 /** ローカル閲覧履歴ありの本棚状態 */
 export const WithRecentHistory: Story = {
   name: "閲覧履歴あり状態",
@@ -326,37 +373,22 @@ export const WithRecentHistory: Story = {
   },
 };
 
-const SAMPLE_ACTIVE_ROOTS = [
-  {
-    folderId: "root-1",
-    folderName: "マンガ本棚",
-    displayName: null,
-    resolvedName: "マンガ本棚",
-    iconPreset: "manga",
-    themePreset: "amber",
-  },
-  {
-    folderId: "root-2",
-    folderName: "SF・青年誌",
-    displayName: null,
-    resolvedName: "SF・青年誌",
-    iconPreset: "manga",
-    themePreset: "amber",
-  },
-] as const;
-
-/** 検索フィルタ適用中の本棚グリッド表示状態 */
+/** 検索フィルタ適用中の全館横断絞り込み表示状態 */
 export const WithActiveFilter: Story = {
-  name: "絞り込みフィルタ適用中",
+  name: "全館横断絞り込みフィルタ適用中",
   args: {
     initialSnapshot: {
       driveSetupState: { kind: "ready" },
+      initialViewMode: {
+        kind: "all-filtered",
+        returnToEntranceOnClear: true,
+      },
       seriesItems: SAMPLE_SERIES_ITEMS,
       activeRoots: SAMPLE_ACTIVE_ROOTS,
       sortOrder: "titleAsc",
       appliedFilter: {
         query: "ファンタジー",
-        rootFolderId: "root-1",
+        rootFolderId: null,
         readStatus: "all",
         tags: ["ファンタジー"],
       },
@@ -373,6 +405,10 @@ export const WithFilterEmptyState: Story = {
   args: {
     initialSnapshot: {
       driveSetupState: { kind: "ready" },
+      initialViewMode: {
+        kind: "all-filtered",
+        returnToEntranceOnClear: true,
+      },
       seriesItems: SAMPLE_SERIES_ITEMS,
       activeRoots: SAMPLE_ACTIVE_ROOTS,
       sortOrder: "lastReadDesc",
@@ -395,6 +431,7 @@ export const WithSearchModalOpen: Story = {
   args: {
     initialSnapshot: {
       driveSetupState: { kind: "ready" },
+      initialViewMode: { kind: "wing", rootFolderId: "root-1" },
       seriesItems: SAMPLE_SERIES_ITEMS,
       activeRoots: SAMPLE_ACTIVE_ROOTS,
       sortOrder: "titleAsc",
@@ -470,6 +507,7 @@ export const WithCollections: Story = {
   args: {
     initialSnapshot: {
       driveSetupState: { kind: "ready" },
+      initialViewMode: { kind: "wing", rootFolderId: "root-1" },
       seriesItems: SAMPLE_SERIES_ITEMS,
       activeRoots: SAMPLE_ACTIVE_ROOTS,
       collections: SAMPLE_COLLECTIONS,
@@ -489,6 +527,7 @@ export const WithBrokenSmartCollection: Story = {
   args: {
     initialSnapshot: {
       driveSetupState: { kind: "ready" },
+      initialViewMode: { kind: "wing", rootFolderId: "root-1" },
       seriesItems: SAMPLE_SERIES_ITEMS,
       activeRoots: SAMPLE_ACTIVE_ROOTS,
       collections: SAMPLE_COLLECTIONS,
@@ -508,6 +547,7 @@ export const WithCollectionManagerOpen: Story = {
   args: {
     initialSnapshot: {
       driveSetupState: { kind: "ready" },
+      initialViewMode: { kind: "wing", rootFolderId: "root-1" },
       seriesItems: SAMPLE_SERIES_ITEMS,
       activeRoots: SAMPLE_ACTIVE_ROOTS,
       collections: SAMPLE_COLLECTIONS,
