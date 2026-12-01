@@ -55,7 +55,7 @@ MK 作業はファイル編集数やテスト・VRT 実行ログが多く、メ�
   - 外部ネットワーク通信は一切行わず、`__fixtures__/` の決定論的バイナリ ZIP/ZIP64/CP932 バッファ生成ヘルパーを入力として、EOCD/ZIP64 EOCD 解析、1 RTT LFH 切り出し、Data Descriptor（Bit 3）、物理オフセット不連続ギャップ分割、`__MACOSX` 除外、自然順ソート、L2 キャッシュ LRU 退避、バイト予算制プリフェッチを `it("... (AC-xx)")` で記述する。
   - Worker コアロジッククラスと薄い `*.worker.ts`（`Comlink.expose` エントリー）を分離し、コアロジックの C0/C1/Functions 100% を保証する。
 - **Metadata & Filename Provider Layer**:
-  - ファイル名スマートパーサーの表記揺れパターン、および公開書誌 API（NDL OpenSearch XML / Google Books JSON / 楽天ブックス JSON / AniList GraphQL）のローカルフィクスチャ応答を用いた単体テストを記述する。
+  - ファイル名スマートパーサーの表記揺れパターン、および公開書誌 API（NDL OpenSearch XML / Google Books JSON / AniList GraphQL［楽天ブックスは `v1.1+` 任意拡張］）のローカルフィクスチャ応答を用いた単体テストを記述する。
   - 重要: グローバル `CapacitorHttp.enabled` は `false` のまま維持し、CORS 回避が必要な書誌 API クライアントのみ `MetadataHttpClient` アダプター内で明示的に `CapacitorHttp.request()` を呼び出すこと。
 - **Storage & Sync Layer (Dexie.js)**:
   - `fake-indexeddb` ＋ `resetTestDb()` を用い、テーブル CRUD・複合検索・`ZipIndexCache`（`fileId + md5Checksum`）・Google Drive `changes.list` 差分同期・`appDataFolder` LWW マージを決定論的に検証する。

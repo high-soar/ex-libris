@@ -3,7 +3,7 @@ type: guideline
 title: "テスト・実装規律の正本（SSOT）"
 description: "ExLibrisの4層テスト体系（Streaming Engine / Metadata Provider / Dexie Storage / WebGL2 Viewer & Bridge）、TDDコミット規約、1対1 Story/UT、親子分離、C0/C1 100%、VRT、およびKaizen再発防止ルールの正本。"
 status: "Approved"
-updated: "2026-11-28"
+updated: "2026-12-01"
 tags:
   [
     testing,
@@ -66,7 +66,7 @@ flowchart TB
 
     subgraph L2 ["2. Metadata & Filename Provider Layer (ファイル名解析・公開書誌API層)"]
         M_SSOT["<b>SSOT</b>: <code>docs/specs/providers/*.md</code><br>＋ <code>__fixtures__/*.{xml,json}</code>"]
-        M_TEST["<b>UT (Vitest)</b>: NDL / Google Books / 楽天 / AniList 応答フィクスチャと<br>自炊ファイル名パターンから著者・巻数・読み仮名抽出を 100% 検証"]
+        M_TEST["<b>UT (Vitest)</b>: NDL / Google Books / AniList（楽天ブックスは v1.1+ 任意拡張）応答フィクスチャと<br>自炊ファイル名パターンから著者・巻数・読み仮名抽出を 100% 検証"]
     end
 
     subgraph L3 ["3. Storage & Sync Layer (Dexie.js 仮想本棚DB・同期管理層)"]
@@ -102,7 +102,9 @@ flowchart TB
 
 - **`CapacitorHttp` のグローバルパッチ禁止鉄則**:
   - `capacitor.config.ts` の `CapacitorHttp.enabled` は必ず **`false`** とする（`true` にすると `window.fetch` がネイティブブリッジ経由の Base64 変換に置き換わり、大容量 ZIP の高速バイナリストリーミングが阻害されるため）。
-  - Google Drive Range ストリーミングは Chromium 標準 `fetch`（`ArrayBuffer` 直接取得）を使用し、CORS 制限がある公開書誌 API（NDL OpenSearch / 楽天 / Google Books / AniList）のみ `MetadataHttpClient` アダプター内部で明示的に `CapacitorHttp.request()` を呼び出す。
+  - Google Drive Range ストリーミングは Chromium 標準 `fetch`（`ArrayBuffer` 直接取得）を使用し、CORS 制限がある公開書誌 API（NDL OpenSearch / Google Books / AniList［楽天ブックスは `v1.1+` 任意拡張］）のみ `MetadataHttpClient` アダプター内部で明示的に `CapacitorHttp.request()` を呼び出す。
+- **外部 JSON / XML 応答の要素単位型ガード規律**:
+  - 外部書誌 API の JSON 応答配列（`items` / `media` / `errors` / `authors` / `tags` / `staff.edges` / `industryIdentifiers` 等）は要素単位で `isPlainObject` / `typeof` による型ガードを行い、`null`・プリミティブ・不正型フィールド混入による `TypeError` 送出（一過性障害誤認による無限再照会ループ化）を防ぐことを境界 UT で検証する（`R1-14`）。
 
 ### 2.3 Storage & Sync Layer（Dexie.js 仮想本棚DB・同期層）
 
@@ -147,16 +149,19 @@ flowchart TB
 
 1. **非同期スケジューラ・Hook の世代管理・一時障害分離と `AbortSignal` 伝播**:
    - 表紙抽出 2 段キュー（ビューポート優先 `high` ＋ バックグラウンド低速 `low`）やプリフェッチ・検索 Hook では、複数 `await` を跨ぐ処理に世代カウンタ（エポック）を導入し、各 `await` 直後に `isMountedRef.current`・エポック一致・`signal.aborted` を再検証する。また優先度跨ぎのレート制限では全体の最終通信完了時刻を基準にスロットリングを行う。
-   - 一時通信断・`AUTH_NETWORK_ERROR`・`5xx` 等の一過性障害で永続エラー状態を汚染せずバックオフ待機（`pending` 維持）へ分離し、永続化失敗時は `try/finally` で実行中ロックを必ず解除した上で診断ログ記録・安全継続する（`R1-02`, `R1-03`, `R1-08`）。また Worker クライアントの `dispose()` は保留中 RPC を `AbortError` で即時 reject する（`R1-10`）。
+   - 一時通信断・`AUTH_NETWORK_ERROR`・`5xx` 等の一過性障害で永続エラー状態を汚染せずバックオフ待機（`pending` 維持）へ分離し、永続化失敗時は `try/finally` で実行中ロックを必ず解除した上で診断ログ記録・安全継続する（`R1-02`, `R1-03`, `R1-08`）。またバックオフ待機中（`phase === "backoff"`）の `syncQueue()` 呼び出しではエポックを進行させて待機中 `AbortController` を即時中断し、空キュー時は `"idle"` へ即時復帰させる（`R1-19`）。
+   - バックグラウンド自動補完の永続化トランザクション内では `existing.metadataStatus === "pending"` ガードを検証し、照会進行中にユーザーが確定した手動編集（`resolved`）やロック済み項目を古い自動補完結果で上書きしないことを競合 UT で保証する（`R1-09`）。また Worker クライアントの `dispose()` は保留中 RPC を `AbortError` で即時 reject する（`R1-10`）。
 2. **VRT 孤児スナップショット検知ガードと全件更新**:
    - `test/vrt/vrt.spec.ts` にて `storybook-static/index.json` の対象ストーリー一覧と `test/vrt/snapshots/*.png` が 1対1 で完全一致すること（0件空振り防止＋孤児 PNG 0件）を検証し、`maxDiffPixelRatio: 0.001` を維持する。
 3. **Playwright IT の確定的初期化待機・明示ビューポート・仮想時計 ＆ CI 契約検証**:
    - 全 `page.goto(...)` / `page.reload()` の直後には、DOM 探索より先に必ず `waitForServicesReady(page)`（`window.__exLibrisServices?.isReady === true`）を待機する。
    - `SpreadMode = "auto"` 環境下で単ページ表示・ページ順を検証する結合テストでは、暗黙の既定ウィンドウ幅へ依存せず必ず `page.setViewportSize({ width: 375, height: 667 })` を明示指定する（`R1-15`）。
    - 条件分岐（`if (await el.isVisible())`）による暗黙スキップや `page.waitForTimeout`、固定カレンダー日付（Time-bomb）は禁止し、`expect.poll` および `window.Date` `Proxy` 仮想時計（または `Date.now()` 相対オフセット）に統一する。
+   - 主要画面の結合テスト（`SCN-xx`）では、`TR-02a`/`TR-02b`/`popstate` 往復による状態復元・プリエンプション、優先度 1 保存中（`isBackBlocked`）の `popstate` 抑止、背面 `inert` モーダル閉鎖時のトリガー要素フォーカス復帰（`toBeFocused()`）、および件数バッジ・ベンチマーク結果件数の完全一致アサート（部分一致 `toContainText` や緩い正規表現に留めない）を検証する（`R1-10`, `R1-15`, `R1-22`, `R1-23`）。
    - `.github/workflows/release.yml` 等を変更する際は `scripts/android-build-config.test.ts` で CI `quality-gate` 成功検証・SemVer 後退防止・品質レポート検出正規表現（`v<major>.<minor>.md`）の契約テストを追加維持する（`R1-16`, `R1-20`）。
-4. **モーダル A11y・SPA スクロール制御・UT 警告ゼロ化規律**:
-   - 非同期保存失敗時は直前の state へロールバックして `role="alert"` で通知する。確認・選択モーダル／ボトムシートは処理中の Escape/背景タップ閉鎖を抑止し、背面 `inert` 化（`useLayoutEffect` で `inert` 適用前に `document.activeElement` を捕捉し、`document.body`/`document.documentElement` を復帰対象外として `fallbackFocusRef` へ安全復帰）および循環フォーカストラップを行う（`R1-23`）。
+4. **モーダル A11y・モバイル UX・SPA スクロール制御・UT 警告ゼロ化規律**:
+   - 非同期保存失敗時は直前の state へロールバックして `role="alert"` で通知する。確認・選択モーダル／ボトムシートは処理中の Escape/背景タップ閉鎖を抑止し、背面 `inert` 化（`useLayoutEffect` で `inert` 適用前に `document.activeElement` を捕捉し、`document.body`/`document.documentElement` を復帰対象外として `fallbackFocusRef` へ安全復帰）、循環フォーカストラップ、および参照カウント付き背面スクロールロック（`useModalFocusTrap` による `html`/`body` の `overflow: hidden`・`overscrollBehavior: none` 適用および全クローズ時の元インラインスタイル復元）を行う（`R1-23`, `HO-17`）。
+   - モバイル縦画面の検索・フィルタモーダルでは、大量チップ領域に高さ上限と独立スクロール（`max-h-24 overflow-y-auto overscroll-contain` 等）を設けて結果リスト・フッターの押し出しを防ぎ、検索入力欄へ `enterKeyHint="search"` および非 IME 変換中 `Enter` によるキーボード閉鎖（`blur()`）を備える（`HO-17`）。また、スマート棚編集・検索条件に現在蔵書へ存在しない失効ルートや失効選択タグが含まれる場合は、フォールバック表示（`無効または未登録のルート` / `#tag（該当なし）`）によって可視化し、ユーザー操作で個別解除・再選択できることを Story/UT/VRT で保証する（`R1-20`, `HO-17`, `HO-18`）。
    - SPA 遷移時は順方向で `window.scrollTo(0, 0)`、戻り遷移時は `0px` を含む保存位置を復元する。`src/test/setup.ts` で JSDOM `window.scrollTo` スタブ・`window.scrollY = 0` リセットを行い、Page UT の `afterEach` では必ず先頭で `cleanup()` を呼んでからストアをリセットして React `act(...)` 警告 0 件を維持する。また `vi.spyOn(...)` を使用するテストファイルは `describe` 先頭に `afterEach(() => { vi.restoreAllMocks(); })` を必須配置する（`R1-20`, `R1-21`, `R1-26`）。
 
 ---
