@@ -307,15 +307,15 @@ export const EditingSmartCollection: Story = {
   },
 };
 
-/** 失効済みルートフォルダ条件を保持したスマート棚の条件編集モード */
+/** 失効済みルートフォルダ・失効タグ条件を保持したスマート棚の条件編集モード */
 export const EditingSmartCollectionWithMissingRoot: Story = {
-  name: "スマート棚編集モード（失効ルート選択）",
+  name: "スマート棚編集モード（失効ルート・失効タグ）",
   args: {
     criteria: {
       query: "",
       rootFolderId: "root-deleted",
       readStatus: "all",
-      tags: [],
+      tags: ["失効タグ"],
     },
     matchedItems: [],
     totalSeriesCount: SAMPLE_ITEMS.length,

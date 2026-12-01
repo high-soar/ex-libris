@@ -524,7 +524,7 @@ describe("BookshelfSearchModal", () => {
     expect(errorEl).toHaveTextContent("スマート棚の更新に失敗しました。");
   });
 
-  it("失効済み rootFolderId 保持時はフォールバック選択肢を表示し全ルート再選択で onChangeCriteria が発火すること (AC-BS-20, R1-20)", async () => {
+  it("失効済み rootFolderId および失効タグ保持時はフォールバック表示し全ルート再選択・失効タグ個別解除で onChangeCriteria が発火すること (AC-BS-14, AC-BS-20, R1-20)", async () => {
     const user = userEvent.setup();
     const onChangeCriteria = vi.fn();
 
@@ -547,6 +547,61 @@ describe("BookshelfSearchModal", () => {
     expect(onChangeCriteria).toHaveBeenLastCalledWith({
       ...EMPTY_BOOKSHELF_FILTER_CRITERIA,
       rootFolderId: null,
+      tags: ["失効タグ"],
+    });
+
+    const tagGroup = screen.getByRole("group", { name: "タグフィルタ" });
+    const chips = within(tagGroup).getAllByTestId("bookshelf-search-tag-chip");
+    expect(chips[0]).toHaveAttribute("data-tag", "失効タグ");
+    expect(chips[0]).toHaveAttribute("aria-pressed", "true");
+    expect(chips[0]).toHaveTextContent("#失効タグ（該当なし）");
+
+    await user.click(chips[0]!);
+    expect(onChangeCriteria).toHaveBeenLastCalledWith({
+      ...EMPTY_BOOKSHELF_FILTER_CRITERIA,
+      rootFolderId: "root-deleted",
+      tags: [],
+    });
+  });
+
+  it("availableTags が空でも criteria.tags に現在蔵書に存在しないタグがある場合は重複排除して先頭表示しタップで解除できること (AC-BS-14, AC-BS-20)", async () => {
+    const user = userEvent.setup();
+    const onChangeCriteria = vi.fn();
+
+    render(
+      <BookshelfSearchModal
+        isOpen={true}
+        criteria={{
+          ...EMPTY_BOOKSHELF_FILTER_CRITERIA,
+          tags: ["失効タグA", "失効タグA", "失効タグB"],
+        }}
+        activeRoots={[]}
+        availableTags={[]}
+        matchedItems={[]}
+        totalSeriesCount={0}
+        onChangeCriteria={onChangeCriteria}
+        onResetCriteria={vi.fn()}
+        onApplyToBookshelf={vi.fn()}
+        onOpenDetail={vi.fn()}
+        onQuickRead={vi.fn()}
+        onClose={vi.fn()}
+      />,
+    );
+
+    const tagGroup = screen.getByRole("group", { name: "タグフィルタ" });
+    const chips = within(tagGroup).getAllByTestId("bookshelf-search-tag-chip");
+    expect(chips).toHaveLength(2);
+    expect(chips[0]).toHaveAttribute("data-tag", "失効タグA");
+    expect(chips[0]).toHaveAttribute("aria-pressed", "true");
+    expect(chips[0]).toHaveTextContent("#失効タグA（該当なし）");
+    expect(chips[1]).toHaveAttribute("data-tag", "失効タグB");
+    expect(chips[1]).toHaveAttribute("aria-pressed", "true");
+    expect(chips[1]).toHaveTextContent("#失効タグB（該当なし）");
+
+    await user.click(chips[0]!);
+    expect(onChangeCriteria).toHaveBeenLastCalledWith({
+      ...EMPTY_BOOKSHELF_FILTER_CRITERIA,
+      tags: ["失効タグB"],
     });
   });
 
