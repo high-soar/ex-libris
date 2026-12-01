@@ -5,6 +5,10 @@ import {
   sortSeriesItems,
   type BookshelfSortOrder,
 } from "../../shared/bookshelf/seriesOrdering";
+import type {
+  WingIconPreset,
+  WingThemePreset,
+} from "../../shared/bookshelf/wingTheme";
 import { compareVolumesForDisplay } from "../../storage/repositories/volumesRepository";
 import type {
   ReadingProgressRecord,
@@ -27,13 +31,42 @@ export interface QuickLaunchTarget {
 export interface BookshelfRootOption {
   readonly folderId: string;
   readonly folderName: string;
+  readonly displayName: string | null;
+  readonly resolvedName: string;
+  readonly iconPreset: WingIconPreset;
+  readonly themePreset: WingThemePreset;
 }
 
 export interface BookshelfSeriesCardItem extends SearchableSeriesItem {
   readonly completedCount: number;
   readonly representativeVolume: VolumeRecord;
+  readonly quickLaunchVolume: VolumeRecord;
   readonly quickLaunchVolumeId: string;
+  readonly quickLaunchKind: QuickLaunchKind;
+  readonly quickLaunchProgressPercent: number | null;
   readonly quickLaunchLabel: string;
+  readonly volumeCountByRootFolderId: Readonly<Record<string, number>>;
+}
+
+export interface EntranceQuickResumeItem {
+  readonly seriesId: string;
+  readonly seriesTitle: string;
+  readonly volume: VolumeRecord;
+  readonly kind: "continue" | "next";
+  readonly progressPercent: number | null;
+  readonly wingName: string;
+}
+
+export interface LibraryWingGateItem {
+  readonly folderId: string;
+  readonly folderName: string;
+  readonly displayName: string | null;
+  readonly resolvedName: string;
+  readonly iconPreset: WingIconPreset;
+  readonly themePreset: WingThemePreset;
+  readonly seriesCount: number;
+  readonly volumeCount: number;
+  readonly previewVolumes: readonly VolumeRecord[];
 }
 
 export interface BuildBookshelfSeriesItemsInput {
@@ -247,12 +280,30 @@ export function buildBookshelfSeriesItems(
       latestVolumeAddedAt,
       seriesAddedAt: series.addedAt,
       representativeVolume,
+      quickLaunchVolume: quickLaunch.volume,
       quickLaunchVolumeId: quickLaunch.volume.id,
+      quickLaunchKind: quickLaunch.kind,
+      quickLaunchProgressPercent: null,
       quickLaunchLabel: quickLaunch.bookshelfLabel,
+      volumeCountByRootFolderId: {},
     });
   }
 
   return items;
+}
+
+export function resolveEntranceQuickResume(
+  _seriesItems: readonly BookshelfSeriesCardItem[],
+  _activeRoots: readonly BookshelfRootOption[],
+): EntranceQuickResumeItem | null {
+  throw new Error("Not implemented");
+}
+
+export function buildLibraryWingGateItems(
+  _activeRoots: readonly BookshelfRootOption[],
+  _seriesItems: readonly BookshelfSeriesCardItem[],
+): LibraryWingGateItem[] {
+  throw new Error("Not implemented");
 }
 
 export function sortBookshelfSeriesItems(

@@ -44,8 +44,12 @@ const SAMPLE_ITEMS: readonly BookshelfSeriesCardItem[] = [
     latestVolumeAddedAt: 1_730_100_000_000,
     seriesAddedAt: 1_730_000_000_000,
     representativeVolume: makeVolume("v-1", "s-1", "第1巻"),
+    quickLaunchVolume: makeVolume("v-6", "s-1", "第6巻"),
     quickLaunchVolumeId: "v-6",
+    quickLaunchKind: "continue",
+    quickLaunchProgressPercent: 42,
     quickLaunchLabel: "続きを読む (第6巻)",
+    volumeCountByRootFolderId: { "root-1": 12 },
   },
   {
     seriesId: "s-2",
@@ -63,8 +67,12 @@ const SAMPLE_ITEMS: readonly BookshelfSeriesCardItem[] = [
     latestVolumeAddedAt: 1_730_200_000_000,
     seriesAddedAt: 1_730_000_000_000,
     representativeVolume: makeVolume("v-2", "s-2", "第1巻"),
+    quickLaunchVolume: makeVolume("v-2", "s-2", "第1巻"),
     quickLaunchVolumeId: "v-2",
+    quickLaunchKind: "start",
+    quickLaunchProgressPercent: null,
     quickLaunchLabel: "読む (第1巻)",
+    volumeCountByRootFolderId: { "root-1": 14 },
   },
   {
     seriesId: "s-3",
@@ -82,8 +90,12 @@ const SAMPLE_ITEMS: readonly BookshelfSeriesCardItem[] = [
     latestVolumeAddedAt: 1_730_050_000_000,
     seriesAddedAt: 1_730_000_000_000,
     representativeVolume: makeVolume("v-3", "s-3", "第1巻"),
+    quickLaunchVolume: makeVolume("v-3", "s-3", "第1巻"),
     quickLaunchVolumeId: "v-3",
+    quickLaunchKind: "reread",
+    quickLaunchProgressPercent: null,
     quickLaunchLabel: "最初から読む",
+    volumeCountByRootFolderId: { "root-1": 6 },
   },
 ];
 

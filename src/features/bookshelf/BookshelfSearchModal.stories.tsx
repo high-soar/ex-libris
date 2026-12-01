@@ -52,7 +52,21 @@ function createSampleSeriesItem(params: {
   readonly quickLaunchLabel?: string;
 }): BookshelfSeriesCardItem {
   const rootFolderIds = params.rootFolderIds ?? ["root-main"];
+  const primaryRootId = rootFolderIds[0] ?? "root-main";
   const volumeId = `vol-${params.seriesId}-01`;
+  const volumeCount = params.volumeCount ?? 10;
+  const readStatus = params.readStatus ?? "unread";
+  const representativeVolume = createSampleVolume(
+    params.seriesId,
+    volumeId,
+    primaryRootId,
+  );
+  const quickLaunchKind =
+    readStatus === "reading"
+      ? "continue"
+      : readStatus === "completed"
+        ? "reread"
+        : "start";
   return {
     seriesId: params.seriesId,
     title: params.title,
@@ -61,26 +75,40 @@ function createSampleSeriesItem(params: {
     publisher: params.publisher ?? "KADOKAWA",
     label: params.label ?? "ハルタコミックス",
     tags: params.tags ?? [],
-    volumeCount: params.volumeCount ?? 10,
+    volumeCount,
     completedCount: params.completedCount ?? 0,
-    readStatus: params.readStatus ?? "unread",
+    readStatus,
     rootFolderIds,
-    lastReadAt: params.readStatus === "unread" ? null : FIXED_TIMESTAMP,
+    lastReadAt: readStatus === "unread" ? null : FIXED_TIMESTAMP,
     latestVolumeAddedAt: FIXED_TIMESTAMP,
     seriesAddedAt: FIXED_TIMESTAMP,
-    representativeVolume: createSampleVolume(
-      params.seriesId,
-      volumeId,
-      rootFolderIds[0] ?? "root-main",
-    ),
+    representativeVolume,
+    quickLaunchVolume: representativeVolume,
     quickLaunchVolumeId: volumeId,
+    quickLaunchKind,
+    quickLaunchProgressPercent: quickLaunchKind === "continue" ? 50 : null,
     quickLaunchLabel: params.quickLaunchLabel ?? "読む (第1巻)",
+    volumeCountByRootFolderId: { [primaryRootId]: volumeCount },
   };
 }
 
 const SAMPLE_ROOTS: readonly BookshelfRootOption[] = [
-  { folderId: "root-main", folderName: "メイン書庫" },
-  { folderId: "root-fantasy", folderName: "ファンタジー書庫" },
+  {
+    folderId: "root-main",
+    folderName: "メイン書庫",
+    displayName: null,
+    resolvedName: "メイン書庫",
+    iconPreset: "manga",
+    themePreset: "amber",
+  },
+  {
+    folderId: "root-fantasy",
+    folderName: "ファンタジー書庫",
+    displayName: null,
+    resolvedName: "ファンタジー書庫",
+    iconPreset: "manga",
+    themePreset: "amber",
+  },
 ];
 
 const SAMPLE_ITEMS: readonly BookshelfSeriesCardItem[] = [

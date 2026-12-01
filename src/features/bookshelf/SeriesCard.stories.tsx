@@ -47,8 +47,12 @@ const READING_ITEM: BookshelfSeriesCardItem = {
   latestVolumeAddedAt: 1_730_100_000_000,
   seriesAddedAt: 1_730_000_000_000,
   representativeVolume: createSampleVolume("vol-1", "series-frieren", "第1巻"),
+  quickLaunchVolume: createSampleVolume("vol-6", "series-frieren", "第6巻"),
   quickLaunchVolumeId: "vol-6",
+  quickLaunchKind: "continue",
+  quickLaunchProgressPercent: 42,
   quickLaunchLabel: "続きを読む (第6巻)",
+  volumeCountByRootFolderId: { "root-1": 12 },
 };
 
 const UNREAD_ITEM: BookshelfSeriesCardItem = {
@@ -67,8 +71,12 @@ const UNREAD_ITEM: BookshelfSeriesCardItem = {
   latestVolumeAddedAt: 1_730_200_000_000,
   seriesAddedAt: 1_730_000_000_000,
   representativeVolume: createSampleVolume("vol-d1", "series-dungeon", "第1巻"),
+  quickLaunchVolume: createSampleVolume("vol-d1", "series-dungeon", "第1巻"),
   quickLaunchVolumeId: "vol-d1",
+  quickLaunchKind: "start",
+  quickLaunchProgressPercent: null,
   quickLaunchLabel: "読む (第1巻)",
+  volumeCountByRootFolderId: { "root-1": 14 },
 };
 
 const COMPLETED_ITEM: BookshelfSeriesCardItem = {
@@ -87,8 +95,12 @@ const COMPLETED_ITEM: BookshelfSeriesCardItem = {
   latestVolumeAddedAt: 1_730_050_000_000,
   seriesAddedAt: 1_730_000_000_000,
   representativeVolume: createSampleVolume("vol-a1", "series-akira", "第1巻"),
+  quickLaunchVolume: createSampleVolume("vol-a1", "series-akira", "第1巻"),
   quickLaunchVolumeId: "vol-a1",
+  quickLaunchKind: "reread",
+  quickLaunchProgressPercent: null,
   quickLaunchLabel: "最初から読む",
+  volumeCountByRootFolderId: { "root-1": 6 },
 };
 
 const meta: Meta<typeof SeriesCard> = {

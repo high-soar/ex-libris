@@ -63,6 +63,7 @@ import {
   filterSeriesByCollectionAndCriteria,
 } from "../../shared/bookshelf/collectionEvaluation";
 import { parseSmartFilterJson } from "../../shared/bookshelf/collectionFilterCodec";
+import { resolveWingDisplayName } from "../../shared/bookshelf/wingTheme";
 import type {
   CollectionRecord,
   SeriesCollectionRecord,
@@ -605,6 +606,10 @@ export function BookshelfPage({
           enabledRoots.map((root) => ({
             folderId: root.folderId,
             folderName: root.folderName,
+            displayName: root.displayName,
+            resolvedName: resolveWingDisplayName(root),
+            iconPreset: root.iconPreset,
+            themePreset: root.themePreset,
           }));
         const enabledRootIds = new Set(
           enabledRoots.map((root) => root.folderId),

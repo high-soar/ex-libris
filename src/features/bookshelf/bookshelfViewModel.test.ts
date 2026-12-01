@@ -6,14 +6,17 @@ import type {
 } from "../../storage/types";
 import {
   buildBookshelfSeriesItems,
+  buildLibraryWingGateItems,
   buildSeriesDetailViewModel,
   computeProgressPercent,
   formatByteSize,
   formatSyncTimestamp,
   isOmnibusVolume,
+  resolveEntranceQuickResume,
   resolveQuickLaunchVolume,
   resolveRepresentativeVolume,
   sortBookshelfSeriesItems,
+  type BookshelfRootOption,
 } from "./bookshelfViewModel";
 
 function createSeries(
@@ -322,7 +325,14 @@ describe("bookshelfViewModel", () => {
     const progress = new Map<string, ReadingProgressRecord>([
       ["v-r1", createProgress("v-r1", { readStatus: "completed" })],
       ["v-d1", createProgress("v-d1", { readStatus: "completed" })],
-      ["v-p1", createProgress("v-p1", { readStatus: "reading" })],
+      [
+        "v-p1",
+        createProgress("v-p1", {
+          readStatus: "reading",
+          currentPageIndex: 4,
+          totalPageCount: 20,
+        }),
+      ],
     ]);
 
     const items = buildBookshelfSeriesItems({
@@ -356,8 +366,13 @@ describe("bookshelfViewModel", () => {
       readStatus: "unread",
       latestVolumeAddedAt: 1_500,
       quickLaunchVolumeId: "v-u1",
+      quickLaunchKind: "start",
+      quickLaunchProgressPercent: null,
       quickLaunchLabel: "読む (第01巻)",
+      volumeCountByRootFolderId: { "root-1": 1 },
     });
+    expect(items[0]?.quickLaunchVolume.id).toBe("v-u1");
+
     expect(items[1]).toMatchObject({
       seriesId: "s-reading",
       publisher: "講談社",
@@ -369,9 +384,13 @@ describe("bookshelfViewModel", () => {
       readStatus: "reading",
       latestVolumeAddedAt: 2_500,
       quickLaunchVolumeId: "v-r2",
+      quickLaunchKind: "next",
+      quickLaunchProgressPercent: null,
       quickLaunchLabel: "次を読む (第02巻)",
+      volumeCountByRootFolderId: { "root-1": 2, "root-2": 1 },
     });
     expect(items[1]?.representativeVolume.id).toBe("v-r2");
+    expect(items[1]?.quickLaunchVolume.id).toBe("v-r2");
 
     expect(items[2]).toMatchObject({
       seriesId: "s-done",
@@ -383,8 +402,12 @@ describe("bookshelfViewModel", () => {
       completedCount: 1,
       readStatus: "completed",
       quickLaunchVolumeId: "v-d1",
+      quickLaunchKind: "reread",
+      quickLaunchProgressPercent: null,
       quickLaunchLabel: "最初から読む",
+      volumeCountByRootFolderId: { "root-1": 1 },
     });
+    expect(items[2]?.quickLaunchVolume.id).toBe("v-d1");
 
     expect(items[3]).toMatchObject({
       seriesId: "s-in-progress",
@@ -393,8 +416,36 @@ describe("bookshelfViewModel", () => {
       completedCount: 0,
       readStatus: "reading",
       quickLaunchVolumeId: "v-p1",
+      quickLaunchKind: "continue",
+      quickLaunchProgressPercent: 25,
       quickLaunchLabel: "続きを読む (第01巻)",
+      volumeCountByRootFolderId: { "root-1": 1 },
     });
+    expect(items[3]?.quickLaunchVolume.id).toBe("v-p1");
+
+    // continue でも totalPageCount <= 0 の場合は quickLaunchProgressPercent を null にフォールバックすること
+    const zeroTotalItems = buildBookshelfSeriesItems({
+      seriesList: [activeInProgressOnly],
+      visibleVolumes: [
+        createVolume("v-p1", "s-in-progress", {
+          volumeNumber: 1,
+          volumeLabel: "第01巻",
+          rootFolderId: "root-1",
+        }),
+      ],
+      progressByVolumeId: new Map([
+        [
+          "v-p1",
+          createProgress("v-p1", {
+            readStatus: "reading",
+            currentPageIndex: 0,
+            totalPageCount: 0,
+          }),
+        ],
+      ]),
+    });
+    expect(zeroTotalItems[0]?.quickLaunchKind).toBe("continue");
+    expect(zeroTotalItems[0]?.quickLaunchProgressPercent).toBeNull();
   });
 
   it("sortBookshelfSeriesItemsが6軸すべてで入力配列を破壊せず決定論的タイブレーク付きでソートすること (AC-BS-10)", () => {
@@ -420,8 +471,12 @@ describe("bookshelfViewModel", () => {
       latestVolumeAddedAt: 1_000,
       seriesAddedAt: 1_000,
       representativeVolume: vBase,
+      quickLaunchVolume: vBase,
       quickLaunchVolumeId: "v0",
+      quickLaunchKind: "start" as const,
+      quickLaunchProgressPercent: null,
       quickLaunchLabel: "読む (第01巻)",
+      volumeCountByRootFolderId: { "root-1": 1 },
       ...overrides,
     });
 
@@ -659,5 +714,326 @@ describe("bookshelfViewModel", () => {
     expect(formatByteSize(1024)).toBe("1.0 KB");
     expect(formatByteSize(1024 * 1024 * 2.5)).toBe("2.5 MB");
     expect(formatByteSize(1024 * 1024 * 1024 * 1.25)).toBe("1.3 GB");
+  });
+
+  it("resolveEntranceQuickResumeが最新閲覧シリーズからcontinue/nextを決定論的に選出し、未読のみ・全読了済み時はnullを返すこと (AC-BS-23)", () => {
+    const activeRoots: readonly BookshelfRootOption[] = [
+      {
+        folderId: "root-manga",
+        folderName: "Comics",
+        displayName: "マンガ館",
+        resolvedName: "マンガ館",
+        iconPreset: "manga",
+        themePreset: "amber",
+      },
+      {
+        folderId: "root-novel",
+        folderName: "Novels",
+        displayName: null,
+        resolvedName: "Novels",
+        iconPreset: "novel",
+        themePreset: "emerald",
+      },
+    ];
+
+    // 空配列 → null
+    expect(resolveEntranceQuickResume([], activeRoots)).toBeNull();
+
+    // 全シリーズ未読（lastReadAt === null）→ null
+    const unreadItems = buildBookshelfSeriesItems({
+      seriesList: [createSeries("s-unread", { lastReadAt: null })],
+      visibleVolumes: [
+        createVolume("v-u1", "s-unread", { rootFolderId: "root-manga" }),
+      ],
+      progressByVolumeId: new Map(),
+    });
+    expect(resolveEntranceQuickResume(unreadItems, activeRoots)).toBeNull();
+
+    // 全閲覧済みシリーズが全巻読了済み（reread）または start → null
+    const completedItems = buildBookshelfSeriesItems({
+      seriesList: [
+        createSeries("s-done", { lastReadAt: 9_000 }),
+        createSeries("s-start-with-read", { lastReadAt: 8_000 }),
+      ],
+      visibleVolumes: [
+        createVolume("v-d1", "s-done", { rootFolderId: "root-manga" }),
+        createVolume("v-s1", "s-start-with-read", {
+          rootFolderId: "root-manga",
+        }),
+      ],
+      progressByVolumeId: new Map([
+        [
+          "v-d1",
+          createProgress("v-d1", {
+            readStatus: "completed",
+            lastReadAt: 9_000,
+          }),
+        ],
+      ]),
+    });
+    expect(resolveEntranceQuickResume(completedItems, activeRoots)).toBeNull();
+
+    // 最新が reread でも次点の continue を選出し、複数ルート跨ぎ時は quickLaunchVolume.rootFolderId の館名を使う
+    const sDone = createSeries("s-done", {
+      title: "完結作品",
+      titleReading: "かんけつ",
+      lastReadAt: 10_000,
+    });
+    const sContinue = createSeries("s-continue", {
+      title: "読書中作品",
+      titleReading: "どくしょちゅう",
+      lastReadAt: 8_000,
+    });
+    const sNext = createSeries("s-next", {
+      title: "次巻作品",
+      titleReading: "じかん",
+      lastReadAt: 7_000,
+    });
+    const vDone1 = createVolume("v-done-1", "s-done", {
+      rootFolderId: "root-manga",
+    });
+    const vCont1 = createVolume("v-cont-1", "s-continue", {
+      volumeNumber: 1,
+      volumeLabel: "第01巻",
+      rootFolderId: "root-manga",
+    });
+    const vCont2 = createVolume("v-cont-2", "s-continue", {
+      volumeNumber: 2,
+      volumeLabel: "第02巻",
+      rootFolderId: "root-novel",
+    });
+    const vNext1 = createVolume("v-next-1", "s-next", {
+      volumeNumber: 1,
+      volumeLabel: "第01巻",
+      rootFolderId: "root-manga",
+    });
+    const vNext2 = createVolume("v-next-2", "s-next", {
+      volumeNumber: 2,
+      volumeLabel: "第02巻",
+      rootFolderId: "root-manga",
+    });
+
+    const mixedItems = buildBookshelfSeriesItems({
+      seriesList: [sNext, sDone, sContinue],
+      visibleVolumes: [vDone1, vCont1, vCont2, vNext1, vNext2],
+      progressByVolumeId: new Map([
+        ["v-done-1", createProgress("v-done-1", { readStatus: "completed" })],
+        ["v-cont-1", createProgress("v-cont-1", { readStatus: "completed" })],
+        [
+          "v-cont-2",
+          createProgress("v-cont-2", {
+            readStatus: "reading",
+            currentPageIndex: 11,
+            totalPageCount: 24,
+            lastReadAt: 8_000,
+          }),
+        ],
+        ["v-next-1", createProgress("v-next-1", { readStatus: "completed" })],
+      ]),
+    });
+
+    expect(resolveEntranceQuickResume(mixedItems, activeRoots)).toEqual({
+      seriesId: "s-continue",
+      seriesTitle: "読書中作品",
+      volume: vCont2,
+      kind: "continue",
+      progressPercent: 50,
+      wingName: "Novels",
+    });
+
+    // next 種別の場合は progressPercent が null、かつ lastReadAt 同値時は titleAsc タイブレーク
+    const sTieB = createSeries("s-tie-b", {
+      title: "B作品",
+      titleReading: "い",
+      lastReadAt: 9_000,
+    });
+    const sTieA = createSeries("s-tie-a", {
+      title: "A作品",
+      titleReading: "あ",
+      lastReadAt: 9_000,
+    });
+    const vTieB1 = createVolume("v-tb-1", "s-tie-b", {
+      volumeNumber: 1,
+      rootFolderId: "root-manga",
+    });
+    const vTieB2 = createVolume("v-tb-2", "s-tie-b", {
+      volumeNumber: 2,
+      rootFolderId: "root-manga",
+    });
+    const vTieA1 = createVolume("v-ta-1", "s-tie-a", {
+      volumeNumber: 1,
+      rootFolderId: "root-manga",
+    });
+    const vTieA2 = createVolume("v-ta-2", "s-tie-a", {
+      volumeNumber: 2,
+      volumeLabel: "第02巻",
+      rootFolderId: "root-manga",
+    });
+    const tiedItems = buildBookshelfSeriesItems({
+      seriesList: [sTieB, sTieA],
+      visibleVolumes: [vTieB1, vTieB2, vTieA1, vTieA2],
+      progressByVolumeId: new Map([
+        ["v-tb-1", createProgress("v-tb-1", { readStatus: "completed" })],
+        ["v-ta-1", createProgress("v-ta-1", { readStatus: "completed" })],
+      ]),
+    });
+    expect(resolveEntranceQuickResume(tiedItems, activeRoots)).toEqual({
+      seriesId: "s-tie-a",
+      seriesTitle: "A作品",
+      volume: vTieA2,
+      kind: "next",
+      progressPercent: null,
+      wingName: "マンガ館",
+    });
+
+    // activeRoots に一致する館が見つからない場合は quickLaunchVolume.rootFolderId へフォールバック
+    expect(resolveEntranceQuickResume(tiedItems, [])).toEqual({
+      seriesId: "s-tie-a",
+      seriesTitle: "A作品",
+      volume: vTieA2,
+      kind: "next",
+      progressPercent: null,
+      wingName: "root-manga",
+    });
+  });
+
+  it("buildLibraryWingGateItemsがactiveRoots順を維持して0冊ルート含む館別集計とlastReadDesc上位3冊プレビューを生成すること (AC-BS-22)", () => {
+    const activeRoots: readonly BookshelfRootOption[] = [
+      {
+        folderId: "root-manga",
+        folderName: "Comics",
+        displayName: "マンガ館",
+        resolvedName: "マンガ館",
+        iconPreset: "manga",
+        themePreset: "amber",
+      },
+      {
+        folderId: "root-empty",
+        folderName: "Artbooks",
+        displayName: "画集館",
+        resolvedName: "画集館",
+        iconPreset: "art",
+        themePreset: "rose",
+      },
+      {
+        folderId: "root-novel",
+        folderName: "Novels",
+        displayName: null,
+        resolvedName: "Novels",
+        iconPreset: "novel",
+        themePreset: "emerald",
+      },
+    ];
+
+    expect(buildLibraryWingGateItems([], [])).toEqual([]);
+
+    const s1 = createSeries("s1", {
+      title: "作品1",
+      titleReading: "さくひん1",
+      lastReadAt: 5_000,
+    });
+    const s2 = createSeries("s2", {
+      title: "作品2",
+      titleReading: "さくひん2",
+      lastReadAt: 9_000,
+    });
+    const s3 = createSeries("s3", {
+      title: "作品3",
+      titleReading: "さくひん3",
+      lastReadAt: null,
+      addedAt: 4_000,
+    });
+    const s4 = createSeries("s4", {
+      title: "作品4",
+      titleReading: "さくひん4",
+      lastReadAt: 7_000,
+    });
+
+    const v1a = createVolume("v1a", "s1", {
+      volumeNumber: 1,
+      rootFolderId: "root-manga",
+    });
+    const v1b = createVolume("v1b", "s1", {
+      volumeNumber: 2,
+      rootFolderId: "root-novel",
+    });
+    const v2 = createVolume("v2", "s2", {
+      volumeNumber: 1,
+      rootFolderId: "root-manga",
+    });
+    const v3 = createVolume("v3", "s3", {
+      volumeNumber: 1,
+      rootFolderId: "root-manga",
+      addedAt: 4_500,
+    });
+    const v4a = createVolume("v4a", "s4", {
+      volumeNumber: 1,
+      rootFolderId: "root-manga",
+    });
+    const v4b = createVolume("v4b", "s4", {
+      volumeNumber: 2,
+      rootFolderId: "root-manga",
+    });
+
+    const seriesItems = buildBookshelfSeriesItems({
+      seriesList: [s1, s2, s3, s4],
+      visibleVolumes: [v1a, v1b, v2, v3, v4a, v4b],
+      progressByVolumeId: new Map(),
+    });
+
+    const gates = buildLibraryWingGateItems(activeRoots, seriesItems);
+    expect(gates).toHaveLength(3);
+
+    // 1. マンガ館: 4作品（s1:1冊, s2:1冊, s3:1冊, s4:2冊 = 計5冊）、lastReadDesc 上位3冊は s2(9000), s4(7000), s1(5000)
+    expect(gates[0]).toEqual({
+      folderId: "root-manga",
+      folderName: "Comics",
+      displayName: "マンガ館",
+      resolvedName: "マンガ館",
+      iconPreset: "manga",
+      themePreset: "amber",
+      seriesCount: 4,
+      volumeCount: 5,
+      previewVolumes: [v2, v4a, v1a],
+    });
+
+    // 2. 画集館（0冊ルートも保持）
+    expect(gates[1]).toEqual({
+      folderId: "root-empty",
+      folderName: "Artbooks",
+      displayName: "画集館",
+      resolvedName: "画集館",
+      iconPreset: "art",
+      themePreset: "rose",
+      seriesCount: 0,
+      volumeCount: 0,
+      previewVolumes: [],
+    });
+
+    // 3. Novels（複数ルート跨ぎの s1 が 1作品 / 1冊 として計上）
+    expect(gates[2]).toEqual({
+      folderId: "root-novel",
+      folderName: "Novels",
+      displayName: null,
+      resolvedName: "Novels",
+      iconPreset: "novel",
+      themePreset: "emerald",
+      seriesCount: 1,
+      volumeCount: 1,
+      previewVolumes: [v1a],
+    });
+
+    // volumeCountByRootFolderId に該当キーが欠落した合成アイテムでも 0 として安全集計されること
+    const missingMapItem = {
+      ...seriesItems[0]!,
+      rootFolderIds: ["root-novel"],
+      volumeCountByRootFolderId: {},
+    };
+    const fallbackGates = buildLibraryWingGateItems(
+      [activeRoots[2]!],
+      [missingMapItem],
+    );
+    expect(fallbackGates[0]?.seriesCount).toBe(1);
+    expect(fallbackGates[0]?.volumeCount).toBe(0);
   });
 });

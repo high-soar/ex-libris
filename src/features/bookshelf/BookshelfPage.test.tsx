@@ -784,8 +784,22 @@ describe("BookshelfPage", () => {
         filteredSeriesCount: 2,
         filteredVolumeCount: 26,
         activeRoots: [
-          { folderId: "root-1", folderName: "マンガ本棚" },
-          { folderId: "root-2", folderName: "SF・青年誌" },
+          {
+            folderId: "root-1",
+            folderName: "マンガ本棚",
+            displayName: null,
+            resolvedName: "マンガ本棚",
+            iconPreset: "manga",
+            themePreset: "amber",
+          },
+          {
+            folderId: "root-2",
+            folderName: "SF・青年誌",
+            displayName: null,
+            resolvedName: "SF・青年誌",
+            iconPreset: "manga",
+            themePreset: "amber",
+          },
         ],
       }),
     );
@@ -816,8 +830,22 @@ describe("BookshelfPage", () => {
         isOpen: true,
         totalSeriesCount: 3,
         activeRoots: [
-          { folderId: "root-1", folderName: "マンガ本棚" },
-          { folderId: "root-2", folderName: "SF・青年誌" },
+          {
+            folderId: "root-1",
+            folderName: "マンガ本棚",
+            displayName: null,
+            resolvedName: "マンガ本棚",
+            iconPreset: "manga",
+            themePreset: "amber",
+          },
+          {
+            folderId: "root-2",
+            folderName: "SF・青年誌",
+            displayName: null,
+            resolvedName: "SF・青年誌",
+            iconPreset: "manga",
+            themePreset: "amber",
+          },
         ],
         availableTags: ["SF", "グルメ", "ファンタジー", "冒険"],
       }),
@@ -2932,10 +2960,24 @@ describe("BookshelfPage", () => {
 
     // activeRoots には enabled === 1 のルートのみ保持される
     expect(getLatestToolbarProps().activeRoots).toEqual([
-      { folderId: "root-active", folderName: "有効棚" },
+      {
+        folderId: "root-active",
+        folderName: "有効棚",
+        displayName: null,
+        resolvedName: "有効棚",
+        iconPreset: "manga",
+        themePreset: "amber",
+      },
     ]);
     expect(getLatestSearchModalProps().activeRoots).toEqual([
-      { folderId: "root-active", folderName: "有効棚" },
+      {
+        folderId: "root-active",
+        folderName: "有効棚",
+        displayName: null,
+        resolvedName: "有効棚",
+        iconPreset: "manga",
+        themePreset: "amber",
+      },
     ]);
 
     // 失効した rootFolderId のみ null 化され、他条件は維持される
