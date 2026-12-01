@@ -1,5 +1,8 @@
 import type { FormEvent, ReactNode, RefObject } from "react";
-import type { DriveSyncRootRecord } from "../../storage/types";
+import type {
+  DriveSyncRootRecord,
+  UpdateWingSettingsInput,
+} from "../../storage/types";
 
 export interface DriveSyncRootsSectionProps {
   readonly roots: readonly DriveSyncRootRecord[];
@@ -7,6 +10,8 @@ export interface DriveSyncRootsSectionProps {
   readonly folderInput: string;
   readonly isSubmitting: boolean;
   readonly isSyncing?: boolean;
+  readonly isSavingSyncRoot?: boolean;
+  readonly editingWingFolderId?: string | null;
   readonly errorMessage: string | null;
   readonly openFolderPickerButtonRef?: RefObject<HTMLButtonElement | null>;
   readonly onChangeFolderInput: (value: string) => void;
@@ -19,6 +24,11 @@ export interface DriveSyncRootsSectionProps {
   readonly onToggleRootMetadataFetch: (
     folderId: string,
     nextEnabled: boolean,
+  ) => void;
+  readonly onToggleWingEditor?: (folderId: string | null) => void;
+  readonly onSaveWingSettings?: (
+    folderId: string,
+    input: UpdateWingSettingsInput,
   ) => void;
   readonly onRemoveRoot: (folderId: string) => void;
 }

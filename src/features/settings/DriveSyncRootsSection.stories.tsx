@@ -6,7 +6,7 @@ const MIXED_SYNC_ROOTS: readonly DriveSyncRootRecord[] = [
   {
     folderId: "1AbCdEfGhIjKlMnOpQrStUvWxYz",
     folderName: "自炊マンガ（完結）",
-    displayName: null,
+    displayName: "少年・青年マンガ館",
     iconPreset: "manga",
     themePreset: "amber",
     enabled: 1,
@@ -19,8 +19,8 @@ const MIXED_SYNC_ROOTS: readonly DriveSyncRootRecord[] = [
     folderId: "2ZyXwVuTsRqPoNmLkJiHgFeDcBa",
     folderName: "週刊誌・定期購読フォルダ（長期タイトル確認用のサンプル表示）",
     displayName: null,
-    iconPreset: "manga",
-    themePreset: "amber",
+    iconPreset: "novel",
+    themePreset: "emerald",
     enabled: 0,
     metadataFetchEnabled: 0,
     addedAt: 1_730_000_100_000,
@@ -49,12 +49,17 @@ const meta: Meta<typeof DriveSyncRootsSection> = {
     isConnected: false,
     folderInput: "",
     isSubmitting: false,
+    isSyncing: false,
+    isSavingSyncRoot: false,
+    editingWingFolderId: null,
     errorMessage: null,
     onChangeFolderInput: () => {},
     onAddFolderByInput: () => {},
     onOpenFolderPicker: () => {},
     onToggleRootEnabled: () => {},
     onToggleRootMetadataFetch: () => {},
+    onToggleWingEditor: () => {},
+    onSaveWingSettings: () => {},
     onRemoveRoot: () => {},
   },
 };
@@ -92,13 +97,35 @@ export const ConnectedWithMixedRoots: Story = {
   },
 };
 
-/** Google Drive 同期実行中でルート追加・切替・削除が排他保護された状態 */
+/** 登録済みルート行の館設定インライン編集パネルを展開している状態 */
+export const EditingWingSettings: Story = {
+  name: "館設定インライン編集中",
+  args: {
+    isConnected: true,
+    roots: MIXED_SYNC_ROOTS,
+    editingWingFolderId: MIXED_SYNC_ROOTS[0].folderId,
+  },
+};
+
+/** 館メタ設定を保存中で全ルート行アクションと編集パネル内全要素が排他保護された状態 */
+export const SavingWingSettings: Story = {
+  name: "館設定保存中（排他保護）",
+  args: {
+    isConnected: true,
+    isSavingSyncRoot: true,
+    roots: MIXED_SYNC_ROOTS,
+    editingWingFolderId: MIXED_SYNC_ROOTS[0].folderId,
+  },
+};
+
+/** Google Drive 同期実行中でルート追加・切替・削除・館設定が排他保護された状態 */
 export const Syncing: Story = {
   name: "同期実行中（排他保護）",
   args: {
     isConnected: true,
     isSyncing: true,
     roots: MIXED_SYNC_ROOTS,
+    editingWingFolderId: MIXED_SYNC_ROOTS[0].folderId,
   },
 };
 

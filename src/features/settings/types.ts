@@ -65,6 +65,8 @@ export interface SettingsPageInitialSnapshot {
   readonly copyStatus?: DiagnosticsCopyStatus;
   readonly folderInput?: string;
   readonly isSubmittingRoot?: boolean;
+  readonly isSavingWingSettings?: boolean;
+  readonly editingWingFolderId?: string | null;
   readonly syncRootsErrorMessage?: string | null;
   readonly pickerState?: SettingsPickerSnapshotState;
 }

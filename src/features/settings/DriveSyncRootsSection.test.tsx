@@ -10,6 +10,8 @@ const {
   UnlinkedWithExistingRoots,
   ConnectedEmpty,
   ConnectedWithMixedRoots,
+  EditingWingSettings,
+  SavingWingSettings,
   Syncing,
   Submitting,
   ErrorState,
@@ -34,16 +36,18 @@ describe("DriveSyncRootsSection", () => {
     expect(screen.queryByTestId("sync-roots-error")).not.toBeInTheDocument();
   });
 
-  it("UnlinkedWithExistingRootsストーリーでは追加操作を非活性にしつつ既存フォルダの同期トグル・書誌連携トグル・削除操作を許可すること (AC-ST-04, AC-ST-10, AC-MD-09)", async () => {
+  it("UnlinkedWithExistingRootsストーリーでは追加操作を非活性にしつつ既存フォルダの館設定・同期トグル・書誌連携トグル・削除操作を許可すること (AC-ST-04, AC-ST-10, AC-ST-12, AC-MD-09)", async () => {
     const user = userEvent.setup();
     const onToggleRootEnabled = vi.fn();
     const onToggleRootMetadataFetch = vi.fn();
+    const onToggleWingEditor = vi.fn();
     const onRemoveRoot = vi.fn();
 
     render(
       <UnlinkedWithExistingRoots
         onToggleRootEnabled={onToggleRootEnabled}
         onToggleRootMetadataFetch={onToggleRootMetadataFetch}
+        onToggleWingEditor={onToggleWingEditor}
         onRemoveRoot={onRemoveRoot}
       />,
     );
@@ -55,11 +59,17 @@ describe("DriveSyncRootsSection", () => {
     const rows = screen.getAllByTestId("sync-root-item");
     expect(rows).toHaveLength(2);
 
+    const editWing0 = within(rows[0]).getByTestId("edit-wing-settings-button");
     const toggle0 = within(rows[0]).getByTestId("toggle-sync-root-button");
     const metadataToggle0 = within(rows[0]).getByTestId(
       "toggle-metadata-fetch-button",
     );
     const remove0 = within(rows[0]).getByTestId("remove-sync-root-button");
+
+    expect(editWing0).toBeEnabled();
+    expect(editWing0).toHaveAttribute("aria-expanded", "false");
+    expect(editWing0).toHaveTextContent("館設定");
+    expect(editWing0).toHaveClass("touch-manipulation");
 
     expect(toggle0).toHaveAttribute("aria-pressed", "true");
     expect(toggle0).toHaveTextContent("同期: 有効");
@@ -77,6 +87,11 @@ describe("DriveSyncRootsSection", () => {
 
     expect(remove0).toBeEnabled();
     expect(remove0).toHaveClass("touch-manipulation");
+
+    await user.click(editWing0);
+    expect(onToggleWingEditor).toHaveBeenCalledWith(
+      "1AbCdEfGhIjKlMnOpQrStUvWxYz",
+    );
 
     await user.click(toggle0);
     expect(onToggleRootEnabled).toHaveBeenCalledWith(
@@ -145,7 +160,7 @@ describe("DriveSyncRootsSection", () => {
     expect(onAddFolderByInput).not.toHaveBeenCalled();
   });
 
-  it("ConnectedWithMixedRootsストーリーでフォルダ情報・同期有効/無効トグル・書誌連携ON/OFFトグル・非空入力送信が動作すること (AC-ST-03, AC-ST-04, AC-ST-10, AC-MD-09)", async () => {
+  it("ConnectedWithMixedRootsストーリーで館アイコン・照明ドット・解決済み館表示名・フォルダ名併記および各種トグルが動作すること (AC-ST-03, AC-ST-04, AC-ST-10, AC-ST-12, AC-MD-09)", async () => {
     const user = userEvent.setup();
     const onToggleRootEnabled = vi.fn();
     const onToggleRootMetadataFetch = vi.fn();
@@ -162,8 +177,26 @@ describe("DriveSyncRootsSection", () => {
 
     const rows = screen.getAllByTestId("sync-root-item");
     expect(rows).toHaveLength(2);
-    expect(rows[0]).toHaveTextContent("自炊マンガ（完結）");
+
+    // 1行目: displayName !== null なので館表示名＋実フォルダ名併記＋アイコン＋照明カラードット
+    expect(rows[0]).toHaveTextContent("📚");
+    expect(rows[0]).toHaveTextContent("少年・青年マンガ館");
+    expect(rows[0]).toHaveTextContent("フォルダ: 自炊マンガ（完結）");
     expect(rows[0]).toHaveTextContent("1AbCdEfGhIjKlMnOpQrStUvWxYz");
+    expect(within(rows[0]).getByTestId("sync-root-theme-dot")).toHaveStyle({
+      backgroundColor: "#d9a05b",
+    });
+
+    // 2行目: displayName === null なので folderName を館表示名とし、実フォルダ名併記は出さない
+    expect(rows[1]).toHaveTextContent("📖");
+    expect(rows[1]).toHaveTextContent(
+      "週刊誌・定期購読フォルダ（長期タイトル確認用のサンプル表示）",
+    );
+    expect(rows[1]).not.toHaveTextContent("フォルダ:");
+    expect(within(rows[1]).getByTestId("sync-root-theme-dot")).toHaveStyle({
+      backgroundColor: "#7cc49b",
+    });
+
     expect(
       within(rows[0]).getByTestId("toggle-sync-root-button"),
     ).toHaveAttribute("aria-pressed", "true");
@@ -205,6 +238,166 @@ describe("DriveSyncRootsSection", () => {
     expect(addBtn).toBeEnabled();
     await user.click(addBtn);
     expect(onAddFolderByInput).toHaveBeenCalledTimes(1);
+  });
+
+  it("EditingWingSettingsストーリーでインライン編集パネルの入力・6種アイコン・5色照明選択・保存・空欄フォールバック・30文字超過バリデーション・キャンセルが動作すること (AC-ST-12)", async () => {
+    const user = userEvent.setup();
+    const onToggleWingEditor = vi.fn();
+    const onSaveWingSettings = vi.fn();
+
+    render(
+      <EditingWingSettings
+        onToggleWingEditor={onToggleWingEditor}
+        onSaveWingSettings={onSaveWingSettings}
+      />,
+    );
+
+    const rows = screen.getAllByTestId("sync-root-item");
+    expect(
+      within(rows[0]).getByTestId("edit-wing-settings-button"),
+    ).toHaveAttribute("aria-expanded", "true");
+    expect(
+      within(rows[1]).getByTestId("edit-wing-settings-button"),
+    ).toHaveAttribute("aria-expanded", "false");
+
+    // 展開中行のみにインラインパネルが表示される（単一行アコーディオン）
+    const editors = screen.getAllByTestId("wing-settings-editor");
+    expect(editors).toHaveLength(1);
+    const editor = within(rows[0]).getByTestId("wing-settings-editor");
+
+    const nameInput = within(editor).getByTestId("wing-display-name-input");
+    expect(nameInput).toHaveValue("少年・青年マンガ館");
+    expect(nameInput).toHaveAttribute("maxLength", "30");
+    expect(nameInput).toHaveAttribute(
+      "placeholder",
+      "自炊マンガ（完結）（未入力時はフォルダ名を使用）",
+    );
+
+    const iconButtons = within(editor).getAllByTestId(
+      "wing-icon-preset-button",
+    );
+    expect(iconButtons).toHaveLength(6);
+    expect(
+      iconButtons.find(
+        (btn) => btn.getAttribute("data-icon-preset") === "manga",
+      ),
+    ).toHaveAttribute("aria-pressed", "true");
+
+    const themeButtons = within(editor).getAllByTestId(
+      "wing-theme-preset-button",
+    );
+    expect(themeButtons).toHaveLength(5);
+    expect(
+      themeButtons.find(
+        (btn) => btn.getAttribute("data-theme-preset") === "amber",
+      ),
+    ).toHaveAttribute("aria-pressed", "true");
+
+    // 30文字超過の入力でバリデーションエラー（sync-roots-error）を表示し onSaveWingSettings を呼ばない
+    fireEvent.change(nameInput, { target: { value: "あ".repeat(31) } });
+    await user.click(within(editor).getByTestId("save-wing-settings-button"));
+    const validationAlert = screen.getByTestId("sync-roots-error");
+    expect(validationAlert).toHaveAttribute("role", "alert");
+    expect(validationAlert).toHaveTextContent("30文字以内");
+    expect(onSaveWingSettings).not.toHaveBeenCalled();
+
+    // 入力修正でバリデーションエラーがクリアされ、アイコン・照明変更後に保存が実行される
+    await user.clear(nameInput);
+    expect(screen.queryByTestId("sync-roots-error")).not.toBeInTheDocument();
+    await user.type(nameInput, "  特設画集館  ");
+
+    const artBtn = iconButtons.find(
+      (btn) => btn.getAttribute("data-icon-preset") === "art",
+    )!;
+    const violetBtn = themeButtons.find(
+      (btn) => btn.getAttribute("data-theme-preset") === "violet",
+    )!;
+    await user.click(artBtn);
+    await user.click(violetBtn);
+    expect(artBtn).toHaveAttribute("aria-pressed", "true");
+    expect(violetBtn).toHaveAttribute("aria-pressed", "true");
+
+    await user.click(within(editor).getByTestId("save-wing-settings-button"));
+    expect(onSaveWingSettings).toHaveBeenCalledWith(
+      "1AbCdEfGhIjKlMnOpQrStUvWxYz",
+      {
+        displayName: "特設画集館",
+        iconPreset: "art",
+        themePreset: "violet",
+      },
+    );
+
+    // 空欄保存で displayName: null（folderName フォールバック）を渡す
+    await user.clear(nameInput);
+    await user.click(within(editor).getByTestId("save-wing-settings-button"));
+    expect(onSaveWingSettings).toHaveBeenLastCalledWith(
+      "1AbCdEfGhIjKlMnOpQrStUvWxYz",
+      {
+        displayName: null,
+        iconPreset: "art",
+        themePreset: "violet",
+      },
+    );
+
+    // キャンセルボタンと展開中トグルボタン再押下で null（閉じる）を通知
+    await user.click(within(editor).getByTestId("cancel-wing-settings-button"));
+    expect(onToggleWingEditor).toHaveBeenCalledWith(null);
+
+    await user.click(within(rows[0]).getByTestId("edit-wing-settings-button"));
+    expect(onToggleWingEditor).toHaveBeenLastCalledWith(null);
+  });
+
+  it("SavingWingSettingsストーリー(isSavingSyncRoot=true)で全ルート行アクションと展開中パネル内全要素がdisabledになること (AC-ST-06, AC-ST-12)", async () => {
+    const user = userEvent.setup();
+    const onToggleWingEditor = vi.fn();
+    const onSaveWingSettings = vi.fn();
+
+    render(
+      <SavingWingSettings
+        onToggleWingEditor={onToggleWingEditor}
+        onSaveWingSettings={onSaveWingSettings}
+      />,
+    );
+
+    expect(screen.getByTestId("open-folder-picker-button")).toBeDisabled();
+    expect(screen.getByTestId("folder-input")).toBeDisabled();
+    expect(screen.getByTestId("add-folder-by-input-button")).toBeDisabled();
+
+    for (const row of screen.getAllByTestId("sync-root-item")) {
+      expect(
+        within(row).getByTestId("edit-wing-settings-button"),
+      ).toBeDisabled();
+      expect(within(row).getByTestId("toggle-sync-root-button")).toBeDisabled();
+      expect(
+        within(row).getByTestId("toggle-metadata-fetch-button"),
+      ).toBeDisabled();
+      expect(within(row).getByTestId("remove-sync-root-button")).toBeDisabled();
+    }
+
+    const editor = screen.getByTestId("wing-settings-editor");
+    expect(
+      within(editor).getByTestId("wing-display-name-input"),
+    ).toBeDisabled();
+    for (const btn of within(editor).getAllByTestId(
+      "wing-icon-preset-button",
+    )) {
+      expect(btn).toBeDisabled();
+    }
+    for (const btn of within(editor).getAllByTestId(
+      "wing-theme-preset-button",
+    )) {
+      expect(btn).toBeDisabled();
+    }
+    const saveBtn = within(editor).getByTestId("save-wing-settings-button");
+    const cancelBtn = within(editor).getByTestId("cancel-wing-settings-button");
+    expect(saveBtn).toBeDisabled();
+    expect(saveBtn).toHaveTextContent("保存中");
+    expect(cancelBtn).toBeDisabled();
+
+    await user.click(saveBtn);
+    await user.click(cancelBtn);
+    expect(onSaveWingSettings).not.toHaveBeenCalled();
+    expect(onToggleWingEditor).not.toHaveBeenCalled();
   });
 
   it("Submittingストーリーで追加処理中表示・入力抑止を行い、ErrorStateでrole='alert'を表示すること (AC-ST-03)", () => {
@@ -251,10 +444,12 @@ describe("DriveSyncRootsSection", () => {
     expect(screen.queryByTestId("sync-roots-error")).not.toBeInTheDocument();
   });
 
-  it("Syncingストーリー(isSyncing=true)はフォルダ追加・ピッカー・同期切替・書誌連携切替・削除をすべてdisabledで排他保護すること (AC-ST-08, AC-ST-10)", async () => {
+  it("Syncingストーリー(isSyncing=true)はフォルダ追加・ピッカー・館設定・同期切替・書誌連携切替・削除・展開パネル内全要素をすべてdisabledで排他保護すること (AC-ST-08, AC-ST-10, AC-ST-12)", async () => {
     const user = userEvent.setup();
     const onToggleRootEnabled = vi.fn();
     const onToggleRootMetadataFetch = vi.fn();
+    const onToggleWingEditor = vi.fn();
+    const onSaveWingSettings = vi.fn();
     const onRemoveRoot = vi.fn();
 
     render(
@@ -262,6 +457,8 @@ describe("DriveSyncRootsSection", () => {
         folderInput="folder-abc"
         onToggleRootEnabled={onToggleRootEnabled}
         onToggleRootMetadataFetch={onToggleRootMetadataFetch}
+        onToggleWingEditor={onToggleWingEditor}
+        onSaveWingSettings={onSaveWingSettings}
         onRemoveRoot={onRemoveRoot}
       />,
     );
@@ -272,19 +469,35 @@ describe("DriveSyncRootsSection", () => {
 
     const rows = screen.getAllByTestId("sync-root-item");
     for (const row of rows) {
+      const editWing = within(row).getByTestId("edit-wing-settings-button");
       const toggle = within(row).getByTestId("toggle-sync-root-button");
       const metadataToggle = within(row).getByTestId(
         "toggle-metadata-fetch-button",
       );
       const remove = within(row).getByTestId("remove-sync-root-button");
+      expect(editWing).toBeDisabled();
       expect(toggle).toBeDisabled();
       expect(metadataToggle).toBeDisabled();
       expect(remove).toBeDisabled();
+      await user.click(editWing);
       await user.click(toggle);
       await user.click(metadataToggle);
       await user.click(remove);
     }
 
+    const editor = screen.getByTestId("wing-settings-editor");
+    expect(
+      within(editor).getByTestId("wing-display-name-input"),
+    ).toBeDisabled();
+    expect(
+      within(editor).getByTestId("save-wing-settings-button"),
+    ).toBeDisabled();
+    expect(
+      within(editor).getByTestId("cancel-wing-settings-button"),
+    ).toBeDisabled();
+
+    expect(onToggleWingEditor).not.toHaveBeenCalled();
+    expect(onSaveWingSettings).not.toHaveBeenCalled();
     expect(onToggleRootEnabled).not.toHaveBeenCalled();
     expect(onToggleRootMetadataFetch).not.toHaveBeenCalled();
     expect(onRemoveRoot).not.toHaveBeenCalled();
