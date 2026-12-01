@@ -67,6 +67,7 @@ related_tests:
   - test/it/metadata-enrichment.spec.ts
   - test/it/bookshelf-search-sort.spec.ts
   - test/it/bookshelf-collections.spec.ts
+  - test/it/library-entrance.spec.ts
 ---
 
 # WebGL2 ストリーミングリーダー画面仕様書（`SCR-03`: Reader）

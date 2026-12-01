@@ -2,7 +2,7 @@
 type: spec-delta
 title: "Issue #127 差分仕様: 第 0 層「書庫エントランス」＆ ルートフォルダ単位「館」メタ設定（SCR-01 / SCR-04）"
 description: "driveSyncRoots の館メタ設定（表示名・アイコン・照明カラープリセット、SCR-04 インライン編集）、SCR-01 第 0 層「書庫エントランス」（1タップ再開バー・館ゲートカード・ローカルZIP導線・ヘッダー4要素整理）、館内照明テーマ＆パンくず・検索スコープチップ連動、および優先度 4.5 館内→L0 戻る制御・SCN-10 IT 計画を定義する差分仕様"
-status: "Review (#127)"
+status: "Completed (Archived)"
 updated: "2026-12-01"
 issue: "#127"
 tags:
@@ -36,12 +36,17 @@ related_specs:
 related_tests:
   - src/storage/db.test.ts
   - src/storage/repositories/driveSyncRootsRepository.test.ts
+  - src/shared/bookshelf/wingTheme.test.ts
   - src/features/bookshelf/bookshelfUiStateStore.test.ts
   - src/features/bookshelf/bookshelfViewModel.test.ts
   - src/features/bookshelf/BookshelfHeader.test.tsx
   - src/features/bookshelf/BookshelfSearchModal.test.tsx
   - src/features/bookshelf/BookshelfToolbar.test.tsx
   - src/features/bookshelf/BookshelfPage.test.tsx
+  - src/features/bookshelf/LibraryBreadcrumbBar.test.tsx
+  - src/features/bookshelf/LibraryLocalArchiveCard.test.tsx
+  - src/features/bookshelf/LibraryQuickResumeBar.test.tsx
+  - src/features/bookshelf/LibraryWingGateList.test.tsx
   - src/features/settings/DriveSyncRootsSection.test.tsx
   - src/features/settings/SettingsPage.test.tsx
   - src/shared/ui/useViewportVolumeObserver.test.ts
@@ -53,13 +58,14 @@ related_tests:
   - test/it/cover-extraction.spec.ts
   - test/it/bookshelf-search-sort.spec.ts
   - test/it/bookshelf-collections.spec.ts
+  - test/it/library-entrance.spec.ts
 ---
 
 # Issue #127 差分仕様: 第 0 層「書庫エントランス」＆ ルートフォルダ単位「館」メタ設定（`SCR-01` / `SCR-04`）
 
 ## 1. 背景・目的（Why）
 
-- マンガ・ノベル・CG 集/画集のように性質の異なる蔵書を Google Drive のルートフォルダ（`driveSyncRoots`）単位で自然に分離し、アプリ起動時に「個人用の高速図書館」の入口として目的の館へ気持ちよく入室できる **第 0 層「書庫エントランス」** を導入する（参考モック: [bookshelf-kinetic-library-mock.html](../../../reference/bookshelf-kinetic-library-mock.html)）。
+- マンガ・ノベル・CG 集/画集のように性質の異なる蔵書を Google Drive のルートフォルダ（`driveSyncRoots`）単位で自然に分離し、アプリ起動時に「個人用の高速図書館」の入口として目的の館へ気持ちよく入室できる **第 0 層「書庫エントランス」** を導入する（参考モック: [bookshelf-kinetic-library-mock.html](../../../../reference/bookshelf-kinetic-library-mock.html)）。
 - `v0.4`（3 分割の `[1/3]`）の第 1 弾として、ルートフォルダごとの「館」メタ設定（表示名・アイコン・照明カラープリセット）、第 0 層エントランス（直近閲覧 1 タップ再開・館ゲートカード一覧・ローカル ZIP 導線）、館内照明テーマ・パンくず・検索スコープチップ連動、および館内 ↔ エントランスの階層戻る制御を堅牢に確立し、次続 `#128 [2/3]`（90°回転集密書架・L1↔L2 階層ダイブ）および `#129 [3/3]`（棚板仮想化・検索からの棚ワープ・VRT 2 パターン最適化）の土台を構築する。
 
 ### 1.1 Step 1 合意事項（`/grill-me` 確定内容：`Q1`〜`Q9`）
@@ -90,7 +96,7 @@ related_tests:
    - 館内または全館絞り込み表示中（モーダル閉鎖時）の **Android ハードウェア戻る（優先度 4.5）・`Escape` キー・ヘッダー `⌂ エントランス`・パンくず `エントランス`** で L0 エントランスへ復帰し、**L0 エントランス表示中のみ優先度 5 `App.minimizeApp()`** を実行する。
    - 各館ゲートカードの代表表紙 3 冊プレビューは、当該館所属の有効シリーズから **`"lastReadDesc"`（最近読んだ順、未読は追加順 → 五十音順タイブレーク）の上位最大 3 作品** を選出し、L0 上の `pending` 表紙も `IntersectionObserver`（`viewport-high`）の対象とする。
 8. **Android 実機検証の実施タイミング（Q9）**:
-   - ネイティブ層・WebGL2 の変更を含まず、次続 `#128`（3D 90°回転書架・横スワイプ・L1↔L2 階層戻る）および `#129`（棚板仮想化）と合わせて縦画面実機操作を検証するのが効率的であるため、[workflow.md §2.2](../../guidelines/workflow.md#22-android-実機検証の実施判断基準と試験項目表フォーマット) の **区分 B（`Milestone v0.4 完了前` に一括実施）** とし、実機確認観点を **`HO-19`** として [bug-and-handover-log.md](../../quality/bug-and-handover-log.md) へ登録する。
+   - ネイティブ層・WebGL2 の変更を含まず、次続 `#128`（3D 90°回転書架・横スワイプ・L1↔L2 階層戻る）および `#129`（棚板仮想化）と合わせて縦画面実機操作を検証するのが効率的であるため、[workflow.md §2.2](../../../guidelines/workflow.md#22-android-実機検証の実施判断基準と試験項目表フォーマット) の **区分 B（`Milestone v0.4 完了前` に一括実施）** とし、実機確認観点を **`HO-19`** として [bug-and-handover-log.md](../../../quality/bug-and-handover-log.md) へ登録する。
 
 ### 1.2 対象外スコープ（後続 Issue へ分離）
 
@@ -101,16 +107,16 @@ related_tests:
 
 ## 2. 新規作成・変更対象の App 全体正本一覧
 
-|   種別   | 正本ファイル                                                     | 変更概要                                                                                                                                                                                                                            |
-| :------: | :--------------------------------------------------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **更新** | [db-schema.md](../db-schema.md)                                  | §3.4 `driveSyncRoots` に `displayName`・`iconPreset`・`themePreset`（`version(4)` 非インデックス後方互換拡張）および `DriveSyncRootsRepository.updateWingSettings`・再登録引き継ぎ・LWW `updatedAt` 契約を追記                      |
-| **更新** | [settings.md](../features/settings.md)                           | §1 セクション② `DriveSyncRootsSection` の館プレビュー＆「館設定」インライン展開編集 UI（保存中排他含む）、§2 優先度 1 `isBackBlocked` 条件、§3 決定論スナップショット、§4 `AC-ST-04`・`AC-ST-06` 更新＆`AC-ST-12` 追加              |
-| **更新** | [bookshelf.md](../features/bookshelf.md)                         | §1 ヘッダー 4 要素整理・ダーク図書館照明テーマ・L0 書庫エントランス（1タップ再開バー・館ゲート一覧・ローカル書庫導線）・館内/全館絞り込みビュー・検索スコープチップ連動、§2 往復復元＆戻る制御、§3 構成、§4 `AC-BS-22`〜`25` 追加等 |
-| **更新** | [series-detail.md](../features/series-detail.md)                 | §1 `bookshelf.md §1` 参照アンカー更新、§2 `TR-01`/`TR-05` および §4 `AC-SD-05` に `SCR-01` 表示モード（L0/館内/全館絞り込み）＆対応スクロール位置の保持・復元を同期                                                                 |
-| **更新** | [cover-extraction.md](../engine/cover-extraction.md)             | §4.2 `SCR-01` の `viewport-high` 監視対象（L0 クイック再開バー・館ゲート 3 冊プレビュー・館内カード）および `useViewportVolumeObserver` `scanKey` によるレイヤー切替時 DOM 再走査契約を同期                                         |
-| **更新** | [screen-transitions.md](../screen-transitions.md)                | §1 ヘッダー原則、§2 `SCR-01`/`SCR-04` 責務、§3 `TR-01`/`TR-02b`/`TR-03`/`TR-05`/`TR-08`/`TR-09` の L0/館内状態保持・復元、§4 戻る優先度（館内→L0 復帰）追加、§5 `SCN-01`/`03`/`05`/`06`/`08`/`09` 同期＆`SCN-10` 定義追加           |
-| **更新** | [architecture.md](../architecture.md)                            | §1.1 Layer 3（`DriveSyncRootsRepository.updateWingSettings`）および Layer 4（`wingTheme.ts`、L0 エントランス UI コンポーネント群、`AppShell` `onRegisterLayerBack`）を追記                                                          |
-| **更新** | [bug-and-handover-log.md](../../quality/bug-and-handover-log.md) | `HO-19`（`#127` Android 実機検証・区分 B：`v0.4 Milestone 完了前`）を新規登録し、次回採番を `HO-20` へ更新（＋Step 2 独立レビュー検出事項の記録）                                                                                   |
+|   種別   | 正本ファイル                                                        | 変更概要                                                                                                                                                                                                                            |
+| :------: | :------------------------------------------------------------------ | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **更新** | [db-schema.md](../../db-schema.md)                                  | §3.4 `driveSyncRoots` に `displayName`・`iconPreset`・`themePreset`（`version(4)` 非インデックス後方互換拡張）および `DriveSyncRootsRepository.updateWingSettings`・再登録引き継ぎ・LWW `updatedAt` 契約を追記                      |
+| **更新** | [settings.md](../../features/settings.md)                           | §1 セクション② `DriveSyncRootsSection` の館プレビュー＆「館設定」インライン展開編集 UI（保存中排他含む）、§2 優先度 1 `isBackBlocked` 条件、§3 決定論スナップショット、§4 `AC-ST-04`・`AC-ST-06` 更新＆`AC-ST-12` 追加              |
+| **更新** | [bookshelf.md](../../features/bookshelf.md)                         | §1 ヘッダー 4 要素整理・ダーク図書館照明テーマ・L0 書庫エントランス（1タップ再開バー・館ゲート一覧・ローカル書庫導線）・館内/全館絞り込みビュー・検索スコープチップ連動、§2 往復復元＆戻る制御、§3 構成、§4 `AC-BS-22`〜`25` 追加等 |
+| **更新** | [series-detail.md](../../features/series-detail.md)                 | §1 `bookshelf.md §1` 参照アンカー更新、§2 `TR-01`/`TR-05` および §4 `AC-SD-05` に `SCR-01` 表示モード（L0/館内/全館絞り込み）＆対応スクロール位置の保持・復元を同期                                                                 |
+| **更新** | [cover-extraction.md](../../engine/cover-extraction.md)             | §4.2 `SCR-01` の `viewport-high` 監視対象（L0 クイック再開バー・館ゲート 3 冊プレビュー・館内カード）および `useViewportVolumeObserver` `scanKey` によるレイヤー切替時 DOM 再走査契約を同期                                         |
+| **更新** | [screen-transitions.md](../../screen-transitions.md)                | §1 ヘッダー原則、§2 `SCR-01`/`SCR-04` 責務、§3 `TR-01`/`TR-02b`/`TR-03`/`TR-05`/`TR-08`/`TR-09` の L0/館内状態保持・復元、§4 戻る優先度（館内→L0 復帰）追加、§5 `SCN-01`/`03`/`05`/`06`/`08`/`09` 同期＆`SCN-10` 定義追加           |
+| **更新** | [architecture.md](../../architecture.md)                            | §1.1 Layer 3（`DriveSyncRootsRepository.updateWingSettings`）および Layer 4（`wingTheme.ts`、L0 エントランス UI コンポーネント群、`AppShell` `onRegisterLayerBack`）を追記                                                          |
+| **更新** | [bug-and-handover-log.md](../../../quality/bug-and-handover-log.md) | `HO-19`（`#127` Android 実機検証・区分 B：`v0.4 Milestone 完了前`）を新規登録し、次回採番を `HO-20` へ更新（＋Step 2 独立レビュー検出事項の記録）                                                                                   |
 
 ---
 
@@ -129,7 +135,7 @@ related_tests:
      - `resolveWingDisplayName(root: Pick<DriveSyncRootRecord, "folderName" | "displayName">): string`: `displayName` が非空文字列なら `displayName`、未設定（`null`）なら `folderName` を返す。
      - `formatWingChipLabel(root: Pick<DriveSyncRootRecord, "folderName" | "displayName" | "iconPreset">): string`: `${iconEmoji} ${resolveWingDisplayName(root)}` を返す。
 2. **`DriveSyncRootRecord` ＆ `DriveSyncRootsRepository` 拡張（`src/storage/types.ts`, `src/storage/repositories/driveSyncRootsRepository.ts`）**:
-   - `ExLibrisDatabase` はインデックス変更不要のため **`version(4)` を維持** し（`version(5)` は [db-schema.md §4](../db-schema.md#4-スキーマ進化テスト初期化契約resettestdb) の通り `v0.5` `bookmarks` 用に温存）、`DriveSyncRootRecord` に非インデックス属性 `displayName: string | null`・`iconPreset: WingIconPreset`・`themePreset: WingThemePreset` を追加する。
+   - `ExLibrisDatabase` はインデックス変更不要のため **`version(4)` を維持** し（`version(5)` は [db-schema.md §4](../../db-schema.md#4-スキーマ進化テスト初期化契約resettestdb) の通り `v0.5` `bookmarks` 用に温存）、`DriveSyncRootRecord` に非インデックス属性 `displayName: string | null`・`iconPreset: WingIconPreset`・`themePreset: WingThemePreset` を追加する。
    - **読み取り時後方互換正規化（`normalizeDriveSyncRootRecordOnRead`）**: 既存 `version(4)` レコードで上記 3 属性が `undefined` の場合は、レコードを破損削除せず `{ displayName: null, iconPreset: "manga", themePreset: "amber" }` へ透過補完する（`updatedAt` 非汚染）。一方、`undefined` 以外の不正型・未知プリセット値・30 文字超 `displayName` 等は不正レコードとして従来通り除外・削除する。
    - **`upsertRoot(input)` の設定引き継ぎ**: 新規登録時は `displayName: null, iconPreset: "manga", themePreset: "amber"` で初期化する。既存レコード（`deletedAt !== null` の Tombstone 再登録含む）が存在する場合は、既存の `addedAt`・`metadataFetchEnabled` とともに **`displayName`・`iconPreset`・`themePreset` もそのまま引き継いで復活** させる。
    - **`updateWingSettings(folderId, { displayName, iconPreset, themePreset })`**: FIFO キュー＋単一 `rw` トランザクションでアクティブ行（`deletedAt === null`）を更新し、**`updatedAt = now`（LWW 同期用）** を更新して更新後レコードを返す（未存在・削除済みは `null`、`displayName` 30 文字超過や不正プリセット時は例外送出）。
@@ -242,8 +248,8 @@ related_tests:
 
 ### 5.1 Android 実機検証の実施判断（区分 B：`v0.4 Milestone 完了前`・`HO-19` 登録）
 
-- [workflow.md §2.2](../../guidelines/workflow.md#22-android-実機検証の実施判断基準と試験項目表フォーマット) の基準に基づき、本 Issue は Android ネイティブ層・OAuth・WebGL2 の変更を含まず、かつ直後の `#128 [2/3]`（3D 90°回転書架・横スワイプ・L2→L1→L0 戻る制御）および `#129 [3/3]`（棚板仮想化）で館内ビューが最終形態へ統合されるため、**区分 B（`Milestone v0.4 完了前` に一括実施）** とする。
-- 実機確認観点（① スマホ縦・タブレット縦での L0 書庫エントランス・真鍮/館別照明トーンの視認性、② 「さっき読んでいた本」1 タップ再開のレスポンス、③ `SCR-04`「館設定」インライン展開時のソフトウェアキーボード操作性、④ 館内から L0 エントランスへの Android ハードウェア戻るボタン［システムジェスチャ戻る］動作と L0 でのアプリ最小化）を **`HO-19`** として [bug-and-handover-log.md](../../quality/bug-and-handover-log.md) へ登録し、`v0.4` Milestone Step 2 にて一括実機検証する。
+- [workflow.md §2.2](../../../guidelines/workflow.md#22-android-実機検証の実施判断基準と試験項目表フォーマット) の基準に基づき、本 Issue は Android ネイティブ層・OAuth・WebGL2 の変更を含まず、かつ直後の `#128 [2/3]`（3D 90°回転書架・横スワイプ・L2→L1→L0 戻る制御）および `#129 [3/3]`（棚板仮想化）で館内ビューが最終形態へ統合されるため、**区分 B（`Milestone v0.4 完了前` に一括実施）** とする。
+- 実機確認観点（① スマホ縦・タブレット縦での L0 書庫エントランス・真鍮/館別照明トーンの視認性、② 「さっき読んでいた本」1 タップ再開のレスポンス、③ `SCR-04`「館設定」インライン展開時のソフトウェアキーボード操作性、④ 館内から L0 エントランスへの Android ハードウェア戻るボタン［システムジェスチャ戻る］動作と L0 でのアプリ最小化）を **`HO-19`** として [bug-and-handover-log.md](../../../quality/bug-and-handover-log.md) へ登録し、`v0.4` Milestone Step 2 にて一括実機検証する。
 
 ### 5.2 実装 Sub-issue 分割計画（Step 2 マージ後に起票）
 

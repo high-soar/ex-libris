@@ -48,6 +48,7 @@ related_tests:
   - src/features/settings/SettingsHeader.test.tsx
   - src/features/settings/SettingsPage.test.tsx
   - src/providers/gdrive/driveSyncEngine.test.ts
+  - src/shared/bookshelf/wingTheme.test.ts
   - src/shared/router/RouterProvider.test.tsx
   - src/shared/router/routeMatcher.test.ts
   - src/shared/sync/coverExtractionStateStore.test.ts
@@ -64,6 +65,7 @@ related_tests:
   - test/it/metadata-enrichment.spec.ts
   - test/it/bookshelf-search-sort.spec.ts
   - test/it/bookshelf-collections.spec.ts
+  - test/it/library-entrance.spec.ts
 ---
 
 # ストレージ連携・設定画面仕様書（`SCR-04`: Settings）
