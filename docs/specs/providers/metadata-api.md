@@ -2,8 +2,8 @@
 type: spec-provider
 title: "公開書誌 API クライアント ＆ CORS 回避 HTTP ブリッジ仕様書（NDLサーチ / AniList / Google Books）"
 description: "CapacitorHttp.enabled: false を維持した MetadataHttpClient 抽象、プロバイダ別レート制御・429/5xx バックオフ・SCR-03 閲覧優先プリエンプション、NDLサーチ OpenSearch XML・AniList GraphQL・Google Books API の3種クライアント、および Google Books 任意 API キー端末ローカル保存契約の正本"
-status: "Review (#124)"
-updated: "2026-11-30"
+status: "Approved"
+updated: "2026-12-01"
 tags:
   [
     provider,
