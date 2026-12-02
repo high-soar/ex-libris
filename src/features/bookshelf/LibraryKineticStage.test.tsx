@@ -536,4 +536,88 @@ describe("LibraryKineticStage", () => {
       });
     }
   });
+
+  it("同一書架で onScroll 自己通知と一致する savedScrollTop が返された場合は scrollTop へ再代入せず、別書架切替や外部復元時には確実に書き戻すこと (AC-BS-29)", () => {
+    vi.spyOn(SeriesGridSectionModule, "SeriesGridSection").mockImplementation(
+      () => null,
+    );
+    vi.spyOn(
+      LibraryDirectoryBayListModule,
+      "LibraryDirectoryBayList",
+    ).mockImplementation(() => null);
+
+    const onShelfScrollTopChange = vi.fn();
+    const { rerender } = render(
+      <L1ReadingDesk
+        activeIndex={0}
+        savedScrollTop={120}
+        onShelfScrollTopChange={onShelfScrollTopChange}
+      />,
+    );
+
+    const scrollContainer = screen.getByTestId("library-active-shelf-scroll");
+    let backingScrollTop = scrollContainer.scrollTop;
+    expect(backingScrollTop).toBe(120);
+
+    const scrollTopSetter = vi.fn((value: number) => {
+      backingScrollTop = value;
+    });
+    Object.defineProperty(scrollContainer, "scrollTop", {
+      configurable: true,
+      get: () => backingScrollTop,
+      set: scrollTopSetter,
+    });
+
+    // 1. 同一書架でユーザーがスクロール → 親から同じ savedScrollTop=240 が返却されても setter は呼ばれないこと
+    backingScrollTop = 240;
+    fireEvent.scroll(scrollContainer);
+    expect(onShelfScrollTopChange).toHaveBeenCalledWith(240);
+    scrollTopSetter.mockClear();
+
+    rerender(
+      <L1ReadingDesk
+        activeIndex={0}
+        savedScrollTop={240}
+        onShelfScrollTopChange={onShelfScrollTopChange}
+      />,
+    );
+    expect(scrollTopSetter).not.toHaveBeenCalled();
+
+    // 2. 同一書架でも外部から異なる savedScrollTop=0 が指定された場合は書き戻されること
+    rerender(
+      <L1ReadingDesk
+        activeIndex={0}
+        savedScrollTop={0}
+        onShelfScrollTopChange={onShelfScrollTopChange}
+      />,
+    );
+    expect(scrollTopSetter).toHaveBeenCalledTimes(1);
+    expect(scrollTopSetter).toHaveBeenCalledWith(0);
+
+    // 3. 別書架へ切り替えた後、再度元の書架へ戻った際も savedScrollTop が確実に書き戻されること
+    backingScrollTop = 300;
+    fireEvent.scroll(scrollContainer);
+    rerender(
+      <L1ReadingDesk
+        activeIndex={1}
+        savedScrollTop={90}
+        onShelfScrollTopChange={onShelfScrollTopChange}
+      />,
+    );
+    const nextScrollContainer = screen.getByTestId(
+      "library-active-shelf-scroll",
+    );
+    expect(nextScrollContainer.scrollTop).toBe(90);
+
+    rerender(
+      <L1ReadingDesk
+        activeIndex={0}
+        savedScrollTop={300}
+        onShelfScrollTopChange={onShelfScrollTopChange}
+      />,
+    );
+    expect(screen.getByTestId("library-active-shelf-scroll").scrollTop).toBe(
+      300,
+    );
+  });
 });

@@ -415,13 +415,30 @@ export function LibraryKineticStage({
   }, [depth, prefersReducedMotion]);
 
   const activeStack = visibleStacks[activeIndex];
+  const activeShelfKey =
+    activeStack !== undefined ? `${depth}:${activeStack.id}` : "";
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const lastReportedScrollRef = useRef<{
+    readonly shelfKey: string;
+    readonly scrollTop: number;
+  } | null>(null);
 
   useLayoutEffect(() => {
-    if (scrollContainerRef.current !== null) {
-      scrollContainerRef.current.scrollTop = savedScrollTop;
+    const container = scrollContainerRef.current;
+    if (container === null) {
+      return;
     }
-  }, [depth, activeStack?.id, savedScrollTop]);
+    const lastReported = lastReportedScrollRef.current;
+    if (
+      lastReported !== null &&
+      lastReported.shelfKey === activeShelfKey &&
+      lastReported.scrollTop === savedScrollTop
+    ) {
+      return;
+    }
+    lastReportedScrollRef.current = null;
+    container.scrollTop = savedScrollTop;
+  }, [activeShelfKey, savedScrollTop]);
 
   const pointerStartRef = useRef<PointerStartState | null>(null);
   const suppressNextClickRef = useRef<boolean>(false);
@@ -527,9 +544,14 @@ export function LibraryKineticStage({
                     <div
                       ref={scrollContainerRef}
                       data-testid="library-active-shelf-scroll"
-                      onScroll={(event) =>
-                        onShelfScrollTopChange?.(event.currentTarget.scrollTop)
-                      }
+                      onScroll={(event) => {
+                        const nextScrollTop = event.currentTarget.scrollTop;
+                        lastReportedScrollRef.current = {
+                          shelfKey: activeShelfKey,
+                          scrollTop: nextScrollTop,
+                        };
+                        onShelfScrollTopChange?.(nextScrollTop);
+                      }}
                       className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-3 sm:p-4"
                     >
                       {stack.kind === "books" ? (
