@@ -28,7 +28,9 @@ import {
 } from "../../shared/bookshelf/collectionEvaluation";
 import { parseSmartFilterJson } from "../../shared/bookshelf/collectionFilterCodec";
 import {
+  type LibraryL1Stack,
   type LibraryL1StackId,
+  type LibrarySubBayItem,
   buildWingLibraryStacks,
   formatShelfScrollKey,
   resolveActiveWingStackPosition,
@@ -162,6 +164,28 @@ function isFormInputTarget(target: EventTarget | null): boolean {
       "input, textarea, select, [contenteditable='true'], [contenteditable='']",
     ) !== null
   );
+}
+
+function collectPendingVolumeIdsForActiveStack(
+  activeStack: LibraryL1Stack | LibrarySubBayItem,
+): string[] {
+  const ids = new Set<string>();
+  if (activeStack.kind === "books") {
+    for (const item of activeStack.items) {
+      if (item.representativeVolume.coverStatus === "pending") {
+        ids.add(item.representativeVolume.id);
+      }
+    }
+    return Array.from(ids);
+  }
+  for (const child of activeStack.children) {
+    for (const volume of child.previewVolumes) {
+      if (volume.coverStatus === "pending") {
+        ids.add(volume.id);
+      }
+    }
+  }
+  return Array.from(ids);
 }
 
 function areStringArraysEqual(
@@ -743,24 +767,9 @@ export function BookshelfPage({
       return Array.from(ids);
     }
     if (isWingKineticView) {
-      const ids = new Set<string>();
-      const activeStack = resolvedWingPosition.activeStack;
-      if (activeStack.kind === "books") {
-        for (const item of activeStack.items) {
-          if (item.representativeVolume.coverStatus === "pending") {
-            ids.add(item.representativeVolume.id);
-          }
-        }
-      } else {
-        for (const child of activeStack.children) {
-          for (const volume of child.previewVolumes) {
-            if (volume.coverStatus === "pending") {
-              ids.add(volume.id);
-            }
-          }
-        }
-      }
-      return Array.from(ids);
+      return collectPendingVolumeIdsForActiveStack(
+        resolvedWingPosition.activeStack,
+      );
     }
     return displayedSeriesItems
       .filter((item) => item.representativeVolume.coverStatus === "pending")
@@ -1408,7 +1417,7 @@ export function BookshelfPage({
   }, []);
 
   const handleStartEditSmartFilter = useCallback(
-    (collectionId: string, origin: "manager" | "broken-empty" = "manager") => {
+    (collectionId: string, origin: "manager" | "broken-empty") => {
       const target = evaluatedCollections.find(
         (item) =>
           item.collection.id === collectionId &&
