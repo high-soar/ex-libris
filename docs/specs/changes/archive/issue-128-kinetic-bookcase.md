@@ -2,8 +2,8 @@
 type: spec-delta
 title: "Issue #128 差分仕様: 90°回転集密書架・左右 2 分割ナビ ＆ 階層ダイブ（L1 ↔ L2）UX（SCR-01）"
 description: "SCR-01 館内ビューを個人用「高速図書館」の 90°回転集密書架（CSS 3D・prefers-reduced-motion 対応）、左右 2 分割ナビ、下部クイック書架レール、6 種 L1 大書架（閲覧デスク・ジャンル・タイトル五十音・著者別・レーベル・マイ書架）↔ L2 詳細棚の階層ダイブ、棚内独立スクロール・往復復元・消滅棚フォールバック、優先度 4.5（L2→L1→L0）戻る制御、および SCN-11 IT・区分 A 実機検証計画へ刷新する差分仕様"
-status: "Review (#128)"
-updated: "2026-12-01"
+status: "Completed (Archived)"
+updated: "2026-12-02"
 issue: "#128"
 tags:
   [
@@ -51,13 +51,14 @@ related_tests:
   - test/it/bookshelf-search-sort.spec.ts
   - test/it/bookshelf-collections.spec.ts
   - test/it/library-entrance.spec.ts
+  - test/it/library-kinetic-bookcase.spec.ts
 ---
 
 # Issue #128 差分仕様: 90°回転集密書架・左右 2 分割ナビ ＆ 階層ダイブ（L1 ↔ L2）UX（`SCR-01`）
 
 ## 1. 背景・目的（Why）
 
-- 検索ボックスやプルダウン中心の事務的な一覧ではなく、実際の図書館で目的の書架へ歩き、さらに細かい本棚へ潜っていく階層的な動線と、**本棚そのものが 90°近く回転してスライドするグラフィカルな体験**を、スマホ・タブレット縦画面メインで 60fps 快適に実現する（参考モック: [bookshelf-kinetic-library-mock.html](../../../reference/bookshelf-kinetic-library-mock.html)）。
+- 検索ボックスやプルダウン中心の事務的な一覧ではなく、実際の図書館で目的の書架へ歩き、さらに細かい本棚へ潜っていく階層的な動線と、**本棚そのものが 90°近く回転してスライドするグラフィカルな体験**を、スマホ・タブレット縦画面メインで 60fps 快適に実現する（参考モック: [bookshelf-kinetic-library-mock.html](../../../../reference/bookshelf-kinetic-library-mock.html)）。
 - `v0.4`（3 分割の `[2/3]`）として、`#127 [1/3]` で構築した第 0 層「書庫エントランス」と館メタ基盤の上に、館内ビュー（`viewMode.kind === "wing"`）を **階層書架データモデル（館 → L1 大書架 → L2 詳細棚）・CSS 3D 90°回転集密書架・左右 2 分割ナビ・下部クイック書架レール・L1↔L2 階層ダイブ（Z 軸ズーム演出）・優先度 4.5（`L2 → L1 → L0`）戻る制御** へ刷新し、次続 `#129 [3/3]`（木製棚板平置き上下スクロール＆1,000 作品仮想化・検索からの「棚へ →」ワープ・VRT 2 パターン最適化）の直接の器を完成させる。
 
 ### 1.1 Step 1 合意事項（`/grill-me` 確定内容：`Q1`〜`Q9`）
@@ -93,7 +94,7 @@ related_tests:
    - 復帰時に滞在先 L2 棚が消滅していた場合は親 L1 書架へ安全浮上し、親 L1 自体も消滅していれば閲覧デスクへ、館自体が無効化されていれば L0 エントランスへ安全フォールバックする。
    - パンくず（`エントランス › 館名 › 親L1 › 現在L2` ＋ L2 時のみ `↑ 上へ` ボタン）、ヘッダー `⌂ エントランス`（L2 からも 1 タップで L0 復帰）、および Android ハードウェア戻る優先度 4.5／`Escape` キー（`L2 → 親L1 → L0 → minimizeApp`）を連動させる。
 8. **Android 実機検証の実施タイミング（Q9）**:
-   - [workflow.md §2.2](../../guidelines/workflow.md#22-android-実機検証の実施判断基準と試験項目表フォーマット) の基準（WebView 上の 3D 回転 60fps・横スワイプ/縦スクロールの物理タッチ競合回避・ハードウェア戻る段階制御など実機確認観点 4 項目以上）に基づき、**区分 A（`親 Issue #128 完了前`）** とする。Step 4 最終 PR の Gate 1〜6 通過後に `app-debug.apk` を自動ビルド・Google Drive 配置して実機検証を実施し、確認観点を **`HO-20`** として [bug-and-handover-log.md](../../quality/bug-and-handover-log.md) へ登録する。
+   - [workflow.md §2.2](../../../guidelines/workflow.md#22-android-実機検証の実施判断基準と試験項目表フォーマット) の基準（WebView 上の 3D 回転 60fps・横スワイプ/縦スクロールの物理タッチ競合回避・ハードウェア戻る段階制御など実機確認観点 4 項目以上）に基づき、**区分 A（`親 Issue #128 完了前`）** とする。Step 4 最終 PR の Gate 1〜6 通過後に `app-debug.apk` を自動ビルド・Google Drive 配置して実機検証を実施し、確認観点を **`HO-20`** として [bug-and-handover-log.md](../../../quality/bug-and-handover-log.md) へ登録する。
 
 ### 1.2 対象外スコープ（後続 Issue へ分離）
 
@@ -104,14 +105,14 @@ related_tests:
 
 ## 2. 新規作成・変更対象の App 全体正本一覧
 
-|   種別   | 正本ファイル                                                     | 変更概要                                                                                                                                                                                                                                                                                     |
-| :------: | :--------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **更新** | [bookshelf.md](../features/bookshelf.md)                         | §1 館内 3D 回転集密書架・6 種 L1/L2 階層書架モデル・拡張パンくず・左右 2 分割ナビ・コンパクト状態帯・下部クイックレール・横スワイプ/キーボード/`prefers-reduced-motion`、§2 階層往復復元・消滅棚フォールバック・優先度 4.5 `L2→L1→L0`、§3 コンポーネント構成、§4 `AC-BS-26`〜`AC-BS-31` 追加 |
-| **更新** | [screen-transitions.md](../screen-transitions.md)                | §2 `SCR-01` 館内 L1↔L2 責務、§3 `TR-01`/`TR-02b`/`TR-03`/`TR-05`/`TR-08`/`TR-09` の L1/L2 パス・棚内スクロール位置復元、§4 優先度 4.5 の `L2 → L1 → L0` 段階復帰化、§5 `SCN-05`/`06`/`08`/`09`/`10` 同期＆`SCN-11` 定義追加                                                                  |
-| **更新** | [architecture.md](../architecture.md)                            | §1.1 Layer 4 に `libraryStackModel.ts`・`kineticStageMath.ts`・3D 回転書架 UI コンポーネント群・`bookshelfUiStateStore` 階層状態管理を追記                                                                                                                                                   |
-| **更新** | [cover-extraction.md](../engine/cover-extraction.md)             | §4.2 `SCR-01` 館内 3D 書架では正面アクティブ書架のみを `data-cover-volume-id` 監視対象（待機書架除外）とし、`scanKey` に階層パス・選択書架 ID を連動させる契約を同期                                                                                                                         |
-| **更新** | [series-detail.md](../features/series-detail.md)                 | §1 `bookshelf.md §1` 参照アンカー更新、§2 `TR-01`/`TR-05` および §4 `AC-SD-05` に `SCR-01` 館内 L1/L2 書架位置・棚内スクロール位置の保持・復元を同期                                                                                                                                         |
-| **更新** | [bug-and-handover-log.md](../../quality/bug-and-handover-log.md) | `HO-20`（`#128` Android 実機検証・区分 A：`親 Issue #128 完了前`）を新規登録し、次回採番を `HO-21` へ更新（あわせて前段 `PR #191` 行を `PR #191 @ a925ac4` へ正規化）                                                                                                                        |
+|   種別   | 正本ファイル                                                        | 変更概要                                                                                                                                                                                                                                                                                     |
+| :------: | :------------------------------------------------------------------ | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **更新** | [bookshelf.md](../../features/bookshelf.md)                         | §1 館内 3D 回転集密書架・6 種 L1/L2 階層書架モデル・拡張パンくず・左右 2 分割ナビ・コンパクト状態帯・下部クイックレール・横スワイプ/キーボード/`prefers-reduced-motion`、§2 階層往復復元・消滅棚フォールバック・優先度 4.5 `L2→L1→L0`、§3 コンポーネント構成、§4 `AC-BS-26`〜`AC-BS-31` 追加 |
+| **更新** | [screen-transitions.md](../../screen-transitions.md)                | §2 `SCR-01` 館内 L1↔L2 責務、§3 `TR-01`/`TR-02b`/`TR-03`/`TR-05`/`TR-08`/`TR-09` の L1/L2 パス・棚内スクロール位置復元、§4 優先度 4.5 の `L2 → L1 → L0` 段階復帰化、§5 `SCN-05`/`06`/`08`/`09`/`10` 同期＆`SCN-11` 定義追加                                                                  |
+| **更新** | [architecture.md](../../architecture.md)                            | §1.1 Layer 4 に `libraryStackModel.ts`・`kineticStageMath.ts`・3D 回転書架 UI コンポーネント群・`bookshelfUiStateStore` 階層状態管理を追記                                                                                                                                                   |
+| **更新** | [cover-extraction.md](../../engine/cover-extraction.md)             | §4.2 `SCR-01` 館内 3D 書架では正面アクティブ書架のみを `data-cover-volume-id` 監視対象（待機書架除外）とし、`scanKey` に階層パス・選択書架 ID を連動させる契約を同期                                                                                                                         |
+| **更新** | [series-detail.md](../../features/series-detail.md)                 | §1 `bookshelf.md §1` 参照アンカー更新、§2 `TR-01`/`TR-05` および §4 `AC-SD-05` に `SCR-01` 館内 L1/L2 書架位置・棚内スクロール位置の保持・復元を同期                                                                                                                                         |
+| **更新** | [bug-and-handover-log.md](../../../quality/bug-and-handover-log.md) | `HO-20`（`#128` Android 実機検証・区分 A：`親 Issue #128 完了前`）を新規登録し、次回採番を `HO-21` へ更新（あわせて前段 `PR #191` 行を `PR #191 @ a925ac4` へ正規化）                                                                                                                        |
 
 ---
 
@@ -144,7 +145,7 @@ related_tests:
        - `title-kana`: 11 区分（あ行〜わ行 → 英数・その他）のうち作品 1 件以上の区分のみ L2 棚（ID: `kana:${rowId}`、コード `あ行`〜`その他`）を生成。`title-kana` L1 自体は常時表示。
        - `author`: `filteredItems` の各 `authors`（トリム非空・作品内重複排除）でグルーピングし、作品数降順 → `compareJapaneseAsc(author)` 順で L2 棚（ID: `author:${author}`、コード `AU-01`〜）を生成。子棚 0 件なら L1 非表示。
        - `label`: `item.label.trim() || item.publisher.trim()`（両方空は除外）でグルーピングし、作品数降順 → `compareJapaneseAsc(key)` 順で L2 棚（ID: `label:${key}`、コード `LB-01`〜）を生成。子棚 0 件なら L1 非表示。
-       - `my-shelves`: `collections` の `sortOrder` 昇順ごとに `evaluateCollectionItem(wingSearchIndex, collection, membershipMap)`（`isBrokenSmartFilter` 判定用）および `filterSeriesByCollectionAndCriteria(wingSearchIndex, collection, membershipMap, appliedFilter, sortOrder)` を実行し、**`appliedFilter` 適用後の `items` 集合を基準として `countLabel`・`previewVolumes`（`"lastReadDesc"` 上位最大 3 作品）を算出** した L2 棚（ID: `collection:${collection.id}`、コード `MY-01`〜、`collectionMeta` 付き）を生成する。当該館内 0 件・破損スマート棚も L2 棚として含め、`my-shelves` L1 は常時表示。
+       - `my-shelves`: `collections` の `sortOrder` 昇順ごとに `evaluateCollectionItem(wingSearchIndex, collection, membershipMap)`（`isBrokenSmartFilter`・`parsedCriteria`・フィルタ適用前 `seriesCount` 判定用）を実行し、**他館専用の棚だけを除外**する（①スマート棚で正常パース済みかつ `rootFolderId !== null && rootFolderId !== wingRootFolderId` の他館固定棚は除外し、全館対象・自館固定・破損スマート棚は維持、②手動棚でライブラリ全体所属が 1 件以上 `(membershipMap.get(collection.id)?.size ?? 0) > 0` なのに現在館内 `evaluated.seriesCount === 0` の他館専用手動棚は除外し、空の新規手動棚および自館所属あり手動棚［館内フィルタ適用で一時 0 件時も］は維持。`CollectionManagerModal` では従来通り全棚管理可）。残った各コレクションに対して `filterSeriesByCollectionAndCriteria(wingSearchIndex, collection, membershipMap, appliedFilter, sortOrder)` を実行し、**`appliedFilter` 適用後の `items` 集合を基準として `countLabel`・`previewVolumes`（`"lastReadDesc"` 上位最大 3 作品）を算出** した L2 棚（ID: `collection:${collection.id}`、コード `MY-01`〜、`collectionMeta` 付き）を生成する。`my-shelves` L1 は常時表示。
    - **消滅棚安全フォールバック純関数（`resolveActiveWingStackPosition(l1Stacks, nav)`）**:
      - L2 滞在時（`activeL2ParentStackId !== null && activeL2StackId !== null`）：親 L1 ディレクトリが存在し配下に `activeL2StackId` があれば `depth: 2`・対象 L2 配列・`activeIndex` を返す。対象 L2 のみ消滅していれば `depth: 1`・親 L1 へ安全浮上する。親 L1 自体も消滅していれば `depth: 1`・先頭 `reading-desk`（`index: 0`）へフォールバックする。
      - L1 滞在時：`activeL1StackId` が存在すればその `index`、消滅していれば `reading-desk`（`index: 0`）へフォールバックする。
@@ -156,6 +157,7 @@ related_tests:
      - `offset === -1` / `+1`: `rel: "left" | "right"`, `translateX(±${sideShift}%) translateZ(-135px) rotateY(∓78deg)`, `opacity: 0.92`, `zIndex: 12`, `filter: "brightness(0.82)"`
      - `|offset| > 1`: `extra = Math.min(|offset| - 1, 3)`, `rel: "far-left" | "far-right"`, `translateX(±${sideShift + extra * 14}%) translateZ(-${170 + extra * 50}px) rotateY(∓84deg)`, `opacity: Math.max(0, 0.45 - extra * 0.2)`, `zIndex: 5 - extra`, `filter: "brightness(0.5)"`
    - `SWIPE_MIN_DISTANCE_PX = 48`、`SWIPE_HORIZONTAL_RATIO = 1.4`、`evaluateHorizontalSwipeDelta(dx, dy): -1 | 0 | 1`（左スワイプ `dx < 0` で右隣 `+1`、右スワイプ `dx > 0` で左隣 `-1`、閾値未満・縦優勢は `0`）。
+   - `SWIPE_AXIS_LOCK_THRESHOLD_PX = 10`、`SWIPE_AXIS_LOCK_HORIZONTAL_RATIO = 1.2`、`resolveTouchSwipeAxisLock(dx, dy): "none" | "horizontal" | "vertical"`（Android WebView のネイティブ `touchmove` `{ passive: false }` で移動量 10px 以上かつ `Math.abs(dx) > Math.abs(dy) * 1.2` のとき `"horizontal"` を返して `preventDefault()` で縦スクロール奪取を抑止し、縦優勢時は `"vertical"` としてネイティブ慣性スクロールを維持）。
 3. **`src/features/bookshelf/bookshelfUiStateStore.ts` 拡張**:
    - `WingLibraryNavigationState` を追加：
      - `activeL1StackId: LibraryL1StackId`（初期値 `"reading-desk"`）
@@ -249,8 +251,8 @@ related_tests:
 
 ### 5.1 Android 実機検証の実施判断（区分 A：`親 Issue #128 完了前`・`HO-20` 登録）
 
-- [workflow.md §2.2](../../guidelines/workflow.md#22-android-実機検証の実施判断基準と試験項目表フォーマット) の基準に基づき、本 Issue は Android 実機 WebView 上の CSS 3D 回転 60fps 描画・横スワイプと棚内縦スクロールの物理タッチ競合回避・Z 軸階層ダイブ・システムジェスチャ戻るの 3 段階制御（`L2 → L1 → L0 → 最小化`）という 4 項目以上の実機固有観点を含むため、**区分 A（`親 Issue #128 完了前`）** とする。
-- 実機確認観点を **`HO-20`** として [bug-and-handover-log.md](../../quality/bug-and-handover-log.md) へ登録し、Step 4 最終 PR（`Closes #128`）の Gate 1〜6 通過直後に `build-android.yml` (`debug`) → Google Drive `app-debug.apk` 自動配置のうえ「Android 実機検証試験項目表」を提示する。
+- [workflow.md §2.2](../../../guidelines/workflow.md#22-android-実機検証の実施判断基準と試験項目表フォーマット) の基準に基づき、本 Issue は Android 実機 WebView 上の CSS 3D 回転 60fps 描画・横スワイプと棚内縦スクロールの物理タッチ競合回避・Z 軸階層ダイブ・システムジェスチャ戻るの 3 段階制御（`L2 → L1 → L0 → 最小化`）という 4 項目以上の実機固有観点を含むため、**区分 A（`親 Issue #128 完了前`）** とする。
+- 実機確認観点を **`HO-20`** として [bug-and-handover-log.md](../../../quality/bug-and-handover-log.md) へ登録し、Step 4 最終 PR（`Closes #128`）の Gate 1〜6 通過直後に `build-android.yml` (`debug`) → Google Drive `app-debug.apk` 自動配置のうえ「Android 実機検証試験項目表」を提示する。
 
 ### 5.2 実装 Sub-issue 分割計画（Step 2 マージ後に起票）
 

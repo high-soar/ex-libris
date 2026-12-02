@@ -11,6 +11,8 @@ import {
 import {
   computeStackTransform,
   evaluateHorizontalSwipeDelta,
+  resolveTouchSwipeAxisLock,
+  type TouchSwipeAxisLock,
 } from "../../shared/bookshelf/kineticStageMath";
 import type {
   LibraryBooksStack,
@@ -67,10 +69,30 @@ interface PointerStartState {
   readonly startY: number;
 }
 
-function isSwipeExcludedTarget(target: EventTarget): boolean {
-  return (
-    (target as Element).closest("select, input, textarea, option") !== null
-  );
+interface TouchSwipeState {
+  readonly touchId: number;
+  readonly startX: number;
+  readonly startY: number;
+  lastX: number;
+  lastY: number;
+  axisLock: TouchSwipeAxisLock;
+}
+
+function isSwipeExcludedTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof Element)) {
+    return false;
+  }
+  return target.closest("select, input, textarea, option") !== null;
+}
+
+function findTouchById(touches: TouchList, touchId: number): Touch | null {
+  for (let index = 0; index < touches.length; index += 1) {
+    const touch = touches[index]!;
+    if (touch.identifier === touchId) {
+      return touch;
+    }
+  }
+  return null;
 }
 
 function formatStackSummaryCount(
@@ -440,14 +462,111 @@ export function LibraryKineticStage({
     container.scrollTop = savedScrollTop;
   }, [activeShelfKey, savedScrollTop]);
 
+  const stageRef = useRef<HTMLDivElement | null>(null);
   const pointerStartRef = useRef<PointerStartState | null>(null);
+  const touchSwipeRef = useRef<TouchSwipeState | null>(null);
   const suppressNextClickRef = useRef<boolean>(false);
+  const onStepStackRef = useRef(onStepStack);
+  onStepStackRef.current = onStepStack;
+  const hasActiveStack = activeStack !== undefined;
+
+  useEffect(() => {
+    const stage = stageRef.current;
+    if (stage === null) {
+      return;
+    }
+
+    const handleTouchStart = (event: TouchEvent) => {
+      suppressNextClickRef.current = false;
+      if (event.touches.length !== 1 || isSwipeExcludedTarget(event.target)) {
+        touchSwipeRef.current = null;
+        return;
+      }
+      const touch = event.touches[0]!;
+      touchSwipeRef.current = {
+        touchId: touch.identifier,
+        startX: touch.clientX,
+        startY: touch.clientY,
+        lastX: touch.clientX,
+        lastY: touch.clientY,
+        axisLock: "none",
+      };
+    };
+
+    const handleTouchMove = (event: TouchEvent) => {
+      const state = touchSwipeRef.current;
+      if (state === null) {
+        return;
+      }
+      if (event.touches.length !== 1) {
+        touchSwipeRef.current = null;
+        return;
+      }
+      const touch = findTouchById(event.touches, state.touchId);
+      if (touch === null) {
+        return;
+      }
+      state.lastX = touch.clientX;
+      state.lastY = touch.clientY;
+      if (state.axisLock === "none") {
+        state.axisLock = resolveTouchSwipeAxisLock(
+          touch.clientX - state.startX,
+          touch.clientY - state.startY,
+        );
+      }
+      if (state.axisLock === "horizontal") {
+        event.preventDefault();
+      }
+    };
+
+    const handleTouchEnd = (event: TouchEvent) => {
+      const state = touchSwipeRef.current;
+      if (state === null) {
+        return;
+      }
+      const touch = findTouchById(event.changedTouches, state.touchId);
+      if (touch === null) {
+        return;
+      }
+      touchSwipeRef.current = null;
+      if (state.axisLock === "vertical") {
+        return;
+      }
+      const delta = evaluateHorizontalSwipeDelta(
+        touch.clientX - state.startX,
+        touch.clientY - state.startY,
+      );
+      if (delta !== 0) {
+        suppressNextClickRef.current = true;
+        onStepStackRef.current(delta);
+      }
+    };
+
+    const handleTouchCancel = () => {
+      touchSwipeRef.current = null;
+    };
+
+    stage.addEventListener("touchstart", handleTouchStart, { passive: true });
+    stage.addEventListener("touchmove", handleTouchMove, { passive: false });
+    stage.addEventListener("touchend", handleTouchEnd, { passive: true });
+    stage.addEventListener("touchcancel", handleTouchCancel, { passive: true });
+    return () => {
+      stage.removeEventListener("touchstart", handleTouchStart);
+      stage.removeEventListener("touchmove", handleTouchMove);
+      stage.removeEventListener("touchend", handleTouchEnd);
+      stage.removeEventListener("touchcancel", handleTouchCancel);
+    };
+  }, [hasActiveStack]);
 
   if (activeStack === undefined) {
     return null;
   }
 
   const handlePointerDown = (event: PointerEvent<HTMLDivElement>) => {
+    if (event.pointerType === "touch") {
+      pointerStartRef.current = null;
+      return;
+    }
     suppressNextClickRef.current = false;
     if (isSwipeExcludedTarget(event.target)) {
       pointerStartRef.current = null;
@@ -490,6 +609,7 @@ export function LibraryKineticStage({
 
   return (
     <div
+      ref={stageRef}
       data-testid="library-kinetic-stage"
       data-layer-depth={depth}
       data-active-stack-id={activeStack.id}
@@ -552,7 +672,7 @@ export function LibraryKineticStage({
                         };
                         onShelfScrollTopChange?.(nextScrollTop);
                       }}
-                      className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-3 sm:p-4"
+                      className="min-h-0 flex-1 touch-pan-y overflow-y-auto overscroll-contain p-3 sm:p-4"
                     >
                       {stack.kind === "books" ? (
                         stack.items.length > 0 ? (

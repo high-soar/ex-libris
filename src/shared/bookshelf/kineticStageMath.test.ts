@@ -2,6 +2,9 @@ import { describe, expect, it } from "vitest";
 import {
   computeStackTransform,
   evaluateHorizontalSwipeDelta,
+  resolveTouchSwipeAxisLock,
+  SWIPE_AXIS_LOCK_HORIZONTAL_RATIO,
+  SWIPE_AXIS_LOCK_THRESHOLD_PX,
   SWIPE_HORIZONTAL_RATIO,
   SWIPE_MIN_DISTANCE_PX,
 } from "./kineticStageMath";
@@ -112,6 +115,35 @@ describe("kineticStageMath", () => {
       expect(evaluateHorizontalSwipeDelta(Number.NaN, 0)).toBe(0);
       expect(evaluateHorizontalSwipeDelta(Number.POSITIVE_INFINITY, 0)).toBe(0);
       expect(evaluateHorizontalSwipeDelta(-100, Number.NaN)).toBe(0);
+    });
+  });
+
+  describe("resolveTouchSwipeAxisLock", () => {
+    it("定数閾値が10px・水平比率1.2であること (AC-BS-28)", () => {
+      expect(SWIPE_AXIS_LOCK_THRESHOLD_PX).toBe(10);
+      expect(SWIPE_AXIS_LOCK_HORIZONTAL_RATIO).toBe(1.2);
+    });
+
+    it("移動量10px未満および非有限値はnoneを返すこと (AC-BS-28)", () => {
+      expect(resolveTouchSwipeAxisLock(0, 0)).toBe("none");
+      expect(resolveTouchSwipeAxisLock(9.9, 0)).toBe("none");
+      expect(resolveTouchSwipeAxisLock(-6, 6)).toBe("none");
+      expect(resolveTouchSwipeAxisLock(Number.NaN, 0)).toBe("none");
+      expect(resolveTouchSwipeAxisLock(0, Number.POSITIVE_INFINITY)).toBe(
+        "none",
+      );
+    });
+
+    it("移動量10px以上で水平優勢（|dx| > |dy| * 1.2）ならhorizontal、それ以外はverticalを返すこと (AC-BS-28)", () => {
+      // 水平優勢
+      expect(resolveTouchSwipeAxisLock(10, 0)).toBe("horizontal");
+      expect(resolveTouchSwipeAxisLock(-12, 8)).toBe("horizontal");
+      expect(resolveTouchSwipeAxisLock(13, -10)).toBe("horizontal");
+      // 比率ちょうど 1.2（12 > 12 は false）および縦優勢は vertical
+      expect(resolveTouchSwipeAxisLock(12, 10)).toBe("vertical");
+      expect(resolveTouchSwipeAxisLock(-12, -10)).toBe("vertical");
+      expect(resolveTouchSwipeAxisLock(0, 10)).toBe("vertical");
+      expect(resolveTouchSwipeAxisLock(4, -15)).toBe("vertical");
     });
   });
 });

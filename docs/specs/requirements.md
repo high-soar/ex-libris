@@ -80,6 +80,7 @@ related_tests:
   - test/it/bookshelf-search-sort.spec.ts
   - test/it/bookshelf-collections.spec.ts
   - test/it/library-entrance.spec.ts
+  - test/it/library-kinetic-bookcase.spec.ts
 ---
 
 # ExLibris 全体要件定義・機能一覧・ミニMilestoneロードマップ

@@ -471,6 +471,114 @@ describe("libraryStackModel", () => {
         myShelves.children[0].previewVolumes.map((v) => v.seriesId),
       ).toEqual(["s-2"]);
     });
+
+    it("館内マイ書架から他館固定スマート棚および他館専用手動棚を除外し、空の新規手動棚・全館スマート棚・自館固定スマート棚・自館所属あり手動棚（館内フィルタ0件時含む）・破損スマート棚を維持すること (AC-BS-27)", () => {
+      const sWing1 = createSeriesCardItem({
+        seriesId: "s-wing1",
+        title: "本館の作品",
+        titleReading: "ほんかんのさくひん",
+        rootFolderIds: ["root-1"],
+        tags: ["ファンタジー"],
+      });
+      const wing1Index = buildSeriesSearchIndex([sWing1]);
+
+      const collections: CollectionRecord[] = [
+        createCollection({
+          id: "col-manual-empty",
+          name: "新規の空手動棚",
+          kind: "manual",
+          sortOrder: 0,
+        }),
+        createCollection({
+          id: "col-manual-wing1",
+          name: "本館の手動棚",
+          kind: "manual",
+          sortOrder: 1,
+        }),
+        createCollection({
+          id: "col-manual-wing2-only",
+          name: "別館専用の手動棚",
+          kind: "manual",
+          sortOrder: 2,
+        }),
+        createCollection({
+          id: "col-smart-all",
+          name: "全館スマート棚",
+          kind: "smart",
+          sortOrder: 3,
+          smartFilterJson: serializeSmartFilterJson({
+            ...EMPTY_BOOKSHELF_FILTER_CRITERIA,
+            tags: ["ファンタジー"],
+            rootFolderId: null,
+          }),
+        }),
+        createCollection({
+          id: "col-smart-wing1",
+          name: "本館固定スマート棚",
+          kind: "smart",
+          sortOrder: 4,
+          smartFilterJson: serializeSmartFilterJson({
+            ...EMPTY_BOOKSHELF_FILTER_CRITERIA,
+            rootFolderId: "root-1",
+          }),
+        }),
+        createCollection({
+          id: "col-smart-wing2",
+          name: "別館固定スマート棚",
+          kind: "smart",
+          sortOrder: 5,
+          smartFilterJson: serializeSmartFilterJson({
+            ...EMPTY_BOOKSHELF_FILTER_CRITERIA,
+            rootFolderId: "root-2",
+          }),
+        }),
+        createCollection({
+          id: "col-smart-broken",
+          name: "破損スマート棚",
+          kind: "smart",
+          sortOrder: 6,
+          smartFilterJson: "{broken-json",
+        }),
+      ];
+
+      // col-manual-wing2-only はライブラリ全体では s-wing2 に所属するが、root-1 館内には 0 件
+      const membershipMap = new Map<string, ReadonlySet<string>>([
+        ["col-manual-wing1", new Set(["s-wing1"])],
+        ["col-manual-wing2-only", new Set(["s-wing2"])],
+      ]);
+
+      // 館内フィルタ適用で一時的に 0 件になる条件でも、自館に本来所属する手動棚は維持されること
+      const stacks = buildWingLibraryStacks({
+        wingRootFolderId: "root-1",
+        wingSearchIndex: wing1Index,
+        collections,
+        membershipMap,
+        appliedFilter: {
+          ...EMPTY_BOOKSHELF_FILTER_CRITERIA,
+          query: "一致しないキーワード",
+        },
+        sortOrder: "lastReadDesc",
+      });
+
+      const myShelves = stacks.find(
+        (s) => s.id === "my-shelves",
+      ) as LibraryDirectoryStack;
+      expect(myShelves.children.map((c) => c.id)).toEqual([
+        "collection:col-manual-empty",
+        "collection:col-manual-wing1",
+        "collection:col-smart-all",
+        "collection:col-smart-wing1",
+        "collection:col-smart-broken",
+      ]);
+      // 除外後の連番コードが MY-01〜MY-05 で詰められていること
+      expect(myShelves.children.map((c) => c.code)).toEqual([
+        "MY-01",
+        "MY-02",
+        "MY-03",
+        "MY-04",
+        "MY-05",
+      ]);
+    });
   });
 
   describe("resolveActiveWingStackPosition", () => {
