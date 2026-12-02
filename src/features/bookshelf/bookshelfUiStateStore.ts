@@ -147,6 +147,7 @@ export const useBookshelfUiStateStore = create<BookshelfUiState>((set) => ({
     }
     set({
       viewMode: { kind: "wing", rootFolderId: trimmedRootId },
+      wingNavigation: INITIAL_WING_LIBRARY_NAVIGATION,
       wingScrollY: 0,
       scrollY: 0,
       appliedFilter: {
@@ -182,6 +183,7 @@ export const useBookshelfUiStateStore = create<BookshelfUiState>((set) => ({
   returnToEntrance: () => {
     set((state) => ({
       viewMode: INITIAL_BOOKSHELF_VIEW_MODE,
+      wingNavigation: INITIAL_WING_LIBRARY_NAVIGATION,
       wingScrollY: 0,
       scrollY: state.entranceScrollY,
       appliedFilter: EMPTY_BOOKSHELF_FILTER_CRITERIA,
@@ -189,13 +191,116 @@ export const useBookshelfUiStateStore = create<BookshelfUiState>((set) => ({
       hasSearchDraftEdits: false,
     }));
   },
-  selectL1Stack: () => {},
-  diveIntoL2Stack: () => {},
-  riseToL1Stack: () => {},
-  selectL2Stack: () => {},
-  saveShelfScrollTop: () => {},
-  clearShelfScrollTop: () => {},
-  reconcileWingNavigation: () => {},
+  selectL1Stack: (stackId: LibraryL1StackId) => {
+    set((state) => ({
+      wingNavigation: {
+        ...state.wingNavigation,
+        activeL1StackId: stackId,
+        activeL2ParentStackId: null,
+        activeL2StackId: null,
+      },
+    }));
+  },
+  diveIntoL2Stack: (parentStackId: LibraryL1StackId, l2StackId: string) => {
+    const trimmedId = l2StackId.trim();
+    if (trimmedId.length === 0) {
+      return;
+    }
+    set((state) => ({
+      wingNavigation: {
+        ...state.wingNavigation,
+        activeL1StackId: parentStackId,
+        activeL2ParentStackId: parentStackId,
+        activeL2StackId: trimmedId,
+      },
+    }));
+  },
+  riseToL1Stack: () => {
+    set((state) => ({
+      wingNavigation: {
+        ...state.wingNavigation,
+        activeL1StackId:
+          state.wingNavigation.activeL2ParentStackId ??
+          state.wingNavigation.activeL1StackId,
+        activeL2ParentStackId: null,
+        activeL2StackId: null,
+      },
+    }));
+  },
+  selectL2Stack: (l2StackId: string) => {
+    const trimmedId = l2StackId.trim();
+    if (trimmedId.length === 0) {
+      return;
+    }
+    set((state) => {
+      if (state.wingNavigation.activeL2ParentStackId === null) {
+        return state;
+      }
+      return {
+        wingNavigation: {
+          ...state.wingNavigation,
+          activeL2StackId: trimmedId,
+        },
+      };
+    });
+  },
+  saveShelfScrollTop: (shelfKey: string, scrollTop: number) => {
+    const trimmedKey = shelfKey.trim();
+    if (trimmedKey.length === 0) {
+      return;
+    }
+    const normalized = normalizeScrollY(scrollTop);
+    set((state) => ({
+      wingNavigation: {
+        ...state.wingNavigation,
+        shelfScrollPositions: {
+          ...state.wingNavigation.shelfScrollPositions,
+          [trimmedKey]: normalized,
+        },
+      },
+    }));
+  },
+  clearShelfScrollTop: (shelfKey: string) => {
+    const trimmedKey = shelfKey.trim();
+    if (trimmedKey.length === 0) {
+      return;
+    }
+    set((state) => {
+      if (!(trimmedKey in state.wingNavigation.shelfScrollPositions)) {
+        return state;
+      }
+      const nextPositions: Record<string, number> = {
+        ...state.wingNavigation.shelfScrollPositions,
+      };
+      delete nextPositions[trimmedKey];
+      return {
+        wingNavigation: {
+          ...state.wingNavigation,
+          shelfScrollPositions: nextPositions,
+        },
+      };
+    });
+  },
+  reconcileWingNavigation: (next: WingStackNavigationTarget) => {
+    set((state) => {
+      const current = state.wingNavigation;
+      if (
+        current.activeL1StackId === next.activeL1StackId &&
+        current.activeL2ParentStackId === next.activeL2ParentStackId &&
+        current.activeL2StackId === next.activeL2StackId
+      ) {
+        return state;
+      }
+      return {
+        wingNavigation: {
+          ...current,
+          activeL1StackId: next.activeL1StackId,
+          activeL2ParentStackId: next.activeL2ParentStackId,
+          activeL2StackId: next.activeL2StackId,
+        },
+      };
+    });
+  },
   setSortOrder: (sortOrder: BookshelfSortOrder) => {
     set({ sortOrder });
   },
@@ -245,6 +350,7 @@ export const useBookshelfUiStateStore = create<BookshelfUiState>((set) => ({
 export function resetBookshelfUiState(): void {
   useBookshelfUiStateStore.setState({
     viewMode: INITIAL_BOOKSHELF_VIEW_MODE,
+    wingNavigation: INITIAL_WING_LIBRARY_NAVIGATION,
     entranceScrollY: 0,
     wingScrollY: 0,
     scrollY: 0,

@@ -362,9 +362,9 @@ describe("libraryStackModel", () => {
       expect(author.children.map((c) => c.title)).toEqual([
         "九井諒子",
         "アベツカサ",
-        "白浜鴎",
         "三浦糀",
         "山田鐘人",
+        "白浜鴎",
       ]);
 
       // レーベル: label 優先・空時 publisher フォールバック・両方空除外
