@@ -1,5 +1,11 @@
 import { composeStories } from "@storybook/react";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createRef } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -17,6 +23,25 @@ const {
   L2FilteredEmpty,
   L2EmptyCollection,
 } = composeStories(stories);
+
+function dispatchPointer(
+  target: Node | Window | Document,
+  type: "pointerdown" | "pointerup" | "pointercancel",
+  init: {
+    readonly pointerId: number;
+    readonly clientX: number;
+    readonly clientY: number;
+  },
+): void {
+  const event = new MouseEvent(type, {
+    bubbles: true,
+    cancelable: true,
+    clientX: init.clientX,
+    clientY: init.clientY,
+  });
+  Object.defineProperty(event, "pointerId", { value: init.pointerId });
+  fireEvent(target, event);
+}
 
 describe("LibraryKineticStage", () => {
   afterEach(() => {
@@ -129,7 +154,7 @@ describe("LibraryKineticStage", () => {
     unmountEmptyCol();
 
     // L1 閲覧デスク 0 件（フィルタなし）フォールバック空状態の検証
-    render(
+    const { unmount: unmountFallback } = render(
       <LibraryKineticStage
         depth={1}
         visibleStacks={[
@@ -157,6 +182,26 @@ describe("LibraryKineticStage", () => {
     expect(
       screen.getByTestId("bookshelf-filter-empty-state"),
     ).toHaveTextContent("表示できる作品がありません。");
+    unmountFallback();
+
+    // visibleStacks が空の場合は null を返すこと
+    const { container: emptyContainer } = render(
+      <LibraryKineticStage
+        depth={1}
+        visibleStacks={[]}
+        activeIndex={0}
+        sortOrder="lastReadDesc"
+        onSelectStack={() => {}}
+        onStepStack={() => {}}
+        onDiveIntoSubBay={() => {}}
+        onRiseToL1={() => {}}
+        onChangeSortOrder={() => {}}
+        onOpenDetail={() => {}}
+        onQuickRead={() => {}}
+        onOpenManageCollections={() => {}}
+      />,
+    );
+    expect(emptyContainer.firstChild).toBeNull();
   });
 
   it("待機書架側面タップ・フローティング矢印・6軸ソート・ディレクトリダイブ・各種空状態ボタンのコールバックを検証すること (AC-BS-27, AC-BS-28)", async () => {
@@ -245,7 +290,7 @@ describe("LibraryKineticStage", () => {
     expect(onClearFilter).toHaveBeenCalledTimes(1);
   });
 
-  it("横スワイプ（ボタン起点含む）で書架切替し、直後の誤クリックを抑止・select起点やpointercancel・縦スワイプでは発火しないこと (AC-BS-27)", () => {
+  it("横スワイプ（ボタン・テキストノード起点含む）で書架切替し、直後の誤クリックを抑止・select起点やpointercancel・縦スワイプ・別pointerIdでは発火しないこと (AC-BS-27)", () => {
     const childButtonClick = vi.fn();
     vi.spyOn(SeriesGridSectionModule, "SeriesGridSection").mockImplementation(
       () => (
@@ -269,12 +314,16 @@ describe("LibraryKineticStage", () => {
     const cardButton = screen.getByTestId("mock-card-button");
 
     // ボタン起点で左スワイプ（dx = -80, dy = 5）→ +1 & 直後の click 抑止
-    fireEvent.pointerDown(cardButton, {
+    dispatchPointer(cardButton, "pointerdown", {
       pointerId: 1,
       clientX: 200,
       clientY: 100,
     });
-    fireEvent.pointerUp(stage, { pointerId: 1, clientX: 120, clientY: 105 });
+    dispatchPointer(stage, "pointerup", {
+      pointerId: 1,
+      clientX: 120,
+      clientY: 105,
+    });
     expect(onStepStack).toHaveBeenCalledTimes(1);
     expect(onStepStack).toHaveBeenCalledWith(1);
 
@@ -285,26 +334,77 @@ describe("LibraryKineticStage", () => {
     fireEvent.click(cardButton);
     expect(childButtonClick).toHaveBeenCalledTimes(1);
 
+    // テキストノード起点（Element 以外）での右スワイプも動作すること
+    onStepStack.mockClear();
+    dispatchPointer(cardButton.firstChild!, "pointerdown", {
+      pointerId: 5,
+      clientX: 100,
+      clientY: 100,
+    });
+    dispatchPointer(stage, "pointerup", {
+      pointerId: 5,
+      clientX: 190,
+      clientY: 102,
+    });
+    expect(onStepStack).toHaveBeenCalledWith(-1);
+
     // 縦優勢スワイプでは切替しないこと
     onStepStack.mockClear();
-    fireEvent.pointerDown(stage, { pointerId: 2, clientX: 200, clientY: 100 });
-    fireEvent.pointerUp(stage, { pointerId: 2, clientX: 180, clientY: 220 });
+    dispatchPointer(stage, "pointerdown", {
+      pointerId: 2,
+      clientX: 200,
+      clientY: 100,
+    });
+    dispatchPointer(stage, "pointerup", {
+      pointerId: 2,
+      clientX: 180,
+      clientY: 220,
+    });
     expect(onStepStack).not.toHaveBeenCalled();
 
     // pointercancel でリセットされ、その後の pointerUp で誤発火しないこと
-    fireEvent.pointerDown(stage, { pointerId: 3, clientX: 200, clientY: 100 });
-    fireEvent.pointerCancel(stage, { pointerId: 3 });
-    fireEvent.pointerUp(stage, { pointerId: 3, clientX: 50, clientY: 100 });
+    dispatchPointer(stage, "pointerdown", {
+      pointerId: 3,
+      clientX: 200,
+      clientY: 100,
+    });
+    dispatchPointer(stage, "pointercancel", {
+      pointerId: 3,
+      clientX: 200,
+      clientY: 100,
+    });
+    dispatchPointer(stage, "pointerup", {
+      pointerId: 3,
+      clientX: 50,
+      clientY: 100,
+    });
+    expect(onStepStack).not.toHaveBeenCalled();
+
+    // pointerId 不一致の pointerUp は無視すること
+    dispatchPointer(stage, "pointerdown", {
+      pointerId: 6,
+      clientX: 200,
+      clientY: 100,
+    });
+    dispatchPointer(stage, "pointerup", {
+      pointerId: 7,
+      clientX: 50,
+      clientY: 100,
+    });
     expect(onStepStack).not.toHaveBeenCalled();
 
     // <select> 起点のポインタ操作はスワイプ対象外であること
     const sortSelect = screen.getByTestId("bookshelf-sort-select");
-    fireEvent.pointerDown(sortSelect, {
+    dispatchPointer(sortSelect, "pointerdown", {
       pointerId: 4,
       clientX: 200,
       clientY: 100,
     });
-    fireEvent.pointerUp(stage, { pointerId: 4, clientX: 50, clientY: 100 });
+    dispatchPointer(stage, "pointerup", {
+      pointerId: 4,
+      clientX: 50,
+      clientY: 100,
+    });
     expect(onStepStack).not.toHaveBeenCalled();
   });
 
@@ -328,6 +428,7 @@ describe("LibraryKineticStage", () => {
       .spyOn(window, "cancelAnimationFrame")
       .mockImplementation(() => {});
 
+    const originalMatchMedia = window.matchMedia;
     let mediaChangeListener: (() => void) | null = null;
     const matchMediaMock = vi.fn().mockImplementation(() => ({
       matches: true,
@@ -342,63 +443,97 @@ describe("LibraryKineticStage", () => {
       value: matchMediaMock,
     });
 
-    const onShelfScrollTopChange = vi.fn();
-    const { rerender, unmount } = render(
-      <L1ReadingDesk
-        isTabletOrWider={undefined}
-        savedScrollTop={180}
-        onShelfScrollTopChange={onShelfScrollTopChange}
-      />,
-    );
+    try {
+      const onShelfScrollTopChange = vi.fn();
+      const { rerender, unmount } = render(
+        <L1ReadingDesk
+          depth={1}
+          isTabletOrWider={undefined}
+          savedScrollTop={180}
+          onShelfScrollTopChange={onShelfScrollTopChange}
+        />,
+      );
 
-    const scrollContainer = screen.getByTestId("library-active-shelf-scroll");
-    expect(scrollContainer.scrollTop).toBe(180);
+      const scrollContainer = screen.getByTestId("library-active-shelf-scroll");
+      expect(scrollContainer.scrollTop).toBe(180);
 
-    scrollContainer.scrollTop = 260;
-    fireEvent.scroll(scrollContainer);
-    expect(onShelfScrollTopChange).toHaveBeenCalledWith(260);
+      scrollContainer.scrollTop = 260;
+      fireEvent.scroll(scrollContainer);
+      expect(onShelfScrollTopChange).toHaveBeenCalledWith(260);
 
-    // matchMedia リスナー更新が安全に動作すること
-    expect(mediaChangeListener).not.toBeNull();
-    mediaChangeListener!();
+      // matchMedia リスナー更新が安全に動作すること
+      expect(mediaChangeListener).not.toBeNull();
+      act(() => {
+        mediaChangeListener!();
+      });
 
-    // L1 -> L2 ダイブ時に anim-dive-in-start が適用され rAF で解除されること
-    rerender(
-      <L2SubBayBooks
-        isTabletOrWider={undefined}
-        prefersReducedMotion={false}
-        savedScrollTop={40}
-      />,
-    );
-    expect(rafSpy).toHaveBeenCalled();
-    expect(rafCallback).not.toBeNull();
-    rafCallback!(16);
+      // L1 -> L2 ダイブ時に anim-dive-in-start が適用され rAF で解除されること
+      rerender(
+        <L1ReadingDesk
+          depth={2}
+          isTabletOrWider={undefined}
+          prefersReducedMotion={false}
+          savedScrollTop={40}
+        />,
+      );
+      expect(screen.getByTestId("library-stacks-layer")).toHaveClass(
+        "anim-dive-in-start",
+      );
+      expect(rafSpy).toHaveBeenCalled();
+      expect(rafCallback).not.toBeNull();
+      act(() => {
+        rafCallback!(16);
+      });
+      expect(screen.getByTestId("library-stacks-layer")).not.toHaveClass(
+        "anim-dive-in-start",
+      );
 
-    // L2 -> L1 浮上時に anim-rise-in-start が適用されること
-    rerender(
-      <L1ReadingDesk
-        isTabletOrWider={undefined}
-        prefersReducedMotion={false}
-        savedScrollTop={0}
-      />,
-    );
+      // L2 -> L1 浮上時に anim-rise-in-start が適用されること
+      rerender(
+        <L1ReadingDesk
+          depth={1}
+          isTabletOrWider={undefined}
+          prefersReducedMotion={false}
+          savedScrollTop={0}
+        />,
+      );
+      expect(screen.getByTestId("library-stacks-layer")).toHaveClass(
+        "anim-rise-in-start",
+      );
 
-    // prefersReducedMotion=true 時は rAF アニメーションをスキップすること
-    rafSpy.mockClear();
-    rerender(
-      <L2SubBayBooks
-        isTabletOrWider={true}
-        prefersReducedMotion={true}
-        savedScrollTop={0}
-      />,
-    );
-    expect(screen.getByTestId("library-kinetic-stage")).toHaveAttribute(
-      "data-reduced-motion",
-      "true",
-    );
-    expect(rafSpy).not.toHaveBeenCalled();
+      // prefersReducedMotion=true 時は rAF アニメーションをスキップすること
+      rafSpy.mockClear();
+      rerender(
+        <L1ReadingDesk
+          depth={2}
+          isTabletOrWider={true}
+          prefersReducedMotion={true}
+          savedScrollTop={0}
+        />,
+      );
+      expect(screen.getByTestId("library-kinetic-stage")).toHaveAttribute(
+        "data-reduced-motion",
+        "true",
+      );
+      expect(rafSpy).not.toHaveBeenCalled();
 
-    unmount();
-    expect(cancelRafSpy).toHaveBeenCalled();
+      unmount();
+      expect(cancelRafSpy).toHaveBeenCalled();
+
+      // window.matchMedia 未定義環境でも安全にフォールバックすること
+      Object.defineProperty(window, "matchMedia", {
+        configurable: true,
+        writable: true,
+        value: undefined,
+      });
+      render(<L1ReadingDesk isTabletOrWider={undefined} />);
+      expect(screen.getByTestId("library-kinetic-stage")).toBeInTheDocument();
+    } finally {
+      Object.defineProperty(window, "matchMedia", {
+        configurable: true,
+        writable: true,
+        value: originalMatchMedia,
+      });
+    }
   });
 });
