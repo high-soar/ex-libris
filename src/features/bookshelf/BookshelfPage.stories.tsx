@@ -501,13 +501,94 @@ const SAMPLE_MEMBERSHIPS: readonly SeriesCollectionRecord[] = [
   },
 ];
 
-/** カスタム・スマートコレクションピルバー選択中の表示状態 */
-export const WithCollections: Story = {
-  name: "コレクション選択中（手動棚）",
+/** 館内 L1 ディレクトリ書架（ジャンル書架）表示状態 */
+export const WithWingDirectory: Story = {
+  name: "館内 L1 ディレクトリ書架（ジャンル書架）",
   args: {
     initialSnapshot: {
       driveSetupState: { kind: "ready" },
       initialViewMode: { kind: "wing", rootFolderId: "root-1" },
+      initialWingNavigation: {
+        activeL1StackId: "genre",
+        activeL2ParentStackId: null,
+        activeL2StackId: null,
+        shelfScrollPositions: {},
+      },
+      seriesItems: SAMPLE_SERIES_ITEMS,
+      activeRoots: SAMPLE_ACTIVE_ROOTS,
+      collections: SAMPLE_COLLECTIONS,
+      memberships: SAMPLE_MEMBERSHIPS,
+      sortOrder: "lastReadDesc",
+      syncPhase: "completed",
+      lastSyncedAt: FIXED_SYNCED_AT,
+      recentHistory: [],
+    },
+  },
+};
+
+/** 館内 L2 詳細棚（ジャンル「ファンタジー」）ダイブ表示状態 */
+export const WithWingSubBay: Story = {
+  name: "館内 L2 詳細棚（ジャンル・ファンタジー）",
+  args: {
+    initialSnapshot: {
+      driveSetupState: { kind: "ready" },
+      initialViewMode: { kind: "wing", rootFolderId: "root-1" },
+      initialWingNavigation: {
+        activeL1StackId: "genre",
+        activeL2ParentStackId: "genre",
+        activeL2StackId: "genre:ファンタジー",
+        shelfScrollPositions: {},
+      },
+      seriesItems: SAMPLE_SERIES_ITEMS,
+      activeRoots: SAMPLE_ACTIVE_ROOTS,
+      collections: SAMPLE_COLLECTIONS,
+      memberships: SAMPLE_MEMBERSHIPS,
+      sortOrder: "lastReadDesc",
+      syncPhase: "completed",
+      lastSyncedAt: FIXED_SYNCED_AT,
+      recentHistory: [],
+    },
+  },
+};
+
+/** 館内 3D 書架でフィルタ適用中のコンパクト状態帯表示状態 */
+export const WithWingActiveFilter: Story = {
+  name: "館内 3D 書架（絞り込みフィルタ適用中）",
+  args: {
+    initialSnapshot: {
+      driveSetupState: { kind: "ready" },
+      initialViewMode: { kind: "wing", rootFolderId: "root-1" },
+      seriesItems: SAMPLE_SERIES_ITEMS,
+      activeRoots: SAMPLE_ACTIVE_ROOTS,
+      collections: SAMPLE_COLLECTIONS,
+      memberships: SAMPLE_MEMBERSHIPS,
+      sortOrder: "titleAsc",
+      appliedFilter: {
+        query: "ファンタジー",
+        rootFolderId: null,
+        readStatus: "all",
+        tags: ["ファンタジー"],
+      },
+      syncPhase: "completed",
+      lastSyncedAt: FIXED_SYNCED_AT,
+      recentHistory: [],
+    },
+  },
+};
+
+/** 館内 L1 マイ書架（カスタム・スマートコレクション一覧）表示状態 */
+export const WithCollections: Story = {
+  name: "館内 L1 マイ書架（コレクション一覧）",
+  args: {
+    initialSnapshot: {
+      driveSetupState: { kind: "ready" },
+      initialViewMode: { kind: "wing", rootFolderId: "root-1" },
+      initialWingNavigation: {
+        activeL1StackId: "my-shelves",
+        activeL2ParentStackId: null,
+        activeL2StackId: null,
+        shelfScrollPositions: {},
+      },
       seriesItems: SAMPLE_SERIES_ITEMS,
       activeRoots: SAMPLE_ACTIVE_ROOTS,
       collections: SAMPLE_COLLECTIONS,
@@ -521,13 +602,19 @@ export const WithCollections: Story = {
   },
 };
 
-/** 破損スマートコレクション選択時の警告・条件編集導線表示状態 */
+/** 館内 L2 破損スマート棚の警告・条件編集導線表示状態 */
 export const WithBrokenSmartCollection: Story = {
-  name: "破損スマート棚選択中（0件警告）",
+  name: "館内 L2 破損スマート棚（0件警告）",
   args: {
     initialSnapshot: {
       driveSetupState: { kind: "ready" },
       initialViewMode: { kind: "wing", rootFolderId: "root-1" },
+      initialWingNavigation: {
+        activeL1StackId: "my-shelves",
+        activeL2ParentStackId: "my-shelves",
+        activeL2StackId: "collection:col-smart-broken",
+        shelfScrollPositions: {},
+      },
       seriesItems: SAMPLE_SERIES_ITEMS,
       activeRoots: SAMPLE_ACTIVE_ROOTS,
       collections: SAMPLE_COLLECTIONS,
@@ -548,6 +635,12 @@ export const WithCollectionManagerOpen: Story = {
     initialSnapshot: {
       driveSetupState: { kind: "ready" },
       initialViewMode: { kind: "wing", rootFolderId: "root-1" },
+      initialWingNavigation: {
+        activeL1StackId: "my-shelves",
+        activeL2ParentStackId: null,
+        activeL2StackId: null,
+        shelfScrollPositions: {},
+      },
       seriesItems: SAMPLE_SERIES_ITEMS,
       activeRoots: SAMPLE_ACTIVE_ROOTS,
       collections: SAMPLE_COLLECTIONS,

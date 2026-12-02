@@ -73,11 +73,15 @@ import { BookshelfPage, type BookshelfPageProps } from "./BookshelfPage";
 import * as stories from "./BookshelfPage.stories";
 import * as BookshelfSearchModalModule from "./BookshelfSearchModal";
 import * as BookshelfToolbarModule from "./BookshelfToolbar";
+import * as BookshelfWingStatusStripModule from "./BookshelfWingStatusStrip";
 import * as CollectionManagerModalModule from "./CollectionManagerModal";
 import * as DriveSetupBannerModule from "./DriveSetupBanner";
 import * as DriveSyncEmptyStateModule from "./DriveSyncEmptyState";
 import * as LibraryBreadcrumbBarModule from "./LibraryBreadcrumbBar";
+import * as LibraryKineticStageModule from "./LibraryKineticStage";
 import * as LibraryLocalArchiveCardModule from "./LibraryLocalArchiveCard";
+import * as LibraryNeighborNavBarModule from "./LibraryNeighborNavBar";
+import * as LibraryQuickRailModule from "./LibraryQuickRail";
 import * as LibraryQuickResumeBarModule from "./LibraryQuickResumeBar";
 import * as LibraryWingGateListModule from "./LibraryWingGateList";
 import * as LocalArchiveEmptyStateModule from "./LocalArchiveEmptyState";
@@ -104,6 +108,9 @@ const {
   WithActiveFilter,
   WithFilterEmptyState,
   WithSearchModalOpen,
+  WithWingDirectory,
+  WithWingSubBay,
+  WithWingActiveFilter,
   WithCollections,
   WithBrokenSmartCollection,
   WithCollectionManagerOpen,
@@ -484,6 +491,9 @@ describe("BookshelfPage", () => {
     typeof CollectionManagerModalModule.CollectionManagerModal
   >;
   let toolbarSpy: MockInstance<typeof BookshelfToolbarModule.BookshelfToolbar>;
+  let wingStatusStripSpy: MockInstance<
+    typeof BookshelfWingStatusStripModule.BookshelfWingStatusStrip
+  >;
   let searchModalSpy: MockInstance<
     typeof BookshelfSearchModalModule.BookshelfSearchModal
   >;
@@ -495,6 +505,15 @@ describe("BookshelfPage", () => {
   >;
   let breadcrumbSpy: MockInstance<
     typeof LibraryBreadcrumbBarModule.LibraryBreadcrumbBar
+  >;
+  let neighborNavSpy: MockInstance<
+    typeof LibraryNeighborNavBarModule.LibraryNeighborNavBar
+  >;
+  let kineticStageSpy: MockInstance<
+    typeof LibraryKineticStageModule.LibraryKineticStage
+  >;
+  let quickRailSpy: MockInstance<
+    typeof LibraryQuickRailModule.LibraryQuickRail
   >;
   let localArchiveCardSpy: MockInstance<
     typeof LibraryLocalArchiveCardModule.LibraryLocalArchiveCard
@@ -539,6 +558,9 @@ describe("BookshelfPage", () => {
     toolbarSpy = vi
       .spyOn(BookshelfToolbarModule, "BookshelfToolbar")
       .mockImplementation(() => null);
+    wingStatusStripSpy = vi
+      .spyOn(BookshelfWingStatusStripModule, "BookshelfWingStatusStrip")
+      .mockImplementation(() => null);
     searchModalSpy = vi
       .spyOn(BookshelfSearchModalModule, "BookshelfSearchModal")
       .mockImplementation(() => null);
@@ -550,6 +572,15 @@ describe("BookshelfPage", () => {
       .mockImplementation(() => null);
     breadcrumbSpy = vi
       .spyOn(LibraryBreadcrumbBarModule, "LibraryBreadcrumbBar")
+      .mockImplementation(() => null);
+    neighborNavSpy = vi
+      .spyOn(LibraryNeighborNavBarModule, "LibraryNeighborNavBar")
+      .mockImplementation(() => null);
+    kineticStageSpy = vi
+      .spyOn(LibraryKineticStageModule, "LibraryKineticStage")
+      .mockImplementation(() => null);
+    quickRailSpy = vi
+      .spyOn(LibraryQuickRailModule, "LibraryQuickRail")
       .mockImplementation(() => null);
     localArchiveCardSpy = vi
       .spyOn(LibraryLocalArchiveCardModule, "LibraryLocalArchiveCard")
@@ -626,6 +657,13 @@ describe("BookshelfPage", () => {
       return lastCall![0] as BookshelfToolbarModule.BookshelfToolbarProps;
     };
 
+  const getLatestWingStatusStripProps =
+    (): BookshelfWingStatusStripModule.BookshelfWingStatusStripProps => {
+      const lastCall = wingStatusStripSpy.mock.calls.at(-1);
+      expect(lastCall).toBeDefined();
+      return lastCall![0] as BookshelfWingStatusStripModule.BookshelfWingStatusStripProps;
+    };
+
   const getLatestSearchModalProps =
     (): BookshelfSearchModalModule.BookshelfSearchModalProps => {
       const lastCall = searchModalSpy.mock.calls.at(-1);
@@ -652,6 +690,27 @@ describe("BookshelfPage", () => {
       const lastCall = breadcrumbSpy.mock.calls.at(-1);
       expect(lastCall).toBeDefined();
       return lastCall![0] as LibraryBreadcrumbBarModule.LibraryBreadcrumbBarProps;
+    };
+
+  const getLatestNeighborNavProps =
+    (): LibraryNeighborNavBarModule.LibraryNeighborNavBarProps => {
+      const lastCall = neighborNavSpy.mock.calls.at(-1);
+      expect(lastCall).toBeDefined();
+      return lastCall![0] as LibraryNeighborNavBarModule.LibraryNeighborNavBarProps;
+    };
+
+  const getLatestKineticStageProps =
+    (): LibraryKineticStageModule.LibraryKineticStageProps => {
+      const lastCall = kineticStageSpy.mock.calls.at(-1);
+      expect(lastCall).toBeDefined();
+      return lastCall![0] as LibraryKineticStageModule.LibraryKineticStageProps;
+    };
+
+  const getLatestQuickRailProps =
+    (): LibraryQuickRailModule.LibraryQuickRailProps => {
+      const lastCall = quickRailSpy.mock.calls.at(-1);
+      expect(lastCall).toBeDefined();
+      return lastCall![0] as LibraryQuickRailModule.LibraryQuickRailProps;
     };
 
   const getLatestLocalArchiveCardProps =
@@ -799,22 +858,65 @@ describe("BookshelfPage", () => {
       mode: "wing",
       wingIcon: "📚",
       wingName: "マンガ本館",
+      activeL1Title: "閲覧デスク",
+      activeL2Title: undefined,
       onReturnToEntrance: expect.any(Function),
+      onRiseToWingRoot: expect.any(Function),
+      onRiseToL1: expect.any(Function),
+      upLevelButtonRef: expect.any(Object),
     });
-    expect(getLatestToolbarProps()).toEqual(
+    expect(getLatestNeighborNavProps()).toEqual({
+      prevTitle: null,
+      nextTitle: "ジャンル書架",
+      onStepPrev: expect.any(Function),
+      onStepNext: expect.any(Function),
+    });
+    expect(getLatestWingStatusStripProps()).toEqual(
       expect.objectContaining({
-        seriesCount: 3,
-        totalVolumeCount: 32,
-        filteredSeriesCount: 3,
-        filteredVolumeCount: 32,
         appliedFilter: EMPTY_BOOKSHELF_FILTER_CRITERIA,
-        onClearFilter: expect.any(Function),
-        sortOrder: "lastReadDesc",
         syncErrorMessage: null,
       }),
     );
-    expect(getLatestSeriesGridProps().items).toHaveLength(3);
+    expect(getLatestKineticStageProps()).toEqual(
+      expect.objectContaining({
+        depth: 1,
+        activeIndex: 0,
+        sortOrder: "lastReadDesc",
+        hasActiveFilter: false,
+      }),
+    );
+    expect(getLatestKineticStageProps().visibleStacks).toHaveLength(6);
+    expect(getLatestQuickRailProps().activeStackId).toBe("reading-desk");
+    expect(getLatestQuickRailProps().items).toHaveLength(6);
     unmountGrid();
+
+    const { unmount: unmountWingDir } = await renderAndFlush(
+      <WithWingDirectory />,
+    );
+    expect(getLatestBreadcrumbProps().activeL1Title).toBe("ジャンル書架");
+    expect(getLatestBreadcrumbProps().activeL2Title).toBeUndefined();
+    expect(getLatestKineticStageProps().depth).toBe(1);
+    expect(getLatestQuickRailProps().activeStackId).toBe("genre");
+    unmountWingDir();
+
+    const { unmount: unmountWingSubBay } = await renderAndFlush(
+      <WithWingSubBay />,
+    );
+    expect(getLatestBreadcrumbProps().activeL1Title).toBe("ジャンル書架");
+    expect(getLatestBreadcrumbProps().activeL2Title).toBe("ファンタジー");
+    expect(getLatestKineticStageProps().depth).toBe(2);
+    expect(getLatestQuickRailProps().activeStackId).toBe("genre:ファンタジー");
+    unmountWingSubBay();
+
+    const { unmount: unmountWingFilter } = await renderAndFlush(
+      <WithWingActiveFilter />,
+    );
+    expect(getLatestHeaderProps().hasActiveFilter).toBe(true);
+    expect(getLatestWingStatusStripProps().appliedFilter?.tags).toEqual([
+      "ファンタジー",
+    ]);
+    expect(getLatestKineticStageProps().hasActiveFilter).toBe(true);
+    unmountWingFilter();
 
     const { unmount: unmountEmptyWing } = await renderAndFlush(<EmptyWing />);
     expect(screen.getByTestId("bookshelf-page")).toHaveAttribute(
@@ -836,10 +938,15 @@ describe("BookshelfPage", () => {
     expect(getLatestDriveBannerProps().state).toEqual({
       kind: "unauthenticated",
     });
-    expect(getLatestToolbarProps().syncErrorMessage).toContain(
+    expect(getLatestWingStatusStripProps().syncErrorMessage).toContain(
       "認証が切れました",
     );
-    expect(getLatestSeriesGridProps().items).toHaveLength(3);
+    expect(getLatestKineticStageProps().visibleStacks[0]).toEqual(
+      expect.objectContaining({
+        id: "reading-desk",
+        kind: "books",
+      }),
+    );
     unmountOffline();
 
     const { unmount: unmountUnauth } = await renderAndFlush(
@@ -4371,7 +4478,402 @@ describe("BookshelfPage", () => {
       mode: "wing",
       wingIcon: "📚",
       wingName: "root-missing",
+      activeL1Title: "閲覧デスク",
+      activeL2Title: undefined,
       onReturnToEntrance: expect.any(Function),
+      onRiseToWingRoot: expect.any(Function),
+      onRiseToL1: expect.any(Function),
+      upLevelButtonRef: expect.any(Object),
     });
+  });
+
+  it("館内3D集密書架のL1↔L2階層遷移・隣接ナビ・クイックレール・優先度4.5(L2→L1→L0)・キーボードガード・書架別スクロール往復復元を検証すること (AC-BS-26, AC-BS-27, AC-BS-28, AC-BS-29, AC-BS-30)", async () => {
+    const root1: DriveSyncRootRecord = {
+      folderId: "root-1",
+      folderName: "マンガ本棚",
+      displayName: "マンガ本館",
+      iconPreset: "manga",
+      themePreset: "amber",
+      enabled: 1,
+      metadataFetchEnabled: 1,
+      addedAt: 1_730_000_000_000,
+      updatedAt: 1_730_000_000_000,
+      deletedAt: null,
+    };
+    const seriesA = createSampleSeriesRecord({
+      id: "series-a",
+      title: "葬送のフリーレン",
+      titleReading: "そうそうのふりーれん",
+      authors: ["山田鐘人"],
+      publisher: "小学館",
+      label: "少年サンデー",
+      tags: ["ファンタジー", "冒険"],
+    });
+    const seriesB = createSampleSeriesRecord({
+      id: "series-b",
+      title: "AKIRA",
+      titleReading: "あきら",
+      authors: ["大友克洋"],
+      publisher: "講談社",
+      label: "KCデラックス",
+      tags: ["SF"],
+    });
+    const volA = createSampleVolumeRecord({
+      id: "vol-a1",
+      seriesId: "series-a",
+      rootFolderId: "root-1",
+      coverStatus: "pending",
+    });
+    const volB = createSampleVolumeRecord({
+      id: "vol-b1",
+      seriesId: "series-b",
+      rootFolderId: "root-1",
+      coverStatus: "pending",
+    });
+
+    const onRegisterLayerBack = vi.fn();
+
+    const { unmount } = await renderAndFlush(
+      <TestServiceProvider
+        driveSyncRootsRepo={createMockDriveSyncRootsRepo({
+          listActive: vi.fn(async () => [root1]),
+        })}
+        seriesRepo={createMockSeriesRepo({
+          listActive: vi.fn(async () => [seriesA, seriesB]),
+        })}
+        volumesRepo={createMockVolumesRepo({
+          listVisibleByEnabledRoots: vi.fn(async () => [volA, volB]),
+        })}
+      >
+        <RouterProvider initialPath="/">
+          <BookshelfPage
+            initialDriveSetupState={{ kind: "ready" }}
+            initialRecentHistory={[]}
+            onRegisterLayerBack={onRegisterLayerBack}
+          />
+        </RouterProvider>
+      </TestServiceProvider>,
+    );
+
+    // L0 から入館すると L1 先頭（reading-desk）から開く
+    act(() => {
+      getLatestWingGateListProps().onSelectWing("root-1");
+    });
+    expect(getLatestKineticStageProps().depth).toBe(1);
+    expect(getLatestKineticStageProps().activeIndex).toBe(0);
+    expect(getLatestQuickRailProps().activeStackId).toBe("reading-desk");
+
+    // 境界クランプ: 左端で onStepPrev / onStepStack(-1) しても変化しない
+    act(() => {
+      getLatestNeighborNavProps().onStepPrev();
+      getLatestKineticStageProps().onStepStack(-1);
+    });
+    expect(getLatestQuickRailProps().activeStackId).toBe("reading-desk");
+
+    // 隣接ナビ onStepNext でジャンル書架へ移動
+    act(() => {
+      getLatestNeighborNavProps().onStepNext();
+    });
+    expect(getLatestQuickRailProps().activeStackId).toBe("genre");
+    expect(getLatestNeighborNavProps().prevTitle).toBe("閲覧デスク");
+    expect(getLatestNeighborNavProps().nextTitle).toBe("タイトル五十音書架");
+
+    // ArrowRight / ArrowLeft キーボードで書架移動（修飾キー・IME・フォーム要素はガード）
+    act(() => {
+      window.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "ArrowRight", ctrlKey: true }),
+      );
+      window.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "ArrowRight", isComposing: true }),
+      );
+    });
+    expect(getLatestQuickRailProps().activeStackId).toBe("genre");
+
+    const inputEl = document.createElement("input");
+    document.body.appendChild(inputEl);
+    act(() => {
+      fireEvent.keyDown(inputEl, { key: "ArrowRight" });
+      fireEvent.keyDown(inputEl, { key: "Escape" });
+    });
+    expect(getLatestQuickRailProps().activeStackId).toBe("genre");
+    inputEl.remove();
+
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight" }));
+    });
+    expect(getLatestQuickRailProps().activeStackId).toBe("title-kana");
+
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft" }));
+    });
+    expect(getLatestQuickRailProps().activeStackId).toBe("genre");
+
+    // L1 書架のスクロール位置を保存し、L2 へダイブ
+    act(() => {
+      getLatestKineticStageProps().onShelfScrollTopChange?.(180);
+    });
+    expect(
+      useBookshelfUiStateStore.getState().wingNavigation.shelfScrollPositions[
+        "L1:genre"
+      ],
+    ).toBe(180);
+
+    act(() => {
+      getLatestKineticStageProps().onDiveIntoSubBay(
+        "genre",
+        "genre:ファンタジー",
+      );
+    });
+    expect(getLatestKineticStageProps().depth).toBe(2);
+    expect(getLatestBreadcrumbProps().activeL1Title).toBe("ジャンル書架");
+    expect(getLatestBreadcrumbProps().activeL2Title).toBe("ファンタジー");
+    expect(getLatestQuickRailProps().activeStackId).toBe("genre:ファンタジー");
+
+    // 正面書架限定表紙監視: L2 genre:ファンタジー では series-a の vol-a1 のみ監視し scanKey が連動する
+    expect(viewportObserverSpy.mock.calls.at(-1)?.[0]).toEqual(
+      expect.objectContaining({
+        pendingVolumeIds: ["vol-a1"],
+        scanKey: "wing:root-1:L2:genre:ファンタジー",
+      }),
+    );
+
+    // L2 同階層切替（クイックレール経由）＆ L2 スクロール保存
+    act(() => {
+      getLatestQuickRailProps().onSelectStack("genre:SF");
+    });
+    expect(getLatestQuickRailProps().activeStackId).toBe("genre:SF");
+    expect(viewportObserverSpy.mock.calls.at(-1)?.[0]).toEqual(
+      expect.objectContaining({
+        pendingVolumeIds: ["vol-b1"],
+        scanKey: "wing:root-1:L2:genre:SF",
+      }),
+    );
+
+    act(() => {
+      getLatestKineticStageProps().onShelfScrollTopChange?.(260);
+    });
+    expect(getLatestKineticStageProps().savedScrollTop).toBe(260);
+
+    // 往復復元: SCR-02 等へ遷移して再マウントしても L2 パスと savedScrollTop(260) が復元される
+    unmount();
+    const { unmount: unmountReturn } = await renderAndFlush(
+      <TestServiceProvider
+        driveSyncRootsRepo={createMockDriveSyncRootsRepo({
+          listActive: vi.fn(async () => [root1]),
+        })}
+        seriesRepo={createMockSeriesRepo({
+          listActive: vi.fn(async () => [seriesA, seriesB]),
+        })}
+        volumesRepo={createMockVolumesRepo({
+          listVisibleByEnabledRoots: vi.fn(async () => [volA, volB]),
+        })}
+      >
+        <RouterProvider initialPath="/">
+          <BookshelfPage
+            initialDriveSetupState={{ kind: "ready" }}
+            initialRecentHistory={[]}
+            onRegisterLayerBack={onRegisterLayerBack}
+          />
+        </RouterProvider>
+      </TestServiceProvider>,
+    );
+    expect(getLatestKineticStageProps().depth).toBe(2);
+    expect(getLatestQuickRailProps().activeStackId).toBe("genre:SF");
+    expect(getLatestKineticStageProps().savedScrollTop).toBe(260);
+
+    // 優先度 4.5 (onRegisterLayerBack): L2 → 親 L1 へ浮上（L1 スクロール 180 も復元）
+    const layerBackAtL2 = onRegisterLayerBack.mock.calls.at(-1)?.[0];
+    expect(typeof layerBackAtL2).toBe("function");
+    act(() => {
+      layerBackAtL2();
+    });
+    expect(getLatestKineticStageProps().depth).toBe(1);
+    expect(getLatestQuickRailProps().activeStackId).toBe("genre");
+    expect(getLatestKineticStageProps().savedScrollTop).toBe(180);
+
+    // L1 ディレクトリ書架の正面書架表紙監視: children の previewVolumes のみ監視
+    expect(viewportObserverSpy.mock.calls.at(-1)?.[0]).toEqual(
+      expect.objectContaining({
+        pendingVolumeIds: expect.arrayContaining(["vol-a1", "vol-b1"]),
+        scanKey: "wing:root-1:L1:genre",
+      }),
+    );
+
+    // L2 へ再ダイブしてからパンくず館名クリック (onRiseToWingRoot) で閲覧デスクへ復帰
+    act(() => {
+      getLatestKineticStageProps().onDiveIntoSubBay("genre", "genre:SF");
+    });
+    expect(getLatestKineticStageProps().depth).toBe(2);
+    act(() => {
+      getLatestBreadcrumbProps().onRiseToWingRoot?.();
+    });
+    expect(getLatestKineticStageProps().depth).toBe(1);
+    expect(getLatestQuickRailProps().activeStackId).toBe("reading-desk");
+
+    // 再度 L2 へダイブして Escape キー 2 回で L2 → L1 → L0 へ段階復帰
+    act(() => {
+      getLatestKineticStageProps().onDiveIntoSubBay("genre", "genre:SF");
+    });
+    expect(getLatestKineticStageProps().depth).toBe(2);
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    });
+    expect(getLatestKineticStageProps().depth).toBe(1);
+    expect(getLatestQuickRailProps().activeStackId).toBe("genre");
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    });
+    expect(screen.getByTestId("library-entrance-view")).toBeInTheDocument();
+    expect(onRegisterLayerBack.mock.calls.at(-1)?.[0]).toBeNull();
+    unmountReturn();
+  });
+
+  it("滞在中のL2/L1消滅時のreconcileWingNavigation安全フォールバック・破損スマート棚編集のfallbackFocusRef契約・prefersReducedMotionを検証すること (AC-BS-28, AC-BS-30)", async () => {
+    const root1: DriveSyncRootRecord = {
+      folderId: "root-1",
+      folderName: "マンガ本棚",
+      displayName: "マンガ本館",
+      iconPreset: "manga",
+      themePreset: "amber",
+      enabled: 1,
+      metadataFetchEnabled: 1,
+      addedAt: 1_730_000_000_000,
+      updatedAt: 1_730_000_000_000,
+      deletedAt: null,
+    };
+    const seriesA = createSampleSeriesRecord({
+      id: "series-a",
+      title: "作品A",
+      titleReading: "さくひんa",
+      tags: [],
+      authors: [],
+    });
+    const volA = createSampleVolumeRecord({
+      id: "vol-a1",
+      seriesId: "series-a",
+      rootFolderId: "root-1",
+      coverStatus: "ready",
+    });
+    const brokenCollection: CollectionRecord = {
+      id: "col-broken",
+      name: "破損スマート棚",
+      kind: "smart",
+      smartFilterJson: "{broken",
+      sortOrder: 0,
+      createdAt: 1_730_000_000_000,
+      updatedAt: 1_730_000_000_000,
+      deletedAt: null,
+    };
+
+    // matchMedia (prefers-reduced-motion: reduce) 変更購読を検証
+    let mediaMatches = true;
+    const listeners = new Set<() => void>();
+    const originalMatchMedia = window.matchMedia;
+    Object.defineProperty(window, "matchMedia", {
+      configurable: true,
+      writable: true,
+      value: vi.fn((query: string) => ({
+        matches: query.includes("prefers-reduced-motion")
+          ? mediaMatches
+          : false,
+        media: query,
+        addEventListener: (_: string, cb: () => void) => listeners.add(cb),
+        removeEventListener: (_: string, cb: () => void) =>
+          listeners.delete(cb),
+      })),
+    });
+
+    try {
+      // 存在しない L2 (genre:消滅済み) と 存在しない親 L1 (genre) をストアへ設定した状態で入館表示
+      useBookshelfUiStateStore.getState().enterWing("root-1");
+      useBookshelfUiStateStore
+        .getState()
+        .diveIntoL2Stack("genre", "genre:消滅済み");
+
+      const { unmount } = await renderAndFlush(
+        <TestServiceProvider
+          driveSyncRootsRepo={createMockDriveSyncRootsRepo({
+            listActive: vi.fn(async () => [root1]),
+          })}
+          seriesRepo={createMockSeriesRepo({
+            listActive: vi.fn(async () => [seriesA]),
+          })}
+          volumesRepo={createMockVolumesRepo({
+            listVisibleByEnabledRoots: vi.fn(async () => [volA]),
+          })}
+          collectionsRepo={createMockCollectionsRepo({
+            listActiveCollections: vi.fn(async () => [brokenCollection]),
+          })}
+        >
+          <RouterProvider initialPath="/">
+            <BookshelfPage
+              initialDriveSetupState={{ kind: "ready" }}
+              initialRecentHistory={[]}
+            />
+          </RouterProvider>
+        </TestServiceProvider>,
+      );
+
+      // genre L1 自体がタグ0件で消滅しているため reading-desk へ安全フォールバック＆ストア整合
+      expect(getLatestKineticStageProps().depth).toBe(1);
+      expect(getLatestQuickRailProps().activeStackId).toBe("reading-desk");
+      expect(useBookshelfUiStateStore.getState().wingNavigation).toEqual(
+        expect.objectContaining({
+          activeL1StackId: "reading-desk",
+          activeL2ParentStackId: null,
+          activeL2StackId: null,
+        }),
+      );
+      expect(getLatestKineticStageProps().prefersReducedMotion).toBe(true);
+      expect(getLatestQuickRailProps().prefersReducedMotion).toBe(true);
+
+      // prefers-reduced-motion が false へ変化した際の追従
+      mediaMatches = false;
+      act(() => {
+        for (const cb of listeners) {
+          cb();
+        }
+      });
+      expect(getLatestKineticStageProps().prefersReducedMotion).toBe(false);
+
+      // マイ書架 L2 破損スマート棚へダイブし、条件を編集起動時の fallbackFocusRef が upLevelButtonRef であること
+      act(() => {
+        getLatestKineticStageProps().onDiveIntoSubBay(
+          "my-shelves",
+          "collection:col-broken",
+        );
+      });
+      expect(getLatestKineticStageProps().depth).toBe(2);
+      act(() => {
+        getLatestKineticStageProps().onEditBrokenSmartCollection?.(
+          "col-broken",
+        );
+      });
+      expect(getLatestSearchModalProps().isOpen).toBe(true);
+      expect(getLatestSearchModalProps().fallbackFocusRef).toBe(
+        getLatestBreadcrumbProps().upLevelButtonRef,
+      );
+
+      // 閉じて CollectionManagerModal 経由の編集起動では fallbackFocusRef が manageButtonRef であること
+      act(() => {
+        getLatestSearchModalProps().onClose();
+      });
+      act(() => {
+        getLatestKineticStageProps().onOpenManageCollections();
+      });
+      act(() => {
+        getLatestCollectionManagerProps().onEditSmartFilter("col-broken");
+      });
+      expect(getLatestSearchModalProps().fallbackFocusRef).toBe(
+        getLatestCollectionManagerProps().fallbackFocusRef,
+      );
+      unmount();
+    } finally {
+      Object.defineProperty(window, "matchMedia", {
+        configurable: true,
+        writable: true,
+        value: originalMatchMedia,
+      });
+    }
   });
 });

@@ -81,6 +81,7 @@ import { SeriesGridSection } from "./SeriesGridSection";
 import {
   type BookshelfViewMode,
   INITIAL_BOOKSHELF_VIEW_MODE,
+  type WingLibraryNavigationState,
   useBookshelfUiStateStore,
 } from "./bookshelfUiStateStore";
 import {
@@ -95,6 +96,7 @@ import {
 export interface BookshelfPageInitialSnapshot {
   readonly driveSetupState: DriveSetupBannerState;
   readonly initialViewMode?: BookshelfViewMode;
+  readonly initialWingNavigation?: WingLibraryNavigationState;
   readonly seriesItems: readonly BookshelfSeriesCardItem[];
   readonly activeRoots?: readonly BookshelfRootOption[];
   readonly collections?: readonly CollectionRecord[];
