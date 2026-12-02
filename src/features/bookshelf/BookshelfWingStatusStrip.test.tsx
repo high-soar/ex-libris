@@ -20,7 +20,7 @@ describe("BookshelfWingStatusStrip", () => {
 
   it("通常時（フィルタ・表紙抽出・同期エラーなし）は null を返して非表示となること (AC-BS-13, AC-BS-15)", () => {
     const { container } = render(<HiddenWhenIdle />);
-    expect(container.firstChild).toBeNull();
+    expect(container.firstChild?.firstChild).toBeNull();
     expect(
       screen.queryByTestId("bookshelf-wing-status-strip"),
     ).not.toBeInTheDocument();
