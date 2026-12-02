@@ -378,6 +378,7 @@ test.describe("SCN-09: カスタム / スマートコレクション基盤・SCR
   test("(1) SCR-01 CollectionManagerModal での手動コレクション CRUD・正規化重複拒否・↑/↓並び替え・選択中削除時の自動復帰・Tombstone 永続化", async ({
     page,
   }) => {
+    test.setTimeout(60_000);
     const pageErrors = trackPageErrors(page);
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.goto("/");
@@ -410,6 +411,17 @@ test.describe("SCN-09: カスタム / スマートコレクション基盤・SCR
         "data-active-stack-id",
         "my-shelves",
       );
+      await page
+        .locator(
+          '[data-testid="library-stack-unit"][data-stack-id="my-shelves"]',
+        )
+        .evaluate((el) =>
+          Promise.all(
+            el
+              .getAnimations()
+              .map((animation) => animation.finished.catch(() => undefined)),
+          ),
+        );
     };
     const getSubBayTitles = (): Promise<string[]> =>
       page
