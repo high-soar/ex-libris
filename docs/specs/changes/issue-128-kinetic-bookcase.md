@@ -33,6 +33,8 @@ related_specs:
   - docs/guidelines/testing.md
   - docs/quality/bug-and-handover-log.md
 related_tests:
+  - src/shared/bookshelf/libraryStackModel.test.ts
+  - src/shared/bookshelf/kineticStageMath.test.ts
   - src/features/bookshelf/bookshelfUiStateStore.test.ts
   - src/features/bookshelf/LibraryBreadcrumbBar.test.tsx
   - src/features/bookshelf/BookshelfPage.test.tsx

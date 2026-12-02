@@ -457,4 +457,177 @@ describe("bookshelfUiStateStore", () => {
     });
     expect(result.current.hasSearchDraftEdits).toBe(false);
   });
+
+  it("wingNavigationのL1選択・L2ダイブ・L2切替・親L1浮上・棚別スクロール保存/削除・reconcile・リセット契約が正しく動作すること (AC-BS-29, AC-BS-30)", () => {
+    const { result } = renderHook(() => useBookshelfUiStateStore());
+
+    // 初期状態
+    expect(result.current.wingNavigation).toEqual({
+      activeL1StackId: "reading-desk",
+      activeL2ParentStackId: null,
+      activeL2StackId: null,
+      shelfScrollPositions: {},
+    });
+
+    // L1 選択＆棚別スクロール保存（負数・非有限値は 0、空白キーは無視）
+    act(() => {
+      result.current.selectL1Stack("genre");
+      result.current.saveShelfScrollTop("L1:genre", 240);
+      result.current.saveShelfScrollTop("  L1:reading-desk  ", -50);
+      result.current.saveShelfScrollTop("   ", 120);
+    });
+    expect(result.current.wingNavigation).toEqual({
+      activeL1StackId: "genre",
+      activeL2ParentStackId: null,
+      activeL2StackId: null,
+      shelfScrollPositions: {
+        "L1:genre": 240,
+        "L1:reading-desk": 0,
+      },
+    });
+
+    // L1 滞在中の selectL2Stack は no-op
+    act(() => {
+      result.current.selectL2Stack("genre:ファンタジー");
+    });
+    expect(result.current.wingNavigation.activeL2StackId).toBeNull();
+
+    // 空白のみ l2StackId の diveIntoL2Stack は no-op
+    act(() => {
+      result.current.diveIntoL2Stack("genre", "   ");
+    });
+    expect(result.current.wingNavigation.activeL2StackId).toBeNull();
+
+    // L2 ダイブ＆L2 内切替＆L2 スクロール保存
+    act(() => {
+      result.current.diveIntoL2Stack("genre", "  genre:ファンタジー  ");
+      result.current.saveShelfScrollTop("L2:genre:genre:ファンタジー", 520);
+    });
+    expect(result.current.wingNavigation).toEqual({
+      activeL1StackId: "genre",
+      activeL2ParentStackId: "genre",
+      activeL2StackId: "genre:ファンタジー",
+      shelfScrollPositions: {
+        "L1:genre": 240,
+        "L1:reading-desk": 0,
+        "L2:genre:genre:ファンタジー": 520,
+      },
+    });
+
+    // L2 内での空白 selectL2Stack は no-op、有効 ID で切替
+    act(() => {
+      result.current.selectL2Stack("   ");
+    });
+    expect(result.current.wingNavigation.activeL2StackId).toBe(
+      "genre:ファンタジー",
+    );
+    act(() => {
+      result.current.selectL2Stack("  genre:冒険  ");
+    });
+    expect(result.current.wingNavigation.activeL2StackId).toBe("genre:冒険");
+
+    // clearShelfScrollTop（未存在・空白キーは no-op、存在キーのみ削除）
+    const prevScrollRef = result.current.wingNavigation.shelfScrollPositions;
+    act(() => {
+      result.current.clearShelfScrollTop("   ");
+      result.current.clearShelfScrollTop("L1:not-found");
+    });
+    expect(result.current.wingNavigation.shelfScrollPositions).toBe(
+      prevScrollRef,
+    );
+    act(() => {
+      result.current.clearShelfScrollTop("  L1:reading-desk  ");
+    });
+    expect(result.current.wingNavigation.shelfScrollPositions).toEqual({
+      "L1:genre": 240,
+      "L2:genre:genre:ファンタジー": 520,
+    });
+
+    // riseToL1Stack で親 L1 へ浮上（shelfScrollPositions は保持）
+    act(() => {
+      result.current.riseToL1Stack();
+    });
+    expect(result.current.wingNavigation).toEqual({
+      activeL1StackId: "genre",
+      activeL2ParentStackId: null,
+      activeL2StackId: null,
+      shelfScrollPositions: {
+        "L1:genre": 240,
+        "L2:genre:genre:ファンタジー": 520,
+      },
+    });
+
+    // L1 滞在中の riseToL1Stack は現在 L1 を維持
+    act(() => {
+      result.current.riseToL1Stack();
+    });
+    expect(result.current.wingNavigation.activeL1StackId).toBe("genre");
+
+    // reconcileWingNavigation: 同一状態は参照維持 no-op、差分あり時は shelfScrollPositions を保持して更新
+    const prevNavRef = result.current.wingNavigation;
+    act(() => {
+      result.current.reconcileWingNavigation({
+        activeL1StackId: "genre",
+        activeL2ParentStackId: null,
+        activeL2StackId: null,
+      });
+    });
+    expect(result.current.wingNavigation).toBe(prevNavRef);
+
+    act(() => {
+      result.current.reconcileWingNavigation({
+        activeL1StackId: "reading-desk",
+        activeL2ParentStackId: null,
+        activeL2StackId: null,
+      });
+    });
+    expect(result.current.wingNavigation).toEqual({
+      activeL1StackId: "reading-desk",
+      activeL2ParentStackId: null,
+      activeL2StackId: null,
+      shelfScrollPositions: {
+        "L1:genre": 240,
+        "L2:genre:genre:ファンタジー": 520,
+      },
+    });
+
+    // enterWing 実行時は毎回 wingNavigation を初期値（閲覧デスク・スクロール空）へリセット
+    act(() => {
+      result.current.diveIntoL2Stack("my-shelves", "collection:col-1");
+      result.current.saveShelfScrollTop("L2:my-shelves:collection:col-1", 300);
+      result.current.enterWing("root-manga");
+    });
+    expect(result.current.wingNavigation).toEqual({
+      activeL1StackId: "reading-desk",
+      activeL2ParentStackId: null,
+      activeL2StackId: null,
+      shelfScrollPositions: {},
+    });
+
+    // returnToEntrance 実行時も wingNavigation を初期値へリセット
+    act(() => {
+      result.current.diveIntoL2Stack("title-kana", "kana:a");
+      result.current.saveShelfScrollTop("L2:title-kana:kana:a", 180);
+      result.current.returnToEntrance();
+    });
+    expect(result.current.wingNavigation).toEqual({
+      activeL1StackId: "reading-desk",
+      activeL2ParentStackId: null,
+      activeL2StackId: null,
+      shelfScrollPositions: {},
+    });
+
+    // resetBookshelfUiState でも wingNavigation を初期値へリセット
+    act(() => {
+      result.current.selectL1Stack("label");
+      result.current.saveShelfScrollTop("L1:label", 90);
+      resetBookshelfUiState();
+    });
+    expect(result.current.wingNavigation).toEqual({
+      activeL1StackId: "reading-desk",
+      activeL2ParentStackId: null,
+      activeL2StackId: null,
+      shelfScrollPositions: {},
+    });
+  });
 });
