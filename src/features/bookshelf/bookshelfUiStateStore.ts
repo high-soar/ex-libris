@@ -3,12 +3,27 @@ import {
   EMPTY_BOOKSHELF_FILTER_CRITERIA,
   type BookshelfFilterCriteria,
 } from "../../shared/bookshelf/bookshelfSearchEngine";
+import type {
+  LibraryL1StackId,
+  WingStackNavigationTarget,
+} from "../../shared/bookshelf/libraryStackModel";
 import type { BookshelfSortOrder } from "./bookshelfViewModel";
 
 export interface SeriesDetailScrollState {
   readonly seriesId: string;
   readonly scrollY: number;
 }
+
+export interface WingLibraryNavigationState extends WingStackNavigationTarget {
+  readonly shelfScrollPositions: Readonly<Record<string, number>>;
+}
+
+export const INITIAL_WING_LIBRARY_NAVIGATION: WingLibraryNavigationState = {
+  activeL1StackId: "reading-desk",
+  activeL2ParentStackId: null,
+  activeL2StackId: null,
+  shelfScrollPositions: {},
+};
 
 export type BookshelfViewMode =
   | { readonly kind: "entrance" }
@@ -28,6 +43,7 @@ export const INITIAL_BOOKSHELF_VIEW_MODE: BookshelfViewMode = {
 
 export interface BookshelfUiState {
   readonly viewMode: BookshelfViewMode;
+  readonly wingNavigation: WingLibraryNavigationState;
   readonly entranceScrollY: number;
   readonly wingScrollY: number;
   readonly scrollY: number;
@@ -48,6 +64,16 @@ export interface BookshelfUiState {
     returnToEntranceOnClear: boolean,
   ) => void;
   readonly returnToEntrance: () => void;
+  readonly selectL1Stack: (stackId: LibraryL1StackId) => void;
+  readonly diveIntoL2Stack: (
+    parentStackId: LibraryL1StackId,
+    l2StackId: string,
+  ) => void;
+  readonly riseToL1Stack: () => void;
+  readonly selectL2Stack: (l2StackId: string) => void;
+  readonly saveShelfScrollTop: (shelfKey: string, scrollTop: number) => void;
+  readonly clearShelfScrollTop: (shelfKey: string) => void;
+  readonly reconcileWingNavigation: (next: WingStackNavigationTarget) => void;
   readonly setSortOrder: (sortOrder: BookshelfSortOrder) => void;
   readonly setSelectedCollectionId: (collectionId: string | null) => void;
   readonly saveSeriesDetailScroll: (seriesId: string, scrollY: number) => void;
@@ -86,6 +112,7 @@ function cloneFilterCriteria(
 
 export const useBookshelfUiStateStore = create<BookshelfUiState>((set) => ({
   viewMode: INITIAL_BOOKSHELF_VIEW_MODE,
+  wingNavigation: INITIAL_WING_LIBRARY_NAVIGATION,
   entranceScrollY: 0,
   wingScrollY: 0,
   scrollY: 0,
@@ -162,6 +189,13 @@ export const useBookshelfUiStateStore = create<BookshelfUiState>((set) => ({
       hasSearchDraftEdits: false,
     }));
   },
+  selectL1Stack: () => {},
+  diveIntoL2Stack: () => {},
+  riseToL1Stack: () => {},
+  selectL2Stack: () => {},
+  saveShelfScrollTop: () => {},
+  clearShelfScrollTop: () => {},
+  reconcileWingNavigation: () => {},
   setSortOrder: (sortOrder: BookshelfSortOrder) => {
     set({ sortOrder });
   },
