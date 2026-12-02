@@ -366,14 +366,6 @@ async function getSeriesCardIds(page: Page): Promise<string[]> {
     );
 }
 
-async function getCollectionPillNames(page: Page): Promise<string[]> {
-  return page
-    .getByTestId("collection-pill")
-    .evaluateAll((elements) =>
-      elements.map((el) => el.querySelectorAll("span")[1]?.textContent ?? ""),
-    );
-}
-
 async function getManagerItemNames(page: Page): Promise<string[]> {
   return page
     .getByTestId("collection-manager-item")
@@ -407,8 +399,29 @@ test.describe("SCN-09: カスタム / スマートコレクション基盤・SCR
     await waitForServicesReady(page);
     await enterWingFromEntrance(page);
     await expect(page.getByTestId("bookshelf-series-count")).toHaveText(
-      "全 2 作品 / 2 冊",
+      "2 作品",
     );
+
+    const openMyShelvesL1 = async (): Promise<void> => {
+      await page
+        .locator('[data-testid="quick-rail-item"][data-stack-id="my-shelves"]')
+        .click();
+      await expect(page.getByTestId("library-kinetic-stage")).toHaveAttribute(
+        "data-active-stack-id",
+        "my-shelves",
+      );
+    };
+    const getSubBayTitles = (): Promise<string[]> =>
+      page
+        .getByTestId("library-sub-bay-card")
+        .evaluateAll((nodes) =>
+          nodes.map(
+            (node) =>
+              node.querySelector(".font-bold")?.textContent?.trim() ?? "",
+          ),
+        );
+
+    await openMyShelvesL1();
 
     // 1. 「棚を管理」を開く（初期 0 件）
     await page.getByTestId("bookshelf-manage-collections-button").click();
@@ -470,7 +483,7 @@ test.describe("SCN-09: カスタム / スマートコレクション基盤・SCR
 
     await page.getByTestId("collection-manager-close-button").click();
     await expect(page.getByTestId("collection-manager-modal")).toHaveCount(0);
-    expect(await getCollectionPillNames(page)).toEqual([
+    expect(await getSubBayTitles()).toEqual([
       "週末イッキ読み",
       "Favorite Shelf",
       "あとで読む",
@@ -480,19 +493,21 @@ test.describe("SCN-09: カスタム / スマートコレクション基盤・SCR
     await page.reload();
     await waitForServicesReady(page);
     await enterWingFromEntrance(page);
-    await expect(page.getByTestId("collection-pill")).toHaveCount(3);
-    expect(await getCollectionPillNames(page)).toEqual([
+    await openMyShelvesL1();
+    await expect(page.getByTestId("library-sub-bay-card")).toHaveCount(3);
+    expect(await getSubBayTitles()).toEqual([
       "週末イッキ読み",
       "Favorite Shelf",
       "あとで読む",
     ]);
 
-    // 7. 「あとで読む」に所属データを紐付けた上で選択し、インライン確認付き論理削除を実行
-    const targetPill = page
-      .getByTestId("collection-pill")
+    // 7. 「あとで読む」に所属データを紐付けた上で L2 ダイブし、インライン確認付き論理削除を実行
+    const targetSubBay = page
+      .getByTestId("library-sub-bay-card")
       .filter({ hasText: "あとで読む" });
-    const targetCollectionId =
-      (await targetPill.getAttribute("data-collection-id")) ?? "";
+    const targetL2StackId =
+      (await targetSubBay.getAttribute("data-l2-stack-id")) ?? "";
+    const targetCollectionId = targetL2StackId.replace(/^collection:/, "");
     expect(targetCollectionId.length).toBeGreaterThan(0);
 
     await page.evaluate(async (collectionId) => {
@@ -505,18 +520,27 @@ test.describe("SCN-09: カスタム / スマートコレクション基盤・SCR
     await page.reload();
     await waitForServicesReady(page);
     await enterWingFromEntrance(page);
+    await openMyShelvesL1();
 
-    const reloadedTargetPill = page.locator(
-      `[data-testid="collection-pill"][data-collection-id="${targetCollectionId}"]`,
+    const reloadedTargetSubBay = page.locator(
+      `[data-testid="library-sub-bay-card"][data-l2-stack-id="collection:${targetCollectionId}"]`,
     );
-    await reloadedTargetPill.click();
-    await expect(reloadedTargetPill).toHaveAttribute("aria-pressed", "true");
+    await reloadedTargetSubBay.click();
+    await expect(page.getByTestId("library-kinetic-stage")).toHaveAttribute(
+      "data-layer-depth",
+      "2",
+    );
     await expect(page.getByTestId("bookshelf-series-count")).toHaveText(
-      "絞り込み中: 1 / 全 2 作品（1 / 2 冊）",
+      "1 作品",
     );
     expect(await getSeriesCardIds(page)).toEqual(["s-crud-1"]);
 
-    // 管理モーダルからインライン確認ステップ付き論理削除
+    // 親 L1（マイ書架）へ戻って管理モーダルからインライン確認ステップ付き論理削除
+    await page.getByTestId("breadcrumb-up-level-button").click();
+    await expect(page.getByTestId("library-kinetic-stage")).toHaveAttribute(
+      "data-layer-depth",
+      "1",
+    );
     await page.getByTestId("bookshelf-manage-collections-button").click();
     const deleteTargetRow = page.locator(
       `[data-testid="collection-manager-item"][data-collection-id="${targetCollectionId}"]`,
@@ -532,15 +556,11 @@ test.describe("SCN-09: カスタム / スマートコレクション基盤・SCR
     await expect(page.getByTestId("collection-manager-item")).toHaveCount(2);
     await page.getByTestId("collection-manager-close-button").click();
 
-    // 選択中コレクション削除により「すべて」へ自動復帰
-    await expect(page.getByTestId("collection-pill-all")).toHaveAttribute(
-      "aria-pressed",
-      "true",
-    );
-    await expect(page.getByTestId("bookshelf-series-count")).toHaveText(
-      "全 2 作品 / 2 冊",
-    );
-    expect(await getSeriesCardIds(page)).toHaveLength(2);
+    await expect(page.getByTestId("library-sub-bay-card")).toHaveCount(2);
+    expect(await getSubBayTitles()).toEqual([
+      "週末イッキ読み",
+      "Favorite Shelf",
+    ]);
 
     // Tombstone 検証（collections & seriesCollections の双方に deletedAt !== null が残る）
     const allCollections = await readAllIndexedDbRecords<CollectionRecord>(
@@ -568,8 +588,9 @@ test.describe("SCN-09: カスタム / スマートコレクション基盤・SCR
     await page.reload();
     await waitForServicesReady(page);
     await enterWingFromEntrance(page);
-    await expect(page.getByTestId("collection-pill")).toHaveCount(2);
-    expect(await getCollectionPillNames(page)).toEqual([
+    await openMyShelvesL1();
+    await expect(page.getByTestId("library-sub-bay-card")).toHaveCount(2);
+    expect(await getSubBayTitles()).toEqual([
       "週末イッキ読み",
       "Favorite Shelf",
     ]);
@@ -577,7 +598,7 @@ test.describe("SCN-09: カスタム / スマートコレクション基盤・SCR
     expect(pageErrors).toEqual([]);
   });
 
-  test("(2) SCR-02 SeriesCollectionsModal での複数手動棚所属・その場新規作成・解除 ＆ SCR-01 ピルバー連動・TR-01/05/02b/08/03/09 往復 ＆ popstate 復元", async ({
+  test("(2) SCR-02 SeriesCollectionsModal での複数手動棚所属・その場新規作成・解除 ＆ SCR-01 マイ書架 L1/L2 連動・TR-01/05/02b/08/03/09 往復 ＆ popstate 復元", async ({
     page,
     context,
   }) => {
@@ -687,30 +708,39 @@ test.describe("SCN-09: カスタム / スマートコレクション基盤・SCR
       "殿堂入り",
     );
 
-    // 5. SCR-01 へ復帰（TR-05）→ ピルバー件数バッジ完全一致検証（R1-15）＆絞り込み
+    // 5. SCR-01 へ復帰（TR-05）→ マイ書架 L1 件数完全一致検証 ＆ L2 ダイブ
     await page.getByTestId("series-detail-back-button").click();
     await expect(page).toHaveURL(/\/$/);
     await enterWingFromEntrance(page);
+    await page
+      .locator('[data-testid="quick-rail-item"][data-stack-id="my-shelves"]')
+      .click();
 
-    const masterpiecePill = page.locator(
-      '[data-testid="collection-pill"][data-collection-id="col-masterpiece"]',
+    const masterpieceSubBay = page.locator(
+      '[data-testid="library-sub-bay-card"][data-l2-stack-id="collection:col-masterpiece"]',
     );
-    await expect(masterpiecePill).toContainText("名作棚");
-    await expect(getCollectionPillCountBadge(masterpiecePill)).toHaveText("0");
+    await expect(masterpieceSubBay).toContainText("名作棚");
+    await expect(masterpieceSubBay).toContainText("0 作品");
 
-    const hallOfFamePill = page
-      .getByTestId("collection-pill")
+    const hallOfFameSubBay = page
+      .getByTestId("library-sub-bay-card")
       .filter({ hasText: "殿堂入り" });
-    await expect(getCollectionPillCountBadge(hallOfFamePill)).toHaveText("1");
-    await hallOfFamePill.click();
+    await expect(hallOfFameSubBay).toContainText("1 作品");
+    await hallOfFameSubBay.click();
 
-    await expect(hallOfFamePill).toHaveAttribute("aria-pressed", "true");
+    await expect(page.getByTestId("library-kinetic-stage")).toHaveAttribute(
+      "data-layer-depth",
+      "2",
+    );
+    await expect(page.getByTestId("library-breadcrumb-bar")).toContainText(
+      "殿堂入り",
+    );
     await expect(page.getByTestId("bookshelf-series-count")).toHaveText(
-      "絞り込み中: 1 / 全 3 作品（1 / 3 冊）",
+      "1 作品",
     );
     expect(await getSeriesCardIds(page)).toEqual(["s-sd-1"]);
 
-    // 6. TR-01 -> TR-05 往復 ＆ ブラウザ履歴 popstate (goForward/goBack) で選択コレクションが復元される（R1-23）
+    // 6. TR-01 -> TR-05 往復 ＆ ブラウザ履歴 popstate (goForward/goBack) で L2 選択棚が復元される（R1-23）
     await page
       .locator('[data-testid="series-card"][data-series-id="s-sd-1"]')
       .getByTestId("series-card-open-detail")
@@ -718,9 +748,15 @@ test.describe("SCN-09: カスタム / スマートコレクション基盤・SCR
     await expect(page).toHaveURL(/\/series\/s-sd-1$/);
     await page.getByTestId("series-detail-back-button").click();
     await expect(page).toHaveURL(/\/$/);
-    await expect(hallOfFamePill).toHaveAttribute("aria-pressed", "true");
+    await expect(page.getByTestId("library-kinetic-stage")).toHaveAttribute(
+      "data-layer-depth",
+      "2",
+    );
+    await expect(page.getByTestId("library-breadcrumb-bar")).toContainText(
+      "殿堂入り",
+    );
     await expect(page.getByTestId("bookshelf-series-count")).toHaveText(
-      "絞り込み中: 1 / 全 3 作品（1 / 3 冊）",
+      "1 作品",
     );
     expect(await getSeriesCardIds(page)).toEqual(["s-sd-1"]);
 
@@ -728,13 +764,19 @@ test.describe("SCN-09: カスタム / スマートコレクション基盤・SCR
     await expect(page).toHaveURL(/\/series\/s-sd-1$/);
     await page.goBack();
     await expect(page).toHaveURL(/\/$/);
-    await expect(hallOfFamePill).toHaveAttribute("aria-pressed", "true");
+    await expect(page.getByTestId("library-kinetic-stage")).toHaveAttribute(
+      "data-layer-depth",
+      "2",
+    );
+    await expect(page.getByTestId("library-breadcrumb-bar")).toContainText(
+      "殿堂入り",
+    );
     await expect(page.getByTestId("bookshelf-series-count")).toHaveText(
-      "絞り込み中: 1 / 全 3 作品（1 / 3 冊）",
+      "1 作品",
     );
     expect(await getSeriesCardIds(page)).toEqual(["s-sd-1"]);
 
-    // 7. R1-10: コレクション選択中からの SCR-03 クイック起動（TR-02b）→ TR-08 復帰で選択コレクション＆件数が復元される
+    // 7. R1-10: コレクション L2 からの SCR-03 クイック起動（TR-02b）→ TR-08 復帰で L2 棚＆件数が復元される
     await page
       .locator('[data-testid="series-card"][data-series-id="s-sd-1"]')
       .getByTestId("series-card-quick-read")
@@ -747,20 +789,32 @@ test.describe("SCN-09: カスタム / スマートコレクション基盤・SCR
     );
     await page.keyboard.press("Escape");
     await expect(page).toHaveURL(/\/$/);
-    await expect(hallOfFamePill).toHaveAttribute("aria-pressed", "true");
+    await expect(page.getByTestId("library-kinetic-stage")).toHaveAttribute(
+      "data-layer-depth",
+      "2",
+    );
+    await expect(page.getByTestId("library-breadcrumb-bar")).toContainText(
+      "殿堂入り",
+    );
     await expect(page.getByTestId("bookshelf-series-count")).toHaveText(
-      "絞り込み中: 1 / 全 3 作品（1 / 3 冊）",
+      "1 作品",
     );
     expect(await getSeriesCardIds(page)).toEqual(["s-sd-1"]);
 
-    // 8. TR-03 -> TR-09 往復でも選択コレクションが復元される
+    // 8. TR-03 -> TR-09 往復でも L2 選択棚が復元される
     await page.getByTestId("header-settings-button").click();
     await expect(page).toHaveURL(/\/settings$/);
     await page.getByTestId("settings-back-button").click();
     await expect(page).toHaveURL(/\/$/);
-    await expect(hallOfFamePill).toHaveAttribute("aria-pressed", "true");
+    await expect(page.getByTestId("library-kinetic-stage")).toHaveAttribute(
+      "data-layer-depth",
+      "2",
+    );
+    await expect(page.getByTestId("library-breadcrumb-bar")).toContainText(
+      "殿堂入り",
+    );
     await expect(page.getByTestId("bookshelf-series-count")).toHaveText(
-      "絞り込み中: 1 / 全 3 作品（1 / 3 冊）",
+      "1 作品",
     );
     expect(await getSeriesCardIds(page)).toEqual(["s-sd-1"]);
 
@@ -1124,6 +1178,13 @@ test.describe("SCN-09: カスタム / スマートコレクション基盤・SCR
     await page.reload();
     await waitForServicesReady(page);
     await enterWingFromEntrance(page);
+    await page
+      .locator('[data-testid="quick-rail-item"][data-stack-id="my-shelves"]')
+      .click();
+    await expect(page.getByTestId("library-kinetic-stage")).toHaveAttribute(
+      "data-active-stack-id",
+      "my-shelves",
+    );
 
     const bookshelfMain = page.getByTestId("bookshelf-main-content");
     const manageBtn = page.getByTestId("bookshelf-manage-collections-button");

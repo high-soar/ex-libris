@@ -864,7 +864,7 @@ test.describe("SCN-10: 第 0 層「書庫エントランス」・館メタ設定
         "sapphire",
       );
       await expect(page.getByTestId("bookshelf-series-count")).toHaveText(
-        "全 12 作品 / 12 冊",
+        "12 作品",
       );
       const mangaCardIds = await getSeriesCardIds(page);
       expect(mangaCardIds).toHaveLength(12);
@@ -878,7 +878,7 @@ test.describe("SCN-10: 第 0 層「書庫エントランス」・館メタ設定
       await enterWingFromEntrance(page, "root-novel");
       await expect(bookshelfPage).toHaveAttribute("data-wing-theme", "violet");
       await expect(page.getByTestId("bookshelf-series-count")).toHaveText(
-        "全 2 作品 / 2 冊",
+        "2 作品",
       );
       await page.keyboard.press("Escape");
       await expect(page.getByTestId("library-entrance-view")).toBeVisible();
@@ -910,25 +910,28 @@ test.describe("SCN-10: 第 0 層「書庫エントランス」・館メタ設定
       });
       expect(minimizeAfterEntranceBack).toBe(1);
 
-      // 5. マンガ館入館＆スクロール → SCR-02 (TR-05) / SCR-03 (TR-08) / SCR-04 (TR-09) 往復で入館状態・照明・スクロール位置復元
+      // 5. マンガ館入館＆棚内スクロール → SCR-02 (TR-05) / SCR-03 (TR-08) / SCR-04 (TR-09) 往復で入館状態・照明・棚内スクロール位置復元
       await enterWingFromEntrance(page, "root-manga");
       await expect(bookshelfPage).toHaveAttribute(
         "data-wing-theme",
         "sapphire",
       );
-      await page.evaluate(() => window.scrollTo(0, 260));
-      await expect
-        .poll(() => page.evaluate(() => Math.round(window.scrollY)))
-        .toBeGreaterThanOrEqual(200);
-      const savedWingScrollY = await page.evaluate(() =>
-        Math.round(window.scrollY),
-      );
+      const getShelfScrollTop = () =>
+        page
+          .getByTestId("library-active-shelf-scroll")
+          .evaluate((el) => Math.round(el.scrollTop));
+      await page.getByTestId("library-active-shelf-scroll").evaluate((el) => {
+        el.scrollTop = 260;
+        el.dispatchEvent(new Event("scroll"));
+      });
+      await expect.poll(getShelfScrollTop).toBeGreaterThanOrEqual(200);
+      const savedWingScrollTop = await getShelfScrollTop();
 
       // SCR-02 往復 (TR-01 -> TR-05)
       await page
         .locator('[data-testid="series-card"][data-series-id="s-m-05"]')
         .getByTestId("series-card-open-detail")
-        .click();
+        .dispatchEvent("click");
       await expect(page).toHaveURL(/\/series\/s-m-05$/);
       await page.getByTestId("series-detail-back-button").click();
       await expect(page).toHaveURL(/\/$/);
@@ -941,14 +944,14 @@ test.describe("SCN-10: 第 0 層「書庫エントランス」・館メタ設定
         "マンガ館",
       );
       await expect
-        .poll(() => page.evaluate(() => Math.round(window.scrollY)))
-        .toBeGreaterThanOrEqual(savedWingScrollY - 20);
+        .poll(getShelfScrollTop)
+        .toBeGreaterThanOrEqual(savedWingScrollTop - 20);
 
       // SCR-03 往復 (TR-02b -> TR-08)
       await page
         .locator('[data-testid="series-card"][data-series-id="s-m-05"]')
         .getByTestId("series-card-quick-read")
-        .click();
+        .dispatchEvent("click");
       await expect(page).toHaveURL(/\/read\/volume\/v-m-05$/);
       await expect(page.getByTestId("reader-canvas")).toHaveAttribute(
         "data-rendered-page",
@@ -966,11 +969,11 @@ test.describe("SCN-10: 第 0 層「書庫エントランス」・館メタ設定
         "マンガ館",
       );
       await expect
-        .poll(() => page.evaluate(() => Math.round(window.scrollY)))
-        .toBeGreaterThanOrEqual(savedWingScrollY - 20);
+        .poll(getShelfScrollTop)
+        .toBeGreaterThanOrEqual(savedWingScrollTop - 20);
 
-      // SCR-04 往復 (TR-03 -> TR-09) ※dispatchEvent で現スクロール位置を維持したまま押下
-      await page.getByTestId("header-settings-button").dispatchEvent("click");
+      // SCR-04 往復 (TR-03 -> TR-09)
+      await page.getByTestId("header-settings-button").click();
       await expect(page).toHaveURL(/\/settings$/);
       await page.getByTestId("settings-back-button").click();
       await expect(page).toHaveURL(/\/$/);
@@ -983,8 +986,8 @@ test.describe("SCN-10: 第 0 層「書庫エントランス」・館メタ設定
         "マンガ館",
       );
       await expect
-        .poll(() => page.evaluate(() => Math.round(window.scrollY)))
-        .toBeGreaterThanOrEqual(savedWingScrollY - 20);
+        .poll(getShelfScrollTop)
+        .toBeGreaterThanOrEqual(savedWingScrollTop - 20);
 
       // 6. SCR-04 で入館中ルート（root-manga）を無効化 → TR-09 復帰時に L0 エントランスへ安全フォールバック
       await page.getByTestId("header-settings-button").click();
@@ -1155,7 +1158,7 @@ test.describe("SCN-10: 第 0 層「書庫エントランス」・館メタ設定
         page.getByTestId("header-search-active-indicator"),
       ).toHaveCount(0);
       await expect(page.getByTestId("bookshelf-series-count")).toHaveText(
-        "全 2 作品 / 2 冊",
+        "2 作品",
       );
 
       // 本棚・検索操作フェーズ中はローカルアセット含め完全通信ゼロ

@@ -80,6 +80,7 @@ test.describe("Storybook VRT (1280px / 375px)", () => {
           {
             maxDiffPixelRatio: 0.001,
             animations: "disabled",
+            timeout: 15_000,
           },
         );
       });

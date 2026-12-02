@@ -1177,10 +1177,14 @@ test.describe("SCN-07: 書誌自動名寄せ・SCR-02候補再検索/手動編�
     await enterWingFromEntrance(page);
     await page.getByTestId("header-sync-drive-button").click();
     await expect(page.getByTestId("bookshelf-series-count")).toHaveText(
-      "全 1 作品 / 2 冊",
+      "1 作品",
       { timeout: 15_000 },
     );
     await expect(page.getByTestId("series-card")).toHaveCount(1);
+    await expect(page.getByTestId("series-card").first()).toContainText(
+      "全 2 巻",
+      { timeout: 15_000 },
+    );
 
     await page.getByTestId("series-card-open-detail").click();
     await expect(page).toHaveURL(/\/series\/.+/);
