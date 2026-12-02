@@ -81,6 +81,128 @@ function formatStackSummaryCount(
     : `${stack.children.length} 棚`;
 }
 
+function ActiveStackHeader({
+  stack,
+  countLabel,
+  sortOrder,
+  manageButtonRef,
+  onChangeSortOrder,
+  onOpenManageCollections,
+}: {
+  readonly stack: LibraryL1Stack | LibrarySubBayItem;
+  readonly countLabel: string;
+  readonly sortOrder: BookshelfSortOrder;
+  readonly manageButtonRef?: RefObject<HTMLButtonElement | null>;
+  readonly onChangeSortOrder: (sortOrder: BookshelfSortOrder) => void;
+  readonly onOpenManageCollections: () => void;
+}): ReactNode {
+  return (
+    <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-800/90 bg-slate-950/75 px-3.5 py-2.5 sm:px-5">
+      <div className="min-w-0 flex-1">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="brass-plaque rounded px-1.5 py-0.5 font-mono text-[10px]">
+            {stack.code}
+          </span>
+          <h2 className="truncate text-sm font-bold text-slate-100 sm:text-base">
+            {stack.title}
+          </h2>
+          <span
+            data-testid="bookshelf-series-count"
+            className="shrink-0 rounded-full border border-[#d9a05b]/30 bg-[#d9a05b]/10 px-2 py-0.5 font-mono text-[11px] font-medium text-amber-200"
+          >
+            {countLabel}
+          </span>
+        </div>
+        <p className="mt-0.5 truncate text-[11px] text-slate-400">
+          {stack.subtitle}
+        </p>
+      </div>
+
+      {stack.kind === "books" && (
+        <label className="flex shrink-0 items-center gap-1.5 text-[11px] font-medium text-slate-300">
+          <span className="sr-only">並び順</span>
+          <select
+            data-testid="bookshelf-sort-select"
+            aria-label="並び順"
+            value={sortOrder}
+            onChange={(event) =>
+              onChangeSortOrder(event.currentTarget.value as BookshelfSortOrder)
+            }
+            className="rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 text-xs font-medium text-slate-100 focus:border-[#d9a05b] focus:outline-none"
+          >
+            {SORT_OPTIONS.map((option) => (
+              <option key={option.value} value={option.value}>
+                {option.label}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+
+      {stack.kind === "directory" &&
+        stack.id === "my-shelves" &&
+        stack.children.length > 0 && (
+          <button
+            ref={manageButtonRef}
+            type="button"
+            data-testid="bookshelf-manage-collections-button"
+            onClick={onOpenManageCollections}
+            className="brass-plaque-dark shrink-0 touch-manipulation rounded-lg px-2.5 py-1 text-xs font-medium transition-all hover:brightness-125 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#d9a05b]/70"
+          >
+            棚を管理
+          </button>
+        )}
+    </header>
+  );
+}
+
+function WaitingStackContent({
+  stack,
+  countLabel,
+  onSelectStack,
+}: {
+  readonly stack: LibraryL1Stack | LibrarySubBayItem;
+  readonly countLabel: string;
+  readonly onSelectStack: (stackId: string) => void;
+}): ReactNode {
+  return (
+    <>
+      <div
+        inert={true}
+        className="pointer-events-none flex min-h-0 flex-1 flex-col opacity-15"
+      >
+        <div className="border-b border-slate-800/80 px-4 py-3">
+          <span className="font-mono text-[10px] text-amber-200/70">
+            {stack.code}
+          </span>
+          <p className="truncate text-sm font-bold text-slate-200">
+            {stack.title}
+          </p>
+        </div>
+      </div>
+
+      <button
+        type="button"
+        data-testid="library-stack-side-panel"
+        data-stack-id={stack.id}
+        aria-label={`書架「${stack.title}」へ切り替え`}
+        onClick={() => onSelectStack(stack.id)}
+        className="stack-side-panel cursor-pointer touch-manipulation focus:outline-none focus-visible:ring-2 focus-visible:ring-[#d9a05b]/70"
+      >
+        <span className="brass-plaque rounded px-2 py-0.5 font-mono text-[10px]">
+          {stack.code}
+        </span>
+        <span className="mt-3 max-w-full truncate text-sm font-bold text-slate-100">
+          {stack.title}
+        </span>
+        <span className="mt-1 font-mono text-[11px] text-amber-200/80">
+          {countLabel}
+        </span>
+      </button>
+    </>
+  );
+}
+
 function ActiveBooksEmptyState({
   stack,
   depth,
@@ -393,64 +515,14 @@ export function LibraryKineticStage({
 
                 {isActive ? (
                   <div className="flex min-h-0 flex-1 flex-col">
-                    <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-800/90 bg-slate-950/75 px-3.5 py-2.5 sm:px-5">
-                      <div className="min-w-0 flex-1">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="brass-plaque rounded px-1.5 py-0.5 font-mono text-[10px]">
-                            {stack.code}
-                          </span>
-                          <h2 className="truncate text-sm font-bold text-slate-100 sm:text-base">
-                            {stack.title}
-                          </h2>
-                          <span
-                            data-testid="bookshelf-series-count"
-                            className="shrink-0 rounded-full border border-[#d9a05b]/30 bg-[#d9a05b]/10 px-2 py-0.5 font-mono text-[11px] font-medium text-amber-200"
-                          >
-                            {countLabel}
-                          </span>
-                        </div>
-                        <p className="mt-0.5 truncate text-[11px] text-slate-400">
-                          {stack.subtitle}
-                        </p>
-                      </div>
-
-                      {stack.kind === "books" && (
-                        <label className="flex shrink-0 items-center gap-1.5 text-[11px] font-medium text-slate-300">
-                          <span className="sr-only">並び順</span>
-                          <select
-                            data-testid="bookshelf-sort-select"
-                            aria-label="並び順"
-                            value={sortOrder}
-                            onChange={(event) =>
-                              onChangeSortOrder(
-                                event.currentTarget.value as BookshelfSortOrder,
-                              )
-                            }
-                            className="rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 text-xs font-medium text-slate-100 focus:border-[#d9a05b] focus:outline-none"
-                          >
-                            {SORT_OPTIONS.map((option) => (
-                              <option key={option.value} value={option.value}>
-                                {option.label}
-                              </option>
-                            ))}
-                          </select>
-                        </label>
-                      )}
-
-                      {stack.kind === "directory" &&
-                        stack.id === "my-shelves" &&
-                        stack.children.length > 0 && (
-                          <button
-                            ref={manageButtonRef}
-                            type="button"
-                            data-testid="bookshelf-manage-collections-button"
-                            onClick={onOpenManageCollections}
-                            className="brass-plaque-dark shrink-0 touch-manipulation rounded-lg px-2.5 py-1 text-xs font-medium transition-all hover:brightness-125 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#d9a05b]/70"
-                          >
-                            棚を管理
-                          </button>
-                        )}
-                    </header>
+                    <ActiveStackHeader
+                      stack={stack}
+                      countLabel={countLabel}
+                      sortOrder={sortOrder}
+                      manageButtonRef={manageButtonRef}
+                      onChangeSortOrder={onChangeSortOrder}
+                      onOpenManageCollections={onOpenManageCollections}
+                    />
 
                     <div
                       ref={scrollContainerRef}
@@ -501,40 +573,11 @@ export function LibraryKineticStage({
                     </div>
                   </div>
                 ) : (
-                  <>
-                    <div
-                      inert={true}
-                      className="pointer-events-none flex min-h-0 flex-1 flex-col opacity-15"
-                    >
-                      <div className="border-b border-slate-800/80 px-4 py-3">
-                        <span className="font-mono text-[10px] text-amber-200/70">
-                          {stack.code}
-                        </span>
-                        <p className="truncate text-sm font-bold text-slate-200">
-                          {stack.title}
-                        </p>
-                      </div>
-                    </div>
-
-                    <button
-                      type="button"
-                      data-testid="library-stack-side-panel"
-                      data-stack-id={stack.id}
-                      aria-label={`書架「${stack.title}」へ切り替え`}
-                      onClick={() => onSelectStack(stack.id)}
-                      className="stack-side-panel cursor-pointer touch-manipulation focus:outline-none focus-visible:ring-2 focus-visible:ring-[#d9a05b]/70"
-                    >
-                      <span className="brass-plaque rounded px-2 py-0.5 font-mono text-[10px]">
-                        {stack.code}
-                      </span>
-                      <span className="mt-3 max-w-full truncate text-sm font-bold text-slate-100">
-                        {stack.title}
-                      </span>
-                      <span className="mt-1 font-mono text-[11px] text-amber-200/80">
-                        {countLabel}
-                      </span>
-                    </button>
-                  </>
+                  <WaitingStackContent
+                    stack={stack}
+                    countLabel={countLabel}
+                    onSelectStack={onSelectStack}
+                  />
                 )}
               </div>
             </section>
