@@ -90,6 +90,8 @@ related_tests:
   - src/shared/bookshelf/bookshelfSearchEngine.test.ts
   - src/shared/bookshelf/collectionFilterCodec.test.ts
   - src/shared/bookshelf/collectionEvaluation.test.ts
+  - src/shared/bookshelf/kineticStageMath.test.ts
+  - src/shared/bookshelf/libraryStackModel.test.ts
   - src/shared/bookshelf/seriesOrdering.test.ts
   - src/shared/bookshelf/wingTheme.test.ts
   - src/shared/constants/app.test.ts
