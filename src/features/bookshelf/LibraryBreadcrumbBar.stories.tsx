@@ -19,6 +19,8 @@ const meta: Meta<typeof LibraryBreadcrumbBar> = {
     wingIcon: "📚",
     wingName: "マンガ館",
     onReturnToEntrance: () => {},
+    onRiseToWingRoot: () => {},
+    onRiseToL1: () => {},
   },
 };
 
@@ -28,6 +30,23 @@ type Story = StoryObj<typeof LibraryBreadcrumbBar>;
 /** 館内表示時のパンくずナビゲーションバー */
 export const WingMode: Story = {
   name: "館内表示",
+};
+
+/** 館内 L1 大書架表示時のパンくずナビゲーションバー */
+export const WingL1Mode: Story = {
+  name: "館内 L1 書架表示",
+  args: {
+    activeL1Title: "閲覧デスク",
+  },
+};
+
+/** 館内 L2 詳細棚表示時のパンくずナビゲーションバー（上へボタン付き） */
+export const WingL2Mode: Story = {
+  name: "館内 L2 詳細棚表示",
+  args: {
+    activeL1Title: "ジャンル書架",
+    activeL2Title: "ファンタジー",
+  },
 };
 
 /** 全館横断絞り込み表示時のパンくずナビゲーションバー */

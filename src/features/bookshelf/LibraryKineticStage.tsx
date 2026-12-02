@@ -1,0 +1,633 @@
+import {
+  type MouseEvent,
+  type PointerEvent,
+  type ReactNode,
+  type RefObject,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
+import {
+  computeStackTransform,
+  evaluateHorizontalSwipeDelta,
+} from "../../shared/bookshelf/kineticStageMath";
+import type {
+  LibraryBooksStack,
+  LibraryL1Stack,
+  LibraryL1StackId,
+  LibrarySubBayItem,
+} from "../../shared/bookshelf/libraryStackModel";
+import type { BookshelfSortOrder } from "./bookshelfViewModel";
+import { LibraryDirectoryBayList } from "./LibraryDirectoryBayList";
+import { SeriesGridSection } from "./SeriesGridSection";
+
+export interface LibraryKineticStageProps {
+  readonly depth: 1 | 2;
+  readonly visibleStacks: readonly (LibraryL1Stack | LibrarySubBayItem)[];
+  readonly activeIndex: number;
+  readonly sortOrder: BookshelfSortOrder;
+  readonly hasActiveFilter?: boolean;
+  readonly savedScrollTop?: number;
+  readonly prefersReducedMotion?: boolean;
+  readonly isTabletOrWider?: boolean;
+  readonly manageButtonRef?: RefObject<HTMLButtonElement | null>;
+  readonly brokenCollectionEditButtonRef?: RefObject<HTMLButtonElement | null>;
+  readonly onSelectStack: (stackId: string) => void;
+  readonly onStepStack: (delta: -1 | 1) => void;
+  readonly onDiveIntoSubBay: (
+    parentStackId: LibraryL1StackId,
+    l2StackId: string,
+  ) => void;
+  readonly onRiseToL1: () => void;
+  readonly onChangeSortOrder: (sortOrder: BookshelfSortOrder) => void;
+  readonly onOpenDetail: (seriesId: string) => void;
+  readonly onQuickRead: (seriesId: string, volumeId: string) => void;
+  readonly onOpenManageCollections: () => void;
+  readonly onEditBrokenSmartCollection?: (collectionId: string) => void;
+  readonly onClearFilter?: () => void;
+  readonly onShelfScrollTopChange?: (scrollTop: number) => void;
+}
+
+const SORT_OPTIONS: readonly {
+  readonly value: BookshelfSortOrder;
+  readonly label: string;
+}[] = [
+  { value: "lastReadDesc", label: "最近読んだ順" },
+  { value: "addedDesc", label: "追加日順" },
+  { value: "titleAsc", label: "五十音順（あ→ん）" },
+  { value: "titleDesc", label: "五十音逆順（ん→あ）" },
+  { value: "authorAsc", label: "作者順（あ→ん）" },
+  { value: "volumeCountDesc", label: "巻数が多い順" },
+];
+
+interface PointerStartState {
+  readonly pointerId: number;
+  readonly startX: number;
+  readonly startY: number;
+}
+
+function isSwipeExcludedTarget(target: EventTarget): boolean {
+  return (
+    (target as Element).closest("select, input, textarea, option") !== null
+  );
+}
+
+function formatStackSummaryCount(
+  stack: LibraryL1Stack | LibrarySubBayItem,
+): string {
+  return stack.kind === "books"
+    ? `${stack.items.length} 作品`
+    : `${stack.children.length} 棚`;
+}
+
+function ActiveStackHeader({
+  stack,
+  countLabel,
+  sortOrder,
+  manageButtonRef,
+  onChangeSortOrder,
+  onOpenManageCollections,
+}: {
+  readonly stack: LibraryL1Stack | LibrarySubBayItem;
+  readonly countLabel: string;
+  readonly sortOrder: BookshelfSortOrder;
+  readonly manageButtonRef?: RefObject<HTMLButtonElement | null>;
+  readonly onChangeSortOrder: (sortOrder: BookshelfSortOrder) => void;
+  readonly onOpenManageCollections: () => void;
+}): ReactNode {
+  return (
+    <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-800/90 bg-slate-950/75 px-3.5 py-2.5 sm:px-5">
+      <div className="min-w-0 flex-1">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="brass-plaque rounded px-1.5 py-0.5 font-mono text-[10px]">
+            {stack.code}
+          </span>
+          <h2 className="truncate text-sm font-bold text-slate-100 sm:text-base">
+            {stack.title}
+          </h2>
+          <span
+            data-testid="bookshelf-series-count"
+            className="shrink-0 rounded-full border border-[#d9a05b]/30 bg-[#d9a05b]/10 px-2 py-0.5 font-mono text-[11px] font-medium text-amber-200"
+          >
+            {countLabel}
+          </span>
+        </div>
+        <p className="mt-0.5 truncate text-[11px] text-slate-400">
+          {stack.subtitle}
+        </p>
+      </div>
+
+      {stack.kind === "books" && (
+        <label className="flex shrink-0 items-center gap-1.5 text-[11px] font-medium text-slate-300">
+          <span className="sr-only">並び順</span>
+          <select
+            data-testid="bookshelf-sort-select"
+            aria-label="並び順"
+            value={sortOrder}
+            onChange={(event) =>
+              onChangeSortOrder(event.currentTarget.value as BookshelfSortOrder)
+            }
+            className="rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 text-xs font-medium text-slate-100 focus:border-[#d9a05b] focus:outline-none"
+          >
+            {SORT_OPTIONS.map((option) => (
+              <option key={option.value} value={option.value}>
+                {option.label}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+
+      {stack.kind === "directory" &&
+        stack.id === "my-shelves" &&
+        stack.children.length > 0 && (
+          <button
+            ref={manageButtonRef}
+            type="button"
+            data-testid="bookshelf-manage-collections-button"
+            onClick={onOpenManageCollections}
+            className="brass-plaque-dark shrink-0 touch-manipulation rounded-lg px-2.5 py-1 text-xs font-medium transition-all hover:brightness-125 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#d9a05b]/70"
+          >
+            棚を管理
+          </button>
+        )}
+    </header>
+  );
+}
+
+function WaitingStackContent({
+  stack,
+  countLabel,
+  onSelectStack,
+}: {
+  readonly stack: LibraryL1Stack | LibrarySubBayItem;
+  readonly countLabel: string;
+  readonly onSelectStack: (stackId: string) => void;
+}): ReactNode {
+  return (
+    <>
+      <div
+        inert={true}
+        className="pointer-events-none flex min-h-0 flex-1 flex-col opacity-15"
+      >
+        <div className="border-b border-slate-800/80 px-4 py-3">
+          <span className="font-mono text-[10px] text-amber-200/70">
+            {stack.code}
+          </span>
+          <p className="truncate text-sm font-bold text-slate-200">
+            {stack.title}
+          </p>
+        </div>
+      </div>
+
+      <button
+        type="button"
+        data-testid="library-stack-side-panel"
+        data-stack-id={stack.id}
+        aria-label={`書架「${stack.title}」へ切り替え`}
+        onClick={() => onSelectStack(stack.id)}
+        className="stack-side-panel cursor-pointer touch-manipulation focus:outline-none focus-visible:ring-2 focus-visible:ring-[#d9a05b]/70"
+      >
+        <span className="brass-plaque rounded px-2 py-0.5 font-mono text-[10px]">
+          {stack.code}
+        </span>
+        <span className="mt-3 max-w-full truncate text-sm font-bold text-slate-100">
+          {stack.title}
+        </span>
+        <span className="mt-1 font-mono text-[11px] text-amber-200/80">
+          {countLabel}
+        </span>
+      </button>
+    </>
+  );
+}
+
+function ActiveBooksEmptyState({
+  stack,
+  depth,
+  hasActiveFilter,
+  manageButtonRef,
+  brokenCollectionEditButtonRef,
+  onEditBrokenSmartCollection,
+  onClearFilter,
+  onOpenManageCollections,
+  onRiseToL1,
+}: {
+  readonly stack: LibraryBooksStack;
+  readonly depth: 1 | 2;
+  readonly hasActiveFilter: boolean;
+  readonly manageButtonRef?: RefObject<HTMLButtonElement | null>;
+  readonly brokenCollectionEditButtonRef?: RefObject<HTMLButtonElement | null>;
+  readonly onEditBrokenSmartCollection?: (collectionId: string) => void;
+  readonly onClearFilter?: () => void;
+  readonly onOpenManageCollections: () => void;
+  readonly onRiseToL1: () => void;
+}): ReactNode {
+  const collectionMeta = stack.collectionMeta;
+
+  if (collectionMeta?.isBrokenSmartFilter === true) {
+    return (
+      <div
+        data-testid="bookshelf-filter-empty-state"
+        className="mx-auto my-8 flex max-w-md flex-col items-center gap-3 rounded-2xl border border-rose-500/35 bg-rose-950/25 px-6 py-7 text-center"
+      >
+        <p className="text-sm font-semibold text-rose-200">
+          このスマート棚の検索条件が破損しています
+        </p>
+        <p className="text-xs leading-relaxed text-slate-300">
+          条件を再編集すると、一致する作品をこの棚へ復元できます。
+        </p>
+        <div className="flex flex-wrap items-center justify-center gap-2">
+          <button
+            ref={brokenCollectionEditButtonRef}
+            type="button"
+            data-testid="bookshelf-broken-collection-edit-button"
+            onClick={() =>
+              onEditBrokenSmartCollection?.(collectionMeta.collectionId)
+            }
+            className="brass-plaque touch-manipulation rounded-xl px-4 py-2 text-xs transition-all hover:brightness-110"
+          >
+            条件を編集
+          </button>
+          <button
+            type="button"
+            data-testid="bookshelf-filter-empty-show-all-button"
+            onClick={onRiseToL1}
+            className="touch-manipulation rounded-xl border border-slate-700 bg-slate-800 px-4 py-2 text-xs font-medium text-slate-100 transition-colors hover:bg-slate-700"
+          >
+            親書架へ戻る
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  if (hasActiveFilter) {
+    return (
+      <div
+        data-testid="bookshelf-filter-empty-state"
+        className="mx-auto my-8 flex max-w-md flex-col items-center gap-3 rounded-2xl border border-slate-800 bg-slate-950/70 px-6 py-7 text-center"
+      >
+        <p className="text-sm font-semibold text-slate-100">
+          絞り込み条件に一致する作品がありません
+        </p>
+        <p className="text-xs leading-relaxed text-slate-400">
+          条件を解除するか、親書架へ戻って別の棚を開いてください。
+        </p>
+        <div className="flex flex-wrap items-center justify-center gap-2">
+          <button
+            type="button"
+            data-testid="bookshelf-filter-empty-clear-button"
+            onClick={onClearFilter}
+            className="brass-plaque touch-manipulation rounded-xl px-4 py-2 text-xs transition-all hover:brightness-110"
+          >
+            絞り込みを解除
+          </button>
+          {depth === 2 && (
+            <button
+              type="button"
+              data-testid="bookshelf-filter-empty-show-all-button"
+              onClick={onRiseToL1}
+              className="touch-manipulation rounded-xl border border-slate-700 bg-slate-800 px-4 py-2 text-xs font-medium text-slate-100 transition-colors hover:bg-slate-700"
+            >
+              親書架へ戻る
+            </button>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  if (collectionMeta !== undefined) {
+    return (
+      <div
+        data-testid="bookshelf-filter-empty-state"
+        className="mx-auto my-8 flex max-w-md flex-col items-center gap-3 rounded-2xl border border-slate-800 bg-slate-950/70 px-6 py-7 text-center"
+      >
+        <p className="text-sm font-semibold text-slate-100">
+          この館に登録されている作品がありません
+        </p>
+        <p className="text-xs leading-relaxed text-slate-400">
+          作品詳細から棚へ追加するか、棚の管理から条件を確認してください。
+        </p>
+        <div className="flex flex-wrap items-center justify-center gap-2">
+          <button
+            ref={manageButtonRef}
+            type="button"
+            data-testid="bookshelf-manage-collections-button"
+            onClick={onOpenManageCollections}
+            className="brass-plaque touch-manipulation rounded-xl px-4 py-2 text-xs transition-all hover:brightness-110"
+          >
+            棚を管理
+          </button>
+          <button
+            type="button"
+            data-testid="bookshelf-filter-empty-show-all-button"
+            onClick={onRiseToL1}
+            className="touch-manipulation rounded-xl border border-slate-700 bg-slate-800 px-4 py-2 text-xs font-medium text-slate-100 transition-colors hover:bg-slate-700"
+          >
+            親書架へ戻る
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div
+      data-testid="bookshelf-filter-empty-state"
+      className="mx-auto my-8 flex max-w-md flex-col items-center gap-2 rounded-2xl border border-slate-800 bg-slate-950/70 px-6 py-7 text-center"
+    >
+      <p className="text-xs text-slate-400">表示できる作品がありません。</p>
+    </div>
+  );
+}
+
+export function LibraryKineticStage({
+  depth,
+  visibleStacks,
+  activeIndex,
+  sortOrder,
+  hasActiveFilter = false,
+  savedScrollTop = 0,
+  prefersReducedMotion = false,
+  isTabletOrWider,
+  manageButtonRef,
+  brokenCollectionEditButtonRef,
+  onSelectStack,
+  onStepStack,
+  onDiveIntoSubBay,
+  onRiseToL1,
+  onChangeSortOrder,
+  onOpenDetail,
+  onQuickRead,
+  onOpenManageCollections,
+  onEditBrokenSmartCollection,
+  onClearFilter,
+  onShelfScrollTopChange,
+}: LibraryKineticStageProps): ReactNode {
+  const [viewportIsTablet, setViewportIsTablet] = useState<boolean>(() =>
+    typeof window.matchMedia === "function"
+      ? window.matchMedia("(min-width: 768px)").matches
+      : false,
+  );
+  const resolvedIsTabletOrWider = isTabletOrWider ?? viewportIsTablet;
+
+  useEffect(() => {
+    if (
+      isTabletOrWider !== undefined ||
+      typeof window.matchMedia !== "function"
+    ) {
+      return;
+    }
+    const queryList = window.matchMedia("(min-width: 768px)");
+    const handleChange = () => {
+      setViewportIsTablet(queryList.matches);
+    };
+    queryList.addEventListener("change", handleChange);
+    return () => {
+      queryList.removeEventListener("change", handleChange);
+    };
+  }, [isTabletOrWider]);
+
+  const prevDepthRef = useRef<1 | 2>(depth);
+  const [layerAnimClass, setLayerAnimClass] = useState<string>("");
+
+  useEffect(() => {
+    if (prevDepthRef.current === depth) {
+      return;
+    }
+    const nextAnimClass =
+      depth === 2 ? "anim-dive-in-start" : "anim-rise-in-start";
+    prevDepthRef.current = depth;
+    if (prefersReducedMotion) {
+      setLayerAnimClass("");
+      return;
+    }
+    setLayerAnimClass(nextAnimClass);
+    const frameId = window.requestAnimationFrame(() => {
+      setLayerAnimClass("");
+    });
+    return () => {
+      window.cancelAnimationFrame(frameId);
+    };
+  }, [depth, prefersReducedMotion]);
+
+  const activeStack = visibleStacks[activeIndex];
+  const activeShelfKey =
+    activeStack !== undefined ? `${depth}:${activeStack.id}` : "";
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const lastReportedScrollRef = useRef<{
+    readonly shelfKey: string;
+    readonly scrollTop: number;
+  } | null>(null);
+
+  useLayoutEffect(() => {
+    const container = scrollContainerRef.current;
+    if (container === null) {
+      return;
+    }
+    const lastReported = lastReportedScrollRef.current;
+    if (
+      lastReported !== null &&
+      lastReported.shelfKey === activeShelfKey &&
+      lastReported.scrollTop === savedScrollTop
+    ) {
+      return;
+    }
+    lastReportedScrollRef.current = null;
+    container.scrollTop = savedScrollTop;
+  }, [activeShelfKey, savedScrollTop]);
+
+  const pointerStartRef = useRef<PointerStartState | null>(null);
+  const suppressNextClickRef = useRef<boolean>(false);
+
+  if (activeStack === undefined) {
+    return null;
+  }
+
+  const handlePointerDown = (event: PointerEvent<HTMLDivElement>) => {
+    suppressNextClickRef.current = false;
+    if (isSwipeExcludedTarget(event.target)) {
+      pointerStartRef.current = null;
+      return;
+    }
+    pointerStartRef.current = {
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      startY: event.clientY,
+    };
+  };
+
+  const handlePointerUp = (event: PointerEvent<HTMLDivElement>) => {
+    const start = pointerStartRef.current;
+    if (start === null || start.pointerId !== event.pointerId) {
+      return;
+    }
+    pointerStartRef.current = null;
+    const delta = evaluateHorizontalSwipeDelta(
+      event.clientX - start.startX,
+      event.clientY - start.startY,
+    );
+    if (delta !== 0) {
+      suppressNextClickRef.current = true;
+      onStepStack(delta);
+    }
+  };
+
+  const handlePointerCancel = () => {
+    pointerStartRef.current = null;
+  };
+
+  const handleClickCapture = (event: MouseEvent<HTMLDivElement>) => {
+    if (suppressNextClickRef.current) {
+      suppressNextClickRef.current = false;
+      event.preventDefault();
+      event.stopPropagation();
+    }
+  };
+
+  return (
+    <div
+      data-testid="library-kinetic-stage"
+      data-layer-depth={depth}
+      data-active-stack-id={activeStack.id}
+      data-reduced-motion={String(prefersReducedMotion)}
+      onPointerDown={handlePointerDown}
+      onPointerUp={handlePointerUp}
+      onPointerCancel={handlePointerCancel}
+      onClickCapture={handleClickCapture}
+      className="library-stage min-h-0 flex-1"
+    >
+      <div aria-hidden="true" className="floor-rails" />
+
+      <div
+        className={`stacks-layer ${layerAnimClass}`.trim()}
+        data-testid="library-stacks-layer"
+      >
+        {visibleStacks.map((stack, index) => {
+          const offset = index - activeIndex;
+          const pos = computeStackTransform(offset, resolvedIsTabletOrWider);
+          const isActive = offset === 0;
+          const countLabel = formatStackSummaryCount(stack);
+
+          return (
+            <section
+              key={stack.id}
+              data-testid="library-stack-unit"
+              data-stack-id={stack.id}
+              data-rel={pos.rel}
+              aria-label={stack.title}
+              className="stack-unit"
+              style={{
+                transform: pos.transform,
+                opacity: pos.opacity,
+                zIndex: pos.zIndex,
+                filter: pos.filter,
+              }}
+            >
+              <div className="stack-front">
+                <div aria-hidden="true" className="stack-top-light" />
+
+                {isActive ? (
+                  <div className="flex min-h-0 flex-1 flex-col">
+                    <ActiveStackHeader
+                      stack={stack}
+                      countLabel={countLabel}
+                      sortOrder={sortOrder}
+                      manageButtonRef={manageButtonRef}
+                      onChangeSortOrder={onChangeSortOrder}
+                      onOpenManageCollections={onOpenManageCollections}
+                    />
+
+                    <div
+                      ref={scrollContainerRef}
+                      data-testid="library-active-shelf-scroll"
+                      onScroll={(event) => {
+                        const nextScrollTop = event.currentTarget.scrollTop;
+                        lastReportedScrollRef.current = {
+                          shelfKey: activeShelfKey,
+                          scrollTop: nextScrollTop,
+                        };
+                        onShelfScrollTopChange?.(nextScrollTop);
+                      }}
+                      className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-3 sm:p-4"
+                    >
+                      {stack.kind === "books" ? (
+                        stack.items.length > 0 ? (
+                          <SeriesGridSection
+                            items={stack.items}
+                            onOpenDetail={onOpenDetail}
+                            onQuickRead={onQuickRead}
+                          />
+                        ) : (
+                          <ActiveBooksEmptyState
+                            stack={stack}
+                            depth={depth}
+                            hasActiveFilter={hasActiveFilter}
+                            manageButtonRef={manageButtonRef}
+                            brokenCollectionEditButtonRef={
+                              brokenCollectionEditButtonRef
+                            }
+                            onEditBrokenSmartCollection={
+                              onEditBrokenSmartCollection
+                            }
+                            onClearFilter={onClearFilter}
+                            onOpenManageCollections={onOpenManageCollections}
+                            onRiseToL1={onRiseToL1}
+                          />
+                        )
+                      ) : (
+                        <LibraryDirectoryBayList
+                          stackId={stack.id}
+                          subBays={stack.children}
+                          observeCovers={true}
+                          hasActiveFilter={hasActiveFilter}
+                          onSelectSubBay={(l2StackId) =>
+                            onDiveIntoSubBay(stack.id, l2StackId)
+                          }
+                          onOpenManageCollections={onOpenManageCollections}
+                          onClearFilter={onClearFilter}
+                          manageButtonRef={manageButtonRef}
+                        />
+                      )}
+                    </div>
+                  </div>
+                ) : (
+                  <WaitingStackContent
+                    stack={stack}
+                    countLabel={countLabel}
+                    onSelectStack={onSelectStack}
+                  />
+                )}
+              </div>
+            </section>
+          );
+        })}
+      </div>
+
+      <button
+        type="button"
+        data-testid="stage-nav-prev"
+        aria-label="前の書架へ"
+        disabled={activeIndex <= 0}
+        onClick={() => onStepStack(-1)}
+        className="absolute left-2 top-1/2 z-30 hidden h-12 w-9 -translate-y-1/2 touch-manipulation items-center justify-center rounded-xl border border-[#d9a05b]/35 bg-slate-950/80 text-lg text-amber-200 shadow-lg transition-all hover:border-[#d9a05b]/70 hover:bg-slate-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#d9a05b]/70 disabled:cursor-not-allowed disabled:opacity-30 md:flex"
+      >
+        ‹
+      </button>
+
+      <button
+        type="button"
+        data-testid="stage-nav-next"
+        aria-label="次の書架へ"
+        disabled={activeIndex >= visibleStacks.length - 1}
+        onClick={() => onStepStack(1)}
+        className="absolute right-2 top-1/2 z-30 hidden h-12 w-9 -translate-y-1/2 touch-manipulation items-center justify-center rounded-xl border border-[#d9a05b]/35 bg-slate-950/80 text-lg text-amber-200 shadow-lg transition-all hover:border-[#d9a05b]/70 hover:bg-slate-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#d9a05b]/70 disabled:cursor-not-allowed disabled:opacity-30 md:flex"
+      >
+        ›
+      </button>
+    </div>
+  );
+}
