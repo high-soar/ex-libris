@@ -390,7 +390,7 @@ test.describe("SCN-08: 五十音/多軸ソート・複合検索ダイアログ�
     await waitForServicesReady(page);
     await enterWingFromEntrance(page);
     await expect(page.getByTestId("bookshelf-series-count")).toHaveText(
-      "全 6 作品 / 13 冊",
+      "6 作品",
     );
 
     const sortSelect = page.getByTestId("bookshelf-sort-select");
@@ -760,7 +760,7 @@ test.describe("SCN-08: 五十音/多軸ソート・複合検索ダイアログ�
       "第一書庫",
     );
     await expect(page.getByTestId("bookshelf-series-count")).toHaveText(
-      "絞り込み中: 1 / 全 4 作品（1 / 4 冊）",
+      "1 作品",
     );
     const activeFilters = page.getByTestId("bookshelf-active-filters");
     await expect(activeFilters).toContainText("キーワード: アルファ");
@@ -783,7 +783,7 @@ test.describe("SCN-08: 五十音/多軸ソート・複合検索ダイアログ�
     await page.getByTestId("bookshelf-filter-empty-clear-button").click();
 
     await expect(page.getByTestId("bookshelf-series-count")).toHaveText(
-      "全 4 作品 / 4 冊",
+      "4 作品",
     );
     await expect(page.getByTestId("bookshelf-active-filters")).toHaveCount(0);
 
@@ -796,7 +796,7 @@ test.describe("SCN-08: 五十音/多軸ソート・複合検索ダイアログ�
       ),
     ).toHaveAttribute("aria-pressed", "true");
 
-    // 3. 第二書庫（14作品）＋タグ「ファンタジー」を本棚に適用してスクロール → SCR-02 / SCR-03 / SCR-04 往復 ＆ popstate 復元
+    // 3. 第二書庫（14作品）＋タグ「ファンタジー」を本棚に適用して棚内スクロール → SCR-02 / SCR-03 / SCR-04 往復 ＆ popstate 復元
     await page
       .locator(
         '[data-testid="bookshelf-search-wing-chip"][data-root-folder-id="root-b"]',
@@ -812,23 +812,26 @@ test.describe("SCN-08: 五十音/多軸ソート・複合検索ダイアログ�
       "第二書庫",
     );
     await expect(page.getByTestId("bookshelf-series-count")).toHaveText(
-      "絞り込み中: 14 / 全 14 作品（14 / 14 冊）",
+      "14 作品",
     );
 
-    // スクロール位置を移動
-    await page.evaluate(() => window.scrollTo(0, 240));
-    await expect
-      .poll(() => page.evaluate(() => Math.round(window.scrollY)))
-      .toBeGreaterThanOrEqual(200);
-    const savedScrollBeforeDetail = await page.evaluate(() =>
-      Math.round(window.scrollY),
-    );
+    // 棚内独立スクロール位置を移動
+    const getShelfScrollTop = () =>
+      page
+        .getByTestId("library-active-shelf-scroll")
+        .evaluate((el) => Math.round(el.scrollTop));
+    await page.getByTestId("library-active-shelf-scroll").evaluate((el) => {
+      el.scrollTop = 240;
+      el.dispatchEvent(new Event("scroll"));
+    });
+    await expect.poll(getShelfScrollTop).toBeGreaterThanOrEqual(200);
+    const savedScrollBeforeDetail = await getShelfScrollTop();
 
-    // SCR-02 へ遷移（TR-01）→ 戻る（TR-05）で入館状態・ソート・フィルタ・スクロール復元
+    // SCR-02 へ遷移（TR-01）→ 戻る（TR-05）で入館状態・ソート・フィルタ・棚内スクロール復元
     await page
       .locator('[data-testid="series-card"][data-series-id="s-b-05"]')
       .getByTestId("series-card-open-detail")
-      .click();
+      .dispatchEvent("click");
     await expect(page).toHaveURL(/\/series\/s-b-05$/);
     await page.getByTestId("series-detail-back-button").click();
     await expect(page).toHaveURL(/\/$/);
@@ -839,13 +842,13 @@ test.describe("SCN-08: 五十音/多軸ソート・複合検索ダイアログ�
       "titleAsc",
     );
     await expect(page.getByTestId("bookshelf-series-count")).toHaveText(
-      "絞り込み中: 14 / 全 14 作品（14 / 14 冊）",
+      "14 作品",
     );
     await expect
-      .poll(() => page.evaluate(() => Math.round(window.scrollY)))
+      .poll(getShelfScrollTop)
       .toBeGreaterThanOrEqual(savedScrollBeforeDetail - 20);
 
-    // R1-23: ブラウザ履歴 popstate（page.goForward() -> page.goBack()）でも入館状態・ソート・適用フィルタ・スクロール復元
+    // R1-23: ブラウザ履歴 popstate（page.goForward() -> page.goBack()）でも入館状態・ソート・適用フィルタ・棚内スクロール復元
     await page.goForward();
     await expect(page).toHaveURL(/\/series\/s-b-05$/);
     await page.goBack();
@@ -857,7 +860,7 @@ test.describe("SCN-08: 五十音/多軸ソート・複合検索ダイアログ�
       "titleAsc",
     );
     await expect(page.getByTestId("bookshelf-series-count")).toHaveText(
-      "絞り込み中: 14 / 全 14 作品（14 / 14 冊）",
+      "14 作品",
     );
     await expect(page.getByTestId("bookshelf-active-filters")).toContainText(
       "#ファンタジー",
@@ -867,7 +870,7 @@ test.describe("SCN-08: 五十音/多軸ソート・複合検索ダイアログ�
     await page
       .locator('[data-testid="series-card"][data-series-id="s-b-05"]')
       .getByTestId("series-card-quick-read")
-      .click();
+      .dispatchEvent("click");
     await expect(page).toHaveURL(/\/read\/volume\/v-b-5$/);
     await expect(page.getByTestId("reader-canvas")).toHaveAttribute(
       "data-rendered-page",
@@ -883,18 +886,17 @@ test.describe("SCN-08: 五十音/多軸ソート・複合検索ダイアログ�
       "titleAsc",
     );
     await expect(page.getByTestId("bookshelf-series-count")).toHaveText(
-      "絞り込み中: 14 / 全 14 作品（14 / 14 冊）",
+      "14 作品",
     );
     await expect(page.getByTestId("bookshelf-active-filters")).toContainText(
       "#ファンタジー",
     );
     await expect
-      .poll(() => page.evaluate(() => Math.round(window.scrollY)))
+      .poll(getShelfScrollTop)
       .toBeGreaterThanOrEqual(savedScrollBeforeDetail - 20);
 
-    // SCR-04 へ遷移（TR-03）→ 変更せず戻る（TR-09）で入館状態・ソート・フィルタ・スクロール復元
-    // （Playwright の .click() は画面外ヘッダーへ自動スクロールして scrollY=0 に戻すため dispatchEvent で現位置維持のまま押下）
-    await page.getByTestId("header-settings-button").dispatchEvent("click");
+    // SCR-04 へ遷移（TR-03）→ 変更せず戻る（TR-09）で入館状態・ソート・フィルタ・棚内スクロール復元
+    await page.getByTestId("header-settings-button").click();
     await expect(page).toHaveURL(/\/settings$/);
     await page.getByTestId("settings-back-button").click();
     await expect(page).toHaveURL(/\/$/);
@@ -905,10 +907,10 @@ test.describe("SCN-08: 五十音/多軸ソート・複合検索ダイアログ�
       "titleAsc",
     );
     await expect(page.getByTestId("bookshelf-series-count")).toHaveText(
-      "絞り込み中: 14 / 全 14 作品（14 / 14 冊）",
+      "14 作品",
     );
     await expect
-      .poll(() => page.evaluate(() => Math.round(window.scrollY)))
+      .poll(getShelfScrollTop)
       .toBeGreaterThanOrEqual(savedScrollBeforeDetail - 20);
 
     // 4. SCR-04 で入館中ルート root-b を無効化 → TR-09 復帰時に L0 エントランスへ安全フォールバックすること

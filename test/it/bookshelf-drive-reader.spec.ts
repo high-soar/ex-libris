@@ -357,12 +357,10 @@ test.describe("SCN-05: 仮想本棚・シリーズ詳細・Drive巻リーダー�
     await expect(page.getByTestId("drive-sync-empty-state")).toHaveCount(0);
     await expect(page.getByTestId("bookshelf-empty")).toHaveCount(0);
     await expect(page.getByTestId("bookshelf-series-count")).toHaveText(
-      "全 3 作品 / 4 冊",
+      "3 作品",
     );
     await expect(page.getByTestId("series-card")).toHaveCount(3);
-    await expect(page.getByTestId("bookshelf-last-synced")).not.toContainText(
-      "未同期",
-    );
+    await expect(page.getByTestId("library-kinetic-stage")).toBeVisible();
 
     // 本棚グリッド表示中も <main> への非対応拡張子 D&D で role="alert" が表示されること
     const badDrop = await createFileDataTransfer(page, {
@@ -422,8 +420,11 @@ test.describe("SCN-05: 仮想本棚・シリーズ詳細・Drive巻リーダー�
     await page.getByTestId("settings-back-button").click();
     await expect(page).toHaveURL(/\/$/);
     await expect(page.getByTestId("bookshelf-series-count")).toHaveText(
-      "全 3 作品 / 5 冊",
+      "3 作品",
     );
+    await expect(
+      page.getByTestId("series-card").filter({ hasText: "ONE PIECE" }),
+    ).toContainText("全 3 巻");
 
     await page.evaluate(() => {
       window.__exLibrisServices?.mockDriveSyncClient?.upsertItem({
@@ -438,9 +439,9 @@ test.describe("SCN-05: 仮想本棚・シリーズ詳細・Drive巻リーダー�
       });
     });
     await page.getByTestId("header-sync-drive-button").click();
-    await expect(page.getByTestId("bookshelf-series-count")).toHaveText(
-      "全 3 作品 / 6 冊",
-    );
+    await expect(
+      page.getByTestId("series-card").filter({ hasText: "AKIRA" }),
+    ).toContainText("全 2 巻");
 
     // R1-25 (AC-ST-08): 手動同期失敗時の role="alert" 表示（SCR-04 drive-sync-error および SCR-01 bookshelf-sync-error 双方）
     await page.getByTestId("header-settings-button").click();
@@ -593,8 +594,11 @@ test.describe("SCN-05: 仮想本棚・シリーズ詳細・Drive巻リーダー�
     });
 
     await expect(page.getByTestId("bookshelf-series-count")).toHaveText(
-      "全 3 作品 / 7 冊",
+      "3 作品",
     );
+    await expect(
+      page.getByTestId("series-card").filter({ hasText: "AKIRA" }),
+    ).toContainText("全 3 巻");
     await expect(page.getByTestId("header-sync-drive-button")).toBeEnabled();
     await expect(page.getByTestId("bookshelf-sync-error")).toHaveCount(0);
 
