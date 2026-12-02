@@ -435,6 +435,25 @@ export function buildWingLibraryStacks(
   return stacks;
 }
 
+function buildL1ResolvedPosition(
+  l1Stacks: readonly [LibraryL1Stack, ...LibraryL1Stack[]],
+  index: number,
+  didFallback: boolean,
+): ResolvedWingStackPosition {
+  const stack = l1Stacks[index]!;
+  return {
+    depth: 1,
+    l1Stack: stack,
+    activeStack: stack,
+    visibleStacks: l1Stacks,
+    activeIndex: index,
+    activeL1StackId: stack.id as LibraryL1StackId,
+    activeL2ParentStackId: null,
+    activeL2StackId: null,
+    didFallback,
+  };
+}
+
 export function resolveActiveWingStackPosition(
   l1Stacks: readonly [LibraryL1Stack, ...LibraryL1Stack[]],
   nav: WingStackNavigationTarget,
@@ -450,76 +469,33 @@ export function resolveActiveWingStackPosition(
           (child) => child.id === nav.activeL2StackId,
         );
         if (l2Index !== -1) {
+          const activeL2 = parentStack.children[l2Index]!;
           return {
             depth: 2,
             l1Stack: parentStack,
-            activeStack: parentStack.children[l2Index]!,
+            activeStack: activeL2,
             visibleStacks: parentStack.children,
             activeIndex: l2Index,
             activeL1StackId: parentStack.id,
             activeL2ParentStackId: parentStack.id,
-            activeL2StackId: parentStack.children[l2Index]!.id,
+            activeL2StackId: activeL2.id,
             didFallback: false,
           };
         }
       }
-      return {
-        depth: 1,
-        l1Stack: parentStack,
-        activeStack: parentStack,
-        visibleStacks: l1Stacks,
-        activeIndex: parentIndex,
-        activeL1StackId: parentStack.id as LibraryL1StackId,
-        activeL2ParentStackId: null,
-        activeL2StackId: null,
-        didFallback: true,
-      };
+      return buildL1ResolvedPosition(l1Stacks, parentIndex, true);
     }
-
-    const fallbackL1 = l1Stacks[0];
-    return {
-      depth: 1,
-      l1Stack: fallbackL1,
-      activeStack: fallbackL1,
-      visibleStacks: l1Stacks,
-      activeIndex: 0,
-      activeL1StackId: fallbackL1.id as LibraryL1StackId,
-      activeL2ParentStackId: null,
-      activeL2StackId: null,
-      didFallback: true,
-    };
+    return buildL1ResolvedPosition(l1Stacks, 0, true);
   }
 
   const l1Index = l1Stacks.findIndex(
     (stack) => stack.id === nav.activeL1StackId,
   );
   if (l1Index !== -1) {
-    const matchedL1 = l1Stacks[l1Index]!;
-    return {
-      depth: 1,
-      l1Stack: matchedL1,
-      activeStack: matchedL1,
-      visibleStacks: l1Stacks,
-      activeIndex: l1Index,
-      activeL1StackId: matchedL1.id as LibraryL1StackId,
-      activeL2ParentStackId: null,
-      activeL2StackId: null,
-      didFallback: false,
-    };
+    return buildL1ResolvedPosition(l1Stacks, l1Index, false);
   }
 
-  const fallbackL1 = l1Stacks[0];
-  return {
-    depth: 1,
-    l1Stack: fallbackL1,
-    activeStack: fallbackL1,
-    visibleStacks: l1Stacks,
-    activeIndex: 0,
-    activeL1StackId: fallbackL1.id as LibraryL1StackId,
-    activeL2ParentStackId: null,
-    activeL2StackId: null,
-    didFallback: true,
-  };
+  return buildL1ResolvedPosition(l1Stacks, 0, true);
 }
 
 export function formatShelfScrollKey(
