@@ -98,6 +98,7 @@ related_tests:
   - test/it/bookshelf-search-sort.spec.ts
   - test/it/bookshelf-collections.spec.ts
   - test/it/library-entrance.spec.ts
+  - test/it/library-kinetic-bookcase.spec.ts
 ---
 
 # 仮想本棚ホーム画面仕様書（`SCR-01`: Bookshelf）

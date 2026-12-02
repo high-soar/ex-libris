@@ -50,6 +50,7 @@ related_tests:
   - src/storage/repositories/volumesRepository.test.ts
   - src/storage/repositories/zipIndexCacheRepository.test.ts
   - test/it/cover-extraction.spec.ts
+  - test/it/library-kinetic-bookcase.spec.ts
 ---
 
 # 2段優先度・表紙 WebP 自動抽出スケジューラ ＆ 閲覧優先プリエンプション仕様書
