@@ -408,6 +408,224 @@ describe("LibraryKineticStage", () => {
     expect(onStepStack).not.toHaveBeenCalled();
   });
 
+  it("Android WebView向けにネイティブtouchmove水平軸ロック（preventDefault）で横スワイプ書架切替＆直後クリック抑止し、縦スワイプ時はpreventDefault未呼び出しで慣性スクロール維持、マルチタッチ・touchcancel・pointerType=touch非二重発火を検証すること (AC-BS-28)", () => {
+    const childButtonClick = vi.fn();
+    vi.spyOn(SeriesGridSectionModule, "SeriesGridSection").mockImplementation(
+      () => (
+        <button
+          type="button"
+          data-testid="mock-card-button"
+          onClick={childButtonClick}
+        >
+          作品カード
+        </button>
+      ),
+    );
+    vi.spyOn(
+      LibraryDirectoryBayListModule,
+      "LibraryDirectoryBayList",
+    ).mockImplementation(() => null);
+
+    interface MockTouchPoint {
+      readonly identifier: number;
+      readonly clientX: number;
+      readonly clientY: number;
+    }
+
+    const dispatchTouch = (
+      target: Node,
+      type: "touchstart" | "touchmove" | "touchend" | "touchcancel",
+      touches: readonly MockTouchPoint[],
+      changedTouches: readonly MockTouchPoint[] = touches,
+    ): Event => {
+      const event = new Event(type, { bubbles: true, cancelable: true });
+      Object.defineProperty(event, "touches", { value: touches });
+      Object.defineProperty(event, "changedTouches", { value: changedTouches });
+      target.dispatchEvent(event);
+      return event;
+    };
+
+    const onStepStack = vi.fn();
+    render(<L1ReadingDesk onStepStack={onStepStack} />);
+    const stage = screen.getByTestId("library-kinetic-stage");
+    const cardButton = screen.getByTestId("mock-card-button");
+    const scrollContainer = screen.getByTestId("library-active-shelf-scroll");
+
+    // 縦スクロール領域に touch-pan-y が明示付与されていること
+    expect(scrollContainer).toHaveClass("touch-pan-y");
+
+    // 1. 横タッチスワイプ: 10px未満では preventDefault せず、10px以上かつ水平優勢で horizontal ロック＆ preventDefault 呼び出し → touchend で書架切替＆直後クリック抑止
+    dispatchTouch(cardButton, "touchstart", [
+      { identifier: 1, clientX: 200, clientY: 100 },
+    ]);
+    const tinyMove = dispatchTouch(cardButton, "touchmove", [
+      { identifier: 1, clientX: 195, clientY: 100 },
+    ]);
+    expect(tinyMove.defaultPrevented).toBe(false);
+
+    const horizontalMove = dispatchTouch(cardButton, "touchmove", [
+      { identifier: 1, clientX: 170, clientY: 105 },
+    ]);
+    expect(horizontalMove.defaultPrevented).toBe(true);
+
+    // 水平ロック後の継続移動でも preventDefault されること
+    const horizontalMove2 = dispatchTouch(cardButton, "touchmove", [
+      { identifier: 1, clientX: 110, clientY: 115 },
+    ]);
+    expect(horizontalMove2.defaultPrevented).toBe(true);
+
+    // 異なる touchId の touchmove / touchend は無視すること
+    const wrongIdMove = dispatchTouch(cardButton, "touchmove", [
+      { identifier: 99, clientX: 50, clientY: 100 },
+    ]);
+    expect(wrongIdMove.defaultPrevented).toBe(false);
+    dispatchTouch(
+      cardButton,
+      "touchend",
+      [],
+      [{ identifier: 99, clientX: 50, clientY: 100 }],
+    );
+    expect(onStepStack).not.toHaveBeenCalled();
+
+    // 該当 touchId の touchend で左スワイプ (+1) 発火＆直後クリック抑止
+    dispatchTouch(
+      cardButton,
+      "touchend",
+      [],
+      [{ identifier: 1, clientX: 110, clientY: 115 }],
+    );
+    expect(onStepStack).toHaveBeenCalledTimes(1);
+    expect(onStepStack).toHaveBeenCalledWith(1);
+
+    fireEvent.click(cardButton);
+    expect(childButtonClick).not.toHaveBeenCalled();
+
+    // 2. 縦タッチスワイプ: vertical ロックされ preventDefault() 未呼び出し・書架切替なし
+    onStepStack.mockClear();
+    dispatchTouch(stage, "touchstart", [
+      { identifier: 2, clientX: 200, clientY: 100 },
+    ]);
+    const verticalMove = dispatchTouch(stage, "touchmove", [
+      { identifier: 2, clientX: 196, clientY: 130 },
+    ]);
+    expect(verticalMove.defaultPrevented).toBe(false);
+    // 縦ロック後に大きく横に流れても切替しないこと
+    dispatchTouch(
+      stage,
+      "touchend",
+      [],
+      [{ identifier: 2, clientX: 100, clientY: 140 }],
+    );
+    expect(onStepStack).not.toHaveBeenCalled();
+
+    // 3. 移動距離不足のタッチ終了では切替なし
+    dispatchTouch(stage, "touchstart", [
+      { identifier: 3, clientX: 200, clientY: 100 },
+    ]);
+    dispatchTouch(
+      stage,
+      "touchend",
+      [],
+      [{ identifier: 3, clientX: 175, clientY: 100 }],
+    );
+    expect(onStepStack).not.toHaveBeenCalled();
+
+    // 4. マルチタッチ（touchstart / touchmove で 2 本指以上）はリセットして切替なし
+    dispatchTouch(stage, "touchstart", [
+      { identifier: 4, clientX: 200, clientY: 100 },
+      { identifier: 5, clientX: 250, clientY: 100 },
+    ]);
+    dispatchTouch(
+      stage,
+      "touchend",
+      [],
+      [{ identifier: 4, clientX: 50, clientY: 100 }],
+    );
+    expect(onStepStack).not.toHaveBeenCalled();
+
+    dispatchTouch(stage, "touchstart", [
+      { identifier: 6, clientX: 200, clientY: 100 },
+    ]);
+    const pinchMove = dispatchTouch(stage, "touchmove", [
+      { identifier: 6, clientX: 150, clientY: 100 },
+      { identifier: 7, clientX: 250, clientY: 100 },
+    ]);
+    expect(pinchMove.defaultPrevented).toBe(false);
+    dispatchTouch(
+      stage,
+      "touchend",
+      [],
+      [{ identifier: 6, clientX: 50, clientY: 100 }],
+    );
+    expect(onStepStack).not.toHaveBeenCalled();
+
+    // 5. touchcancel で状態リセットされ、その後の touchmove / touchend で誤発火しないこと
+    dispatchTouch(stage, "touchstart", [
+      { identifier: 8, clientX: 200, clientY: 100 },
+    ]);
+    dispatchTouch(stage, "touchcancel", []);
+    const afterCancelMove = dispatchTouch(stage, "touchmove", [
+      { identifier: 8, clientX: 100, clientY: 100 },
+    ]);
+    expect(afterCancelMove.defaultPrevented).toBe(false);
+    dispatchTouch(
+      stage,
+      "touchend",
+      [],
+      [{ identifier: 8, clientX: 50, clientY: 100 }],
+    );
+    expect(onStepStack).not.toHaveBeenCalled();
+
+    // 6. <select> 起点やテキストノード起点のタッチ挙動
+    const sortSelect = screen.getByTestId("bookshelf-sort-select");
+    dispatchTouch(sortSelect, "touchstart", [
+      { identifier: 9, clientX: 200, clientY: 100 },
+    ]);
+    dispatchTouch(
+      sortSelect,
+      "touchend",
+      [],
+      [{ identifier: 9, clientX: 50, clientY: 100 }],
+    );
+    expect(onStepStack).not.toHaveBeenCalled();
+
+    // テキストノード起点（Element 以外）でも安全に右スワイプ (-1) が成立すること
+    dispatchTouch(cardButton.firstChild!, "touchstart", [
+      { identifier: 10, clientX: 100, clientY: 100 },
+    ]);
+    dispatchTouch(
+      cardButton.firstChild!,
+      "touchend",
+      [],
+      [{ identifier: 10, clientX: 190, clientY: 102 }],
+    );
+    expect(onStepStack).toHaveBeenCalledTimes(1);
+    expect(onStepStack).toHaveBeenCalledWith(-1);
+
+    // 7. pointerType === "touch" の pointerdown/pointerup はスキップされ、タッチ側と二重発火しないこと
+    onStepStack.mockClear();
+    const touchPointerDown = new MouseEvent("pointerdown", {
+      bubbles: true,
+      cancelable: true,
+      clientX: 200,
+      clientY: 100,
+    });
+    Object.defineProperty(touchPointerDown, "pointerId", { value: 20 });
+    Object.defineProperty(touchPointerDown, "pointerType", { value: "touch" });
+    fireEvent(stage, touchPointerDown);
+
+    const touchPointerUp = new MouseEvent("pointerup", {
+      bubbles: true,
+      cancelable: true,
+      clientX: 80,
+      clientY: 100,
+    });
+    Object.defineProperty(touchPointerUp, "pointerId", { value: 20 });
+    Object.defineProperty(touchPointerUp, "pointerType", { value: "touch" });
+    fireEvent(stage, touchPointerUp);
+    expect(onStepStack).not.toHaveBeenCalled();
+  });
+
   it("棚内独立縦スクロールの保存・復元、Z軸ダイブ演出、prefersReducedMotion、および matchMedia レスポンシブ判定を検証すること (AC-BS-27, AC-BS-28, AC-BS-29)", () => {
     vi.spyOn(SeriesGridSectionModule, "SeriesGridSection").mockImplementation(
       () => null,

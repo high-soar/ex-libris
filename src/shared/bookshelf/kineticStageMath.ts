@@ -1,6 +1,8 @@
 export type StackRelativePosition =
   "center" | "left" | "right" | "far-left" | "far-right";
 
+export type TouchSwipeAxisLock = "none" | "horizontal" | "vertical";
+
 export interface StackTransformStyle {
   readonly rel: StackRelativePosition;
   readonly transform: string;
@@ -11,6 +13,8 @@ export interface StackTransformStyle {
 
 export const SWIPE_MIN_DISTANCE_PX = 48;
 export const SWIPE_HORIZONTAL_RATIO = 1.4;
+export const SWIPE_AXIS_LOCK_THRESHOLD_PX = 10;
+export const SWIPE_AXIS_LOCK_HORIZONTAL_RATIO = 1.2;
 
 export function computeStackTransform(
   offset: number,
@@ -67,4 +71,22 @@ export function evaluateHorizontalSwipeDelta(
     return dx < 0 ? 1 : -1;
   }
   return 0;
+}
+
+export function resolveTouchSwipeAxisLock(
+  dx: number,
+  dy: number,
+): TouchSwipeAxisLock {
+  if (!Number.isFinite(dx) || !Number.isFinite(dy)) {
+    return "none";
+  }
+  const absDx = Math.abs(dx);
+  const absDy = Math.abs(dy);
+  if (Math.hypot(absDx, absDy) < SWIPE_AXIS_LOCK_THRESHOLD_PX) {
+    return "none";
+  }
+  if (absDx > absDy * SWIPE_AXIS_LOCK_HORIZONTAL_RATIO) {
+    return "horizontal";
+  }
+  return "vertical";
 }
