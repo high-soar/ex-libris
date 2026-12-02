@@ -78,6 +78,7 @@ export interface ResolvedWingStackPosition {
 }
 
 export interface BuildWingLibraryStacksInput {
+  readonly wingRootFolderId?: string | null;
   readonly wingSearchIndex: SeriesSearchIndex<BookshelfSeriesCardItem>;
   readonly collections: readonly CollectionRecord[];
   readonly membershipMap: ReadonlyMap<string, ReadonlySet<string>>;
@@ -293,6 +294,7 @@ function buildTitleKanaSubBays(
 function buildMyShelfSubBays(
   input: BuildWingLibraryStacksInput,
 ): LibrarySubBayItem[] {
+  const wingRootFolderId = input.wingRootFolderId ?? null;
   const activeCollections = input.collections
     .filter((collection) => collection.deletedAt === null)
     .sort((a, b) => {
@@ -302,12 +304,31 @@ function buildMyShelfSubBays(
       return compareJapaneseAsc(a.name, b.name);
     });
 
-  return activeCollections.map((collection, index) => {
+  const subBays: LibrarySubBayItem[] = [];
+  for (const collection of activeCollections) {
     const evaluated = evaluateCollectionItem(
       input.wingSearchIndex,
       collection,
       input.membershipMap,
     );
+
+    if (collection.kind === "smart") {
+      const targetRootFolderId = evaluated.parsedCriteria?.rootFolderId ?? null;
+      if (
+        wingRootFolderId !== null &&
+        targetRootFolderId !== null &&
+        targetRootFolderId !== wingRootFolderId
+      ) {
+        continue;
+      }
+    } else {
+      const totalMemberCount =
+        input.membershipMap.get(collection.id)?.size ?? 0;
+      if (totalMemberCount > 0 && evaluated.seriesCount === 0) {
+        continue;
+      }
+    }
+
     const items = filterSeriesByCollectionAndCriteria(
       input.wingSearchIndex,
       collection,
@@ -321,10 +342,10 @@ function buildMyShelfSubBays(
         ? "スマート棚（条件一致作品）"
         : "カスタム棚（手動登録作品）";
 
-    return {
+    subBays.push({
       kind: "books",
       id: `collection:${collection.id}`,
-      code: formatSubBayCode("MY", index),
+      code: formatSubBayCode("MY", subBays.length),
       title: collection.name,
       subtitle: collection.kind === "smart" ? "スマート棚" : "カスタム棚",
       items,
@@ -336,8 +357,10 @@ function buildMyShelfSubBays(
         collectionKind: collection.kind,
         isBrokenSmartFilter: evaluated.isBrokenSmartFilter,
       },
-    };
-  });
+    });
+  }
+
+  return subBays;
 }
 
 export function buildWingLibraryStacks(

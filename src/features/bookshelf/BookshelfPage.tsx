@@ -655,9 +655,12 @@ export function BookshelfPage({
   const isEmptyWingView = isWingView && wingScopedSeriesItems.length === 0;
   const isWingKineticView = isWingView && wingScopedSeriesItems.length > 0;
 
+  const activeWingRootFolderId =
+    activeViewMode.kind === "wing" ? activeViewMode.rootFolderId : null;
   const wingLibraryStacks = useMemo(
     () =>
       buildWingLibraryStacks({
+        wingRootFolderId: activeWingRootFolderId,
         wingSearchIndex: wingScopedSearchIndex,
         collections,
         membershipMap,
@@ -667,6 +670,7 @@ export function BookshelfPage({
     [
       activeAppliedFilter,
       activeSortOrder,
+      activeWingRootFolderId,
       collections,
       membershipMap,
       wingScopedSearchIndex,

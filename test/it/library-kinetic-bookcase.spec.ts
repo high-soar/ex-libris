@@ -392,24 +392,60 @@ async function dispatchHorizontalSwipeOnElement(
       const startX = rect.left + rect.width / 2;
       const startY = rect.top + rect.height / 2;
 
+      const startTouch = new Touch({
+        identifier: 1,
+        target,
+        clientX: startX,
+        clientY: startY,
+        pageX: startX,
+        pageY: startY,
+      });
+      const midTouch = new Touch({
+        identifier: 1,
+        target,
+        clientX: startX + dx * 0.4,
+        clientY: startY + dy * 0.4,
+        pageX: startX + dx * 0.4,
+        pageY: startY + dy * 0.4,
+      });
+      const endTouch = new Touch({
+        identifier: 1,
+        target,
+        clientX: startX + dx,
+        clientY: startY + dy,
+        pageX: startX + dx,
+        pageY: startY + dy,
+      });
+
       target.dispatchEvent(
-        new PointerEvent("pointerdown", {
+        new TouchEvent("touchstart", {
           bubbles: true,
           cancelable: true,
-          pointerId: 1,
-          clientX: startX,
-          clientY: startY,
-          pointerType: "touch",
+          touches: [startTouch],
+          targetTouches: [startTouch],
+          changedTouches: [startTouch],
         }),
       );
+      const moveEvent = new TouchEvent("touchmove", {
+        bubbles: true,
+        cancelable: true,
+        touches: [midTouch],
+        targetTouches: [midTouch],
+        changedTouches: [midTouch],
+      });
+      target.dispatchEvent(moveEvent);
+      if (!moveEvent.defaultPrevented) {
+        throw new Error(
+          `Expected horizontal touchmove to call preventDefault() on ${sel}`,
+        );
+      }
       target.dispatchEvent(
-        new PointerEvent("pointerup", {
+        new TouchEvent("touchend", {
           bubbles: true,
           cancelable: true,
-          pointerId: 1,
-          clientX: startX + dx,
-          clientY: startY + dy,
-          pointerType: "touch",
+          touches: [],
+          targetTouches: [],
+          changedTouches: [endTouch],
         }),
       );
       // ドラッグ成立直後のブラウザ合成 click を発火して誤タップ抑止を検証
@@ -1438,6 +1474,146 @@ test.describe("SCN-11: 90°回転集密書架・左右 2 分割ナビ・階層�
       routeController.releaseAllHolds();
       await setCoverExtractionAutoRun(page, false).catch(() => {});
     }
+
+    expect(pageErrors).toEqual([]);
+    expect(consoleErrors).toEqual([]);
+  });
+
+  test("(6) 2 館構成の館内「マイ書架」で他館専用手動棚・他館固定スマート棚を非表示とし、空の手動棚・全館スマート棚・自館固定スマート棚・自館所属手動棚を表示すること", async ({
+    page,
+  }) => {
+    const pageErrors = trackPageErrors(page);
+    const consoleErrors = trackConsoleErrors(page);
+    await page.setViewportSize({ width: 390, height: 844 });
+
+    await page.goto("/");
+    await waitForServicesReady(page);
+    await resetTestDatabase(page);
+
+    const now = 1_760_000_000_000;
+    const makeSmartJson = (rootFolderId: string | null) =>
+      JSON.stringify({
+        version: 1,
+        criteria: {
+          query: "",
+          readStatus: "all",
+          tags: [],
+          rootFolderId,
+        },
+      });
+
+    await seedIndexedDbCatalog(page, {
+      roots: [
+        makeRoot("root-wing-a", "WingA", {
+          displayName: "本館コミック",
+          themePreset: "amber",
+        }),
+        makeRoot("root-wing-b", "WingB", {
+          displayName: "別館ライトノベル",
+          themePreset: "sapphire",
+        }),
+      ],
+      series: [
+        makeSeries("s-wing-a-1", "本館タイトル", {
+          titleReading: "ほんかんたいとる",
+          tags: ["ファンタジー"],
+        }),
+        makeSeries("s-wing-b-1", "別館タイトル", {
+          titleReading: "べっかんたいとる",
+          tags: ["ファンタジー"],
+        }),
+      ],
+      volumes: [
+        makeVolume("v-wing-a-1", "s-wing-a-1", "root-wing-a", 1),
+        makeVolume("v-wing-b-1", "s-wing-b-1", "root-wing-b", 1),
+      ],
+      collections: [
+        makeCollection("col-empty-manual", "空の手動棚", 0),
+        makeCollection("col-wing-a-manual", "本館専用手動棚", 1),
+        makeCollection("col-wing-b-manual", "別館専用手動棚", 2),
+        makeCollection("col-all-smart", "全館ファンタジー棚", 3, {
+          kind: "smart",
+          smartFilterJson: JSON.stringify({
+            version: 1,
+            criteria: {
+              query: "",
+              readStatus: "all",
+              tags: ["ファンタジー"],
+              rootFolderId: null,
+            },
+          }),
+        }),
+        makeCollection("col-wing-a-smart", "本館固定スマート棚", 4, {
+          kind: "smart",
+          smartFilterJson: makeSmartJson("root-wing-a"),
+        }),
+        makeCollection("col-wing-b-smart", "別館固定スマート棚", 5, {
+          kind: "smart",
+          smartFilterJson: makeSmartJson("root-wing-b"),
+        }),
+      ],
+      seriesCollections: [
+        {
+          id: "col-wing-a-manual:s-wing-a-1",
+          collectionId: "col-wing-a-manual",
+          seriesId: "s-wing-a-1",
+          addedAt: now,
+          updatedAt: now,
+          deletedAt: null,
+        },
+        {
+          id: "col-wing-b-manual:s-wing-b-1",
+          collectionId: "col-wing-b-manual",
+          seriesId: "s-wing-b-1",
+          addedAt: now,
+          updatedAt: now,
+          deletedAt: null,
+        },
+      ],
+    });
+
+    await page.reload();
+    await waitForServicesReady(page);
+
+    // 1. 本館 (root-wing-a) へ入館 → マイ書架に別館専用手動棚・別館固定スマート棚が出ないこと
+    await enterWingFromEntrance(page, "root-wing-a");
+    await page
+      .locator('[data-testid="quick-rail-item"][data-stack-id="my-shelves"]')
+      .click();
+    await waitForStageAnimationsSettled(page);
+
+    const wingACards = page.locator('[data-testid="library-sub-bay-card"]');
+    await expect(wingACards).toHaveCount(4);
+    const wingACardIds = await wingACards.evaluateAll((els) =>
+      els.map((el) => el.getAttribute("data-l2-stack-id")),
+    );
+    expect(wingACardIds).toEqual([
+      "collection:col-empty-manual",
+      "collection:col-wing-a-manual",
+      "collection:col-all-smart",
+      "collection:col-wing-a-smart",
+    ]);
+
+    // 2. L0 へ戻り別館 (root-wing-b) へ入館 → マイ書架に本館専用手動棚・本館固定スマート棚が出ず、別館側が出ること
+    await page.getByTestId("header-entrance-button").click();
+    await expect(page.getByTestId("library-entrance-view")).toBeVisible();
+    await enterWingFromEntrance(page, "root-wing-b");
+    await page
+      .locator('[data-testid="quick-rail-item"][data-stack-id="my-shelves"]')
+      .click();
+    await waitForStageAnimationsSettled(page);
+
+    const wingBCards = page.locator('[data-testid="library-sub-bay-card"]');
+    await expect(wingBCards).toHaveCount(4);
+    const wingBCardIds = await wingBCards.evaluateAll((els) =>
+      els.map((el) => el.getAttribute("data-l2-stack-id")),
+    );
+    expect(wingBCardIds).toEqual([
+      "collection:col-empty-manual",
+      "collection:col-wing-b-manual",
+      "collection:col-all-smart",
+      "collection:col-wing-b-smart",
+    ]);
 
     expect(pageErrors).toEqual([]);
     expect(consoleErrors).toEqual([]);
