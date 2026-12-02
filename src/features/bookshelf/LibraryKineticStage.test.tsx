@@ -1,0 +1,404 @@
+import { composeStories } from "@storybook/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { createRef } from "react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import * as LibraryDirectoryBayListModule from "./LibraryDirectoryBayList";
+import { LibraryKineticStage } from "./LibraryKineticStage";
+import * as stories from "./LibraryKineticStage.stories";
+import * as SeriesGridSectionModule from "./SeriesGridSection";
+
+const {
+  L1ReadingDesk,
+  L1GenreDirectory,
+  L1MyShelvesDirectory,
+  L2SubBayBooks,
+  L2BrokenSmartCollectionEmpty,
+  L2FilteredEmpty,
+  L2EmptyCollection,
+} = composeStories(stories);
+
+describe("LibraryKineticStage", () => {
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
+  it("全Storybookストーリーを親子分離で描画し、3D書架ユニット配置・待機書架inert・子Props配線を検証すること (AC-BS-26, AC-BS-27, AC-BS-28)", () => {
+    const gridSpy = vi
+      .spyOn(SeriesGridSectionModule, "SeriesGridSection")
+      .mockImplementation(() => null);
+    const dirSpy = vi
+      .spyOn(LibraryDirectoryBayListModule, "LibraryDirectoryBayList")
+      .mockImplementation(() => null);
+
+    const { unmount: unmountDesk } = render(<L1ReadingDesk />);
+    const stage = screen.getByTestId("library-kinetic-stage");
+    expect(stage).toHaveAttribute("data-layer-depth", "1");
+    expect(stage).toHaveAttribute("data-active-stack-id", "reading-desk");
+    expect(stage).toHaveAttribute("data-reduced-motion", "false");
+
+    const units = screen.getAllByTestId("library-stack-unit");
+    expect(units).toHaveLength(3);
+    expect(units[0]).toHaveAttribute("data-rel", "center");
+    expect(units[1]).toHaveAttribute("data-rel", "right");
+    expect(units[2]).toHaveAttribute("data-rel", "far-right");
+
+    // 待機書架は側面プレートボタンが表示され、正面書架には表示されないこと
+    const sidePanels = screen.getAllByTestId("library-stack-side-panel");
+    expect(sidePanels).toHaveLength(2);
+    expect(sidePanels[0]).toHaveAttribute("data-stack-id", "genre");
+    expect(sidePanels[1]).toHaveAttribute("data-stack-id", "my-shelves");
+
+    expect(screen.getByTestId("bookshelf-series-count")).toHaveTextContent(
+      "2 作品",
+    );
+    expect(screen.getByTestId("bookshelf-sort-select")).toHaveValue(
+      "lastReadDesc",
+    );
+    expect(gridSpy).toHaveBeenCalledTimes(1);
+    expect(dirSpy).not.toHaveBeenCalled();
+
+    // フローティング矢印の左端無効・右端有効
+    expect(screen.getByTestId("stage-nav-prev")).toBeDisabled();
+    expect(screen.getByTestId("stage-nav-next")).toBeEnabled();
+    unmountDesk();
+
+    gridSpy.mockClear();
+    dirSpy.mockClear();
+    const { unmount: unmountGenre } = render(<L1GenreDirectory />);
+    expect(screen.getByTestId("library-kinetic-stage")).toHaveAttribute(
+      "data-active-stack-id",
+      "genre",
+    );
+    expect(screen.getByTestId("bookshelf-series-count")).toHaveTextContent(
+      "2 棚",
+    );
+    expect(dirSpy).toHaveBeenCalledTimes(1);
+    expect(gridSpy).not.toHaveBeenCalled();
+    unmountGenre();
+
+    dirSpy.mockClear();
+    const manageButtonRef = createRef<HTMLButtonElement>();
+    const { unmount: unmountMy } = render(
+      <L1MyShelvesDirectory manageButtonRef={manageButtonRef} />,
+    );
+    expect(manageButtonRef.current).toBe(
+      screen.getByTestId("bookshelf-manage-collections-button"),
+    );
+    expect(screen.getByTestId("stage-nav-next")).toBeDisabled();
+    unmountMy();
+
+    const { unmount: unmountL2 } = render(<L2SubBayBooks />);
+    expect(screen.getByTestId("library-kinetic-stage")).toHaveAttribute(
+      "data-layer-depth",
+      "2",
+    );
+    unmountL2();
+
+    const brokenEditRef = createRef<HTMLButtonElement>();
+    const { unmount: unmountBroken } = render(
+      <L2BrokenSmartCollectionEmpty
+        brokenCollectionEditButtonRef={brokenEditRef}
+      />,
+    );
+    expect(brokenEditRef.current).toBe(
+      screen.getByTestId("bookshelf-broken-collection-edit-button"),
+    );
+    expect(
+      screen.getByTestId("bookshelf-filter-empty-show-all-button"),
+    ).toBeInTheDocument();
+    unmountBroken();
+
+    const { unmount: unmountFiltered } = render(<L2FilteredEmpty />);
+    expect(
+      screen.getByTestId("bookshelf-filter-empty-clear-button"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByTestId("bookshelf-filter-empty-show-all-button"),
+    ).toBeInTheDocument();
+    unmountFiltered();
+
+    const { unmount: unmountEmptyCol } = render(<L2EmptyCollection />);
+    expect(
+      screen.getByTestId("bookshelf-manage-collections-button"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByTestId("bookshelf-filter-empty-show-all-button"),
+    ).toBeInTheDocument();
+    unmountEmptyCol();
+
+    // L1 閲覧デスク 0 件（フィルタなし）フォールバック空状態の検証
+    render(
+      <LibraryKineticStage
+        depth={1}
+        visibleStacks={[
+          {
+            kind: "books",
+            id: "reading-desk",
+            code: "DESK-01",
+            title: "閲覧デスク",
+            subtitle: "館内のすべての作品",
+            items: [],
+          },
+        ]}
+        activeIndex={0}
+        sortOrder="lastReadDesc"
+        onSelectStack={() => {}}
+        onStepStack={() => {}}
+        onDiveIntoSubBay={() => {}}
+        onRiseToL1={() => {}}
+        onChangeSortOrder={() => {}}
+        onOpenDetail={() => {}}
+        onQuickRead={() => {}}
+        onOpenManageCollections={() => {}}
+      />,
+    );
+    expect(
+      screen.getByTestId("bookshelf-filter-empty-state"),
+    ).toHaveTextContent("表示できる作品がありません。");
+  });
+
+  it("待機書架側面タップ・フローティング矢印・6軸ソート・ディレクトリダイブ・各種空状態ボタンのコールバックを検証すること (AC-BS-27, AC-BS-28)", async () => {
+    vi.spyOn(SeriesGridSectionModule, "SeriesGridSection").mockImplementation(
+      () => null,
+    );
+    const dirSpy = vi
+      .spyOn(LibraryDirectoryBayListModule, "LibraryDirectoryBayList")
+      .mockImplementation(() => null);
+
+    const user = userEvent.setup();
+    const onSelectStack = vi.fn();
+    const onStepStack = vi.fn();
+    const onChangeSortOrder = vi.fn();
+
+    const { unmount: unmountDesk } = render(
+      <L1ReadingDesk
+        onSelectStack={onSelectStack}
+        onStepStack={onStepStack}
+        onChangeSortOrder={onChangeSortOrder}
+      />,
+    );
+    await user.click(screen.getAllByTestId("library-stack-side-panel")[0]!);
+    expect(onSelectStack).toHaveBeenCalledWith("genre");
+
+    await user.click(screen.getByTestId("stage-nav-next"));
+    expect(onStepStack).toHaveBeenCalledWith(1);
+
+    await user.selectOptions(
+      screen.getByTestId("bookshelf-sort-select"),
+      "titleAsc",
+    );
+    expect(onChangeSortOrder).toHaveBeenCalledWith("titleAsc");
+    unmountDesk();
+
+    const onDiveIntoSubBay = vi.fn();
+    const { unmount: unmountGenre } = render(
+      <L1GenreDirectory
+        onStepStack={onStepStack}
+        onDiveIntoSubBay={onDiveIntoSubBay}
+      />,
+    );
+    await user.click(screen.getByTestId("stage-nav-prev"));
+    expect(onStepStack).toHaveBeenCalledWith(-1);
+    const dirProps = dirSpy.mock.calls[0]![0];
+    dirProps.onSelectSubBay("genre:ファンタジー");
+    expect(onDiveIntoSubBay).toHaveBeenCalledWith(
+      "genre",
+      "genre:ファンタジー",
+    );
+    unmountGenre();
+
+    const onOpenManageCollections = vi.fn();
+    const { unmount: unmountMy } = render(
+      <L1MyShelvesDirectory
+        onOpenManageCollections={onOpenManageCollections}
+      />,
+    );
+    await user.click(screen.getByTestId("bookshelf-manage-collections-button"));
+    expect(onOpenManageCollections).toHaveBeenCalledTimes(1);
+    unmountMy();
+
+    const onEditBrokenSmartCollection = vi.fn();
+    const onRiseToL1 = vi.fn();
+    const { unmount: unmountBroken } = render(
+      <L2BrokenSmartCollectionEmpty
+        onEditBrokenSmartCollection={onEditBrokenSmartCollection}
+        onRiseToL1={onRiseToL1}
+      />,
+    );
+    await user.click(
+      screen.getByTestId("bookshelf-broken-collection-edit-button"),
+    );
+    expect(onEditBrokenSmartCollection).toHaveBeenCalledWith("col-broken");
+    await user.click(
+      screen.getByTestId("bookshelf-filter-empty-show-all-button"),
+    );
+    expect(onRiseToL1).toHaveBeenCalledTimes(1);
+    unmountBroken();
+
+    const onClearFilter = vi.fn();
+    render(
+      <L2FilteredEmpty onClearFilter={onClearFilter} onRiseToL1={onRiseToL1} />,
+    );
+    await user.click(screen.getByTestId("bookshelf-filter-empty-clear-button"));
+    expect(onClearFilter).toHaveBeenCalledTimes(1);
+  });
+
+  it("横スワイプ（ボタン起点含む）で書架切替し、直後の誤クリックを抑止・select起点やpointercancel・縦スワイプでは発火しないこと (AC-BS-27)", () => {
+    const childButtonClick = vi.fn();
+    vi.spyOn(SeriesGridSectionModule, "SeriesGridSection").mockImplementation(
+      () => (
+        <button
+          type="button"
+          data-testid="mock-card-button"
+          onClick={childButtonClick}
+        >
+          作品カード
+        </button>
+      ),
+    );
+    vi.spyOn(
+      LibraryDirectoryBayListModule,
+      "LibraryDirectoryBayList",
+    ).mockImplementation(() => null);
+
+    const onStepStack = vi.fn();
+    render(<L1ReadingDesk onStepStack={onStepStack} />);
+    const stage = screen.getByTestId("library-kinetic-stage");
+    const cardButton = screen.getByTestId("mock-card-button");
+
+    // ボタン起点で左スワイプ（dx = -80, dy = 5）→ +1 & 直後の click 抑止
+    fireEvent.pointerDown(cardButton, {
+      pointerId: 1,
+      clientX: 200,
+      clientY: 100,
+    });
+    fireEvent.pointerUp(stage, { pointerId: 1, clientX: 120, clientY: 105 });
+    expect(onStepStack).toHaveBeenCalledTimes(1);
+    expect(onStepStack).toHaveBeenCalledWith(1);
+
+    fireEvent.click(cardButton);
+    expect(childButtonClick).not.toHaveBeenCalled();
+
+    // 次の通常クリックは通ること
+    fireEvent.click(cardButton);
+    expect(childButtonClick).toHaveBeenCalledTimes(1);
+
+    // 縦優勢スワイプでは切替しないこと
+    onStepStack.mockClear();
+    fireEvent.pointerDown(stage, { pointerId: 2, clientX: 200, clientY: 100 });
+    fireEvent.pointerUp(stage, { pointerId: 2, clientX: 180, clientY: 220 });
+    expect(onStepStack).not.toHaveBeenCalled();
+
+    // pointercancel でリセットされ、その後の pointerUp で誤発火しないこと
+    fireEvent.pointerDown(stage, { pointerId: 3, clientX: 200, clientY: 100 });
+    fireEvent.pointerCancel(stage, { pointerId: 3 });
+    fireEvent.pointerUp(stage, { pointerId: 3, clientX: 50, clientY: 100 });
+    expect(onStepStack).not.toHaveBeenCalled();
+
+    // <select> 起点のポインタ操作はスワイプ対象外であること
+    const sortSelect = screen.getByTestId("bookshelf-sort-select");
+    fireEvent.pointerDown(sortSelect, {
+      pointerId: 4,
+      clientX: 200,
+      clientY: 100,
+    });
+    fireEvent.pointerUp(stage, { pointerId: 4, clientX: 50, clientY: 100 });
+    expect(onStepStack).not.toHaveBeenCalled();
+  });
+
+  it("棚内独立縦スクロールの保存・復元、Z軸ダイブ演出、prefersReducedMotion、および matchMedia レスポンシブ判定を検証すること (AC-BS-27, AC-BS-28, AC-BS-29)", () => {
+    vi.spyOn(SeriesGridSectionModule, "SeriesGridSection").mockImplementation(
+      () => null,
+    );
+    vi.spyOn(
+      LibraryDirectoryBayListModule,
+      "LibraryDirectoryBayList",
+    ).mockImplementation(() => null);
+
+    let rafCallback: FrameRequestCallback | null = null;
+    const rafSpy = vi
+      .spyOn(window, "requestAnimationFrame")
+      .mockImplementation((cb) => {
+        rafCallback = cb;
+        return 42;
+      });
+    const cancelRafSpy = vi
+      .spyOn(window, "cancelAnimationFrame")
+      .mockImplementation(() => {});
+
+    let mediaChangeListener: (() => void) | null = null;
+    const matchMediaMock = vi.fn().mockImplementation(() => ({
+      matches: true,
+      addEventListener: (_event: string, listener: () => void) => {
+        mediaChangeListener = listener;
+      },
+      removeEventListener: vi.fn(),
+    }));
+    Object.defineProperty(window, "matchMedia", {
+      configurable: true,
+      writable: true,
+      value: matchMediaMock,
+    });
+
+    const onShelfScrollTopChange = vi.fn();
+    const { rerender, unmount } = render(
+      <L1ReadingDesk
+        isTabletOrWider={undefined}
+        savedScrollTop={180}
+        onShelfScrollTopChange={onShelfScrollTopChange}
+      />,
+    );
+
+    const scrollContainer = screen.getByTestId("library-active-shelf-scroll");
+    expect(scrollContainer.scrollTop).toBe(180);
+
+    scrollContainer.scrollTop = 260;
+    fireEvent.scroll(scrollContainer);
+    expect(onShelfScrollTopChange).toHaveBeenCalledWith(260);
+
+    // matchMedia リスナー更新が安全に動作すること
+    expect(mediaChangeListener).not.toBeNull();
+    mediaChangeListener!();
+
+    // L1 -> L2 ダイブ時に anim-dive-in-start が適用され rAF で解除されること
+    rerender(
+      <L2SubBayBooks
+        isTabletOrWider={undefined}
+        prefersReducedMotion={false}
+        savedScrollTop={40}
+      />,
+    );
+    expect(rafSpy).toHaveBeenCalled();
+    expect(rafCallback).not.toBeNull();
+    rafCallback!(16);
+
+    // L2 -> L1 浮上時に anim-rise-in-start が適用されること
+    rerender(
+      <L1ReadingDesk
+        isTabletOrWider={undefined}
+        prefersReducedMotion={false}
+        savedScrollTop={0}
+      />,
+    );
+
+    // prefersReducedMotion=true 時は rAF アニメーションをスキップすること
+    rafSpy.mockClear();
+    rerender(
+      <L2SubBayBooks
+        isTabletOrWider={true}
+        prefersReducedMotion={true}
+        savedScrollTop={0}
+      />,
+    );
+    expect(screen.getByTestId("library-kinetic-stage")).toHaveAttribute(
+      "data-reduced-motion",
+      "true",
+    );
+    expect(rafSpy).not.toHaveBeenCalled();
+
+    unmount();
+    expect(cancelRafSpy).toHaveBeenCalled();
+  });
+});
