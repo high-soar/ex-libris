@@ -62,9 +62,14 @@ related_tests:
   - src/engine/zip/zipParser.test.ts
   - src/features/bookshelf/BookshelfCollectionBar.test.tsx
   - src/features/bookshelf/BookshelfSearchModal.test.tsx
+  - src/features/bookshelf/BookshelfWingStatusStrip.test.tsx
   - src/features/bookshelf/CollectionManagerModal.test.tsx
   - src/features/bookshelf/LibraryBreadcrumbBar.test.tsx
+  - src/features/bookshelf/LibraryDirectoryBayList.test.tsx
+  - src/features/bookshelf/LibraryKineticStage.test.tsx
   - src/features/bookshelf/LibraryLocalArchiveCard.test.tsx
+  - src/features/bookshelf/LibraryNeighborNavBar.test.tsx
+  - src/features/bookshelf/LibraryQuickRail.test.tsx
   - src/features/bookshelf/LibraryQuickResumeBar.test.tsx
   - src/features/bookshelf/LibraryWingGateList.test.tsx
   - src/features/bookshelf/RecentLocalHistorySection.test.tsx

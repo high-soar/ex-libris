@@ -36,7 +36,12 @@ related_tests:
   - src/shared/bookshelf/libraryStackModel.test.ts
   - src/shared/bookshelf/kineticStageMath.test.ts
   - src/features/bookshelf/bookshelfUiStateStore.test.ts
+  - src/features/bookshelf/BookshelfWingStatusStrip.test.tsx
   - src/features/bookshelf/LibraryBreadcrumbBar.test.tsx
+  - src/features/bookshelf/LibraryDirectoryBayList.test.tsx
+  - src/features/bookshelf/LibraryKineticStage.test.tsx
+  - src/features/bookshelf/LibraryNeighborNavBar.test.tsx
+  - src/features/bookshelf/LibraryQuickRail.test.tsx
   - src/features/bookshelf/BookshelfPage.test.tsx
   - src/shared/ui/useViewportVolumeObserver.test.ts
   - src/App.test.tsx
