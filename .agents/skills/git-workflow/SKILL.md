@@ -48,7 +48,7 @@ Phase 3 以降の PR 作業では、[.github/pull_request_template.md](../../../
 1. **ローカル静的検査・自動テスト PASS**:
    `npm run lint:okf`, `npm run typecheck`, `npm run lint`, `npm run format:check`, `npm run test:coverage`（C0/C1/Functions/Lines 100%）を実行し PASS を確認する。
 2. **VRT スナップショット更新・検証 PASS**:
-   UI コンポーネント（`*.tsx` / `*.stories.tsx`）の変更時は、`npm run test:vrt:update` および `npm run test:vrt`（1280px / 375px）を実行し PASS を確認する。
+   UI コンポーネント（`*.tsx` / `*.stories.tsx`）の変更時は、`npm run test:vrt:update` および `npm run test:vrt`（`Reader/*`・`WebGL/*`: 1280px/375px、その他: 768px/375px）を実行し PASS を確認する。
 3. **PR 作成と Issue リンク設定**:
    - 個別 Issue / Sub-issue を完了する PR には **`Closes #N`** を記載する（1つの Issue を複数 PR に分割する途中段階の PR のみ `Refs #N` を使用する）。
    - **厳守事項**: AI は `gh issue close` 等で Issue を直接クローズしたり、`gh pr review --approve` で PR を自己承認してはならない。必ず PR マージによって Issue（または Sub-issue）が同期クローズされる仕組みを厳守する。

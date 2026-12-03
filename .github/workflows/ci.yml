@@ -86,7 +86,7 @@ jobs:
       - name: Install Playwright Chromium with system dependencies
         run: npx playwright install --with-deps chromium
 
-      - name: Storybook VRT (1280px / 375px)
+      - name: Storybook VRT (768px/1280px & 375px)
         run: npm run test:vrt
 
       - name: Production build

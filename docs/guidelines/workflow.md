@@ -115,7 +115,7 @@ Phase 3 以降のすべての PR 作業において、**PR を作成しただけ
 1. **静的検査・自動テスト PASS**:
    - `npm run lint:okf`, `npm run typecheck`, `npm run lint`, `npm run format:check` および対象フェーズの自動テスト（`npm run test:unit`, `npm run test:coverage` で C0/C1/Functions/Lines 100%）がすべて PASS していること。
 2. **VRT 整合性 PASS**:
-   - UI コンポーネント（`*.tsx` / `*.stories.tsx`）を追加・変更した場合、`npm run test:vrt:update` でスナップショット（1280px / 375px）を更新し、`npm run test:vrt` が PASS していること。
+   - UI コンポーネント（`*.tsx` / `*.stories.tsx`）を追加・変更した場合、`npm run test:vrt:update` でスナップショット（`Reader/*`・`WebGL/*`: 1280px/375px、その他: 768px/375px）を更新し、`npm run test:vrt` が PASS していること。
 3. **PR 作成と Issue 連動設定**:
    - PR 本文に目的・変更内容・検証結果・バグ記録＆申し送りミニテーブルを記載し、原則として `Closes #N` を設定すること（複数 PR に分割する途中段階のみ `Refs #N` を使用）。
    - **AI による Issue の直接クローズ（`gh issue close` 等）や `gh pr review --approve` による自己承認は厳禁**。

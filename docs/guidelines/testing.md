@@ -48,8 +48,10 @@ related_tests: []
    Container / Page 等の親テストでは、直下の子コンポーネントに `vi.spyOn(...).mockImplementation(() => null)` を適用して子・孫の DOM 描画やタイマー/WebGL 初期化の巻き込みを根絶し、「状態管理・Loading/Error/Ready の切り替え・子への Props ＆ コールバック配線」のみを決定論的に検証する（ただし、ルート統合テスト `App.test.tsx` 等で Context 供給自体が責務である薄い純粋 Context Provider ラッパー［`RouterProvider`, `ServiceProvider`］のみ例外として透過させ、その配下の画面コンポーネント［`BookshelfPage`, `ReaderPage`］を `vi.spyOn(...).mockImplementation(() => null)` で分離することを許可する）。`describe` 先頭には必ず `afterEach(() => { vi.restoreAllMocks(); })` を配置する。
 7. **C0 / C1 / Functions 100% カバレッジ原則**:
    `src/` 配下の全対象ファイルにおいて、ステートメント（C0）・分岐（C1）・関数（Functions）・行（Lines）カバレッジ **100%** を必須基準とする。
-8. **Storybook VRT（1280px タブレット横 / 375px スマホ縦）の一本化**:
-   視覚的回帰テスト（VRT）は Storybook の全 Story を対象として **1280px×800px（タブレット見開き想定）および 375px×667px（スマホ単ページ想定）** の2系統で実施する（`tags: ["skip-vrt"]` の付与は、非表示モーダル `isOpen: false` およびコンポーネント本体が `null` を返却する非表示空状態ストーリーのみ許可する）。Playwright IT では VRT を行わず画面遷移と機能結合の振る舞い検証に専念する。
+8. **Storybook VRT（2 パターン最適化：768px/1280px ＆ 375px）**:
+   視覚的回帰テスト（VRT）は Storybook の全 Story を対象としてストーリー `title` 接頭辞に応じた **2 パターン構成**（CI 実行時間増ゼロ）で実施する（`tags: ["skip-vrt"]` の付与は、非表示モーダル `isOpen: false` およびコンポーネント本体が `null` を返却する非表示空状態ストーリーのみ許可する）。Playwright IT では VRT を行わず画面遷移と機能結合の振る舞い検証に専念する：
+   - **リーダー系（`Reader/*`, `WebGL/*`）**: **1280px×800px（タブレット横・見開き想定）および 375px×667px（スマホ縦・単ページ想定）**
+   - **本棚・エントランス・詳細・設定・シェル共通系（上記以外すべて：`Bookshelf/*`, `SeriesDetail/*`, `Settings/*`, `Shell/*`, `App/*`, `Router/*`, `Shared/*`）**: **768px×1024px（タブレット縦・4列棚板想定）および 375px×667px（スマホ縦・3列棚板想定）**
 9. **不備記録と原因分類 `D`（設計不備）の即時設計同期義務**:
    実装・テスト・AIレビュー中に検出された不備は製品コードと支援成果物を分離して記録する。原因が `D`（設計・仕様の誤認や不備）である場合、**コードのみを修正して設計書を放置することは厳禁**とし、必ず同一 PR 内で `docs/specs/` の設計書（App 全体正本および進行中の差分仕様）も同時修正する。
 
@@ -76,7 +78,7 @@ flowchart TB
 
     subgraph L4 ["4. WebGL2 Viewer, UI & Bridge Layer (生WebGL2シェーダー・L1キャッシュ・UI・ネイティブ連携層)"]
         V_SSOT["<b>SSOT</b>: <code>docs/specs/features/*.md</code><br>＋ WebGL2 Pipeline / Capacitor Bridge 契約"]
-        V_TEST["<b>UT & VRT (Storybook + Vitest)</b>: <code>bitmap.close()</code> 解放検証・<code>MAX_TEXTURE_SIZE</code> ガード、<br>1対1 Story/UT・親子完全分離・1280px/375px VRT (SwiftShader WebGL2)"]
+        V_TEST["<b>UT & VRT (Storybook + Vitest)</b>: <code>bitmap.close()</code> 解放検証・<code>MAX_TEXTURE_SIZE</code> ガード、<br>1対1 Story/UT・親子完全分離・2パターン VRT［768px/1280px ＆ 375px］(SwiftShader WebGL2)"]
     end
 
     L1 --> L3
