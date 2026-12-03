@@ -142,11 +142,13 @@ export function computeVirtualShelfWindow(
     input.footerHeightPx ?? 0,
   );
   const totalHeightPx = tierCount * safeTierHeightPx + safeFooterHeight;
+  const maxScrollTop = Math.max(0, totalHeightPx - safeViewportHeight);
+  const effectiveScrollTop = Math.min(safeScrollTop, maxScrollTop);
 
-  const firstVisibleTier = Math.floor(safeScrollTop / safeTierHeightPx);
+  const firstVisibleTier = Math.floor(effectiveScrollTop / safeTierHeightPx);
   const lastVisibleTier = Math.max(
     firstVisibleTier,
-    Math.ceil((safeScrollTop + safeViewportHeight) / safeTierHeightPx) - 1,
+    Math.ceil((effectiveScrollTop + safeViewportHeight) / safeTierHeightPx) - 1,
   );
 
   const startTier = Math.min(

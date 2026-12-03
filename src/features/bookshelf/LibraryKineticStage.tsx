@@ -3,6 +3,7 @@ import {
   type PointerEvent,
   type ReactNode,
   type RefObject,
+  useCallback,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -225,13 +226,17 @@ function ActiveStackHeader({
   );
 }
 
+const MAX_RENDERED_STACK_OFFSET = 4;
+
 function WaitingStackContent({
   stack,
   countLabel,
+  isHidden,
   onSelectStack,
 }: {
   readonly stack: LibraryL1Stack | LibrarySubBayItem;
   readonly countLabel: string;
+  readonly isHidden: boolean;
   readonly onSelectStack: (stackId: string) => void;
 }): ReactNode {
   return (
@@ -255,8 +260,12 @@ function WaitingStackContent({
         data-testid="library-stack-side-panel"
         data-stack-id={stack.id}
         aria-label={`書架「${stack.title}」へ切り替え`}
+        disabled={isHidden}
+        tabIndex={isHidden ? -1 : undefined}
         onClick={() => onSelectStack(stack.id)}
-        className="stack-side-panel cursor-pointer touch-manipulation focus:outline-none focus-visible:ring-2 focus-visible:ring-[#d9a05b]/70"
+        className={`stack-side-panel touch-manipulation focus:outline-none focus-visible:ring-2 focus-visible:ring-[#d9a05b]/70 ${
+          isHidden ? "pointer-events-none" : "cursor-pointer"
+        }`}
       >
         <span className="brass-plaque rounded px-2 py-0.5 font-mono text-[10px]">
           {stack.code}
@@ -511,6 +520,49 @@ export function LibraryKineticStage({
     getFallbackShelfViewportSize(resolvedIsTabletOrWider),
   );
   const [scrollTop, setScrollTop] = useState<number>(savedScrollTop);
+  const scrollTopRef = useRef<number>(scrollTop);
+  scrollTopRef.current = scrollTop;
+
+  const activeVirtualWindow = useMemo<VirtualShelfWindow | null>(() => {
+    if (activeStack === undefined) {
+      return null;
+    }
+    if (activeStack.kind === "books") {
+      if (activeStack.items.length === 0) {
+        return null;
+      }
+      const columns = resolveBookShelfColumns(viewportSize.widthPx);
+      const tierHeightPx = computeBookShelfTierHeightPx(
+        viewportSize.widthPx,
+        columns,
+      );
+      return computeVirtualShelfWindow({
+        totalItemCount: activeStack.items.length,
+        columns,
+        tierHeightPx,
+        scrollTop,
+        viewportHeightPx: viewportSize.heightPx,
+        footerHeightPx: BOOK_SHELF_FOOTER_HEIGHT_PX,
+      });
+    }
+    if (activeStack.children.length === 0) {
+      return null;
+    }
+    const columns = resolveDirectoryShelfColumns(viewportSize.widthPx);
+    return computeVirtualShelfWindow({
+      totalItemCount: activeStack.children.length,
+      columns,
+      tierHeightPx: DIRECTORY_SHELF_TIER_HEIGHT_PX,
+      scrollTop,
+      viewportHeightPx: viewportSize.heightPx,
+      footerHeightPx: DIRECTORY_SHELF_FOOTER_HEIGHT_PX,
+    });
+  }, [activeStack, scrollTop, viewportSize.heightPx, viewportSize.widthPx]);
+
+  const maxScrollTop =
+    activeVirtualWindow !== null
+      ? Math.max(0, activeVirtualWindow.totalHeightPx - viewportSize.heightPx)
+      : 0;
 
   useLayoutEffect(() => {
     const container = scrollContainerRef.current;
@@ -546,18 +598,44 @@ export function LibraryKineticStage({
     if (!isSameShelfViewportSize(measuredSize, viewportSize)) {
       return;
     }
+
+    const normalizedSavedScrollTop = savedScrollTop > 0 ? savedScrollTop : 0;
+    const clampedSavedScrollTop = Math.min(
+      normalizedSavedScrollTop,
+      maxScrollTop,
+    );
     const lastReported = lastReportedScrollRef.current;
     if (
       lastReported !== null &&
       lastReported.shelfKey === resolvedActiveShelfKey &&
       lastReported.scrollTop === savedScrollTop
     ) {
+      if (scrollTopRef.current > maxScrollTop) {
+        lastReportedScrollRef.current = {
+          shelfKey: resolvedActiveShelfKey,
+          scrollTop: maxScrollTop,
+        };
+        container.scrollTop = maxScrollTop;
+        setScrollTop(maxScrollTop);
+        onShelfScrollTopChangeRef.current?.(maxScrollTop);
+      }
       return;
     }
-    lastReportedScrollRef.current = null;
-    container.scrollTop = savedScrollTop;
-    setScrollTop(savedScrollTop);
+
+    lastReportedScrollRef.current =
+      clampedSavedScrollTop !== savedScrollTop
+        ? {
+            shelfKey: resolvedActiveShelfKey,
+            scrollTop: clampedSavedScrollTop,
+          }
+        : null;
+    container.scrollTop = clampedSavedScrollTop;
+    setScrollTop(clampedSavedScrollTop);
+    if (clampedSavedScrollTop !== savedScrollTop) {
+      onShelfScrollTopChangeRef.current?.(clampedSavedScrollTop);
+    }
   }, [
+    maxScrollTop,
     resolvedActiveShelfKey,
     resolvedIsTabletOrWider,
     savedScrollTop,
@@ -625,42 +703,6 @@ export function LibraryKineticStage({
     viewportSize,
   ]);
 
-  const activeVirtualWindow = useMemo<VirtualShelfWindow | null>(() => {
-    if (activeStack === undefined) {
-      return null;
-    }
-    if (activeStack.kind === "books") {
-      if (activeStack.items.length === 0) {
-        return null;
-      }
-      const columns = resolveBookShelfColumns(viewportSize.widthPx);
-      const tierHeightPx = computeBookShelfTierHeightPx(
-        viewportSize.widthPx,
-        columns,
-      );
-      return computeVirtualShelfWindow({
-        totalItemCount: activeStack.items.length,
-        columns,
-        tierHeightPx,
-        scrollTop,
-        viewportHeightPx: viewportSize.heightPx,
-        footerHeightPx: BOOK_SHELF_FOOTER_HEIGHT_PX,
-      });
-    }
-    if (activeStack.children.length === 0) {
-      return null;
-    }
-    const columns = resolveDirectoryShelfColumns(viewportSize.widthPx);
-    return computeVirtualShelfWindow({
-      totalItemCount: activeStack.children.length,
-      columns,
-      tierHeightPx: DIRECTORY_SHELF_TIER_HEIGHT_PX,
-      scrollTop,
-      viewportHeightPx: viewportSize.heightPx,
-      footerHeightPx: DIRECTORY_SHELF_FOOTER_HEIGHT_PX,
-    });
-  }, [activeStack, scrollTop, viewportSize.heightPx, viewportSize.widthPx]);
-
   const visibleWindowKey =
     activeVirtualWindow !== null
       ? `C${activeVirtualWindow.columns}:T${activeVirtualWindow.startTier}-${activeVirtualWindow.endTier}`
@@ -715,9 +757,27 @@ export function LibraryKineticStage({
   const pointerStartRef = useRef<PointerStartState | null>(null);
   const touchSwipeRef = useRef<TouchSwipeState | null>(null);
   const suppressNextClickRef = useRef<boolean>(false);
+  const suppressClickTimerRef = useRef<number | null>(null);
   const onStepStackRef = useRef(onStepStack);
   onStepStackRef.current = onStepStack;
   const hasActiveStack = activeStack !== undefined;
+
+  const clearSuppressNextClick = useCallback(() => {
+    suppressNextClickRef.current = false;
+    if (suppressClickTimerRef.current !== null) {
+      window.clearTimeout(suppressClickTimerRef.current);
+      suppressClickTimerRef.current = null;
+    }
+  }, []);
+
+  const scheduleSuppressNextClick = useCallback(() => {
+    clearSuppressNextClick();
+    suppressNextClickRef.current = true;
+    suppressClickTimerRef.current = window.setTimeout(() => {
+      suppressNextClickRef.current = false;
+      suppressClickTimerRef.current = null;
+    }, 0);
+  }, [clearSuppressNextClick]);
 
   useEffect(() => {
     const stage = stageRef.current;
@@ -726,7 +786,7 @@ export function LibraryKineticStage({
     }
 
     const handleTouchStart = (event: TouchEvent) => {
-      suppressNextClickRef.current = false;
+      clearSuppressNextClick();
       if (event.touches.length !== 1 || isSwipeExcludedTarget(event.target)) {
         touchSwipeRef.current = null;
         return;
@@ -786,7 +846,7 @@ export function LibraryKineticStage({
         touch.clientY - state.startY,
       );
       if (delta !== 0) {
-        suppressNextClickRef.current = true;
+        scheduleSuppressNextClick();
         onStepStackRef.current(delta);
       }
     };
@@ -795,28 +855,47 @@ export function LibraryKineticStage({
       touchSwipeRef.current = null;
     };
 
+    const handleWindowPointerEnd = (event: globalThis.PointerEvent) => {
+      const start = pointerStartRef.current;
+      if (start !== null && start.pointerId === event.pointerId) {
+        pointerStartRef.current = null;
+      }
+    };
+
     stage.addEventListener("touchstart", handleTouchStart, { passive: true });
     stage.addEventListener("touchmove", handleTouchMove, { passive: false });
     stage.addEventListener("touchend", handleTouchEnd, { passive: true });
     stage.addEventListener("touchcancel", handleTouchCancel, { passive: true });
+    window.addEventListener("pointerup", handleWindowPointerEnd);
+    window.addEventListener("pointercancel", handleWindowPointerEnd);
     return () => {
       stage.removeEventListener("touchstart", handleTouchStart);
       stage.removeEventListener("touchmove", handleTouchMove);
       stage.removeEventListener("touchend", handleTouchEnd);
       stage.removeEventListener("touchcancel", handleTouchCancel);
+      window.removeEventListener("pointerup", handleWindowPointerEnd);
+      window.removeEventListener("pointercancel", handleWindowPointerEnd);
+      pointerStartRef.current = null;
+      clearSuppressNextClick();
     };
-  }, [hasActiveStack]);
+  }, [clearSuppressNextClick, hasActiveStack, scheduleSuppressNextClick]);
 
   if (activeStack === undefined) {
     return null;
   }
 
+  const stackWindowStart = Math.max(0, activeIndex - MAX_RENDERED_STACK_OFFSET);
+  const stackWindowEnd = Math.min(
+    visibleStacks.length - 1,
+    activeIndex + MAX_RENDERED_STACK_OFFSET,
+  );
+
   const handlePointerDown = (event: PointerEvent<HTMLDivElement>) => {
-    if (event.pointerType === "touch") {
+    if (event.pointerType === "touch" || event.button !== 0) {
       pointerStartRef.current = null;
       return;
     }
-    suppressNextClickRef.current = false;
+    clearSuppressNextClick();
     if (isSwipeExcludedTarget(event.target)) {
       pointerStartRef.current = null;
       return;
@@ -839,7 +918,7 @@ export function LibraryKineticStage({
       event.clientY - start.startY,
     );
     if (delta !== 0) {
-      suppressNextClickRef.current = true;
+      scheduleSuppressNextClick();
       onStepStack(delta);
     }
   };
@@ -849,8 +928,11 @@ export function LibraryKineticStage({
   };
 
   const handleClickCapture = (event: MouseEvent<HTMLDivElement>) => {
+    if (event.detail === 0) {
+      return;
+    }
     if (suppressNextClickRef.current) {
-      suppressNextClickRef.current = false;
+      clearSuppressNextClick();
       event.preventDefault();
       event.stopPropagation();
     }
@@ -875,110 +957,120 @@ export function LibraryKineticStage({
         className={`stacks-layer ${layerAnimClass}`.trim()}
         data-testid="library-stacks-layer"
       >
-        {visibleStacks.map((stack, index) => {
-          const offset = index - activeIndex;
-          const pos = computeStackTransform(offset, resolvedIsTabletOrWider);
-          const isActive = offset === 0;
-          const countLabel = formatStackSummaryCount(stack);
+        {visibleStacks
+          .slice(stackWindowStart, stackWindowEnd + 1)
+          .map((stack, localIndex) => {
+            const index = stackWindowStart + localIndex;
+            const offset = index - activeIndex;
+            const pos = computeStackTransform(offset, resolvedIsTabletOrWider);
+            const isActive = offset === 0;
+            const isHidden = pos.opacity === 0;
+            const countLabel = formatStackSummaryCount(stack);
 
-          return (
-            <section
-              key={stack.id}
-              data-testid="library-stack-unit"
-              data-stack-id={stack.id}
-              data-rel={pos.rel}
-              aria-label={stack.title}
-              className="stack-unit"
-              style={{
-                transform: pos.transform,
-                opacity: pos.opacity,
-                zIndex: pos.zIndex,
-                filter: pos.filter,
-              }}
-            >
-              <div className="stack-front">
-                <div aria-hidden="true" className="stack-top-light" />
+            return (
+              <section
+                key={stack.id}
+                data-testid="library-stack-unit"
+                data-stack-id={stack.id}
+                data-rel={pos.rel}
+                aria-label={stack.title}
+                inert={isHidden ? true : undefined}
+                className={`stack-unit${isHidden ? " pointer-events-none" : ""}`}
+                style={{
+                  transform: pos.transform,
+                  opacity: pos.opacity,
+                  zIndex: pos.zIndex,
+                  filter: pos.filter,
+                  willChange: isHidden ? undefined : "transform, opacity",
+                }}
+              >
+                <div className="stack-front">
+                  <div aria-hidden="true" className="stack-top-light" />
 
-                {isActive ? (
-                  <div className="flex min-h-0 flex-1 flex-col">
-                    <ActiveStackHeader
+                  {isActive ? (
+                    <div className="flex min-h-0 flex-1 flex-col">
+                      <ActiveStackHeader
+                        stack={stack}
+                        countLabel={countLabel}
+                        sortOrder={sortOrder}
+                        manageButtonRef={manageButtonRef}
+                        onChangeSortOrder={onChangeSortOrder}
+                        onOpenManageCollections={onOpenManageCollections}
+                      />
+
+                      <div
+                        ref={scrollContainerRef}
+                        data-testid="library-active-shelf-scroll"
+                        onScroll={(event) => {
+                          const nextScrollTop = Math.min(
+                            Math.max(0, event.currentTarget.scrollTop),
+                            maxScrollTop,
+                          );
+                          lastReportedScrollRef.current = {
+                            shelfKey: resolvedActiveShelfKey,
+                            scrollTop: nextScrollTop,
+                          };
+                          setScrollTop(nextScrollTop);
+                          onShelfScrollTopChange?.(nextScrollTop);
+                        }}
+                        className={`min-h-0 flex-1 touch-pan-y overflow-y-auto overscroll-contain ${
+                          activeVirtualWindow !== null ? "p-0" : "p-3 sm:p-4"
+                        }`}
+                      >
+                        {stack.kind === "books" ? (
+                          stack.items.length > 0 ? (
+                            <VirtualBookShelfTiers
+                              items={stack.items}
+                              virtualWindow={activeVirtualWindow!}
+                              warpHighlightSeriesId={warpHighlightSeriesId}
+                              onSelectSeries={onSelectBook}
+                            />
+                          ) : (
+                            <ActiveBooksEmptyState
+                              stack={stack}
+                              depth={depth}
+                              hasActiveFilter={hasActiveFilter}
+                              manageButtonRef={manageButtonRef}
+                              brokenCollectionEditButtonRef={
+                                brokenCollectionEditButtonRef
+                              }
+                              onEditBrokenSmartCollection={
+                                onEditBrokenSmartCollection
+                              }
+                              onClearFilter={onClearFilter}
+                              onOpenManageCollections={onOpenManageCollections}
+                              onRiseToL1={onRiseToL1}
+                            />
+                          )
+                        ) : (
+                          <LibraryDirectoryBayList
+                            stackId={stack.id}
+                            subBays={stack.children}
+                            virtualWindow={activeVirtualWindow ?? undefined}
+                            observeCovers={true}
+                            hasActiveFilter={hasActiveFilter}
+                            onSelectSubBay={(l2StackId) =>
+                              onDiveIntoSubBay(stack.id, l2StackId)
+                            }
+                            onOpenManageCollections={onOpenManageCollections}
+                            onClearFilter={onClearFilter}
+                            manageButtonRef={manageButtonRef}
+                          />
+                        )}
+                      </div>
+                    </div>
+                  ) : (
+                    <WaitingStackContent
                       stack={stack}
                       countLabel={countLabel}
-                      sortOrder={sortOrder}
-                      manageButtonRef={manageButtonRef}
-                      onChangeSortOrder={onChangeSortOrder}
-                      onOpenManageCollections={onOpenManageCollections}
+                      isHidden={isHidden}
+                      onSelectStack={onSelectStack}
                     />
-
-                    <div
-                      ref={scrollContainerRef}
-                      data-testid="library-active-shelf-scroll"
-                      onScroll={(event) => {
-                        const nextScrollTop = event.currentTarget.scrollTop;
-                        lastReportedScrollRef.current = {
-                          shelfKey: resolvedActiveShelfKey,
-                          scrollTop: nextScrollTop,
-                        };
-                        setScrollTop(nextScrollTop);
-                        onShelfScrollTopChange?.(nextScrollTop);
-                      }}
-                      className={`min-h-0 flex-1 touch-pan-y overflow-y-auto overscroll-contain ${
-                        activeVirtualWindow !== null ? "p-0" : "p-3 sm:p-4"
-                      }`}
-                    >
-                      {stack.kind === "books" ? (
-                        stack.items.length > 0 ? (
-                          <VirtualBookShelfTiers
-                            items={stack.items}
-                            virtualWindow={activeVirtualWindow!}
-                            warpHighlightSeriesId={warpHighlightSeriesId}
-                            onSelectSeries={onSelectBook}
-                          />
-                        ) : (
-                          <ActiveBooksEmptyState
-                            stack={stack}
-                            depth={depth}
-                            hasActiveFilter={hasActiveFilter}
-                            manageButtonRef={manageButtonRef}
-                            brokenCollectionEditButtonRef={
-                              brokenCollectionEditButtonRef
-                            }
-                            onEditBrokenSmartCollection={
-                              onEditBrokenSmartCollection
-                            }
-                            onClearFilter={onClearFilter}
-                            onOpenManageCollections={onOpenManageCollections}
-                            onRiseToL1={onRiseToL1}
-                          />
-                        )
-                      ) : (
-                        <LibraryDirectoryBayList
-                          stackId={stack.id}
-                          subBays={stack.children}
-                          virtualWindow={activeVirtualWindow ?? undefined}
-                          observeCovers={true}
-                          hasActiveFilter={hasActiveFilter}
-                          onSelectSubBay={(l2StackId) =>
-                            onDiveIntoSubBay(stack.id, l2StackId)
-                          }
-                          onOpenManageCollections={onOpenManageCollections}
-                          onClearFilter={onClearFilter}
-                          manageButtonRef={manageButtonRef}
-                        />
-                      )}
-                    </div>
-                  </div>
-                ) : (
-                  <WaitingStackContent
-                    stack={stack}
-                    countLabel={countLabel}
-                    onSelectStack={onSelectStack}
-                  />
-                )}
-              </div>
-            </section>
-          );
-        })}
+                  )}
+                </div>
+              </section>
+            );
+          })}
       </div>
 
       <button
