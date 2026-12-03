@@ -41,6 +41,19 @@ export const INITIAL_BOOKSHELF_VIEW_MODE: BookshelfViewMode = {
   kind: "entrance",
 };
 
+export interface PendingWarpScrollRequest {
+  readonly shelfKey: string;
+  readonly seriesId: string;
+  readonly nonce: number;
+}
+
+export interface WarpToShelfTarget {
+  readonly rootFolderId: string;
+  readonly l1StackId: LibraryL1StackId;
+  readonly l2StackId: string;
+  readonly seriesId: string;
+}
+
 export interface BookshelfUiState {
   readonly viewMode: BookshelfViewMode;
   readonly wingNavigation: WingLibraryNavigationState;
@@ -53,6 +66,8 @@ export interface BookshelfUiState {
   readonly appliedFilter: BookshelfFilterCriteria;
   readonly searchDraftFilter: BookshelfFilterCriteria;
   readonly hasSearchDraftEdits: boolean;
+  readonly warpHighlightSeriesId: string | null;
+  readonly pendingWarpScroll: PendingWarpScrollRequest | null;
   readonly saveScrollY: (scrollY: number) => void;
   readonly clearScrollY: () => void;
   readonly enterWing: (
@@ -74,6 +89,9 @@ export interface BookshelfUiState {
   readonly saveShelfScrollTop: (shelfKey: string, scrollTop: number) => void;
   readonly clearShelfScrollTop: (shelfKey: string) => void;
   readonly reconcileWingNavigation: (next: WingStackNavigationTarget) => void;
+  readonly warpToShelf: (target: WarpToShelfTarget) => void;
+  readonly consumePendingWarpScroll: (nonce: number) => void;
+  readonly clearWarpHighlight: () => void;
   readonly setSortOrder: (sortOrder: BookshelfSortOrder) => void;
   readonly setSelectedCollectionId: (collectionId: string | null) => void;
   readonly saveSeriesDetailScroll: (seriesId: string, scrollY: number) => void;
@@ -122,6 +140,8 @@ export const useBookshelfUiStateStore = create<BookshelfUiState>((set) => ({
   appliedFilter: EMPTY_BOOKSHELF_FILTER_CRITERIA,
   searchDraftFilter: EMPTY_BOOKSHELF_FILTER_CRITERIA,
   hasSearchDraftEdits: false,
+  warpHighlightSeriesId: null,
+  pendingWarpScroll: null,
   saveScrollY: (scrollY: number) => {
     const normalized = normalizeScrollY(scrollY);
     set((state) =>
@@ -300,6 +320,15 @@ export const useBookshelfUiStateStore = create<BookshelfUiState>((set) => ({
         },
       };
     });
+  },
+  warpToShelf: (_target: WarpToShelfTarget) => {
+    // TDD Red stub
+  },
+  consumePendingWarpScroll: (_nonce: number) => {
+    // TDD Red stub
+  },
+  clearWarpHighlight: () => {
+    // TDD Red stub
   },
   setSortOrder: (sortOrder: BookshelfSortOrder) => {
     set({ sortOrder });

@@ -205,6 +205,10 @@ export function classifyTitleKanaRow(
   return "other";
 }
 
+export function getTitleKanaRowTitle(_rowId: TitleKanaRowId): string {
+  return "";
+}
+
 interface GroupedSubBayConfig {
   readonly idPrefix: string;
   readonly codePrefix: string;

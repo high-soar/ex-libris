@@ -630,4 +630,264 @@ describe("bookshelfUiStateStore", () => {
       shelfScrollPositions: {},
     });
   });
+
+  it("warpToShelf・consumePendingWarpScroll・clearWarpHighlightおよび既存アクション連携でのハイライト自動クリアが正しく動作すること (AC-BS-34, AC-BS-35)", () => {
+    const { result } = renderHook(() => useBookshelfUiStateStore());
+
+    // 初期状態
+    expect(result.current.warpHighlightSeriesId).toBeNull();
+    expect(result.current.pendingWarpScroll).toBeNull();
+
+    // 空文字・空白入力の warpToShelf は安全に無視
+    act(() => {
+      result.current.warpToShelf({
+        rootFolderId: "   ",
+        l1StackId: "genre",
+        l2StackId: "genre:ファンタジー",
+        seriesId: "series-1",
+      });
+      result.current.warpToShelf({
+        rootFolderId: "root-manga",
+        l1StackId: "genre",
+        l2StackId: "  ",
+        seriesId: "series-1",
+      });
+      result.current.warpToShelf({
+        rootFolderId: "root-manga",
+        l1StackId: "genre",
+        l2StackId: "genre:ファンタジー",
+        seriesId: "  ",
+      });
+    });
+    expect(result.current.viewMode).toEqual({ kind: "entrance" });
+    expect(result.current.warpHighlightSeriesId).toBeNull();
+    expect(result.current.pendingWarpScroll).toBeNull();
+
+    // L0 エントランスからワープ: entranceScrollY 保持、wing へ遷移、appliedFilter クリア、searchDraftFilter を対象館スコープ化
+    act(() => {
+      result.current.saveScrollY(340);
+      result.current.setAppliedFilter({
+        query: "フリーレン",
+        rootFolderId: null,
+        readStatus: "reading",
+        tags: ["ファンタジー"],
+      });
+      result.current.setSearchDraftFilter({
+        query: "フリーレン",
+        rootFolderId: null,
+        readStatus: "reading",
+        tags: ["ファンタジー"],
+      });
+      result.current.warpToShelf({
+        rootFolderId: "  root-manga  ",
+        l1StackId: "genre",
+        l2StackId: "  genre:ファンタジー  ",
+        seriesId: "  series-1  ",
+      });
+    });
+
+    expect(result.current.viewMode).toEqual({
+      kind: "wing",
+      rootFolderId: "root-manga",
+    });
+    expect(result.current.entranceScrollY).toBe(340);
+    expect(result.current.wingScrollY).toBe(0);
+    expect(result.current.scrollY).toBe(0);
+    expect(result.current.appliedFilter).toEqual(
+      EMPTY_BOOKSHELF_FILTER_CRITERIA,
+    );
+    expect(result.current.searchDraftFilter).toEqual({
+      ...EMPTY_BOOKSHELF_FILTER_CRITERIA,
+      rootFolderId: "root-manga",
+    });
+    expect(result.current.hasSearchDraftEdits).toBe(false);
+    expect(result.current.wingNavigation).toEqual({
+      activeL1StackId: "genre",
+      activeL2ParentStackId: "genre",
+      activeL2StackId: "genre:ファンタジー",
+      shelfScrollPositions: {},
+    });
+    expect(result.current.warpHighlightSeriesId).toBe("series-1");
+    expect(result.current.pendingWarpScroll).toEqual({
+      shelfKey: "L2:genre:genre:ファンタジー",
+      seriesId: "series-1",
+      nonce: 1,
+    });
+
+    // consumePendingWarpScroll: 不一致 nonce は無視、一致 nonce のみ pendingWarpScroll を null へ（ハイライトは維持）
+    act(() => {
+      result.current.consumePendingWarpScroll(999);
+    });
+    expect(result.current.pendingWarpScroll).toEqual({
+      shelfKey: "L2:genre:genre:ファンタジー",
+      seriesId: "series-1",
+      nonce: 1,
+    });
+
+    act(() => {
+      result.current.consumePendingWarpScroll(1);
+    });
+    expect(result.current.pendingWarpScroll).toBeNull();
+    expect(result.current.warpHighlightSeriesId).toBe("series-1");
+
+    // すでに null の状態で consumePendingWarpScroll を呼んでも no-op
+    act(() => {
+      result.current.consumePendingWarpScroll(1);
+    });
+    expect(result.current.pendingWarpScroll).toBeNull();
+
+    // 同館内ワープ: 対象 shelfKey の旧保存スクロールのみクリアし他棚のスクロールは保持、nonce は単調増加
+    act(() => {
+      result.current.saveShelfScrollTop("L1:reading-desk", 480);
+      result.current.saveShelfScrollTop("L2:title-kana:kana:ta", 920);
+      result.current.warpToShelf({
+        rootFolderId: "root-manga",
+        l1StackId: "title-kana",
+        l2StackId: "kana:ta",
+        seriesId: "series-2",
+      });
+    });
+    expect(result.current.wingNavigation).toEqual({
+      activeL1StackId: "title-kana",
+      activeL2ParentStackId: "title-kana",
+      activeL2StackId: "kana:ta",
+      shelfScrollPositions: {
+        "L1:reading-desk": 480,
+      },
+    });
+    expect(result.current.warpHighlightSeriesId).toBe("series-2");
+    expect(result.current.pendingWarpScroll).toEqual({
+      shelfKey: "L2:title-kana:kana:ta",
+      seriesId: "series-2",
+      nonce: 2,
+    });
+
+    // 別館移動ワープ: shelfScrollPositions を初期化
+    act(() => {
+      result.current.warpToShelf({
+        rootFolderId: "root-novel",
+        l1StackId: "genre",
+        l2StackId: "genre:SF",
+        seriesId: "series-3",
+      });
+    });
+    expect(result.current.viewMode).toEqual({
+      kind: "wing",
+      rootFolderId: "root-novel",
+    });
+    expect(result.current.wingNavigation).toEqual({
+      activeL1StackId: "genre",
+      activeL2ParentStackId: "genre",
+      activeL2StackId: "genre:SF",
+      shelfScrollPositions: {},
+    });
+    expect(result.current.pendingWarpScroll?.nonce).toBe(3);
+
+    // clearWarpHighlight: 双方クリア
+    act(() => {
+      result.current.clearWarpHighlight();
+    });
+    expect(result.current.warpHighlightSeriesId).toBeNull();
+    expect(result.current.pendingWarpScroll).toBeNull();
+
+    // 既存アクションでの自動クリア検証
+    const triggerWarp = () => {
+      act(() => {
+        result.current.warpToShelf({
+          rootFolderId: "root-manga",
+          l1StackId: "genre",
+          l2StackId: "genre:ファンタジー",
+          seriesId: "series-9",
+        });
+      });
+      expect(result.current.warpHighlightSeriesId).toBe("series-9");
+      expect(result.current.pendingWarpScroll).not.toBeNull();
+    };
+
+    // 1. enterWing
+    triggerWarp();
+    act(() => {
+      result.current.enterWing("root-novel");
+    });
+    expect(result.current.warpHighlightSeriesId).toBeNull();
+    expect(result.current.pendingWarpScroll).toBeNull();
+
+    // 2. enterAllFiltered
+    triggerWarp();
+    act(() => {
+      result.current.enterAllFiltered(EMPTY_BOOKSHELF_FILTER_CRITERIA, false);
+    });
+    expect(result.current.warpHighlightSeriesId).toBeNull();
+    expect(result.current.pendingWarpScroll).toBeNull();
+
+    // 3. returnToEntrance
+    triggerWarp();
+    act(() => {
+      result.current.returnToEntrance();
+    });
+    expect(result.current.warpHighlightSeriesId).toBeNull();
+    expect(result.current.pendingWarpScroll).toBeNull();
+
+    // 4. selectL1Stack
+    triggerWarp();
+    act(() => {
+      result.current.selectL1Stack("reading-desk");
+    });
+    expect(result.current.warpHighlightSeriesId).toBeNull();
+    expect(result.current.pendingWarpScroll).toBeNull();
+
+    // 5. diveIntoL2Stack
+    triggerWarp();
+    act(() => {
+      result.current.diveIntoL2Stack("title-kana", "kana:a");
+    });
+    expect(result.current.warpHighlightSeriesId).toBeNull();
+    expect(result.current.pendingWarpScroll).toBeNull();
+
+    // 6. riseToL1Stack
+    triggerWarp();
+    act(() => {
+      result.current.riseToL1Stack();
+    });
+    expect(result.current.warpHighlightSeriesId).toBeNull();
+    expect(result.current.pendingWarpScroll).toBeNull();
+
+    // 7. selectL2Stack
+    triggerWarp();
+    act(() => {
+      result.current.selectL2Stack("genre:冒険");
+    });
+    expect(result.current.warpHighlightSeriesId).toBeNull();
+    expect(result.current.pendingWarpScroll).toBeNull();
+
+    // 8. reconcileWingNavigation: 同一状態（no-op）ではハイライト維持、遷移発生時のみクリア
+    triggerWarp();
+    act(() => {
+      result.current.reconcileWingNavigation({
+        activeL1StackId: "genre",
+        activeL2ParentStackId: "genre",
+        activeL2StackId: "genre:ファンタジー",
+      });
+    });
+    expect(result.current.warpHighlightSeriesId).toBe("series-9");
+    expect(result.current.pendingWarpScroll).not.toBeNull();
+
+    act(() => {
+      result.current.reconcileWingNavigation({
+        activeL1StackId: "reading-desk",
+        activeL2ParentStackId: null,
+        activeL2StackId: null,
+      });
+    });
+    expect(result.current.warpHighlightSeriesId).toBeNull();
+    expect(result.current.pendingWarpScroll).toBeNull();
+
+    // 9. resetBookshelfUiState
+    triggerWarp();
+    act(() => {
+      resetBookshelfUiState();
+    });
+    expect(result.current.warpHighlightSeriesId).toBeNull();
+    expect(result.current.pendingWarpScroll).toBeNull();
+  });
 });

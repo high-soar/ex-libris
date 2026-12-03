@@ -35,6 +35,8 @@ related_specs:
   - docs/quality/bug-and-handover-log.md
 related_tests:
   - src/shared/bookshelf/libraryStackModel.test.ts
+  - src/shared/bookshelf/virtualShelfMath.test.ts
+  - src/shared/bookshelf/searchWarpResolver.test.ts
   - src/shared/bookshelf/bookshelfSearchEngine.test.ts
   - src/shared/ui/CoverThumbnail.test.tsx
   - src/shared/ui/useViewportVolumeObserver.test.ts
