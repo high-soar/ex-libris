@@ -41,6 +41,9 @@ export interface BookshelfSearchModalProps {
   readonly matchedItems: readonly BookshelfSeriesCardItem[];
   readonly totalSeriesCount: number;
   readonly fallbackFocusRef?: RefObject<HTMLElement | null>;
+  readonly fallbackFocusRefs?: ReadonlyArray<
+    RefObject<HTMLElement | null> | undefined
+  >;
   readonly editingSmartCollection?: EditingSmartCollectionInfo | null;
   readonly isSavingSmartCollection?: boolean;
   readonly smartCollectionErrorMessage?: string | null;

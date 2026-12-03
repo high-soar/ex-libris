@@ -2969,4 +2969,120 @@ describe("SettingsPage", () => {
       await flushMicrotasks();
     });
   });
+
+  it("handleAddFolderByInput・handleOpenFolderPicker・savePickedFolder・handleUpdateWingSettings が同一ティック内でも isSavingSyncRootRef 基準で同期排他されること (AC-ST-06, R1-20)", async () => {
+    const session: GoogleAuthSession = {
+      email: "reader@example.com",
+      accessToken: "ya29.ok",
+      expiresAt: Date.now() + 3_600_000,
+    };
+    const rootA = createSampleRoot({
+      folderId: "folder-a",
+      folderName: "Comics",
+    });
+
+    const wingDeferred = createDeferred<DriveSyncRootRecord | null>();
+    const resolveDeferred = createDeferred<{ id: string; name: string }>();
+    const upsertDeferred = createDeferred<DriveSyncRootRecord>();
+
+    const authBridge = createMockGoogleAuthBridge({
+      getCachedSession: vi.fn(() => session),
+    });
+    const syncRootsRepo = createMockSyncRootsRepo({
+      listActive: vi.fn(async () => [rootA]),
+      updateWingSettings: vi.fn(() => wingDeferred.promise),
+      upsertRoot: vi.fn(() => upsertDeferred.promise),
+    });
+    const folderClient = createMockDriveFolderClient({
+      resolveFolderById: vi.fn(() => resolveDeferred.promise),
+    });
+
+    await renderSettings({ authBridge, syncRootsRepo, folderClient });
+
+    // 1. handleUpdateWingSettings 開始直後の同一ティックで他ルート操作・ピッカー起動がすべてブロックされる
+    act(() => {
+      getSyncRootsProps().onChangeFolderInput("folder-new");
+    });
+    act(() => {
+      getSyncRootsProps().onSaveWingSettings?.("folder-a", {
+        displayName: "更新中",
+        iconPreset: "hall",
+        themePreset: "sapphire",
+      });
+      void getSyncRootsProps().onAddFolderByInput();
+      getSyncRootsProps().onOpenFolderPicker();
+      getPickerProps().onSelectFolder({ id: "folder-picked", name: "Picked" });
+    });
+    expect(syncRootsRepo.updateWingSettings).toHaveBeenCalledTimes(1);
+    expect(folderClient.resolveFolderById).not.toHaveBeenCalled();
+    expect(getPickerProps().isOpen).toBe(false);
+    expect(syncRootsRepo.upsertRoot).not.toHaveBeenCalled();
+
+    await act(async () => {
+      wingDeferred.resolve(rootA);
+      await flushMicrotasks();
+    });
+
+    // 2. handleAddFolderByInput 開始直後の同一ティックでピッカー起動・館設定保存・ピッカー確定がブロックされる
+    act(() => {
+      void getSyncRootsProps().onAddFolderByInput();
+      getSyncRootsProps().onOpenFolderPicker();
+      getSyncRootsProps().onSaveWingSettings?.("folder-a", {
+        displayName: "競合",
+        iconPreset: "manga",
+        themePreset: "amber",
+      });
+      getPickerProps().onSelectFolder({ id: "folder-picked", name: "Picked" });
+    });
+    expect(folderClient.resolveFolderById).toHaveBeenCalledTimes(1);
+    expect(getPickerProps().isOpen).toBe(false);
+    expect(syncRootsRepo.updateWingSettings).toHaveBeenCalledTimes(1);
+    expect(syncRootsRepo.upsertRoot).not.toHaveBeenCalled();
+
+    await act(async () => {
+      resolveDeferred.resolve({ id: "folder-new", name: "Folder New" });
+      await flushMicrotasks();
+    });
+    await act(async () => {
+      upsertDeferred.resolve(createSampleRoot({ folderId: "folder-new" }));
+      await flushMicrotasks();
+    });
+
+    // 3. savePickedFolder 開始直後の同一ティックで URL/ID 追加・ピッカー再起動・館設定保存・ピッカー閉鎖がブロックされる
+    const pickerUpsertDeferred = createDeferred<DriveSyncRootRecord>();
+    vi.mocked(syncRootsRepo.upsertRoot).mockImplementationOnce(
+      () => pickerUpsertDeferred.promise,
+    );
+    await act(async () => {
+      getSyncRootsProps().onOpenFolderPicker();
+      await flushMicrotasks();
+    });
+    expect(getPickerProps().isOpen).toBe(true);
+
+    act(() => {
+      getSyncRootsProps().onChangeFolderInput("folder-race");
+    });
+    act(() => {
+      getPickerProps().onSelectFolder({ id: "folder-picked", name: "Picked" });
+      void getSyncRootsProps().onAddFolderByInput();
+      getSyncRootsProps().onSaveWingSettings?.("folder-a", {
+        displayName: "競合2",
+        iconPreset: "manga",
+        themePreset: "amber",
+      });
+      getPickerProps().onClose();
+    });
+    expect(syncRootsRepo.upsertRoot).toHaveBeenCalledTimes(2);
+    expect(folderClient.resolveFolderById).toHaveBeenCalledTimes(1);
+    expect(syncRootsRepo.updateWingSettings).toHaveBeenCalledTimes(1);
+    expect(getPickerProps().isOpen).toBe(true);
+
+    await act(async () => {
+      pickerUpsertDeferred.resolve(
+        createSampleRoot({ folderId: "folder-picked" }),
+      );
+      await flushMicrotasks();
+    });
+    expect(getPickerProps().isOpen).toBe(false);
+  });
 });

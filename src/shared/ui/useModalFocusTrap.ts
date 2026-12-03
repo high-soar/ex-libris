@@ -4,6 +4,9 @@ export interface UseModalFocusTrapOptions {
   readonly isOpen: boolean;
   readonly containerRef: RefObject<HTMLElement | null>;
   readonly fallbackFocusRef?: RefObject<HTMLElement | null>;
+  readonly fallbackFocusRefs?: ReadonlyArray<
+    RefObject<HTMLElement | null> | undefined
+  >;
 }
 
 const FOCUSABLE_SELECTOR = [

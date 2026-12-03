@@ -7,6 +7,7 @@ import {
   within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { createRef } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { EMPTY_BOOKSHELF_FILTER_CRITERIA } from "../../shared/bookshelf/bookshelfSearchEngine";
 import {
@@ -650,7 +651,7 @@ describe("BookshelfSearchModal", () => {
     expect(
       screen.getByTestId("bookshelf-search-overflow-notice"),
     ).toHaveTextContent(
-      "他 5 件の結果があります。「スマート棚を更新」してピル選択すると本棚で全件確認できます",
+      "他 5 件の結果があります。「スマート棚を更新」してマイ書架／ピル選択すると本棚で全件確認できます",
     );
   });
 
@@ -768,5 +769,80 @@ describe("BookshelfSearchModal", () => {
     for (const btn of screen.getAllByTestId("bookshelf-search-warp-shelf")) {
       expect(btn).toBeDisabled();
     }
+  });
+
+  it("fallbackFocusRefs が指定された場合、閉鎖時に第1候補残存なら第1候補・消失なら第2候補へフォーカス復帰すること (AC-BS-16, R1-01)", () => {
+    const primaryRef = createRef<HTMLButtonElement>();
+    const secondaryRef = createRef<HTMLButtonElement>();
+
+    function ModalHarness({
+      isOpen,
+      showPrimary = true,
+    }: {
+      readonly isOpen: boolean;
+      readonly showPrimary?: boolean;
+    }) {
+      return (
+        <div>
+          {showPrimary && (
+            <button
+              ref={primaryRef}
+              type="button"
+              data-testid="search-primary-fallback"
+            >
+              条件を編集
+            </button>
+          )}
+          <button
+            ref={secondaryRef}
+            type="button"
+            data-testid="search-secondary-fallback"
+          >
+            上へ
+          </button>
+          <BookshelfSearchModal
+            isOpen={isOpen}
+            criteria={EMPTY_BOOKSHELF_FILTER_CRITERIA}
+            activeRoots={[]}
+            availableTags={[]}
+            matchedItems={[]}
+            totalSeriesCount={0}
+            fallbackFocusRefs={[primaryRef, secondaryRef]}
+            onChangeCriteria={vi.fn()}
+            onResetCriteria={vi.fn()}
+            onApplyToBookshelf={vi.fn()}
+            onOpenDetail={vi.fn()}
+            onQuickRead={vi.fn()}
+            onClose={vi.fn()}
+          />
+        </div>
+      );
+    }
+
+    // 1. キャンセル閉鎖などで第1候補が残存している場合は第1候補へ復帰
+    const { rerender } = render(<ModalHarness isOpen={false} showPrimary />);
+    document.body.focus();
+    const bodyActiveSpy = vi
+      .spyOn(document, "activeElement", "get")
+      .mockReturnValue(document.body);
+    rerender(<ModalHarness isOpen={true} showPrimary />);
+    bodyActiveSpy.mockRestore();
+
+    rerender(<ModalHarness isOpen={false} showPrimary />);
+    expect(document.activeElement).toBe(
+      screen.getByTestId("search-primary-fallback"),
+    );
+
+    // 2. 更新成功等で第1候補が閉鎖コミット時に消失した場合は第2候補へ復帰
+    const bodyActiveSpy2 = vi
+      .spyOn(document, "activeElement", "get")
+      .mockReturnValue(document.body);
+    rerender(<ModalHarness isOpen={true} showPrimary />);
+    bodyActiveSpy2.mockRestore();
+
+    rerender(<ModalHarness isOpen={false} showPrimary={false} />);
+    expect(document.activeElement).toBe(
+      screen.getByTestId("search-secondary-fallback"),
+    );
   });
 });

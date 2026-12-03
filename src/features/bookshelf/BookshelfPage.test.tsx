@@ -66,7 +66,11 @@ import type {
   VolumeRecord,
 } from "../../storage/types";
 import type { DriveSyncEngine } from "../../providers/gdrive/types";
+import * as bookshelfSearchEngineModule from "../../shared/bookshelf/bookshelfSearchEngine";
 import { EMPTY_BOOKSHELF_FILTER_CRITERIA } from "../../shared/bookshelf/bookshelfSearchEngine";
+import * as collectionEvaluationModule from "../../shared/bookshelf/collectionEvaluation";
+import * as libraryStackModelModule from "../../shared/bookshelf/libraryStackModel";
+import * as bookshelfViewModelModule from "./bookshelfViewModel";
 import * as BookPulloutPreviewModalModule from "./BookPulloutPreviewModal";
 import * as BookshelfCollectionBarModule from "./BookshelfCollectionBar";
 import * as BookshelfHeaderModule from "./BookshelfHeader";
@@ -5313,6 +5317,425 @@ describe("BookshelfPage", () => {
       "L2:genre:genre:SF",
     );
     expect(getLatestKineticStageProps().warpHighlightSeriesId).toBe("series-b");
+
+    unmount();
+  });
+
+  it("破損スマート棚編集モードの fallbackFocusRefs へ brokenCollectionEditButtonRef → upLevelButtonRef/searchButtonRef が接続され、キャンセル残存時と更新消失時の双方を扱えること (AC-BS-16, AC-BS-20, R1-01)", async () => {
+    const root: DriveSyncRootRecord = {
+      folderId: "root-1",
+      folderName: "マンガ本棚",
+      displayName: "マンガ本館",
+      iconPreset: "manga",
+      themePreset: "amber",
+      enabled: 1,
+      metadataFetchEnabled: 1,
+      addedAt: 1000,
+      updatedAt: 1000,
+      deletedAt: null,
+    };
+    const seriesA = createSampleSeriesRecord({
+      id: "series-a",
+      title: "葬送のフリーレン",
+      tags: ["ファンタジー"],
+    });
+    const volA = createSampleVolumeRecord({
+      id: "vol-a1",
+      seriesId: "series-a",
+      rootFolderId: "root-1",
+    });
+    let activeCollections: CollectionRecord[] = [
+      {
+        id: "col-broken",
+        name: "破損スマート棚",
+        kind: "smart",
+        smartFilterJson: "{broken",
+        sortOrder: 0,
+        createdAt: 1000,
+        updatedAt: 1000,
+        deletedAt: null,
+      },
+    ];
+    const collectionsRepo = createMockCollectionsRepo({
+      listActiveCollections: vi.fn(async () => activeCollections),
+      updateSmartCollectionFilter: vi.fn(async (id, filter) => {
+        activeCollections = activeCollections.map((c) =>
+          c.id === id
+            ? {
+                ...c,
+                smartFilterJson: JSON.stringify(filter),
+                updatedAt: 2000,
+              }
+            : c,
+        );
+        return activeCollections[0] ?? null;
+      }),
+    });
+
+    // 1. 館内 L2 破損スマート棚: fallbackFocusRefs = [brokenCollectionEditButtonRef, upLevelButtonRef]
+    useBookshelfUiStateStore.getState().enterWing("root-1");
+    useBookshelfUiStateStore
+      .getState()
+      .diveIntoL2Stack("my-shelves", "collection:col-broken");
+
+    const { unmount } = await renderAndFlush(
+      <TestServiceProvider
+        driveSyncRootsRepo={createMockDriveSyncRootsRepo({
+          listActive: vi.fn(async () => [root]),
+        })}
+        seriesRepo={createMockSeriesRepo({
+          listActive: vi.fn(async () => [seriesA]),
+        })}
+        volumesRepo={createMockVolumesRepo({
+          listVisibleByEnabledRoots: vi.fn(async () => [volA]),
+        })}
+        collectionsRepo={collectionsRepo}
+      >
+        <RouterProvider initialPath="/">
+          <BookshelfPage
+            initialDriveSetupState={{ kind: "ready" }}
+            initialRecentHistory={[]}
+          />
+        </RouterProvider>
+      </TestServiceProvider>,
+    );
+
+    act(() => {
+      getLatestKineticStageProps().onEditBrokenSmartCollection?.("col-broken");
+    });
+    expect(getLatestSearchModalProps().isOpen).toBe(true);
+    expect(getLatestSearchModalProps().fallbackFocusRefs).toEqual([
+      getLatestKineticStageProps().brokenCollectionEditButtonRef,
+      getLatestBreadcrumbProps().upLevelButtonRef,
+    ]);
+
+    // キャンセル閉鎖時は broken-empty 状態が維持される
+    act(() => {
+      getLatestSearchModalProps().onClose();
+    });
+    expect(getLatestSearchModalProps().isOpen).toBe(false);
+
+    // 2. all-filtered モードでの破損スマート棚: キャンセル残存時は brokenEditBtnRef.current が DOM 残存し、更新成功後は null 消失して第2候補 searchButtonRef が使われる
+    act(() => {
+      useBookshelfUiStateStore
+        .getState()
+        .enterAllFiltered(EMPTY_BOOKSHELF_FILTER_CRITERIA, false);
+      useBookshelfUiStateStore.getState().setSelectedCollectionId("col-broken");
+    });
+
+    const editButtonInAllFiltered = screen.getByTestId(
+      "bookshelf-broken-collection-edit-button",
+    );
+    fireEvent.click(editButtonInAllFiltered);
+
+    const searchPropsAllFiltered = getLatestSearchModalProps();
+    expect(searchPropsAllFiltered.isOpen).toBe(true);
+    expect(searchPropsAllFiltered.fallbackFocusRefs).toEqual([
+      expect.objectContaining({ current: editButtonInAllFiltered }),
+      getLatestHeaderProps().searchButtonRef,
+    ]);
+    const brokenEditRef = searchPropsAllFiltered.fallbackFocusRefs?.[0];
+
+    // キャンセル閉鎖: 第1候補ボタンが DOM に残存
+    act(() => {
+      getLatestSearchModalProps().onClose();
+    });
+    expect(brokenEditRef?.current).toBe(editButtonInAllFiltered);
+    expect(brokenEditRef?.current?.isConnected).toBe(true);
+
+    // 更新成功閉鎖: broken-empty が解消されて第1候補ボタンは消失（null）、第2候補 searchButtonRef が生存
+    fireEvent.click(
+      screen.getByTestId("bookshelf-broken-collection-edit-button"),
+    );
+    act(() => {
+      getLatestSearchModalProps().onChangeCriteria({
+        ...EMPTY_BOOKSHELF_FILTER_CRITERIA,
+        query: "フリーレン",
+      });
+    });
+    await act(async () => {
+      await getLatestSearchModalProps().onUpdateSmartCollection?.();
+    });
+    expect(getLatestSearchModalProps().isOpen).toBe(false);
+    expect(
+      screen.queryByTestId("bookshelf-broken-collection-edit-button"),
+    ).toBeNull();
+    expect(brokenEditRef?.current).toBeNull();
+
+    unmount();
+  });
+
+  it("handleReturnToEntrance は L0 DOM コミット後（h-[100dvh] overflow-hidden 解除後）の useLayoutEffect で entranceScrollY を復元し、通常初回ロードや L0 内再描画では発火しないこと (AC-BS-26, R1-11)", async () => {
+    const root: DriveSyncRootRecord = {
+      folderId: "root-1",
+      folderName: "マンガ本棚",
+      displayName: "マンガ本館",
+      iconPreset: "manga",
+      themePreset: "amber",
+      enabled: 1,
+      metadataFetchEnabled: 1,
+      addedAt: 1000,
+      updatedAt: 1000,
+      deletedAt: null,
+    };
+    const seriesA = createSampleSeriesRecord({ id: "series-a" });
+    const volA = createSampleVolumeRecord({
+      id: "vol-a1",
+      seriesId: "series-a",
+      rootFolderId: "root-1",
+      coverStatus: "pending",
+    });
+    const scheduler = createMockCoverExtractionScheduler();
+
+    // 初回ロード時（scrollY=0）は entranceScrollY=180 がストアにあっても復帰要求なしでは 180 へ飛ばない
+    useBookshelfUiStateStore.setState({ entranceScrollY: 180, scrollY: 0 });
+    const scrollEvents: Array<{
+      readonly y: number;
+      readonly wingMode: string | null;
+      readonly className: string;
+      readonly hasEntranceView: boolean;
+    }> = [];
+    const scrollToSpy = vi
+      .spyOn(window, "scrollTo")
+      .mockImplementation((_xOrOptions: unknown, yArg?: number) => {
+        const y = typeof yArg === "number" ? yArg : 0;
+        const pageEl = screen.queryByTestId("bookshelf-page");
+        scrollEvents.push({
+          y,
+          wingMode: pageEl?.getAttribute("data-wing-mode") ?? null,
+          className: pageEl?.className ?? "",
+          hasEntranceView:
+            screen.queryByTestId("library-entrance-view") !== null,
+        });
+      });
+
+    const { unmount } = await renderAndFlush(
+      <TestServiceProvider
+        driveSyncRootsRepo={createMockDriveSyncRootsRepo({
+          listActive: vi.fn(async () => [root]),
+        })}
+        seriesRepo={createMockSeriesRepo({
+          listActive: vi.fn(async () => [seriesA]),
+        })}
+        volumesRepo={createMockVolumesRepo({
+          listVisibleByEnabledRoots: vi.fn(async () => [volA]),
+        })}
+        coverExtractionScheduler={scheduler}
+      >
+        <RouterProvider initialPath="/">
+          <BookshelfPage
+            initialDriveSetupState={{ kind: "ready" }}
+            initialRecentHistory={[]}
+          />
+        </RouterProvider>
+      </TestServiceProvider>,
+    );
+
+    expect(scrollEvents.some((ev) => ev.y === 180)).toBe(false);
+
+    // L0 内での再描画（表紙完了）でも window.scrollTo は再実行されない
+    scrollEvents.length = 0;
+    scrollToSpy.mockClear();
+    act(() => {
+      scheduler.emitVolumeUpdated({
+        volumeId: "vol-a1",
+        seriesId: "series-a",
+        coverStatus: "ready",
+        coverBlob: new Blob(["webp"]),
+        coverUpdatedAt: 2000,
+      });
+    });
+    expect(scrollToSpy).not.toHaveBeenCalled();
+
+    // L0 からスクロール 320px で入館し、L0 復帰すると h-[100dvh] overflow-hidden 解除後の DOM コミット済み状態で scrollTo(0, 320) が実行される
+    Object.defineProperty(window, "scrollY", {
+      configurable: true,
+      value: 320,
+    });
+    act(() => {
+      getLatestWingGateListProps().onSelectWing("root-1");
+    });
+    expect(screen.getByTestId("bookshelf-page")).toHaveClass(
+      "h-[100dvh]",
+      "overflow-hidden",
+    );
+
+    scrollEvents.length = 0;
+    scrollToSpy.mockClear();
+    act(() => {
+      getLatestHeaderProps().onReturnToEntrance?.();
+    });
+
+    expect(scrollToSpy).toHaveBeenCalledTimes(1);
+    expect(scrollToSpy).toHaveBeenCalledWith(0, 320);
+    expect(scrollEvents).toEqual([
+      {
+        y: 320,
+        wingMode: "entrance",
+        className: expect.not.stringContaining("overflow-hidden"),
+        hasEntranceView: true,
+      },
+    ]);
+    expect(scrollEvents[0]?.className).not.toContain("h-[100dvh]");
+
+    unmount();
+  });
+
+  it("表紙完了などの再計算時に非アクティブビュー・閉鎖検索モーダルの派生計算（buildSeriesSearchIndex二重実行等）を抑止すること (AC-BS-35, R1-14)", async () => {
+    const root1: DriveSyncRootRecord = {
+      folderId: "root-1",
+      folderName: "マンガ本棚",
+      displayName: "マンガ本館",
+      iconPreset: "manga",
+      themePreset: "amber",
+      enabled: 1,
+      metadataFetchEnabled: 1,
+      addedAt: 1000,
+      updatedAt: 1000,
+      deletedAt: null,
+    };
+    const seriesA = createSampleSeriesRecord({
+      id: "series-a",
+      title: "葬送のフリーレン",
+      tags: ["ファンタジー"],
+    });
+    const volA = createSampleVolumeRecord({
+      id: "vol-a1",
+      seriesId: "series-a",
+      rootFolderId: "root-1",
+      coverStatus: "pending",
+    });
+    const scheduler = createMockCoverExtractionScheduler();
+
+    const buildIndexSpy = vi.spyOn(
+      bookshelfSearchEngineModule,
+      "buildSeriesSearchIndex",
+    );
+    const searchAndSortSpy = vi.spyOn(
+      bookshelfSearchEngineModule,
+      "searchAndSortSeries",
+    );
+    const filterByCollectionSpy = vi.spyOn(
+      collectionEvaluationModule,
+      "filterSeriesByCollectionAndCriteria",
+    );
+    const buildWingStacksSpy = vi.spyOn(
+      libraryStackModelModule,
+      "buildWingLibraryStacks",
+    );
+    const quickResumeSpy = vi.spyOn(
+      bookshelfViewModelModule,
+      "resolveEntranceQuickResume",
+    );
+    const wingGateItemsSpy = vi.spyOn(
+      bookshelfViewModelModule,
+      "buildLibraryWingGateItems",
+    );
+
+    const clearAllSpies = () => {
+      buildIndexSpy.mockClear();
+      searchAndSortSpy.mockClear();
+      filterByCollectionSpy.mockClear();
+      buildWingStacksSpy.mockClear();
+      quickResumeSpy.mockClear();
+      wingGateItemsSpy.mockClear();
+    };
+
+    const { unmount } = await renderAndFlush(
+      <TestServiceProvider
+        driveSyncRootsRepo={createMockDriveSyncRootsRepo({
+          listActive: vi.fn(async () => [root1]),
+        })}
+        seriesRepo={createMockSeriesRepo({
+          listActive: vi.fn(async () => [seriesA]),
+        })}
+        volumesRepo={createMockVolumesRepo({
+          listVisibleByEnabledRoots: vi.fn(async () => [volA]),
+        })}
+        coverExtractionScheduler={scheduler}
+      >
+        <RouterProvider initialPath="/">
+          <BookshelfPage
+            initialDriveSetupState={{ kind: "ready" }}
+            initialRecentHistory={[]}
+          />
+        </RouterProvider>
+      </TestServiceProvider>,
+    );
+
+    // 1. L0 エントランス表示中（検索モーダル閉鎖）の表紙更新:
+    //    buildSeriesSearchIndex は1回のみ、preview/wingStacks/all-filtered は0回、L0用のみ実行
+    clearAllSpies();
+    act(() => {
+      scheduler.emitVolumeUpdated({
+        volumeId: "vol-a1",
+        seriesId: "series-a",
+        coverStatus: "ready",
+        coverBlob: new Blob(["c1"]),
+        coverUpdatedAt: 1001,
+      });
+    });
+    expect(buildIndexSpy).toHaveBeenCalledTimes(1);
+    expect(searchAndSortSpy).not.toHaveBeenCalled();
+    expect(buildWingStacksSpy).not.toHaveBeenCalled();
+    expect(filterByCollectionSpy).not.toHaveBeenCalled();
+    expect(quickResumeSpy).toHaveBeenCalledTimes(1);
+    expect(wingGateItemsSpy).toHaveBeenCalledTimes(1);
+
+    // 2. 検索モーダルを開くと previewSeriesItems の searchAndSortSeries が評価される
+    clearAllSpies();
+    act(() => {
+      getLatestHeaderProps().onOpenSearch?.();
+    });
+    expect(searchAndSortSpy).toHaveBeenCalledTimes(1);
+    act(() => {
+      getLatestSearchModalProps().onClose();
+    });
+
+    // 3. 館内 3D 書架ビュー表示中（検索モーダル閉鎖）の表紙更新:
+    //    wingStacks のみ構築（buildWingLibraryStacks 内部での searchAndSortSeries 1回のみ）で L0・all-filtered は0回
+    act(() => {
+      getLatestWingGateListProps().onSelectWing("root-1");
+    });
+    clearAllSpies();
+    act(() => {
+      scheduler.emitVolumeUpdated({
+        volumeId: "vol-a1",
+        seriesId: "series-a",
+        coverStatus: "ready",
+        coverBlob: new Blob(["c2"]),
+        coverUpdatedAt: 1002,
+      });
+    });
+    expect(buildWingStacksSpy).toHaveBeenCalledTimes(1);
+    expect(searchAndSortSpy).toHaveBeenCalledTimes(1);
+    expect(filterByCollectionSpy).not.toHaveBeenCalled();
+    expect(quickResumeSpy).not.toHaveBeenCalled();
+    expect(wingGateItemsSpy).not.toHaveBeenCalled();
+
+    // 4. 全館絞り込みビュー表示中（検索モーダル閉鎖）の表紙更新:
+    //    buildSeriesSearchIndex は1回のみ（searchIndex再利用）、filterSeriesByCollectionAndCriteria は1回、wingStacks/L0/preview は0回
+    act(() => {
+      useBookshelfUiStateStore
+        .getState()
+        .enterAllFiltered(EMPTY_BOOKSHELF_FILTER_CRITERIA, false);
+    });
+    clearAllSpies();
+    act(() => {
+      scheduler.emitVolumeUpdated({
+        volumeId: "vol-a1",
+        seriesId: "series-a",
+        coverStatus: "ready",
+        coverBlob: new Blob(["c3"]),
+        coverUpdatedAt: 1003,
+      });
+    });
+    expect(buildIndexSpy).toHaveBeenCalledTimes(1);
+    expect(filterByCollectionSpy).toHaveBeenCalledTimes(1);
+    expect(searchAndSortSpy).not.toHaveBeenCalled();
+    expect(buildWingStacksSpy).not.toHaveBeenCalled();
+    expect(quickResumeSpy).not.toHaveBeenCalled();
+    expect(wingGateItemsSpy).not.toHaveBeenCalled();
 
     unmount();
   });
