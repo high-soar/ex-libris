@@ -20,6 +20,7 @@ import type {
   LibraryL1StackId,
   LibrarySubBayItem,
 } from "../../shared/bookshelf/libraryStackModel";
+import type { PendingWarpScrollRequest } from "./bookshelfUiStateStore";
 import type { BookshelfSortOrder } from "./bookshelfViewModel";
 import { LibraryDirectoryBayList } from "./LibraryDirectoryBayList";
 import { SeriesGridSection } from "./SeriesGridSection";
@@ -28,11 +29,14 @@ export interface LibraryKineticStageProps {
   readonly depth: 1 | 2;
   readonly visibleStacks: readonly (LibraryL1Stack | LibrarySubBayItem)[];
   readonly activeIndex: number;
+  readonly activeShelfKey?: string;
   readonly sortOrder: BookshelfSortOrder;
   readonly hasActiveFilter?: boolean;
   readonly savedScrollTop?: number;
   readonly prefersReducedMotion?: boolean;
   readonly isTabletOrWider?: boolean;
+  readonly warpHighlightSeriesId?: string | null;
+  readonly pendingWarpScroll?: PendingWarpScrollRequest | null;
   readonly manageButtonRef?: RefObject<HTMLButtonElement | null>;
   readonly brokenCollectionEditButtonRef?: RefObject<HTMLButtonElement | null>;
   readonly onSelectStack: (stackId: string) => void;
@@ -43,8 +47,12 @@ export interface LibraryKineticStageProps {
   ) => void;
   readonly onRiseToL1: () => void;
   readonly onChangeSortOrder: (sortOrder: BookshelfSortOrder) => void;
-  readonly onOpenDetail: (seriesId: string) => void;
-  readonly onQuickRead: (seriesId: string, volumeId: string) => void;
+  readonly onSelectBook: (
+    seriesId: string,
+    triggerElement?: HTMLElement | null,
+  ) => void;
+  readonly onConsumeWarpScroll?: (nonce: number) => void;
+  readonly onVisibleWindowKeyChange?: (windowKey: string) => void;
   readonly onOpenManageCollections: () => void;
   readonly onEditBrokenSmartCollection?: (collectionId: string) => void;
   readonly onClearFilter?: () => void;
@@ -382,8 +390,7 @@ export function LibraryKineticStage({
   onDiveIntoSubBay,
   onRiseToL1,
   onChangeSortOrder,
-  onOpenDetail,
-  onQuickRead,
+  onSelectBook,
   onOpenManageCollections,
   onEditBrokenSmartCollection,
   onClearFilter,
@@ -678,8 +685,8 @@ export function LibraryKineticStage({
                         stack.items.length > 0 ? (
                           <SeriesGridSection
                             items={stack.items}
-                            onOpenDetail={onOpenDetail}
-                            onQuickRead={onQuickRead}
+                            onOpenDetail={(seriesId) => onSelectBook(seriesId)}
+                            onQuickRead={(seriesId) => onSelectBook(seriesId)}
                           />
                         ) : (
                           <ActiveBooksEmptyState

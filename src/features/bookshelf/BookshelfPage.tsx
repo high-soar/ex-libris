@@ -110,6 +110,8 @@ export interface BookshelfPageInitialSnapshot {
   readonly driveSetupState: DriveSetupBannerState;
   readonly initialViewMode?: BookshelfViewMode;
   readonly initialWingNavigation?: WingLibraryNavigationState;
+  readonly previewSeriesId?: string | null;
+  readonly warpHighlightSeriesId?: string | null;
   readonly seriesItems: readonly BookshelfSeriesCardItem[];
   readonly activeRoots?: readonly BookshelfRootOption[];
   readonly collections?: readonly CollectionRecord[];
@@ -2052,8 +2054,7 @@ export function BookshelfPage({
                 onDiveIntoSubBay={handleDiveIntoSubBay}
                 onRiseToL1={handleRiseToL1}
                 onChangeSortOrder={handleChangeSortOrder}
-                onOpenDetail={handleOpenSeriesDetail}
-                onQuickRead={handleQuickRead}
+                onSelectBook={handleOpenSeriesDetail}
                 onOpenManageCollections={handleOpenCollectionManager}
                 onEditBrokenSmartCollection={handleStartEditBrokenSmartFilter}
                 onClearFilter={handleClearFilter}
