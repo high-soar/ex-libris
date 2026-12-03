@@ -188,7 +188,7 @@ describe("virtualShelfMath", () => {
         columns: 3,
         tierHeightPx: 150,
         scrollTop: 450,
-        viewportHeightPx: 300,
+        viewportHeightPx: 150,
         overscanTiers: 0,
       });
       expect(endWindow).toEqual({
@@ -204,7 +204,7 @@ describe("virtualShelfMath", () => {
       });
     });
 
-    it("scrollTop・viewportHeightPx・overscanTiers・footerHeightPxの負値・NaN・非有限値および超過スクロールを安全に防御すること (AC-BS-32)", () => {
+    it("scrollTop・viewportHeightPx・overscanTiers・footerHeightPxの負値・NaN・非有限値および超過スクロールをmaxScrollTop基準で安全に防御すること (AC-BS-32)", () => {
       // 負のバウンススクロール・NaN・負の overscan / footer
       const defensive = computeVirtualShelfWindow({
         totalItemCount: 20,
@@ -227,7 +227,7 @@ describe("virtualShelfMath", () => {
         visibleItemEndIndex: 3,
       });
 
-      // 非有限 overscanTiers はデフォルト(2)へ、超過 scrollTop は最終段へクランプ
+      // 非有限 overscanTiers はデフォルト(2)へ、超過 scrollTop=99999 は maxScrollTop=300(500-200) へクランプされ可視段3..4＋上overscan2でstartTier=1になること
       const clamped = computeVirtualShelfWindow({
         totalItemCount: 20,
         columns: 4,
@@ -241,12 +241,59 @@ describe("virtualShelfMath", () => {
         columns: 4,
         tierCount: 5,
         tierHeightPx: 100,
-        startTier: 4,
+        startTier: 1,
         endTier: 4,
-        offsetTopPx: 400,
+        offsetTopPx: 100,
         totalHeightPx: 500,
-        visibleItemStartIndex: 16,
+        visibleItemStartIndex: 4,
         visibleItemEndIndex: 19,
+      });
+    });
+
+    it("棚縮小や列数増加（3列→4列）後に旧scrollTopが残存してもeffectiveScrollTopがmaxScrollTopへクランプされ上部棚段が消滅しないこと (AC-BS-32)", () => {
+      // 3列 (24作品 -> 8段 * 150 + 36 = 1236, viewport=600 -> maxScrollTop=636) で最下部付近までスクロール後、
+      // 4列・高ビューポート (6段 * 150 + 36 = 936, viewport=800 -> maxScrollTop=136) へ回転した場合
+      const afterRotate = computeVirtualShelfWindow({
+        totalItemCount: 24,
+        columns: 4,
+        tierHeightPx: 150,
+        scrollTop: 636,
+        viewportHeightPx: 800,
+        overscanTiers: 2,
+        footerHeightPx: BOOK_SHELF_FOOTER_HEIGHT_PX,
+      });
+      expect(afterRotate).toEqual({
+        columns: 4,
+        tierCount: 6,
+        tierHeightPx: 150,
+        startTier: 0,
+        endTier: 5,
+        offsetTopPx: 0,
+        totalHeightPx: 936,
+        visibleItemStartIndex: 0,
+        visibleItemEndIndex: 23,
+      });
+
+      // 棚縮小により totalHeightPx <= viewportHeightPx (maxScrollTop=0) になった場合でも先頭段(0)から描画されること
+      const afterShrink = computeVirtualShelfWindow({
+        totalItemCount: 6,
+        columns: 3,
+        tierHeightPx: 150,
+        scrollTop: 2000,
+        viewportHeightPx: 600,
+        overscanTiers: 0,
+        footerHeightPx: BOOK_SHELF_FOOTER_HEIGHT_PX,
+      });
+      expect(afterShrink).toEqual({
+        columns: 3,
+        tierCount: 2,
+        tierHeightPx: 150,
+        startTier: 0,
+        endTier: 1,
+        offsetTopPx: 0,
+        totalHeightPx: 336,
+        visibleItemStartIndex: 0,
+        visibleItemEndIndex: 5,
       });
     });
   });

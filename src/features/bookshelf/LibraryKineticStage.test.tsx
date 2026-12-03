@@ -9,6 +9,10 @@ import {
 import userEvent from "@testing-library/user-event";
 import { createRef } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type {
+  LibraryL1Stack,
+  LibrarySubBayItem,
+} from "../../shared/bookshelf/libraryStackModel";
 import * as LibraryDirectoryBayListModule from "./LibraryDirectoryBayList";
 import { LibraryKineticStage } from "./LibraryKineticStage";
 import * as stories from "./LibraryKineticStage.stories";
@@ -32,6 +36,7 @@ function dispatchPointer(
     readonly pointerId: number;
     readonly clientX: number;
     readonly clientY: number;
+    readonly button?: number;
   },
 ): void {
   const event = new MouseEvent(type, {
@@ -39,9 +44,41 @@ function dispatchPointer(
     cancelable: true,
     clientX: init.clientX,
     clientY: init.clientY,
+    button: init.button ?? 0,
   });
   Object.defineProperty(event, "pointerId", { value: init.pointerId });
   fireEvent(target, event);
+}
+
+function createScrollableTestStacks(): readonly LibraryL1Stack[] {
+  const baseL1 = L1ReadingDesk.args.visibleStacks! as readonly LibraryL1Stack[];
+  const baseBooksStack = baseL1[0]!;
+  const baseDirStack = baseL1[1]!;
+  if (baseBooksStack.kind !== "books" || baseDirStack.kind !== "directory") {
+    throw new Error("Expected L1ReadingDesk fixture stacks");
+  }
+  const templateSeries = baseBooksStack.items[0]!;
+  const templateSubBay = baseDirStack.children[0]!;
+  return [
+    {
+      ...baseBooksStack,
+      items: Array.from({ length: 24 }, (_, index) => ({
+        ...templateSeries,
+        seriesId: `scroll-s-${index}`,
+        title: `スクロール作品 ${index}`,
+      })),
+    },
+    {
+      ...baseDirStack,
+      children: Array.from({ length: 8 }, (_, index) => ({
+        ...templateSubBay,
+        id: `scroll-bay-${index}`,
+        code: `A-${String(index + 1).padStart(2, "0")}`,
+        title: `スクロール小書架 ${index}`,
+      })),
+    },
+    baseL1[2]!,
+  ];
 }
 
 describe("LibraryKineticStage", () => {
@@ -395,11 +432,11 @@ describe("LibraryKineticStage", () => {
     expect(onStepStack).toHaveBeenCalledTimes(1);
     expect(onStepStack).toHaveBeenCalledWith(1);
 
-    fireEvent.click(cardButton);
+    fireEvent.click(cardButton, { detail: 1 });
     expect(childButtonClick).not.toHaveBeenCalled();
 
     // 次の通常クリックは通ること
-    fireEvent.click(cardButton);
+    fireEvent.click(cardButton, { detail: 1 });
     expect(childButtonClick).toHaveBeenCalledTimes(1);
 
     // テキストノード起点（Element 以外）での右スワイプも動作すること
@@ -566,7 +603,7 @@ describe("LibraryKineticStage", () => {
     expect(onStepStack).toHaveBeenCalledTimes(1);
     expect(onStepStack).toHaveBeenCalledWith(1);
 
-    fireEvent.click(cardButton);
+    fireEvent.click(cardButton, { detail: 1 });
     expect(childButtonClick).not.toHaveBeenCalled();
 
     // 2. 縦タッチスワイプ: vertical ロックされ preventDefault() 未呼び出し・書架切替なし
@@ -732,10 +769,12 @@ describe("LibraryKineticStage", () => {
     });
 
     try {
+      const scrollableStacks = createScrollableTestStacks();
       const onShelfScrollTopChange = vi.fn();
       const { rerender, unmount } = render(
         <L1ReadingDesk
           depth={1}
+          visibleStacks={scrollableStacks}
           isTabletOrWider={undefined}
           savedScrollTop={180}
           onShelfScrollTopChange={onShelfScrollTopChange}
@@ -759,6 +798,7 @@ describe("LibraryKineticStage", () => {
       rerender(
         <L1ReadingDesk
           depth={2}
+          visibleStacks={scrollableStacks}
           isTabletOrWider={undefined}
           prefersReducedMotion={false}
           savedScrollTop={40}
@@ -780,6 +820,7 @@ describe("LibraryKineticStage", () => {
       rerender(
         <L1ReadingDesk
           depth={1}
+          visibleStacks={scrollableStacks}
           isTabletOrWider={undefined}
           prefersReducedMotion={false}
           savedScrollTop={0}
@@ -794,6 +835,7 @@ describe("LibraryKineticStage", () => {
       rerender(
         <L1ReadingDesk
           depth={2}
+          visibleStacks={scrollableStacks}
           isTabletOrWider={true}
           prefersReducedMotion={true}
           savedScrollTop={0}
@@ -835,9 +877,11 @@ describe("LibraryKineticStage", () => {
       "LibraryDirectoryBayList",
     ).mockImplementation(() => null);
 
+    const scrollableStacks = createScrollableTestStacks();
     const onShelfScrollTopChange = vi.fn();
     const { rerender } = render(
       <L1ReadingDesk
+        visibleStacks={scrollableStacks}
         activeIndex={0}
         savedScrollTop={120}
         onShelfScrollTopChange={onShelfScrollTopChange}
@@ -865,6 +909,7 @@ describe("LibraryKineticStage", () => {
 
     rerender(
       <L1ReadingDesk
+        visibleStacks={scrollableStacks}
         activeIndex={0}
         savedScrollTop={240}
         onShelfScrollTopChange={onShelfScrollTopChange}
@@ -875,6 +920,7 @@ describe("LibraryKineticStage", () => {
     // 2. 同一書架でも外部から異なる savedScrollTop=0 が指定された場合は書き戻されること
     rerender(
       <L1ReadingDesk
+        visibleStacks={scrollableStacks}
         activeIndex={0}
         savedScrollTop={0}
         onShelfScrollTopChange={onShelfScrollTopChange}
@@ -888,6 +934,7 @@ describe("LibraryKineticStage", () => {
     fireEvent.scroll(scrollContainer);
     rerender(
       <L1ReadingDesk
+        visibleStacks={scrollableStacks}
         activeIndex={1}
         savedScrollTop={90}
         onShelfScrollTopChange={onShelfScrollTopChange}
@@ -900,6 +947,7 @@ describe("LibraryKineticStage", () => {
 
     rerender(
       <L1ReadingDesk
+        visibleStacks={scrollableStacks}
         activeIndex={0}
         savedScrollTop={300}
         onShelfScrollTopChange={onShelfScrollTopChange}
@@ -1406,5 +1454,431 @@ describe("LibraryKineticStage", () => {
     expect(targetTile).toHaveFocus();
     expect(onConsumeWarpScroll).toHaveBeenCalledTimes(1);
     expect(onConsumeWarpScroll).toHaveBeenCalledWith(31);
+  });
+
+  it("R1-10: savedScrollTop復元時・リサイズ時（3列→4列）・総件数縮小時にscrollTopおよびDOM scrollTopをmaxScrollTopへクランプ同期し上部棚段が消滅しないこと (AC-BS-29, AC-BS-32)", () => {
+    const shelfSpy = vi
+      .spyOn(VirtualBookShelfTiersModule, "VirtualBookShelfTiers")
+      .mockImplementation(() => null);
+    vi.spyOn(
+      LibraryDirectoryBayListModule,
+      "LibraryDirectoryBayList",
+    ).mockImplementation(() => null);
+
+    let observerCallback: ResizeObserverCallback | null = null;
+    const originalResizeObserver = globalThis.ResizeObserver;
+    class MockResizeObserver implements ResizeObserver {
+      constructor(callback: ResizeObserverCallback) {
+        observerCallback = callback;
+      }
+      observe = vi.fn();
+      unobserve = vi.fn();
+      disconnect = vi.fn();
+    }
+    globalThis.ResizeObserver = MockResizeObserver;
+
+    try {
+      const baseSeries =
+        L2SubBayBooks.args!.visibleStacks![0]!.kind === "books"
+          ? L2SubBayBooks.args!.visibleStacks![0]!.items[0]!
+          : (null as never);
+      const makeItems = (count: number) =>
+        Array.from({ length: count }, (_, index) => ({
+          ...baseSeries,
+          seriesId: `clamp-s-${index}`,
+          title: `クランプ作品 ${index}`,
+        }));
+
+      const makeStacks = (count: number) => [
+        {
+          kind: "books" as const,
+          id: "reading-desk" as const,
+          code: "DESK-01",
+          title: "閲覧デスク",
+          subtitle: `${count} 作品`,
+          items: makeItems(count),
+        },
+      ];
+
+      // 1. savedScrollTop 復元時の超過クランプ（6作品: 2段*157+36=350 <= viewport 520 => maxScrollTop=0）
+      const onShelfScrollTopChange = vi.fn();
+      const { unmount: unmountClampRestore } = render(
+        <LibraryKineticStage
+          depth={1}
+          visibleStacks={makeStacks(6)}
+          activeIndex={0}
+          sortOrder="lastReadDesc"
+          savedScrollTop={2000}
+          isTabletOrWider={false}
+          onSelectStack={() => {}}
+          onStepStack={() => {}}
+          onDiveIntoSubBay={() => {}}
+          onRiseToL1={() => {}}
+          onChangeSortOrder={() => {}}
+          onSelectBook={() => {}}
+          onOpenManageCollections={() => {}}
+          onShelfScrollTopChange={onShelfScrollTopChange}
+        />,
+      );
+      expect(screen.getByTestId("library-active-shelf-scroll").scrollTop).toBe(
+        0,
+      );
+      expect(shelfSpy.mock.calls.at(-1)?.[0]?.virtualWindow).toMatchObject({
+        startTier: 0,
+        endTier: 1,
+        visibleItemStartIndex: 0,
+      });
+      expect(onShelfScrollTopChange).toHaveBeenCalledWith(0);
+      unmountClampRestore();
+
+      // 2. リサイズ（3列 310x520 -> 4列 560x800）および総件数縮小（24件 -> 6件 -> 0件）のクランプ同期
+      shelfSpy.mockClear();
+      onShelfScrollTopChange.mockClear();
+      let currentWidth = 310;
+      let currentHeight = 520;
+      vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(
+        () => currentWidth,
+      );
+      vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockImplementation(
+        () => currentHeight,
+      );
+
+      // 24作品 / 3列 = 8段 * 157 + 36 = 1292 -> maxScrollTop = 772
+      const stacks24 = makeStacks(24);
+      const { rerender } = render(
+        <LibraryKineticStage
+          depth={1}
+          visibleStacks={stacks24}
+          activeIndex={0}
+          sortOrder="lastReadDesc"
+          savedScrollTop={0}
+          isTabletOrWider={false}
+          onSelectStack={() => {}}
+          onStepStack={() => {}}
+          onDiveIntoSubBay={() => {}}
+          onRiseToL1={() => {}}
+          onChangeSortOrder={() => {}}
+          onSelectBook={() => {}}
+          onOpenManageCollections={() => {}}
+          onShelfScrollTopChange={onShelfScrollTopChange}
+        />,
+      );
+
+      const scrollContainer = screen.getByTestId("library-active-shelf-scroll");
+      scrollContainer.scrollTop = 750;
+      fireEvent.scroll(scrollContainer);
+      expect(onShelfScrollTopChange).toHaveBeenLastCalledWith(750);
+
+      rerender(
+        <LibraryKineticStage
+          depth={1}
+          visibleStacks={stacks24}
+          activeIndex={0}
+          sortOrder="lastReadDesc"
+          savedScrollTop={750}
+          isTabletOrWider={false}
+          onSelectStack={() => {}}
+          onStepStack={() => {}}
+          onDiveIntoSubBay={() => {}}
+          onRiseToL1={() => {}}
+          onChangeSortOrder={() => {}}
+          onSelectBook={() => {}}
+          onOpenManageCollections={() => {}}
+          onShelfScrollTopChange={onShelfScrollTopChange}
+        />,
+      );
+
+      // 4列 560x800 へリサイズ: 6段 * 209 + 36 = 1290 -> maxScrollTop = 490
+      currentWidth = 560;
+      currentHeight = 800;
+      act(() => {
+        observerCallback?.([], {} as ResizeObserver);
+      });
+      expect(scrollContainer.scrollTop).toBe(490);
+      expect(onShelfScrollTopChange).toHaveBeenLastCalledWith(490);
+      expect(shelfSpy.mock.calls.at(-1)?.[0]?.virtualWindow).toMatchObject({
+        columns: 4,
+        startTier: 0,
+        endTier: 5,
+        visibleItemStartIndex: 0,
+      });
+
+      // 総件数縮小: 24件 -> 6件 (4列 -> 2段 * 209 + 36 = 454 <= 800 -> maxScrollTop = 0)
+      rerender(
+        <LibraryKineticStage
+          depth={1}
+          visibleStacks={makeStacks(6)}
+          activeIndex={0}
+          sortOrder="lastReadDesc"
+          savedScrollTop={490}
+          isTabletOrWider={false}
+          onSelectStack={() => {}}
+          onStepStack={() => {}}
+          onDiveIntoSubBay={() => {}}
+          onRiseToL1={() => {}}
+          onChangeSortOrder={() => {}}
+          onSelectBook={() => {}}
+          onOpenManageCollections={() => {}}
+          onShelfScrollTopChange={onShelfScrollTopChange}
+        />,
+      );
+      expect(scrollContainer.scrollTop).toBe(0);
+      expect(onShelfScrollTopChange).toHaveBeenLastCalledWith(0);
+      expect(shelfSpy.mock.calls.at(-1)?.[0]?.virtualWindow).toMatchObject({
+        startTier: 0,
+        endTier: 1,
+        visibleItemStartIndex: 0,
+        visibleItemEndIndex: 5,
+      });
+    } finally {
+      globalThis.ResizeObserver = originalResizeObserver;
+    }
+  });
+
+  it("R1-12: 200書架などの多数書架ではアクティブ書架前後±4本のみDOM描画し、pos.opacity===0の不可視ユニットへinert・pointer-events-none・ボタン抑止・will-change除外を適用すること (AC-BS-28, AC-BS-31)", () => {
+    vi.spyOn(
+      VirtualBookShelfTiersModule,
+      "VirtualBookShelfTiers",
+    ).mockImplementation(() => null);
+    vi.spyOn(
+      LibraryDirectoryBayListModule,
+      "LibraryDirectoryBayList",
+    ).mockImplementation(() => null);
+
+    const templateSubBay = L2SubBayBooks.args!
+      .visibleStacks![0]! as LibrarySubBayItem;
+    const manySubBays: readonly LibrarySubBayItem[] = Array.from(
+      { length: 200 },
+      (_, index) => ({
+        ...templateSubBay,
+        id: `author:a-${index}`,
+        code: `C-${String(index + 1).padStart(3, "0")}`,
+        title: `著者 ${index}`,
+      }),
+    );
+
+    const onSelectStack = vi.fn();
+    const { rerender } = render(
+      <LibraryKineticStage
+        depth={2}
+        visibleStacks={manySubBays}
+        activeIndex={100}
+        sortOrder="lastReadDesc"
+        isTabletOrWider={false}
+        onSelectStack={onSelectStack}
+        onStepStack={() => {}}
+        onDiveIntoSubBay={() => {}}
+        onRiseToL1={() => {}}
+        onChangeSortOrder={() => {}}
+        onSelectBook={() => {}}
+        onOpenManageCollections={() => {}}
+      />,
+    );
+
+    // activeIndex=100 の前後±4本（96..104 の計9本）のみ DOM 描画されること
+    const units = screen.getAllByTestId("library-stack-unit");
+    expect(units).toHaveLength(9);
+    expect(units.map((el) => el.getAttribute("data-stack-id"))).toEqual(
+      Array.from({ length: 9 }, (_, i) => `author:a-${96 + i}`),
+    );
+
+    // offset = -4 (96) と +4 (104) は opacity===0 のため inert・pointer-events-none・willChangeなし・側面ボタン無効
+    for (const hiddenIndex of [0, 8]) {
+      const hiddenUnit = units[hiddenIndex]!;
+      expect(hiddenUnit).toHaveAttribute("inert");
+      expect(hiddenUnit).toHaveClass("pointer-events-none");
+      expect(hiddenUnit.style.willChange).toBe("");
+      const hiddenButton = hiddenUnit.querySelector<HTMLButtonElement>(
+        '[data-testid="library-stack-side-panel"]',
+      )!;
+      expect(hiddenButton).toBeDisabled();
+      expect(hiddenButton).toHaveAttribute("tabindex", "-1");
+      expect(hiddenButton).toHaveClass("pointer-events-none");
+      fireEvent.click(hiddenButton);
+    }
+    expect(onSelectStack).not.toHaveBeenCalled();
+
+    // 可視範囲（offset=-3..+3, index=1..7）は inert なし・pointer-events-none なし・willChange="transform, opacity"
+    for (const visibleIndex of [1, 3, 4, 5, 7]) {
+      const visibleUnit = units[visibleIndex]!;
+      expect(visibleUnit).not.toHaveAttribute("inert");
+      expect(visibleUnit).not.toHaveClass("pointer-events-none");
+      expect(visibleUnit.style.willChange).toBe("transform, opacity");
+    }
+
+    // 隣接待機書架（offset=+1, index=5）の側面ボタンは有効でクリック切替できること
+    const adjacentButton = units[5]!.querySelector<HTMLButtonElement>(
+      '[data-testid="library-stack-side-panel"]',
+    )!;
+    expect(adjacentButton).toBeEnabled();
+    expect(adjacentButton).not.toHaveAttribute("tabindex", "-1");
+    expect(adjacentButton).not.toHaveClass("pointer-events-none");
+    fireEvent.click(adjacentButton);
+    expect(onSelectStack).toHaveBeenCalledWith("author:a-101");
+
+    // 先頭 activeIndex=0 では 0..4 の5本のみ描画されること
+    rerender(
+      <LibraryKineticStage
+        depth={2}
+        visibleStacks={manySubBays}
+        activeIndex={0}
+        sortOrder="lastReadDesc"
+        isTabletOrWider={false}
+        onSelectStack={onSelectStack}
+        onStepStack={() => {}}
+        onDiveIntoSubBay={() => {}}
+        onRiseToL1={() => {}}
+        onChangeSortOrder={() => {}}
+        onSelectBook={() => {}}
+        onOpenManageCollections={() => {}}
+      />,
+    );
+    const edgeUnits = screen.getAllByTestId("library-stack-unit");
+    expect(edgeUnits).toHaveLength(5);
+    expect(edgeUnits[4]).toHaveAttribute("inert");
+  });
+
+  it("R1-13: スワイプ後のクリック抑止がマクロタスクで自動リセットされ、キーボード由来click(detail===0)非抑止・右クリック(button!==0)除外・ステージ外pointerup/pointercancel後非誤回転を検証すること (AC-BS-28)", () => {
+    const childButtonClick = vi.fn();
+    vi.spyOn(
+      VirtualBookShelfTiersModule,
+      "VirtualBookShelfTiers",
+    ).mockImplementation(() => (
+      <button
+        type="button"
+        data-testid="mock-card-button"
+        onClick={childButtonClick}
+      >
+        作品カード
+      </button>
+    ));
+    vi.spyOn(
+      LibraryDirectoryBayListModule,
+      "LibraryDirectoryBayList",
+    ).mockImplementation(() => null);
+
+    vi.useFakeTimers();
+    try {
+      const clearTimeoutSpy = vi.spyOn(window, "clearTimeout");
+      const onStepStack = vi.fn();
+      const { unmount } = render(<L1ReadingDesk onStepStack={onStepStack} />);
+      const stage = screen.getByTestId("library-kinetic-stage");
+      const cardButton = screen.getByTestId("mock-card-button");
+
+      // 1. スワイプ後にクリックが発火しないケースでもマクロタスク(setTimeout 0)経過後に抑止が自動リセットされること
+      dispatchPointer(cardButton, "pointerdown", {
+        pointerId: 1,
+        clientX: 200,
+        clientY: 100,
+      });
+      dispatchPointer(stage, "pointerup", {
+        pointerId: 1,
+        clientX: 110,
+        clientY: 100,
+      });
+      expect(onStepStack).toHaveBeenCalledTimes(1);
+
+      act(() => {
+        vi.runAllTimers();
+      });
+
+      fireEvent.click(cardButton, { detail: 1 });
+      expect(childButtonClick).toHaveBeenCalledTimes(1);
+
+      // 2. 抑止ウィンドウ中でもキーボード／A11y 由来の click (detail === 0) は抑止されないこと
+      childButtonClick.mockClear();
+      dispatchPointer(cardButton, "pointerdown", {
+        pointerId: 2,
+        clientX: 200,
+        clientY: 100,
+      });
+      dispatchPointer(stage, "pointerup", {
+        pointerId: 2,
+        clientX: 110,
+        clientY: 100,
+      });
+      fireEvent.click(cardButton, { detail: 0 });
+      expect(childButtonClick).toHaveBeenCalledTimes(1);
+
+      // detail === 0 は抑止状態を消費しないため直後のマウスクリック(detail === 1)は抑止され、その後タイマー経過で復帰する
+      fireEvent.click(cardButton, { detail: 1 });
+      expect(childButtonClick).toHaveBeenCalledTimes(1);
+
+      // 3. 右クリック等 (button !== 0) はスワイプ対象外であること
+      onStepStack.mockClear();
+      dispatchPointer(stage, "pointerdown", {
+        pointerId: 3,
+        clientX: 200,
+        clientY: 100,
+        button: 2,
+      });
+      dispatchPointer(stage, "pointerup", {
+        pointerId: 3,
+        clientX: 50,
+        clientY: 100,
+        button: 2,
+      });
+      expect(onStepStack).not.toHaveBeenCalled();
+
+      // 4. ステージ外への pointerup / pointercancel リリースで pointerStartRef がクリアされ、その後のステージ内 pointerup で誤回転しないこと
+      dispatchPointer(stage, "pointerdown", {
+        pointerId: 4,
+        clientX: 200,
+        clientY: 100,
+      });
+      // 別 pointerId の window pointerup は無視すること
+      dispatchPointer(window, "pointerup", {
+        pointerId: 999,
+        clientX: 50,
+        clientY: 100,
+      });
+      // 同一 pointerId のステージ外 pointerup でクリアされること
+      dispatchPointer(window, "pointerup", {
+        pointerId: 4,
+        clientX: 50,
+        clientY: 100,
+      });
+      // 後続のステージ内 pointerup で誤回転しないこと
+      dispatchPointer(stage, "pointerup", {
+        pointerId: 4,
+        clientX: 50,
+        clientY: 100,
+      });
+      expect(onStepStack).not.toHaveBeenCalled();
+
+      dispatchPointer(stage, "pointerdown", {
+        pointerId: 5,
+        clientX: 200,
+        clientY: 100,
+      });
+      dispatchPointer(window, "pointercancel", {
+        pointerId: 5,
+        clientX: 50,
+        clientY: 100,
+      });
+      dispatchPointer(stage, "pointerup", {
+        pointerId: 5,
+        clientX: 50,
+        clientY: 100,
+      });
+      expect(onStepStack).not.toHaveBeenCalled();
+
+      // 5. 抑止タイマー予約中にアンマウントした場合に clearTimeout で後片付けされること
+      dispatchPointer(cardButton, "pointerdown", {
+        pointerId: 6,
+        clientX: 200,
+        clientY: 100,
+      });
+      dispatchPointer(stage, "pointerup", {
+        pointerId: 6,
+        clientX: 110,
+        clientY: 100,
+      });
+      clearTimeoutSpy.mockClear();
+      unmount();
+      expect(clearTimeoutSpy).toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
