@@ -1308,9 +1308,9 @@ test.describe("SCN-05: 仮想本棚・シリーズ詳細・Drive巻リーダー�
     await expect(page).toHaveURL(/\/$/);
     await expect(page.getByTestId("library-entrance-view")).toBeVisible();
     await expect(page.getByTestId("library-wing-gate-card")).toHaveCount(2);
-    await expect(
-      page.getByTestId("library-entrance-total-badge"),
-    ).toContainText("全 4 作品");
+    await expect(page.getByTestId("library-entrance-total-badge")).toHaveText(
+      "全 4 作品 / 5 冊",
+    );
 
     const ids = await page.evaluate(async () => {
       const vol1 =
@@ -1419,9 +1419,9 @@ test.describe("SCN-05: 仮想本棚・シリーズ詳細・Drive巻リーダー�
     await page.getByTestId("settings-back-button").click();
     await expect(page).toHaveURL(/\/$/);
     await expect(page.getByTestId("library-wing-gate-card")).toHaveCount(2);
-    await expect(
-      page.getByTestId("library-entrance-total-badge"),
-    ).toContainText("全 4 作品");
+    await expect(page.getByTestId("library-entrance-total-badge")).toHaveText(
+      "全 4 作品 / 5 冊",
+    );
     await enterWingFromEntrance(page, "mock-folder-comics");
     await expect(page.getByTestId("shelf-book-tile")).toHaveCount(3);
 

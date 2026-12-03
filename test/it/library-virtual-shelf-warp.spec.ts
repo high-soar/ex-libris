@@ -572,9 +572,17 @@ test.describe("SCN-12: 木製棚板平置き＆レスポンシブ列数・本引
     await expect(page.getByTestId("book-pullout-preview-authors")).toHaveText(
       "冒険作家A / 作画担当B",
     );
-    await expect(page.getByTestId("book-pullout-preview-badges")).toContainText(
+    const previewBadges = page.getByTestId("book-pullout-preview-badges");
+    await expect(previewBadges.locator(":scope > span").nth(0)).toHaveText(
       "全 2 巻",
     );
+    await expect(previewBadges.locator(":scope > span").nth(1)).toHaveText(
+      "読書中 (0/2巻・第1巻 50%)",
+    );
+    await expect(previewBadges).toHaveText("全 2 巻読書中 (0/2巻・第1巻 50%)");
+    await expect(
+      page.getByTestId("book-pullout-preview-quick-read"),
+    ).toHaveText("▶ 続きを読む (第1巻)");
 
     await page.keyboard.press("Escape");
     await expect(previewModal).toHaveCount(0);
@@ -599,7 +607,7 @@ test.describe("SCN-12: 木製棚板平置き＆レスポンシブ列数・本引
     await expect(page.getByTestId("library-kinetic-stage")).toBeVisible();
     await expect(readingTile).toBeFocused();
 
-    // 4. 棚内スクロール後、プレビューから TR-02b（クイック起動）および TR-01（詳細）往復でプレビュー閉鎖＆スクロール復元
+    // 4. 棚内スクロール後、プレビューから TR-02b（クイック起動）および TR-01（詳細）往復で popstate 含むプレビュー閉鎖＆深部スクロール復元
     const shelfScroll = page.getByTestId("library-active-shelf-scroll");
     const targetScrollTop = await shelfScroll.evaluate((el) => {
       const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight);
@@ -615,7 +623,7 @@ test.describe("SCN-12: 木製棚板平置き＆レスポンシブ列数・本引
     );
     await expect(tile05).toBeVisible();
 
-    // TR-02b → TR-08 往復
+    // TR-02b → popstate (goBack -> goForward -> goBack) 往復
     await tile05.dispatchEvent("click");
     await expect(previewModal).toBeVisible();
     await page.getByTestId("book-pullout-preview-quick-read").click();
@@ -625,19 +633,42 @@ test.describe("SCN-12: 木製棚板平置き＆レスポンシブ列数・本引
       "0",
       { timeout: 15_000 },
     );
-    await page.keyboard.press("Escape");
+    await page.goBack();
     await expect(page).toHaveURL(/\/$/);
     await expect(previewModal).toHaveCount(0);
     await expect
       .poll(async () => shelfScroll.evaluate((el) => Math.round(el.scrollTop)))
       .toBeGreaterThanOrEqual(targetScrollTop - 15);
 
-    // TR-01 → TR-05 往復
+    await page.goForward();
+    await expect(page).toHaveURL(/\/read\/volume\/v-shelf-05-1$/);
+    await expect(page.getByTestId("reader-canvas")).toHaveAttribute(
+      "data-rendered-page",
+      "0",
+      { timeout: 15_000 },
+    );
+    await page.goBack();
+    await expect(page).toHaveURL(/\/$/);
+    await expect(previewModal).toHaveCount(0);
+    await expect
+      .poll(async () => shelfScroll.evaluate((el) => Math.round(el.scrollTop)))
+      .toBeGreaterThanOrEqual(targetScrollTop - 15);
+
+    // TR-01 → popstate (goBack -> goForward -> goBack) 往復
     await tile05.dispatchEvent("click");
     await expect(previewModal).toBeVisible();
     await page.getByTestId("book-pullout-preview-open-detail").click();
     await expect(page).toHaveURL(/\/series\/s-shelf-05$/);
-    await page.getByTestId("series-detail-back-button").click();
+    await page.goBack();
+    await expect(page).toHaveURL(/\/$/);
+    await expect(previewModal).toHaveCount(0);
+    await expect
+      .poll(async () => shelfScroll.evaluate((el) => Math.round(el.scrollTop)))
+      .toBeGreaterThanOrEqual(targetScrollTop - 15);
+
+    await page.goForward();
+    await expect(page).toHaveURL(/\/series\/s-shelf-05$/);
+    await page.goBack();
     await expect(page).toHaveURL(/\/$/);
     await expect(previewModal).toHaveCount(0);
     await expect
@@ -888,6 +919,17 @@ test.describe("SCN-12: 木製棚板平置き＆レスポンシブ列数・本引
     await expect(untaggedTile).toHaveAttribute("data-warp-highlighted", "true");
     await expect(untaggedTile).toBeFocused();
 
+    // 決定論ハイライト解除（次操作：同階層書架切替→元書架復帰で解除されていること）
+    await page.getByTestId("neighbor-nav-prev").click();
+    await expect(stage).toHaveAttribute("data-layer-depth", "2");
+    await expect(stage).toHaveAttribute("data-active-stack-id", "kana:a");
+    await page.getByTestId("neighbor-nav-next").click();
+    await expect(stage).toHaveAttribute("data-active-stack-id", "kana:ka");
+    await expect(untaggedTile).not.toHaveAttribute(
+      "data-warp-highlighted",
+      "true",
+    );
+
     // 5. パターン④：2 館跨ぎワープ（マンガ館から全館検索 → 別館ノベル › ジャンル書架 › ミステリー）
     await page.getByTestId("header-search-button").click();
     await page.getByTestId("bookshelf-search-wing-chip-all").click();
@@ -910,7 +952,27 @@ test.describe("SCN-12: 木製棚板平置き＆レスポンシブ列数・本引
     await expect(annexTile).toHaveAttribute("data-warp-highlighted", "true");
     await expect(annexTile).toBeFocused();
 
-    // L0 復帰でハイライト解除
+    // L0 復帰後、root-annex -> genre -> genre:ミステリー 再入室時にハイライトが解除されていること
+    await page.getByTestId("header-entrance-button").click();
+    await expect(page.getByTestId("library-entrance-view")).toBeVisible();
+    await enterWingFromEntrance(page, "root-annex");
+    await page
+      .locator('[data-testid="quick-rail-item"][data-stack-id="genre"]')
+      .click();
+    await page
+      .locator(
+        '[data-testid="library-sub-bay-card"][data-l2-stack-id="genre:ミステリー"]',
+      )
+      .click();
+    await expect(stage).toHaveAttribute("data-layer-depth", "2");
+    await expect(stage).toHaveAttribute(
+      "data-active-stack-id",
+      "genre:ミステリー",
+    );
+    await expect(annexTile).not.toHaveAttribute(
+      "data-warp-highlighted",
+      "true",
+    );
     await page.getByTestId("header-entrance-button").click();
     await expect(page.getByTestId("library-entrance-view")).toBeVisible();
 
@@ -1302,6 +1364,25 @@ test.describe("SCN-12: 木製棚板平置き＆レスポンシブ列数・本引
         .count();
       expect(authorBayDomCount).toBeGreaterThan(0);
       expect(authorBayDomCount).toBeLessThanOrEqual(60);
+
+      // R1-12: 200 著者の L1「著者別書架」から L2 へダイブした際の library-stack-unit DOM 個数が有界 (<= 9) であること
+      await page.getByTestId("library-sub-bay-card").first().click();
+      await expect(page.getByTestId("library-kinetic-stage")).toHaveAttribute(
+        "data-layer-depth",
+        "2",
+      );
+      const authorL2HeadUnitCount = await page
+        .getByTestId("library-stack-unit")
+        .count();
+      expect(authorL2HeadUnitCount).toBeGreaterThan(0);
+      expect(authorL2HeadUnitCount).toBeLessThanOrEqual(9);
+
+      await page.getByTestId("quick-rail-item").nth(100).click();
+      const authorL2MidUnitCount = await page
+        .getByTestId("library-stack-unit")
+        .count();
+      expect(authorL2MidUnitCount).toBeGreaterThan(0);
+      expect(authorL2MidUnitCount).toBeLessThanOrEqual(9);
 
       // 4. ベンチマーク③：950 番目付近の深部作品への検索「棚へ →」ワープ計測
       await page.getByTestId("header-search-button").click();

@@ -878,6 +878,37 @@ test.describe("SCN-10: 第 0 層「書庫エントランス」・館メタ設定
       await expect(page.getByTestId("library-entrance-view")).toBeVisible();
       await expect(bookshelfPage).toHaveAttribute("data-wing-mode", "entrance");
 
+      // R1-11: L0 エントランス縦スクロール (window.scrollY > 0) → ゲート入館 → ⌂ エントランス復帰で実ブラウザ window.scrollY が復元されること
+      await page.setViewportSize({ width: 375, height: 480 });
+      await expect
+        .poll(() =>
+          page.evaluate(
+            () => document.documentElement.scrollHeight - window.innerHeight,
+          ),
+        )
+        .toBeGreaterThan(100);
+      await page.evaluate(() => window.scrollTo(0, 140));
+      await expect
+        .poll(() => page.evaluate(() => Math.round(window.scrollY)))
+        .toBeGreaterThanOrEqual(100);
+      const savedEntranceScrollY = await page.evaluate(() =>
+        Math.round(window.scrollY),
+      );
+
+      await enterWingFromEntrance(page, "root-manga");
+      await expect
+        .poll(() => page.evaluate(() => Math.round(window.scrollY)))
+        .toBe(0);
+
+      await page.getByTestId("header-entrance-button").click();
+      await expect(page.getByTestId("library-entrance-view")).toBeVisible();
+      await expect(bookshelfPage).toHaveAttribute("data-wing-mode", "entrance");
+      await expect
+        .poll(() => page.evaluate(() => Math.round(window.scrollY)))
+        .toBe(savedEntranceScrollY);
+      await page.evaluate(() => window.scrollTo(0, 0));
+      await page.setViewportSize({ width: 1280, height: 600 });
+
       // 3. ノベル館入館 → Escape キーで L0 復帰
       await enterWingFromEntrance(page, "root-novel");
       await expect(bookshelfPage).toHaveAttribute("data-wing-theme", "violet");

@@ -868,6 +868,9 @@ test.describe("SCN-08: 五十音/多軸ソート・複合検索ダイアログ�
     await expect(page.getByTestId("bookshelf-active-filters")).toContainText(
       "#ファンタジー",
     );
+    await expect
+      .poll(getShelfScrollTop)
+      .toBeGreaterThanOrEqual(savedScrollBeforeDetail - 20);
 
     // R1-10 補強: appliedFilter 適用状態からの SCR-03 クイック起動（TR-02b）→ TR-08 復帰復元
     await quickReadFromShelfTile(
@@ -1418,7 +1421,10 @@ test.describe("SCN-08: 五十音/多軸ソート・複合検索ダイアログ�
           };
         },
       );
-      expect(compositeMatchedCount).toBeGreaterThan(0);
+      expect(compositeMatchedCount).toBe(4);
+      await expect(
+        page.getByTestId("bookshelf-search-result-count"),
+      ).toHaveText("検索結果: 4 / 全 500 作品");
 
       // ダイアログを閉じる
       await page.getByTestId("bookshelf-search-close-button").click();
