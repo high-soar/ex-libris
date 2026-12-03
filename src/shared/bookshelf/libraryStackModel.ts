@@ -395,6 +395,15 @@ export function buildWingLibraryStacks(
 
   const stacks: [LibraryL1Stack, ...LibraryL1Stack[]] = [readingDesk];
 
+  stacks.push({
+    kind: "directory",
+    id: "title-kana",
+    code: "AISLE-A",
+    title: "タイトル五十音書架",
+    subtitle: "あ行〜わ行・英数の棚へ素早くダイブ",
+    children: buildTitleKanaSubBays(filteredItems),
+  });
+
   const genreChildren = buildGroupedSubBays(filteredItems, {
     idPrefix: "genre",
     codePrefix: "A",
@@ -405,21 +414,12 @@ export function buildWingLibraryStacks(
     stacks.push({
       kind: "directory",
       id: "genre",
-      code: "AISLE-A",
+      code: "AISLE-B",
       title: "ジャンル書架",
       subtitle: "タグ・ジャンル別の詳細棚へ潜る",
       children: genreChildren,
     });
   }
-
-  stacks.push({
-    kind: "directory",
-    id: "title-kana",
-    code: "AISLE-B",
-    title: "タイトル五十音書架",
-    subtitle: "あ行〜わ行・英数の棚へ素早くダイブ",
-    children: buildTitleKanaSubBays(filteredItems),
-  });
 
   const authorChildren = buildGroupedSubBays(filteredItems, {
     idPrefix: "author",

@@ -110,7 +110,6 @@ function WingSettingsEditor({
           id={inputId}
           type="text"
           data-testid="wing-display-name-input"
-          maxLength={WING_DISPLAY_NAME_MAX_LENGTH}
           placeholder={`${root.folderName}（未入力時はフォルダ名を使用）`}
           value={displayNameInput}
           disabled={isDisabled}
