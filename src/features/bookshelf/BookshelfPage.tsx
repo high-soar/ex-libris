@@ -745,7 +745,10 @@ export function BookshelfPage({
     [activeWingNavigation, wingLibraryStacks],
   );
   const activeWingDepth = resolvedWingPosition?.depth ?? 1;
-  const activeWingVisibleStacks = resolvedWingPosition?.visibleStacks ?? [];
+  const activeWingVisibleStacks = useMemo(
+    () => resolvedWingPosition?.visibleStacks ?? [],
+    [resolvedWingPosition],
+  );
   const activeWingIndex = resolvedWingPosition?.activeIndex ?? 0;
   const activeShelfScrollKey =
     resolvedWingPosition !== null

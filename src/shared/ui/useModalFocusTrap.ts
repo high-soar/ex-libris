@@ -82,6 +82,26 @@ function releaseBackgroundScrollLock(): void {
   }
 }
 
+function restoreModalFocus(
+  previouslyFocused: HTMLElement | null,
+  fallbackFocusRef: RefObject<HTMLElement | null> | undefined,
+  fallbackFocusRefs:
+    ReadonlyArray<RefObject<HTMLElement | null> | undefined> | undefined,
+): void {
+  if (canRestoreFocus(previouslyFocused)) {
+    previouslyFocused.focus();
+    return;
+  }
+  const candidateRefs = [...(fallbackFocusRefs ?? []), fallbackFocusRef];
+  for (const candidateRef of candidateRefs) {
+    const candidateElement = candidateRef?.current ?? null;
+    if (canRestoreFocus(candidateElement)) {
+      candidateElement.focus();
+      return;
+    }
+  }
+}
+
 export function useModalFocusTrap({
   isOpen,
   containerRef,
@@ -166,25 +186,15 @@ export function useModalFocusTrap({
     return () => {
       document.removeEventListener("keydown", handleKeyDown);
       releaseBackgroundScrollLock();
-      if (canRestoreFocus(previouslyFocused)) {
-        previouslyFocused.focus();
-        return;
-      }
       const {
         fallbackFocusRef: currentFallbackRef,
         fallbackFocusRefs: currentFallbackRefs,
       } = latestFallbackRefsRef.current;
-      const candidateRefs = [
-        ...(currentFallbackRefs ?? []),
+      restoreModalFocus(
+        previouslyFocused,
         currentFallbackRef,
-      ];
-      for (const candidateRef of candidateRefs) {
-        const candidateElement = candidateRef?.current ?? null;
-        if (canRestoreFocus(candidateElement)) {
-          candidateElement.focus();
-          return;
-        }
-      }
+        currentFallbackRefs,
+      );
     };
   }, [isOpen, containerRef]);
 }
