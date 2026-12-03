@@ -17,6 +17,8 @@ import type {
 import {
   buildSyntheticThreePageArchive,
   enterWingFromEntrance,
+  openDetailFromShelfTile,
+  quickReadFromShelfTile,
   resetTestDatabase,
   trackPageErrors,
   waitForServicesReady,
@@ -366,6 +368,14 @@ async function getSeriesCardIds(page: Page): Promise<string[]> {
     );
 }
 
+async function getShelfBookTileIds(page: Page): Promise<string[]> {
+  return page
+    .getByTestId("shelf-book-tile")
+    .evaluateAll((elements) =>
+      elements.map((el) => el.getAttribute("data-series-id") ?? ""),
+    );
+}
+
 async function getManagerItemNames(page: Page): Promise<string[]> {
   return page
     .getByTestId("collection-manager-item")
@@ -545,7 +555,7 @@ test.describe("SCN-09: カスタム / スマートコレクション基盤・SCR
     await expect(page.getByTestId("bookshelf-series-count")).toHaveText(
       "1 作品",
     );
-    expect(await getSeriesCardIds(page)).toEqual(["s-crud-1"]);
+    expect(await getShelfBookTileIds(page)).toEqual(["s-crud-1"]);
 
     // 親 L1（マイ書架）へ戻って管理モーダルからインライン確認ステップ付き論理削除
     await page.getByTestId("breadcrumb-up-level-button").click();
@@ -652,10 +662,10 @@ test.describe("SCN-09: カスタム / スマートコレクション基盤・SCR
     await enterWingFromEntrance(page);
 
     // 1. SCR-01 -> SCR-02 (TR-01)
-    await page
-      .locator('[data-testid="series-card"][data-series-id="s-sd-1"]')
-      .getByTestId("series-card-open-detail")
-      .click();
+    await openDetailFromShelfTile(
+      page,
+      page.locator('[data-testid="shelf-book-tile"][data-series-id="s-sd-1"]'),
+    );
     await expect(page).toHaveURL(/\/series\/s-sd-1$/);
     await expect(page.getByTestId("series-detail-collections")).toHaveCount(0);
 
@@ -750,13 +760,13 @@ test.describe("SCN-09: カスタム / スマートコレクション基盤・SCR
     await expect(page.getByTestId("bookshelf-series-count")).toHaveText(
       "1 作品",
     );
-    expect(await getSeriesCardIds(page)).toEqual(["s-sd-1"]);
+    expect(await getShelfBookTileIds(page)).toEqual(["s-sd-1"]);
 
     // 6. TR-01 -> TR-05 往復 ＆ ブラウザ履歴 popstate (goForward/goBack) で L2 選択棚が復元される（R1-23）
-    await page
-      .locator('[data-testid="series-card"][data-series-id="s-sd-1"]')
-      .getByTestId("series-card-open-detail")
-      .click();
+    await openDetailFromShelfTile(
+      page,
+      page.locator('[data-testid="shelf-book-tile"][data-series-id="s-sd-1"]'),
+    );
     await expect(page).toHaveURL(/\/series\/s-sd-1$/);
     await page.getByTestId("series-detail-back-button").click();
     await expect(page).toHaveURL(/\/$/);
@@ -770,7 +780,7 @@ test.describe("SCN-09: カスタム / スマートコレクション基盤・SCR
     await expect(page.getByTestId("bookshelf-series-count")).toHaveText(
       "1 作品",
     );
-    expect(await getSeriesCardIds(page)).toEqual(["s-sd-1"]);
+    expect(await getShelfBookTileIds(page)).toEqual(["s-sd-1"]);
 
     await page.goForward();
     await expect(page).toHaveURL(/\/series\/s-sd-1$/);
@@ -786,13 +796,13 @@ test.describe("SCN-09: カスタム / スマートコレクション基盤・SCR
     await expect(page.getByTestId("bookshelf-series-count")).toHaveText(
       "1 作品",
     );
-    expect(await getSeriesCardIds(page)).toEqual(["s-sd-1"]);
+    expect(await getShelfBookTileIds(page)).toEqual(["s-sd-1"]);
 
     // 7. R1-10: コレクション L2 からの SCR-03 クイック起動（TR-02b）→ TR-08 復帰で L2 棚＆件数が復元される
-    await page
-      .locator('[data-testid="series-card"][data-series-id="s-sd-1"]')
-      .getByTestId("series-card-quick-read")
-      .click();
+    await quickReadFromShelfTile(
+      page,
+      page.locator('[data-testid="shelf-book-tile"][data-series-id="s-sd-1"]'),
+    );
     await expect(page).toHaveURL(/\/read\/volume\/v-sd-1$/);
     await expect(page.getByTestId("reader-canvas")).toHaveAttribute(
       "data-rendered-page",
@@ -811,7 +821,7 @@ test.describe("SCN-09: カスタム / スマートコレクション基盤・SCR
     await expect(page.getByTestId("bookshelf-series-count")).toHaveText(
       "1 作品",
     );
-    expect(await getSeriesCardIds(page)).toEqual(["s-sd-1"]);
+    expect(await getShelfBookTileIds(page)).toEqual(["s-sd-1"]);
 
     // 8. TR-03 -> TR-09 往復でも L2 選択棚が復元される
     await page.getByTestId("header-settings-button").click();
@@ -828,7 +838,7 @@ test.describe("SCN-09: カスタム / スマートコレクション基盤・SCR
     await expect(page.getByTestId("bookshelf-series-count")).toHaveText(
       "1 作品",
     );
-    expect(await getSeriesCardIds(page)).toEqual(["s-sd-1"]);
+    expect(await getShelfBookTileIds(page)).toEqual(["s-sd-1"]);
 
     expect(pageErrors).toEqual([]);
   });
@@ -1416,10 +1426,12 @@ test.describe("SCN-09: カスタム / スマートコレクション基盤・SCR
 
     // D) SCR-02 SeriesCollectionsModal: inert + Escape / バックドロップ / ハードウェア戻る優先度 2 + フォーカス復帰 + 保存中優先度 1 (popstate含む)
     await enterWingFromEntrance(page);
-    await page
-      .locator('[data-testid="series-card"][data-series-id="s-back-1"]')
-      .getByTestId("series-card-open-detail")
-      .click();
+    await openDetailFromShelfTile(
+      page,
+      page.locator(
+        '[data-testid="shelf-book-tile"][data-series-id="s-back-1"]',
+      ),
+    );
     await expect(page).toHaveURL(/\/series\/s-back-1$/);
 
     const detailMain = page.getByTestId("series-detail-main-content");

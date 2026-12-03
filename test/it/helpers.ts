@@ -1,4 +1,9 @@
-import { expect, type JSHandle, type Page } from "@playwright/test";
+import {
+  expect,
+  type JSHandle,
+  type Locator,
+  type Page,
+} from "@playwright/test";
 import { deflateSync, unzlibSync, zlibSync } from "fflate";
 import {
   buildSyntheticZip,
@@ -978,4 +983,38 @@ export async function enterWingFromEntrance(
   await expect(gate).toBeVisible();
   await gate.click();
   await expect(page.getByTestId("library-breadcrumb-bar")).toBeVisible();
+}
+
+/**
+ * 館内 3D 平置き表紙タイルをタップして本引き抜きプレビューを開き、「詳細・巻一覧」(TR-01) をクリックする。
+ */
+export async function openDetailFromShelfTile(
+  page: Page,
+  tileLocator: Locator,
+  options?: { readonly dispatchClick?: boolean },
+): Promise<void> {
+  if (options?.dispatchClick) {
+    await tileLocator.dispatchEvent("click");
+  } else {
+    await tileLocator.click();
+  }
+  await expect(page.getByTestId("book-pullout-preview-modal")).toBeVisible();
+  await page.getByTestId("book-pullout-preview-open-detail").click();
+}
+
+/**
+ * 館内 3D 平置き表紙タイルをタップして本引き抜きプレビューを開き、「▶ クイック起動」(TR-02b) をクリックする。
+ */
+export async function quickReadFromShelfTile(
+  page: Page,
+  tileLocator: Locator,
+  options?: { readonly dispatchClick?: boolean },
+): Promise<void> {
+  if (options?.dispatchClick) {
+    await tileLocator.dispatchEvent("click");
+  } else {
+    await tileLocator.click();
+  }
+  await expect(page.getByTestId("book-pullout-preview-modal")).toBeVisible();
+  await page.getByTestId("book-pullout-preview-quick-read").click();
 }

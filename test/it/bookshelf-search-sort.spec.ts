@@ -9,6 +9,8 @@ import type {
 import {
   buildSyntheticThreePageArchive,
   enterWingFromEntrance,
+  openDetailFromShelfTile,
+  quickReadFromShelfTile,
   resetTestDatabase,
   trackPageErrors,
   waitForServicesReady,
@@ -264,9 +266,9 @@ async function seedIndexedDbCatalog(
   }, payload);
 }
 
-async function getSeriesCardIds(page: Page): Promise<string[]> {
+async function getShelfBookTileIds(page: Page): Promise<string[]> {
   return page
-    .getByTestId("series-card")
+    .getByTestId("shelf-book-tile")
     .evaluateAll((elements) =>
       elements.map((el) => el.getAttribute("data-series-id") ?? ""),
     );
@@ -397,7 +399,7 @@ test.describe("SCN-08: 五十音/多軸ソート・複合検索ダイアログ�
 
     // 1. 初期値 lastReadDesc（既読降順 → 未読は最新巻 addedAt 降順）
     await expect(sortSelect).toHaveValue("lastReadDesc");
-    expect(await getSeriesCardIds(page)).toEqual([
+    expect(await getShelfBookTileIds(page)).toEqual([
       "s-pa",
       "s-ha10",
       "s-kya",
@@ -408,7 +410,7 @@ test.describe("SCN-08: 五十音/多軸ソート・複合検索ダイアログ�
 
     // 2. addedDesc（最新巻 addedAt 降順）
     await sortSelect.selectOption("addedDesc");
-    expect(await getSeriesCardIds(page)).toEqual([
+    expect(await getShelfBookTileIds(page)).toEqual([
       "s-kiya",
       "s-ba",
       "s-ha2",
@@ -419,7 +421,7 @@ test.describe("SCN-08: 五十音/多軸ソート・複合検索ダイアログ�
 
     // 3. titleAsc（五十音順：小書き仮名・清音/濁音/半濁音・数値自然順 2 < 10）
     await sortSelect.selectOption("titleAsc");
-    expect(await getSeriesCardIds(page)).toEqual([
+    expect(await getShelfBookTileIds(page)).toEqual([
       "s-kiya",
       "s-kya",
       "s-ha2",
@@ -430,7 +432,7 @@ test.describe("SCN-08: 五十音/多軸ソート・複合検索ダイアログ�
 
     // 4. titleDesc（五十音逆順）
     await sortSelect.selectOption("titleDesc");
-    expect(await getSeriesCardIds(page)).toEqual([
+    expect(await getShelfBookTileIds(page)).toEqual([
       "s-pa",
       "s-ba",
       "s-ha10",
@@ -441,7 +443,7 @@ test.describe("SCN-08: 五十音/多軸ソート・複合検索ダイアログ�
 
     // 5. authorAsc（著者五十音順・著者未設定 s-pa は必ず末尾）
     await sortSelect.selectOption("authorAsc");
-    expect(await getSeriesCardIds(page)).toEqual([
+    expect(await getShelfBookTileIds(page)).toEqual([
       "s-ba", // あおき
       "s-ha2", // おおた
       "s-kya", // きむら
@@ -452,7 +454,7 @@ test.describe("SCN-08: 五十音/多軸ソート・複合検索ダイアログ�
 
     // 6. volumeCountDesc（巻数降順、同巻数は titleAsc タイブレーク）
     await sortSelect.selectOption("volumeCountDesc");
-    expect(await getSeriesCardIds(page)).toEqual([
+    expect(await getShelfBookTileIds(page)).toEqual([
       "s-ha2", // 4巻
       "s-ba", // 3巻
       "s-kiya", // 2巻 (きや)
@@ -766,7 +768,7 @@ test.describe("SCN-08: 五十音/多軸ソート・複合検索ダイアログ�
     await expect(activeFilters).toContainText("キーワード: アルファ");
     await expect(activeFilters).toContainText("状態: 読書中");
     await expect(activeFilters).toContainText("#冒険");
-    expect(await getSeriesCardIds(page)).toEqual(["s-a-01"]);
+    expect(await getShelfBookTileIds(page)).toEqual(["s-a-01"]);
 
     // ソートを五十音順へ変更
     await page.getByTestId("bookshelf-sort-select").selectOption("titleAsc");
@@ -779,7 +781,7 @@ test.describe("SCN-08: 五十音/多軸ソート・複合検索ダイアログ�
     await expect(
       page.getByTestId("bookshelf-filter-empty-state"),
     ).toBeVisible();
-    await expect(page.getByTestId("series-grid-section")).toHaveCount(0);
+    await expect(page.getByTestId("virtual-book-shelf")).toHaveCount(0);
     await page.getByTestId("bookshelf-filter-empty-clear-button").click();
 
     await expect(page.getByTestId("bookshelf-series-count")).toHaveText(
@@ -828,10 +830,11 @@ test.describe("SCN-08: 五十音/多軸ソート・複合検索ダイアログ�
     const savedScrollBeforeDetail = await getShelfScrollTop();
 
     // SCR-02 へ遷移（TR-01）→ 戻る（TR-05）で入館状態・ソート・フィルタ・棚内スクロール復元
-    await page
-      .locator('[data-testid="series-card"][data-series-id="s-b-05"]')
-      .getByTestId("series-card-open-detail")
-      .dispatchEvent("click");
+    await openDetailFromShelfTile(
+      page,
+      page.locator('[data-testid="shelf-book-tile"][data-series-id="s-b-05"]'),
+      { dispatchClick: true },
+    );
     await expect(page).toHaveURL(/\/series\/s-b-05$/);
     await page.getByTestId("series-detail-back-button").click();
     await expect(page).toHaveURL(/\/$/);
@@ -867,10 +870,11 @@ test.describe("SCN-08: 五十音/多軸ソート・複合検索ダイアログ�
     );
 
     // R1-10 補強: appliedFilter 適用状態からの SCR-03 クイック起動（TR-02b）→ TR-08 復帰復元
-    await page
-      .locator('[data-testid="series-card"][data-series-id="s-b-05"]')
-      .getByTestId("series-card-quick-read")
-      .dispatchEvent("click");
+    await quickReadFromShelfTile(
+      page,
+      page.locator('[data-testid="shelf-book-tile"][data-series-id="s-b-05"]'),
+      { dispatchClick: true },
+    );
     await expect(page).toHaveURL(/\/read\/volume\/v-b-5$/);
     await expect(page.getByTestId("reader-canvas")).toHaveAttribute(
       "data-rendered-page",
