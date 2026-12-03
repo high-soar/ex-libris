@@ -1305,4 +1305,106 @@ describe("LibraryKineticStage", () => {
       3200,
     );
   });
+
+  it("初回マウント時の実寸高さがフォールバック(520px)より小さい場合でもスクロール適用前にpendingWarpScrollを誤消費せず自動スクロール＆フォーカス移動すること (AC-BS-34)", () => {
+    vi.spyOn(
+      VirtualBookShelfTiersModule,
+      "VirtualBookShelfTiers",
+    ).mockImplementation((props) => {
+      const visibleItems = props.items.slice(
+        props.virtualWindow.visibleItemStartIndex,
+        props.virtualWindow.visibleItemEndIndex + 1,
+      );
+      return (
+        <div
+          data-testid="virtual-book-shelf"
+          style={{ height: props.virtualWindow.totalHeightPx }}
+        >
+          {visibleItems.map((item) => (
+            <button
+              key={item.seriesId}
+              type="button"
+              data-testid="shelf-book-tile"
+              data-series-id={item.seriesId}
+            >
+              {item.title}
+            </button>
+          ))}
+        </div>
+      );
+    });
+    vi.spyOn(
+      LibraryDirectoryBayListModule,
+      "LibraryDirectoryBayList",
+    ).mockImplementation(() => null);
+
+    // 375px + 未連携バナー表示時のようにフォールバック(520px)より低い実寸コンテナを模倣
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(311);
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(123);
+
+    const items = Array.from({ length: 16 }, (_, index) => ({
+      ...(L2SubBayBooks.args!.visibleStacks![0]!.kind === "books"
+        ? L2SubBayBooks.args!.visibleStacks![0]!.items[0]!
+        : (null as never)),
+      seriesId: `s-compact-${index}`,
+      title: `コンパクト作品 ${index}`,
+    }));
+    const stacks = [
+      {
+        kind: "books" as const,
+        id: "genre:SF",
+        code: "A-01",
+        title: "SF",
+        subtitle: "16作品",
+        items,
+        countLabel: "16 作品",
+        description: "16 作品を収録",
+        previewVolumes: [],
+      },
+    ];
+
+    const onConsumeWarpScroll = vi.fn();
+    const onShelfScrollTopChange = vi.fn();
+
+    render(
+      <LibraryKineticStage
+        depth={2}
+        visibleStacks={stacks}
+        activeIndex={0}
+        activeShelfKey="L2:genre:genre:SF"
+        sortOrder="lastReadDesc"
+        savedScrollTop={0}
+        isTabletOrWider={false}
+        warpHighlightSeriesId="s-compact-15"
+        pendingWarpScroll={{
+          shelfKey: "L2:genre:genre:SF",
+          seriesId: "s-compact-15",
+          nonce: 31,
+        }}
+        onSelectStack={() => {}}
+        onStepStack={() => {}}
+        onDiveIntoSubBay={() => {}}
+        onRiseToL1={() => {}}
+        onChangeSortOrder={() => {}}
+        onSelectBook={() => {}}
+        onConsumeWarpScroll={onConsumeWarpScroll}
+        onShelfScrollTopChange={onShelfScrollTopChange}
+        onOpenManageCollections={() => {}}
+      />,
+    );
+
+    expect(onShelfScrollTopChange).toHaveBeenCalledTimes(1);
+    const appliedScrollTop = onShelfScrollTopChange.mock.calls[0]![0] as number;
+    expect(appliedScrollTop).toBeGreaterThan(0);
+    expect(screen.getByTestId("library-active-shelf-scroll").scrollTop).toBe(
+      appliedScrollTop,
+    );
+    const targetTile = screen
+      .getAllByTestId("shelf-book-tile")
+      .find((el) => el.getAttribute("data-series-id") === "s-compact-15");
+    expect(targetTile).toBeDefined();
+    expect(targetTile).toHaveFocus();
+    expect(onConsumeWarpScroll).toHaveBeenCalledTimes(1);
+    expect(onConsumeWarpScroll).toHaveBeenCalledWith(31);
+  });
 });

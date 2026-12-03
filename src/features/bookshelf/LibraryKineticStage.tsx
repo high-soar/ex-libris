@@ -685,6 +685,9 @@ export function LibraryKineticStage({
       onConsumeWarpScrollRef.current?.(pendingWarpScroll.nonce);
       return;
     }
+    if (appliedWarpScrollNonceRef.current !== pendingWarpScroll.nonce) {
+      return;
+    }
     const container = scrollContainerRef.current!;
     const tiles = container.querySelectorAll<HTMLElement>(
       '[data-testid="shelf-book-tile"]',
@@ -701,7 +704,12 @@ export function LibraryKineticStage({
     }
     targetTile.focus({ preventScroll: true });
     onConsumeWarpScrollRef.current?.(pendingWarpScroll.nonce);
-  }, [matchingWarpItemIndex, pendingWarpScroll, visibleWindowKey]);
+  }, [
+    matchingWarpItemIndex,
+    pendingWarpScroll,
+    viewportSize,
+    visibleWindowKey,
+  ]);
 
   const stageRef = useRef<HTMLDivElement | null>(null);
   const pointerStartRef = useRef<PointerStartState | null>(null);
