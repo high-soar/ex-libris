@@ -5,6 +5,8 @@ import {
   copyDiagnosticsViaSettings,
   createFileDataTransfer,
   enterWingFromEntrance,
+  openDetailFromShelfTile,
+  quickReadFromShelfTile,
   readPngCenterPixel,
   readReadingProgressRecord,
   readZipIndexCacheRecord,
@@ -353,13 +355,13 @@ test.describe("SCN-05: 仮想本棚・シリーズ詳細・Drive巻リーダー�
     // SCR-01 DriveSyncEmptyState の「今すぐ同期」から初回フルスキャンを実行 -> L0 書庫エントランスから入館
     await page.getByTestId("empty-state-sync-drive-button").click();
     await enterWingFromEntrance(page);
-    await expect(page.getByTestId("series-grid-section")).toBeVisible();
+    await expect(page.getByTestId("virtual-book-shelf")).toBeVisible();
     await expect(page.getByTestId("drive-sync-empty-state")).toHaveCount(0);
     await expect(page.getByTestId("bookshelf-empty")).toHaveCount(0);
     await expect(page.getByTestId("bookshelf-series-count")).toHaveText(
       "3 作品",
     );
-    await expect(page.getByTestId("series-card")).toHaveCount(3);
+    await expect(page.getByTestId("shelf-book-tile")).toHaveCount(3);
     await expect(page.getByTestId("library-kinetic-stage")).toBeVisible();
 
     // 本棚グリッド表示中も <main> への非対応拡張子 D&D で role="alert" が表示されること
@@ -423,8 +425,8 @@ test.describe("SCN-05: 仮想本棚・シリーズ詳細・Drive巻リーダー�
       "3 作品",
     );
     await expect(
-      page.getByTestId("series-card").filter({ hasText: "ONE PIECE" }),
-    ).toContainText("全 3 巻");
+      page.getByTestId("shelf-book-tile").filter({ hasText: "ONE PIECE" }),
+    ).toContainText("全3巻");
 
     await page.evaluate(() => {
       window.__exLibrisServices?.mockDriveSyncClient?.upsertItem({
@@ -440,8 +442,8 @@ test.describe("SCN-05: 仮想本棚・シリーズ詳細・Drive巻リーダー�
     });
     await page.getByTestId("header-sync-drive-button").click();
     await expect(
-      page.getByTestId("series-card").filter({ hasText: "AKIRA" }),
-    ).toContainText("全 2 巻");
+      page.getByTestId("shelf-book-tile").filter({ hasText: "AKIRA" }),
+    ).toContainText("全2巻");
 
     // R1-25 (AC-ST-08): 手動同期失敗時の role="alert" 表示（SCR-04 drive-sync-error および SCR-01 bookshelf-sync-error 双方）
     await page.getByTestId("header-settings-button").click();
@@ -597,8 +599,8 @@ test.describe("SCN-05: 仮想本棚・シリーズ詳細・Drive巻リーダー�
       "3 作品",
     );
     await expect(
-      page.getByTestId("series-card").filter({ hasText: "AKIRA" }),
-    ).toContainText("全 3 巻");
+      page.getByTestId("shelf-book-tile").filter({ hasText: "AKIRA" }),
+    ).toContainText("全3巻");
     await expect(page.getByTestId("header-sync-drive-button")).toBeEnabled();
     await expect(page.getByTestId("bookshelf-sync-error")).toHaveCount(0);
 
@@ -1045,19 +1047,16 @@ test.describe("SCN-05: 仮想本棚・シリーズ詳細・Drive巻リーダー�
     await expect(page).toHaveURL(/\/$/);
     await enterWingFromEntrance(page);
 
-    // TR-01: AKIRA カード本体タップで SCR-02 へ遷移（モバイル縦画面でピルバー分スクロールした遷移前位置を記録）
-    const akiraCard = page
-      .getByTestId("series-card")
+    // TR-01: AKIRA 平置き表紙タイルタップ → 本引き抜きプレビュー「詳細・巻一覧」で SCR-02 へ遷移
+    const akiraTile = page
+      .getByTestId("shelf-book-tile")
       .filter({ hasText: "AKIRA" });
-    const akiraOpenDetailButton = akiraCard.getByTestId(
-      "series-card-open-detail",
-    );
-    await akiraOpenDetailButton.scrollIntoViewIfNeeded();
+    await akiraTile.scrollIntoViewIfNeeded();
     const expectedBookshelfScrollY = await page.evaluate(() =>
       Math.round(window.scrollY),
     );
     expect(expectedBookshelfScrollY).toBeLessThan(100);
-    await akiraOpenDetailButton.click();
+    await openDetailFromShelfTile(page, akiraTile);
     await expect(page).toHaveURL(/\/series\/.+/);
     await expect(page.getByTestId("series-detail-title")).toHaveText("AKIRA");
     await expect(page.getByTestId("series-detail-authors")).toHaveText(
@@ -1213,10 +1212,10 @@ test.describe("SCN-05: 仮想本棚・シリーズ詳細・Drive巻リーダー�
     await enterWingFromEntrance(page);
 
     // SCR-01 -> TR-01 -> SCR-02 -> TR-04 -> SCR-03
-    const onePieceCard = page
-      .getByTestId("series-card")
+    const onePieceTile = page
+      .getByTestId("shelf-book-tile")
       .filter({ hasText: "ONE PIECE" });
-    await onePieceCard.getByTestId("series-card-open-detail").click();
+    await openDetailFromShelfTile(page, onePieceTile);
     await expect(page).toHaveURL(/\/series\/.+/);
     const seriesDetailUrl = page.url();
 
@@ -1255,16 +1254,17 @@ test.describe("SCN-05: 仮想本棚・シリーズ詳細・Drive巻リーダー�
     });
     await expect(page).toHaveURL(seriesDetailUrl);
 
-    // 優先度 4: SCR-02 からハードウェア戻るで TR-05 (SCR-01) へ戻る
+    // 優先度 4: SCR-02 からハードウェア戻るで TR-05 (SCR-01) へ戻る（プレビュー閉鎖状態）
     await page.evaluate(async () => {
       const bridge = window.__exLibrisServices?.appBridge as
         MockAppBridge | undefined;
       await bridge?.triggerBackButton();
     });
     await expect(page).toHaveURL(/\/$/);
+    await expect(page.getByTestId("book-pullout-preview-modal")).toHaveCount(0);
 
     // TR-02b クイック起動 -> 優先度 3 で TR-08 (SCR-01) へ直接戻る
-    await onePieceCard.getByTestId("series-card-quick-read").click();
+    await quickReadFromShelfTile(page, onePieceTile);
     await expect(page).toHaveURL(/\/read\/volume\/.+/);
     await expect(canvas).toHaveAttribute("data-webgl-status", "ready", {
       timeout: 15_000,
@@ -1376,8 +1376,8 @@ test.describe("SCN-05: 仮想本棚・シリーズ詳細・Drive巻リーダー�
     await expect(page).toHaveURL(/\/$/);
     await expect(page.getByTestId("library-wing-gate-card")).toHaveCount(1);
     await enterWingFromEntrance(page, "mock-folder-manga");
-    await expect(page.getByTestId("series-card")).toHaveCount(1);
-    await expect(page.getByTestId("series-card").first()).toContainText(
+    await expect(page.getByTestId("shelf-book-tile")).toHaveCount(1);
+    await expect(page.getByTestId("shelf-book-tile").first()).toContainText(
       "ジョジョの奇妙な冒険",
     );
 
@@ -1423,7 +1423,7 @@ test.describe("SCN-05: 仮想本棚・シリーズ詳細・Drive巻リーダー�
       page.getByTestId("library-entrance-total-badge"),
     ).toContainText("全 4 作品");
     await enterWingFromEntrance(page, "mock-folder-comics");
-    await expect(page.getByTestId("series-card")).toHaveCount(3);
+    await expect(page.getByTestId("shelf-book-tile")).toHaveCount(3);
 
     // SCR-04 でログアウト -> SCR-01 で unauthenticated バナー + ローカル蔵書閲覧維持
     await page.getByTestId("header-settings-button").click();
@@ -1438,14 +1438,14 @@ test.describe("SCN-05: 仮想本棚・シリーズ詳細・Drive巻リーダー�
       "data-banner-kind",
       "unauthenticated",
     );
-    await expect(page.getByTestId("series-card")).toHaveCount(3);
+    await expect(page.getByTestId("shelf-book-tile")).toHaveCount(3);
 
     // 未連携状態で SCR-01 クイック起動 (TR-02b) -> AUTH_REQUIRED + ホームへ戻る (TR-08)
     routeController.clearRequests();
-    const onePieceCard = page
-      .getByTestId("series-card")
+    const onePieceTile = page
+      .getByTestId("shelf-book-tile")
       .filter({ hasText: "ONE PIECE" });
-    await onePieceCard.getByTestId("series-card-quick-read").click();
+    await quickReadFromShelfTile(page, onePieceTile);
     await expect(page).toHaveURL(new RegExp(`/read/volume/${ids.vol1Id}$`));
     await expect(page.getByTestId("reader-error-view")).toBeVisible();
     await expect(page.getByTestId("reader-error-code")).toContainText(
@@ -1457,9 +1457,10 @@ test.describe("SCN-05: 仮想本棚・シリーズ詳細・Drive巻リーダー�
     expect(routeController.requests).toHaveLength(0);
     await page.getByTestId("reader-error-back-button").click();
     await expect(page).toHaveURL(/\/$/);
+    await expect(page.getByTestId("book-pullout-preview-modal")).toHaveCount(0);
 
     // 未連携状態で SCR-02 巻選択 (TR-04) -> AUTH_REQUIRED + シリーズ詳細へ戻る (TR-07)
-    await onePieceCard.getByTestId("series-card-open-detail").click();
+    await openDetailFromShelfTile(page, onePieceTile);
     await expect(page).toHaveURL(
       new RegExp(`/series/${ids.onePieceSeriesId}$`),
     );

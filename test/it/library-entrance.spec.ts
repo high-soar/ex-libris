@@ -9,6 +9,8 @@ import type {
 import {
   buildSyntheticThreePageArchive,
   enterWingFromEntrance,
+  openDetailFromShelfTile,
+  quickReadFromShelfTile,
   resetTestDatabase,
   trackPageErrors,
   waitForServicesReady,
@@ -266,9 +268,9 @@ async function signInMockGoogle(page: Page): Promise<void> {
   await expect(page).toHaveURL(/\/$/);
 }
 
-async function getSeriesCardIds(page: Page): Promise<string[]> {
+async function getShelfBookTileIds(page: Page): Promise<string[]> {
   return page
-    .getByTestId("series-card")
+    .getByTestId("shelf-book-tile")
     .evaluateAll((elements) =>
       elements.map((el) => el.getAttribute("data-series-id") ?? ""),
     );
@@ -662,10 +664,12 @@ test.describe("SCN-10: 第 0 層「書庫エントランス」・館メタ設定
 
       // 2. 第1巻を途中（ページ 1 / 3 = 進捗 67%）まで閲覧して L0 へ戻る
       await enterWingFromEntrance(page, "root-resume");
-      await page
-        .locator('[data-testid="series-card"][data-series-id="s-resume"]')
-        .getByTestId("series-card-quick-read")
-        .click();
+      await quickReadFromShelfTile(
+        page,
+        page.locator(
+          '[data-testid="shelf-book-tile"][data-series-id="s-resume"]',
+        ),
+      );
       await expect(page).toHaveURL(/\/read\/volume\/v-resume-1$/);
       const canvas = page.getByTestId("reader-canvas");
       await expect(canvas).toHaveAttribute("data-rendered-page", "0", {
@@ -849,7 +853,7 @@ test.describe("SCN-10: 第 0 層「書庫エントランス」・館メタ設定
         "🎨 未同期画集館",
       );
       await expect(page.getByTestId("drive-sync-empty-state")).toBeVisible();
-      await expect(page.getByTestId("series-card")).toHaveCount(0);
+      await expect(page.getByTestId("shelf-book-tile")).toHaveCount(0);
 
       await page.getByTestId("breadcrumb-entrance-button").click();
       await expect(page.getByTestId("library-entrance-view")).toBeVisible();
@@ -866,7 +870,7 @@ test.describe("SCN-10: 第 0 層「書庫エントランス」・館メタ設定
       await expect(page.getByTestId("bookshelf-series-count")).toHaveText(
         "12 作品",
       );
-      const mangaCardIds = await getSeriesCardIds(page);
+      const mangaCardIds = await getShelfBookTileIds(page);
       expect(mangaCardIds).toHaveLength(12);
       expect(mangaCardIds.every((id) => id.startsWith("s-m-"))).toBe(true);
 
@@ -928,10 +932,13 @@ test.describe("SCN-10: 第 0 層「書庫エントランス」・館メタ設定
       const savedWingScrollTop = await getShelfScrollTop();
 
       // SCR-02 往復 (TR-01 -> TR-05)
-      await page
-        .locator('[data-testid="series-card"][data-series-id="s-m-05"]')
-        .getByTestId("series-card-open-detail")
-        .dispatchEvent("click");
+      await openDetailFromShelfTile(
+        page,
+        page.locator(
+          '[data-testid="shelf-book-tile"][data-series-id="s-m-05"]',
+        ),
+        { dispatchClick: true },
+      );
       await expect(page).toHaveURL(/\/series\/s-m-05$/);
       await page.getByTestId("series-detail-back-button").click();
       await expect(page).toHaveURL(/\/$/);
@@ -948,10 +955,13 @@ test.describe("SCN-10: 第 0 層「書庫エントランス」・館メタ設定
         .toBeGreaterThanOrEqual(savedWingScrollTop - 20);
 
       // SCR-03 往復 (TR-02b -> TR-08)
-      await page
-        .locator('[data-testid="series-card"][data-series-id="s-m-05"]')
-        .getByTestId("series-card-quick-read")
-        .dispatchEvent("click");
+      await quickReadFromShelfTile(
+        page,
+        page.locator(
+          '[data-testid="shelf-book-tile"][data-series-id="s-m-05"]',
+        ),
+        { dispatchClick: true },
+      );
       await expect(page).toHaveURL(/\/read\/volume\/v-m-05$/);
       await expect(page.getByTestId("reader-canvas")).toHaveAttribute(
         "data-rendered-page",

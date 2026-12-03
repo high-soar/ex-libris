@@ -6,6 +6,8 @@ import {
   buildSyntheticThreePageArchive,
   createFileDataTransfer,
   enterWingFromEntrance,
+  openDetailFromShelfTile,
+  quickReadFromShelfTile,
   resetTestDatabase,
   trackPageErrors,
   waitForServicesReady,
@@ -831,7 +833,10 @@ test.describe("SCN-07: 書誌自動名寄せ・SCR-02候補再検索/手動編�
     await page.getByTestId("settings-back-button").click();
     await expect(page).toHaveURL(/\/$/);
     await enterWingFromEntrance(page);
-    await page.getByTestId("series-card-open-detail").click();
+    await openDetailFromShelfTile(
+      page,
+      page.getByTestId("shelf-book-tile").first(),
+    );
     await expect(page).toHaveURL(/\/series\/.+/);
 
     // SCR-02 書誌表示検証
@@ -1055,7 +1060,10 @@ test.describe("SCN-07: 書誌自動名寄せ・SCR-02候補再検索/手動編�
     await page.getByTestId("settings-back-button").click();
     await expect(page).toHaveURL(/\/$/);
     await enterWingFromEntrance(page);
-    await page.getByTestId("series-card-open-detail").click();
+    await openDetailFromShelfTile(
+      page,
+      page.getByTestId("shelf-book-tile").first(),
+    );
     await expect(page).toHaveURL(/\/series\/.+/);
 
     // 手動編集モーダルを開き、バリデーションエラー表示 → 正常入力保存
@@ -1180,13 +1188,16 @@ test.describe("SCN-07: 書誌自動名寄せ・SCR-02候補再検索/手動編�
       "1 作品",
       { timeout: 15_000 },
     );
-    await expect(page.getByTestId("series-card")).toHaveCount(1);
-    await expect(page.getByTestId("series-card").first()).toContainText(
-      "全 2 巻",
+    await expect(page.getByTestId("shelf-book-tile")).toHaveCount(1);
+    await expect(page.getByTestId("shelf-book-tile").first()).toContainText(
+      "全2巻",
       { timeout: 15_000 },
     );
 
-    await page.getByTestId("series-card-open-detail").click();
+    await openDetailFromShelfTile(
+      page,
+      page.getByTestId("shelf-book-tile").first(),
+    );
     await expect(page).toHaveURL(/\/series\/.+/);
     await expect(page.getByTestId("series-detail-title")).toHaveText(
       "改訂版タイトル",
@@ -1257,11 +1268,12 @@ test.describe("SCN-07: 書誌自動名寄せ・SCR-02候補再検索/手動編�
     await page.getByTestId("settings-back-button").click();
     await expect(page).toHaveURL(/\/$/);
     await enterWingFromEntrance(page);
-    await page
-      .getByTestId("series-card")
-      .filter({ hasText: "閲覧対象シリーズ" })
-      .getByTestId("series-card-open-detail")
-      .click();
+    await openDetailFromShelfTile(
+      page,
+      page
+        .getByTestId("shelf-book-tile")
+        .filter({ hasText: "閲覧対象シリーズ" }),
+    );
     await expect(page).toHaveURL(new RegExp(`/series/${readerSeries.id}$`));
 
     // A) 優先度 2: MetadataSearchModal 閉鎖 (Escape / バックドロップ / ハードウェア戻る)
@@ -1575,11 +1587,12 @@ test.describe("SCN-07: 書誌自動名寄せ・SCR-02候補再検索/手動編�
     await expect(page).toHaveURL(/\/$/);
     await waitEnrichmentStarted();
 
-    await page
-      .getByTestId("series-card")
-      .filter({ hasText: "閲覧対象シリーズ" })
-      .getByTestId("series-card-quick-read")
-      .click();
+    await quickReadFromShelfTile(
+      page,
+      page
+        .getByTestId("shelf-book-tile")
+        .filter({ hasText: "閲覧対象シリーズ" }),
+    );
     await expect(page).toHaveURL(/\/read\/volume\/.+/);
     await assertReaderPreempted();
 

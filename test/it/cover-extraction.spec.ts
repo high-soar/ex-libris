@@ -7,6 +7,8 @@ import {
   createFileDataTransfer,
   createSyntheticPng,
   enterWingFromEntrance,
+  openDetailFromShelfTile,
+  quickReadFromShelfTile,
   readPngCenterPixel,
   readZipIndexCacheRecord,
   resetTestDatabase,
@@ -555,11 +557,11 @@ test.describe("SCN-06: 2段優先度・表紙WebP自動抽出＆閲覧優先プ�
     await expect(page.getByTestId("drive-sync-empty-state")).toBeVisible();
     await page.getByTestId("empty-state-sync-drive-button").click();
     await enterWingFromEntrance(page);
-    await expect(page.getByTestId("series-card")).toHaveCount(10);
+    await expect(page.getByTestId("shelf-book-tile")).toHaveCount(10);
 
     // 並び順をタイトル昇順（A, B が画面内最上段、G〜J が画面外最下段）へ変更
     await page.getByTestId("bookshelf-sort-select").selectOption("titleAsc");
-    await expect(page.getByTestId("series-card").first()).toContainText(
+    await expect(page.getByTestId("shelf-book-tile").first()).toContainText(
       "Aタイトル",
     );
 
@@ -584,12 +586,12 @@ test.describe("SCN-06: 2段優先度・表紙WebP自動抽出＆閲覧優先プ�
     // 自動抽出を有効化（IntersectionObserver で可視の A, B が viewport-high 最優先になる）
     await setCoverExtractionAutoRun(page, true);
 
-    // 画面内カード（Aタイトル・Bタイトル）に blob: URL の表紙画像が反映されることを確認
+    // 画面内タイル（Aタイトル・Bタイトル）に blob: URL の表紙画像が反映されることを確認
     const cardA = page
-      .getByTestId("series-card")
+      .getByTestId("shelf-book-tile")
       .filter({ hasText: "Aタイトル" });
     const cardB = page
-      .getByTestId("series-card")
+      .getByTestId("shelf-book-tile")
       .filter({ hasText: "Bタイトル" });
     await expect(cardA.getByTestId("cover-thumbnail-image")).toBeVisible({
       timeout: 15_000,
@@ -634,7 +636,7 @@ test.describe("SCN-06: 2段優先度・表紙WebP自動抽出＆閲覧優先プ�
     await page.reload();
     await waitForServicesReady(page);
     await enterWingFromEntrance(page);
-    await expect(page.getByTestId("series-card")).toHaveCount(10);
+    await expect(page.getByTestId("shelf-book-tile")).toHaveCount(10);
 
     // 全10巻が自動で ready に到達し、ツールバーの表紙ステータス行が非表示になること
     await expect
@@ -805,7 +807,10 @@ test.describe("SCN-06: 2段優先度・表紙WebP自動抽出＆閲覧優先プ�
     routeController.clearRequests();
 
     // SCR-01 から初回オープン (TR-02b)
-    await page.getByTestId("series-card-quick-read").click();
+    await quickReadFromShelfTile(
+      page,
+      page.getByTestId("shelf-book-tile").first(),
+    );
     await expect(page).toHaveURL(/\/read\/volume\/.+/);
 
     const canvas = page.getByTestId("reader-canvas");
@@ -917,7 +922,7 @@ test.describe("SCN-06: 2段優先度・表紙WebP自動抽出＆閲覧優先プ�
     await page.getByTestId("settings-back-button").click();
     await expect(page).toHaveURL(/\/$/);
     await enterWingFromEntrance(page);
-    await expect(page.getByTestId("series-card")).toHaveCount(3);
+    await expect(page.getByTestId("shelf-book-tile")).toHaveCount(3);
 
     // 進行中表紙通信を順不同で確実に捕捉するため、読込対象巻 (preempt-op-1) 以外の最初の通信をゲート保持
     const readerExclude = new Set(["preempt-op-1"]);
@@ -928,10 +933,10 @@ test.describe("SCN-06: 2段優先度・表紙WebP自動抽出＆閲覧優先プ�
     // A) SCR-01 -> SCR-03 (/read/volume/:volumeId) (TR-02b): 進行中表紙通信が即時 abort され pause("reader") になること
     const seqBeforeTr02b = routeController.getLatestSeq();
     routeController.clearRequests();
-    const onePieceCard = page
-      .getByTestId("series-card")
+    const onePieceTile = page
+      .getByTestId("shelf-book-tile")
       .filter({ hasText: "ONE PIECE" });
-    await onePieceCard.getByTestId("series-card-quick-read").click();
+    await quickReadFromShelfTile(page, onePieceTile);
     await expect(page).toHaveURL(/\/read\/volume\/.+/);
 
     await expect
@@ -1024,7 +1029,7 @@ test.describe("SCN-06: 2段優先度・表紙WebP自動抽出＆閲覧優先プ�
     const heldFileB = await holdTr04.arrived;
 
     // B) SCR-01 -> SCR-02 -> SCR-03 (/read/volume/:volumeId) (TR-04): シリーズ詳細からも即時プリエンプションされること
-    await onePieceCard.getByTestId("series-card-open-detail").click();
+    await openDetailFromShelfTile(page, onePieceTile);
     await expect(page).toHaveURL(/\/series\/.+/);
     const seqBeforeTr04 = routeController.getLatestSeq();
     routeController.clearRequests();
@@ -1225,7 +1230,7 @@ test.describe("SCN-06: 2段優先度・表紙WebP自動抽出＆閲覧優先プ�
     await page.getByTestId("settings-back-button").click();
     await expect(page).toHaveURL(/\/$/);
     await enterWingFromEntrance(page);
-    await expect(page.getByTestId("series-card")).toHaveCount(5);
+    await expect(page.getByTestId("shelf-book-tile")).toHaveCount(5);
 
     // 初期パス完了を待機: Rate Limit 2件は自動回復(ready)、破損/404 3件は error で停止
     await expect
@@ -1259,18 +1264,18 @@ test.describe("SCN-06: 2段優先度・表紙WebP自動抽出＆閲覧優先プ�
     ).toBe(true);
     await expect(
       page
-        .getByTestId("series-card")
+        .getByTestId("shelf-book-tile")
         .filter({ hasText: "レート制限429作品" })
         .getByTestId("cover-thumbnail-image"),
     ).toBeVisible();
     await expect(
       page
-        .getByTestId("series-card")
+        .getByTestId("shelf-book-tile")
         .filter({ hasText: "レート制限403作品" })
         .getByTestId("cover-thumbnail-image"),
     ).toBeVisible();
 
-    // SCR-01: エラーカードに「取得失敗」バッジとツールバー再試行ボタンが表示されること
+    // SCR-01: エラータイルに「取得失敗」バッジとツールバー再試行ボタンが表示されること
     await expect(page.getByTestId("cover-thumbnail-error-badge")).toHaveCount(
       3,
     );
@@ -1282,10 +1287,10 @@ test.describe("SCN-06: 2段優先度・表紙WebP自動抽出＆閲覧優先プ�
     ).toBeEnabled();
 
     // 1) SCR-02 シリーズ限定「表紙を再試行」: 詳細再試行作品のみを正常化＆再試行
-    const seriesRetryCard = page
-      .getByTestId("series-card")
+    const seriesRetryTile = page
+      .getByTestId("shelf-book-tile")
       .filter({ hasText: "詳細再試行作品" });
-    await seriesRetryCard.getByTestId("series-card-open-detail").click();
+    await openDetailFromShelfTile(page, seriesRetryTile);
     await expect(page).toHaveURL(/\/series\/.+/);
     await expect(page.getByTestId("series-cover-error-banner")).toBeVisible();
     await expect(
@@ -1314,7 +1319,7 @@ test.describe("SCN-06: 2段優先度・表紙WebP自動抽出＆閲覧優先プ�
 
     await expect(
       page
-        .getByTestId("series-card")
+        .getByTestId("shelf-book-tile")
         .filter({ hasText: "本棚再試行作品" })
         .getByTestId("cover-thumbnail-image"),
     ).toBeVisible({ timeout: 15_000 });

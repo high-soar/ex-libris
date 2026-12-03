@@ -12,13 +12,14 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import * as LibraryDirectoryBayListModule from "./LibraryDirectoryBayList";
 import { LibraryKineticStage } from "./LibraryKineticStage";
 import * as stories from "./LibraryKineticStage.stories";
-import * as SeriesGridSectionModule from "./SeriesGridSection";
+import * as VirtualBookShelfTiersModule from "./VirtualBookShelfTiers";
 
 const {
   L1ReadingDesk,
   L1GenreDirectory,
   L1MyShelvesDirectory,
   L2SubBayBooks,
+  L2WarpHighlight,
   L2BrokenSmartCollectionEmpty,
   L2FilteredEmpty,
   L2EmptyCollection,
@@ -49,9 +50,9 @@ describe("LibraryKineticStage", () => {
     vi.restoreAllMocks();
   });
 
-  it("全Storybookストーリーを親子分離で描画し、3D書架ユニット配置・待機書架inert・子Props配線を検証すること (AC-BS-26, AC-BS-27, AC-BS-28)", () => {
-    const gridSpy = vi
-      .spyOn(SeriesGridSectionModule, "SeriesGridSection")
+  it("全Storybookストーリーを親子分離で描画し、3D書架ユニット配置・待機書架inert・仮想化棚板パディング・子Props配線を検証すること (AC-BS-26, AC-BS-27, AC-BS-28, AC-BS-32)", () => {
+    const shelfSpy = vi
+      .spyOn(VirtualBookShelfTiersModule, "VirtualBookShelfTiers")
       .mockImplementation(() => null);
     const dirSpy = vi
       .spyOn(LibraryDirectoryBayListModule, "LibraryDirectoryBayList")
@@ -81,7 +82,19 @@ describe("LibraryKineticStage", () => {
     expect(screen.getByTestId("bookshelf-sort-select")).toHaveValue(
       "lastReadDesc",
     );
-    expect(gridSpy).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId("library-active-shelf-scroll")).toHaveClass(
+      "p-0",
+    );
+    expect(shelfSpy).toHaveBeenCalled();
+    expect(shelfSpy.mock.calls.at(-1)?.[0]).toEqual(
+      expect.objectContaining({
+        warpHighlightSeriesId: null,
+        virtualWindow: expect.objectContaining({
+          columns: 3,
+          tierCount: 1,
+        }),
+      }),
+    );
     expect(dirSpy).not.toHaveBeenCalled();
 
     // フローティング矢印の左端無効・右端有効
@@ -89,7 +102,7 @@ describe("LibraryKineticStage", () => {
     expect(screen.getByTestId("stage-nav-next")).toBeEnabled();
     unmountDesk();
 
-    gridSpy.mockClear();
+    shelfSpy.mockClear();
     dirSpy.mockClear();
     const { unmount: unmountGenre } = render(<L1GenreDirectory />);
     expect(screen.getByTestId("library-kinetic-stage")).toHaveAttribute(
@@ -99,8 +112,19 @@ describe("LibraryKineticStage", () => {
     expect(screen.getByTestId("bookshelf-series-count")).toHaveTextContent(
       "2 棚",
     );
-    expect(dirSpy).toHaveBeenCalledTimes(1);
-    expect(gridSpy).not.toHaveBeenCalled();
+    expect(screen.getByTestId("library-active-shelf-scroll")).toHaveClass(
+      "p-0",
+    );
+    expect(dirSpy).toHaveBeenCalled();
+    expect(dirSpy.mock.calls.at(-1)?.[0]).toEqual(
+      expect.objectContaining({
+        virtualWindow: expect.objectContaining({
+          columns: 1,
+          tierCount: 2,
+        }),
+      }),
+    );
+    expect(shelfSpy).not.toHaveBeenCalled();
     unmountGenre();
 
     dirSpy.mockClear();
@@ -121,6 +145,15 @@ describe("LibraryKineticStage", () => {
     );
     unmountL2();
 
+    shelfSpy.mockClear();
+    const { unmount: unmountWarp } = render(<L2WarpHighlight />);
+    expect(shelfSpy.mock.calls.at(-1)?.[0]).toEqual(
+      expect.objectContaining({
+        warpHighlightSeriesId: "s-2",
+      }),
+    );
+    unmountWarp();
+
     const brokenEditRef = createRef<HTMLButtonElement>();
     const { unmount: unmountBroken } = render(
       <L2BrokenSmartCollectionEmpty
@@ -129,6 +162,9 @@ describe("LibraryKineticStage", () => {
     );
     expect(brokenEditRef.current).toBe(
       screen.getByTestId("bookshelf-broken-collection-edit-button"),
+    );
+    expect(screen.getByTestId("library-active-shelf-scroll")).toHaveClass(
+      "p-3",
     );
     expect(
       screen.getByTestId("bookshelf-filter-empty-show-all-button"),
@@ -153,6 +189,38 @@ describe("LibraryKineticStage", () => {
     ).toBeInTheDocument();
     unmountEmptyCol();
 
+    // 空のディレクトリ書架は外側パディング p-3 sm:p-4 ＆ virtualWindow=undefined を渡すこと
+    dirSpy.mockClear();
+    const { unmount: unmountEmptyDir } = render(
+      <LibraryKineticStage
+        depth={1}
+        visibleStacks={[
+          {
+            kind: "directory",
+            id: "my-shelves",
+            code: "MY-SHELF",
+            title: "マイ書架",
+            subtitle: "カスタム棚・スマート棚",
+            children: [],
+          },
+        ]}
+        activeIndex={0}
+        sortOrder="lastReadDesc"
+        onSelectStack={() => {}}
+        onStepStack={() => {}}
+        onDiveIntoSubBay={() => {}}
+        onRiseToL1={() => {}}
+        onChangeSortOrder={() => {}}
+        onSelectBook={() => {}}
+        onOpenManageCollections={() => {}}
+      />,
+    );
+    expect(screen.getByTestId("library-active-shelf-scroll")).toHaveClass(
+      "p-3",
+    );
+    expect(dirSpy.mock.calls.at(-1)?.[0]?.virtualWindow).toBeUndefined();
+    unmountEmptyDir();
+
     // L1 閲覧デスク 0 件（フィルタなし）フォールバック空状態の検証
     const { unmount: unmountFallback } = render(
       <LibraryKineticStage
@@ -174,8 +242,7 @@ describe("LibraryKineticStage", () => {
         onDiveIntoSubBay={() => {}}
         onRiseToL1={() => {}}
         onChangeSortOrder={() => {}}
-        onOpenDetail={() => {}}
-        onQuickRead={() => {}}
+        onSelectBook={() => {}}
         onOpenManageCollections={() => {}}
       />,
     );
@@ -196,8 +263,7 @@ describe("LibraryKineticStage", () => {
         onDiveIntoSubBay={() => {}}
         onRiseToL1={() => {}}
         onChangeSortOrder={() => {}}
-        onOpenDetail={() => {}}
-        onQuickRead={() => {}}
+        onSelectBook={() => {}}
         onOpenManageCollections={() => {}}
       />,
     );
@@ -205,9 +271,10 @@ describe("LibraryKineticStage", () => {
   });
 
   it("待機書架側面タップ・フローティング矢印・6軸ソート・ディレクトリダイブ・各種空状態ボタンのコールバックを検証すること (AC-BS-27, AC-BS-28)", async () => {
-    vi.spyOn(SeriesGridSectionModule, "SeriesGridSection").mockImplementation(
-      () => null,
-    );
+    vi.spyOn(
+      VirtualBookShelfTiersModule,
+      "VirtualBookShelfTiers",
+    ).mockImplementation(() => null);
     const dirSpy = vi
       .spyOn(LibraryDirectoryBayListModule, "LibraryDirectoryBayList")
       .mockImplementation(() => null);
@@ -292,17 +359,18 @@ describe("LibraryKineticStage", () => {
 
   it("横スワイプ（ボタン・テキストノード起点含む）で書架切替し、直後の誤クリックを抑止・select起点やpointercancel・縦スワイプ・別pointerIdでは発火しないこと (AC-BS-27)", () => {
     const childButtonClick = vi.fn();
-    vi.spyOn(SeriesGridSectionModule, "SeriesGridSection").mockImplementation(
-      () => (
-        <button
-          type="button"
-          data-testid="mock-card-button"
-          onClick={childButtonClick}
-        >
-          作品カード
-        </button>
-      ),
-    );
+    vi.spyOn(
+      VirtualBookShelfTiersModule,
+      "VirtualBookShelfTiers",
+    ).mockImplementation(() => (
+      <button
+        type="button"
+        data-testid="mock-card-button"
+        onClick={childButtonClick}
+      >
+        作品カード
+      </button>
+    ));
     vi.spyOn(
       LibraryDirectoryBayListModule,
       "LibraryDirectoryBayList",
@@ -410,17 +478,18 @@ describe("LibraryKineticStage", () => {
 
   it("Android WebView向けにネイティブtouchmove水平軸ロック（preventDefault）で横スワイプ書架切替＆直後クリック抑止し、縦スワイプ時はpreventDefault未呼び出しで慣性スクロール維持、マルチタッチ・touchcancel・pointerType=touch非二重発火を検証すること (AC-BS-28)", () => {
     const childButtonClick = vi.fn();
-    vi.spyOn(SeriesGridSectionModule, "SeriesGridSection").mockImplementation(
-      () => (
-        <button
-          type="button"
-          data-testid="mock-card-button"
-          onClick={childButtonClick}
-        >
-          作品カード
-        </button>
-      ),
-    );
+    vi.spyOn(
+      VirtualBookShelfTiersModule,
+      "VirtualBookShelfTiers",
+    ).mockImplementation(() => (
+      <button
+        type="button"
+        data-testid="mock-card-button"
+        onClick={childButtonClick}
+      >
+        作品カード
+      </button>
+    ));
     vi.spyOn(
       LibraryDirectoryBayListModule,
       "LibraryDirectoryBayList",
@@ -627,9 +696,10 @@ describe("LibraryKineticStage", () => {
   });
 
   it("棚内独立縦スクロールの保存・復元、Z軸ダイブ演出、prefersReducedMotion、および matchMedia レスポンシブ判定を検証すること (AC-BS-27, AC-BS-28, AC-BS-29)", () => {
-    vi.spyOn(SeriesGridSectionModule, "SeriesGridSection").mockImplementation(
-      () => null,
-    );
+    vi.spyOn(
+      VirtualBookShelfTiersModule,
+      "VirtualBookShelfTiers",
+    ).mockImplementation(() => null);
     vi.spyOn(
       LibraryDirectoryBayListModule,
       "LibraryDirectoryBayList",
@@ -756,9 +826,10 @@ describe("LibraryKineticStage", () => {
   });
 
   it("同一書架で onScroll 自己通知と一致する savedScrollTop が返された場合は scrollTop へ再代入せず、別書架切替や外部復元時には確実に書き戻すこと (AC-BS-29)", () => {
-    vi.spyOn(SeriesGridSectionModule, "SeriesGridSection").mockImplementation(
-      () => null,
-    );
+    vi.spyOn(
+      VirtualBookShelfTiersModule,
+      "VirtualBookShelfTiers",
+    ).mockImplementation(() => null);
     vi.spyOn(
       LibraryDirectoryBayListModule,
       "LibraryDirectoryBayList",
@@ -836,6 +907,402 @@ describe("LibraryKineticStage", () => {
     );
     expect(screen.getByTestId("library-active-shelf-scroll").scrollTop).toBe(
       300,
+    );
+  });
+
+  it("ResizeObserver による実寸計測・列数切替・ResizeObserver未定義フォールバック・可視段windowKey重複抑止通知を検証すること (AC-BS-32)", () => {
+    const shelfSpy = vi
+      .spyOn(VirtualBookShelfTiersModule, "VirtualBookShelfTiers")
+      .mockImplementation(() => null);
+    vi.spyOn(
+      LibraryDirectoryBayListModule,
+      "LibraryDirectoryBayList",
+    ).mockImplementation(() => null);
+
+    let observerCallback: ResizeObserverCallback | null = null;
+    const disconnectSpy = vi.fn();
+    const observeSpy = vi.fn();
+    const originalResizeObserver = globalThis.ResizeObserver;
+
+    class MockResizeObserver implements ResizeObserver {
+      constructor(callback: ResizeObserverCallback) {
+        observerCallback = callback;
+      }
+      observe = observeSpy;
+      unobserve = vi.fn();
+      disconnect = disconnectSpy;
+    }
+
+    globalThis.ResizeObserver = MockResizeObserver;
+
+    try {
+      const onVisibleWindowKeyChange = vi.fn();
+      const { rerender, unmount } = render(
+        <L1ReadingDesk
+          isTabletOrWider={false}
+          onVisibleWindowKeyChange={onVisibleWindowKeyChange}
+        />,
+      );
+
+      const scrollContainer = screen.getByTestId("library-active-shelf-scroll");
+      expect(observeSpy).toHaveBeenCalledWith(scrollContainer);
+      // JSDOM clientWidth/clientHeight = 0 のためモバイルフォールバック (310x520 -> 3列)
+      expect(shelfSpy.mock.calls.at(-1)?.[0]?.virtualWindow.columns).toBe(3);
+      expect(onVisibleWindowKeyChange).toHaveBeenCalledTimes(1);
+      expect(onVisibleWindowKeyChange).toHaveBeenLastCalledWith("C3:T0-0");
+
+      // 同一寸法で ResizeObserver が発火しても state 更新・再通知されないこと
+      act(() => {
+        observerCallback?.([], {} as ResizeObserver);
+      });
+      expect(onVisibleWindowKeyChange).toHaveBeenCalledTimes(1);
+
+      // 実寸をタブレット幅 560x760 に変更し ResizeObserver 発火 -> 4列へ更新・windowKey通知
+      Object.defineProperty(scrollContainer, "clientWidth", {
+        configurable: true,
+        value: 560,
+      });
+      Object.defineProperty(scrollContainer, "clientHeight", {
+        configurable: true,
+        value: 760,
+      });
+      act(() => {
+        observerCallback?.([], {} as ResizeObserver);
+      });
+      expect(shelfSpy.mock.calls.at(-1)?.[0]?.virtualWindow.columns).toBe(4);
+      expect(onVisibleWindowKeyChange).toHaveBeenCalledTimes(2);
+      expect(onVisibleWindowKeyChange).toHaveBeenLastCalledWith("C4:T0-0");
+
+      // ディレクトリ書架へ切替 -> 2列 (560 >= 520) の windowKey が通知されること
+      rerender(
+        <L1GenreDirectory
+          isTabletOrWider={true}
+          onVisibleWindowKeyChange={onVisibleWindowKeyChange}
+        />,
+      );
+      expect(onVisibleWindowKeyChange).toHaveBeenLastCalledWith("C2:T0-0");
+
+      unmount();
+      expect(disconnectSpy).toHaveBeenCalled();
+
+      // ResizeObserver 未定義環境でも安全にフォールバックすること
+      globalThis.ResizeObserver = undefined as unknown as typeof ResizeObserver;
+      const { unmount: unmountNoRo } = render(
+        <L1ReadingDesk isTabletOrWider={true} />,
+      );
+      expect(shelfSpy.mock.calls.at(-1)?.[0]?.virtualWindow.columns).toBe(4);
+      unmountNoRo();
+    } finally {
+      globalThis.ResizeObserver = originalResizeObserver;
+    }
+  });
+
+  it("pendingWarpScroll で目標段へ自動スクロールし対象タイルマウント後にフォーカス移動＆1回限り消費・未存在時は即時消費すること (AC-BS-34)", () => {
+    const onSelectBook = vi.fn();
+    const onConsumeWarpScroll = vi.fn();
+    const onShelfScrollTopChange = vi.fn();
+
+    // 仮想化窓内の項目のみ最小ボタンDOMを返す親子分離モック（実DOMフォーカス遷移を検証）
+    vi.spyOn(
+      VirtualBookShelfTiersModule,
+      "VirtualBookShelfTiers",
+    ).mockImplementation(({ items, virtualWindow, onSelectSeries }) => (
+      <div data-testid="mock-virtual-shelf">
+        {items
+          .slice(
+            virtualWindow.visibleItemStartIndex,
+            virtualWindow.visibleItemEndIndex + 1,
+          )
+          .map((item) => (
+            <button
+              key={item.seriesId}
+              type="button"
+              data-testid="shelf-book-tile"
+              data-series-id={item.seriesId}
+              onClick={(event) =>
+                onSelectSeries(item.seriesId, event.currentTarget)
+              }
+            >
+              {item.title}
+            </button>
+          ))}
+      </div>
+    ));
+    vi.spyOn(
+      LibraryDirectoryBayListModule,
+      "LibraryDirectoryBayList",
+    ).mockImplementation(() => null);
+
+    // 30 作品（3列×10段）の L2 書架を構築し、末尾付近 (index 28) へのワープを検証
+    const manyItems = Array.from({ length: 30 }, (_, index) => {
+      const id = `s-${index}`;
+      return {
+        ...(L2SubBayBooks.args!.visibleStacks![0]!.kind === "books"
+          ? L2SubBayBooks.args!.visibleStacks![0]!.items[0]!
+          : (null as never)),
+        seriesId: id,
+        title: `作品 ${index}`,
+      };
+    });
+    const stacks = [
+      {
+        kind: "books" as const,
+        id: "genre:ファンタジー",
+        code: "A-01",
+        title: "ファンタジー",
+        subtitle: "30作品",
+        items: manyItems,
+        countLabel: "30 作品",
+        description: "30 作品を収録",
+        previewVolumes: [],
+      },
+    ];
+
+    const { rerender } = render(
+      <LibraryKineticStage
+        depth={2}
+        visibleStacks={stacks}
+        activeIndex={0}
+        activeShelfKey="L2:genre:genre:ファンタジー"
+        sortOrder="lastReadDesc"
+        savedScrollTop={0}
+        isTabletOrWider={false}
+        warpHighlightSeriesId="s-28"
+        pendingWarpScroll={{
+          shelfKey: "L2:genre:genre:ファンタジー",
+          seriesId: "s-28",
+          nonce: 7,
+        }}
+        onSelectStack={() => {}}
+        onStepStack={() => {}}
+        onDiveIntoSubBay={() => {}}
+        onRiseToL1={() => {}}
+        onChangeSortOrder={() => {}}
+        onSelectBook={onSelectBook}
+        onConsumeWarpScroll={onConsumeWarpScroll}
+        onShelfScrollTopChange={onShelfScrollTopChange}
+        onOpenManageCollections={() => {}}
+      />,
+    );
+
+    // 目標段へスクロール通知され、対象タイルがマウント＆フォーカスされた上で 1 回限り消費されること
+    expect(onShelfScrollTopChange).toHaveBeenCalled();
+    const targetScrollTop = onShelfScrollTopChange.mock.calls.at(
+      -1,
+    )?.[0] as number;
+    expect(targetScrollTop).toBeGreaterThan(0);
+    const targetTile = screen
+      .getAllByTestId("shelf-book-tile")
+      .find((el) => el.getAttribute("data-series-id") === "s-28");
+    expect(targetTile).toBeDefined();
+    expect(targetTile).toHaveFocus();
+    expect(onConsumeWarpScroll).toHaveBeenCalledTimes(1);
+    expect(onConsumeWarpScroll).toHaveBeenCalledWith(7);
+
+    // タイルクリックで onSelectBook(seriesId, triggerElement) が呼ばれること
+    fireEvent.click(targetTile!);
+    expect(onSelectBook).toHaveBeenCalledWith("s-28", targetTile);
+
+    // 対象未存在 (itemIndex === -1) の場合はハングせず即座に消費されること
+    onConsumeWarpScroll.mockClear();
+    rerender(
+      <LibraryKineticStage
+        depth={2}
+        visibleStacks={stacks}
+        activeIndex={0}
+        activeShelfKey="L2:genre:genre:ファンタジー"
+        sortOrder="lastReadDesc"
+        savedScrollTop={targetScrollTop}
+        isTabletOrWider={false}
+        pendingWarpScroll={{
+          shelfKey: "L2:genre:genre:ファンタジー",
+          seriesId: "s-missing",
+          nonce: 8,
+        }}
+        onSelectStack={() => {}}
+        onStepStack={() => {}}
+        onDiveIntoSubBay={() => {}}
+        onRiseToL1={() => {}}
+        onChangeSortOrder={() => {}}
+        onSelectBook={onSelectBook}
+        onConsumeWarpScroll={onConsumeWarpScroll}
+        onShelfScrollTopChange={onShelfScrollTopChange}
+        onOpenManageCollections={() => {}}
+      />,
+    );
+    expect(onConsumeWarpScroll).toHaveBeenCalledTimes(1);
+    expect(onConsumeWarpScroll).toHaveBeenCalledWith(8);
+
+    // 別書架キーの pendingWarpScroll は無視すること
+    onConsumeWarpScroll.mockClear();
+    rerender(
+      <LibraryKineticStage
+        depth={2}
+        visibleStacks={stacks}
+        activeIndex={0}
+        activeShelfKey="L2:genre:genre:ファンタジー"
+        sortOrder="lastReadDesc"
+        savedScrollTop={targetScrollTop}
+        isTabletOrWider={false}
+        pendingWarpScroll={{
+          shelfKey: "L2:genre:genre:SF",
+          seriesId: "s-0",
+          nonce: 9,
+        }}
+        onSelectStack={() => {}}
+        onStepStack={() => {}}
+        onDiveIntoSubBay={() => {}}
+        onRiseToL1={() => {}}
+        onChangeSortOrder={() => {}}
+        onSelectBook={onSelectBook}
+        onConsumeWarpScroll={onConsumeWarpScroll}
+        onShelfScrollTopChange={onShelfScrollTopChange}
+        onOpenManageCollections={() => {}}
+      />,
+    );
+    expect(onConsumeWarpScroll).not.toHaveBeenCalled();
+  });
+
+  it("初回マウント時に実寸viewportSizeがDOMへコミットされてから深部ワープおよびsavedScrollTop復元が適用されること (AC-BS-29, AC-BS-34)", () => {
+    const renderedTotalHeights: number[] = [];
+    let latestTotalHeightPx = 0;
+
+    vi.spyOn(
+      VirtualBookShelfTiersModule,
+      "VirtualBookShelfTiers",
+    ).mockImplementation((props) => {
+      renderedTotalHeights.push(props.virtualWindow.totalHeightPx);
+      latestTotalHeightPx = props.virtualWindow.totalHeightPx;
+      const visibleItems = props.items.slice(
+        props.virtualWindow.visibleItemStartIndex,
+        props.virtualWindow.visibleItemEndIndex + 1,
+      );
+      return (
+        <div
+          data-testid="virtual-book-shelf"
+          style={{ height: props.virtualWindow.totalHeightPx }}
+        >
+          {visibleItems.map((item) => (
+            <button
+              key={item.seriesId}
+              type="button"
+              data-testid="shelf-book-tile"
+              data-series-id={item.seriesId}
+            >
+              {item.title}
+            </button>
+          ))}
+        </div>
+      );
+    });
+    vi.spyOn(
+      LibraryDirectoryBayListModule,
+      "LibraryDirectoryBayList",
+    ).mockImplementation(() => null);
+
+    // Android 412px 相当の実寸コンテナ（フォールバック 310x520 より大）を模倣
+    const clientWidthSpy = vi
+      .spyOn(HTMLElement.prototype, "clientWidth", "get")
+      .mockReturnValue(342);
+    const clientHeightSpy = vi
+      .spyOn(HTMLElement.prototype, "clientHeight", "get")
+      .mockReturnValue(680);
+
+    const manyItems = Array.from({ length: 120 }, (_, index) => ({
+      ...(L2SubBayBooks.args!.visibleStacks![0]!.kind === "books"
+        ? L2SubBayBooks.args!.visibleStacks![0]!.items[0]!
+        : (null as never)),
+      seriesId: `s-${index}`,
+      title: `深部作品 ${index}`,
+    }));
+
+    const stacks = [
+      {
+        kind: "books" as const,
+        id: "genre:ファンタジー",
+        code: "A-01",
+        title: "ファンタジー",
+        subtitle: "120作品",
+        items: manyItems,
+        countLabel: "120 作品",
+        description: "120 作品を収録",
+        previewVolumes: [],
+      },
+    ];
+
+    let totalHeightAtWarpApply = 0;
+    const onShelfScrollTopChange = vi.fn((_scrollTop: number) => {
+      totalHeightAtWarpApply = latestTotalHeightPx;
+    });
+    const onConsumeWarpScroll = vi.fn();
+
+    const { unmount } = render(
+      <LibraryKineticStage
+        depth={2}
+        visibleStacks={stacks}
+        activeIndex={0}
+        activeShelfKey="L2:genre:genre:ファンタジー"
+        sortOrder="lastReadDesc"
+        savedScrollTop={0}
+        isTabletOrWider={false}
+        warpHighlightSeriesId="s-115"
+        pendingWarpScroll={{
+          shelfKey: "L2:genre:genre:ファンタジー",
+          seriesId: "s-115",
+          nonce: 21,
+        }}
+        onSelectStack={() => {}}
+        onStepStack={() => {}}
+        onDiveIntoSubBay={() => {}}
+        onRiseToL1={() => {}}
+        onChangeSortOrder={() => {}}
+        onSelectBook={() => {}}
+        onConsumeWarpScroll={onConsumeWarpScroll}
+        onShelfScrollTopChange={onShelfScrollTopChange}
+        onOpenManageCollections={() => {}}
+      />,
+    );
+
+    // フォールバック寸法 (310x520) -> 実寸 (342x680) への同期コミット後にワープが適用されること
+    expect(renderedTotalHeights.length).toBeGreaterThanOrEqual(2);
+    expect(renderedTotalHeights[0]).toBeLessThan(latestTotalHeightPx);
+    expect(totalHeightAtWarpApply).toBe(latestTotalHeightPx);
+    expect(onShelfScrollTopChange).toHaveBeenCalledTimes(1);
+    const targetScrollTop = onShelfScrollTopChange.mock.calls[0]![0];
+    expect(screen.getByTestId("library-active-shelf-scroll").scrollTop).toBe(
+      targetScrollTop,
+    );
+    const targetTile = screen
+      .getAllByTestId("shelf-book-tile")
+      .find((el) => el.getAttribute("data-series-id") === "s-115");
+    expect(targetTile).toBeDefined();
+    expect(targetTile).toHaveFocus();
+    expect(onConsumeWarpScroll).toHaveBeenCalledWith(21);
+    unmount();
+
+    // 高さのみフォールバック (310x520) と異なる場合 (310x700) も同期コミット後に savedScrollTop が復元されること
+    clientWidthSpy.mockReturnValue(310);
+    clientHeightSpy.mockReturnValue(700);
+    render(
+      <LibraryKineticStage
+        depth={2}
+        visibleStacks={stacks}
+        activeIndex={0}
+        activeShelfKey="L2:genre:genre:ファンタジー"
+        sortOrder="lastReadDesc"
+        savedScrollTop={3200}
+        isTabletOrWider={false}
+        onSelectStack={() => {}}
+        onStepStack={() => {}}
+        onDiveIntoSubBay={() => {}}
+        onRiseToL1={() => {}}
+        onChangeSortOrder={() => {}}
+        onSelectBook={() => {}}
+        onOpenManageCollections={() => {}}
+      />,
+    );
+    expect(screen.getByTestId("library-active-shelf-scroll").scrollTop).toBe(
+      3200,
     );
   });
 });

@@ -35,6 +35,7 @@ import {
   formatShelfScrollKey,
   resolveActiveWingStackPosition,
 } from "../../shared/bookshelf/libraryStackModel";
+import type { SearchWarpTarget } from "../../shared/bookshelf/searchWarpResolver";
 import {
   DEFAULT_WING_ICON_PRESET,
   DEFAULT_WING_THEME_PRESET,
@@ -66,6 +67,7 @@ import type {
   SeriesCollectionRecord,
 } from "../../storage/types";
 import { useLocalReaderSessionStore } from "../reader/localReaderSessionStore";
+import { BookPulloutPreviewModal } from "./BookPulloutPreviewModal";
 import { BookshelfCollectionBar } from "./BookshelfCollectionBar";
 import { BookshelfHeader } from "./BookshelfHeader";
 import {
@@ -110,6 +112,8 @@ export interface BookshelfPageInitialSnapshot {
   readonly driveSetupState: DriveSetupBannerState;
   readonly initialViewMode?: BookshelfViewMode;
   readonly initialWingNavigation?: WingLibraryNavigationState;
+  readonly previewSeriesId?: string | null;
+  readonly warpHighlightSeriesId?: string | null;
   readonly seriesItems: readonly BookshelfSeriesCardItem[];
   readonly activeRoots?: readonly BookshelfRootOption[];
   readonly collections?: readonly CollectionRecord[];
@@ -310,6 +314,19 @@ export function BookshelfPage({
   const reconcileWingNavigation = useBookshelfUiStateStore(
     (state) => state.reconcileWingNavigation,
   );
+  const storeWarpHighlightSeriesId = useBookshelfUiStateStore(
+    (state) => state.warpHighlightSeriesId,
+  );
+  const storePendingWarpScroll = useBookshelfUiStateStore(
+    (state) => state.pendingWarpScroll,
+  );
+  const warpToShelf = useBookshelfUiStateStore((state) => state.warpToShelf);
+  const consumePendingWarpScroll = useBookshelfUiStateStore(
+    (state) => state.consumePendingWarpScroll,
+  );
+  const clearWarpHighlight = useBookshelfUiStateStore(
+    (state) => state.clearWarpHighlight,
+  );
   const saveScrollY = useBookshelfUiStateStore((state) => state.saveScrollY);
   const clearScrollY = useBookshelfUiStateStore((state) => state.clearScrollY);
   const clearSeriesDetailScroll = useBookshelfUiStateStore(
@@ -420,6 +437,13 @@ export function BookshelfPage({
   >(initialSnapshot?.initialWingNavigation);
   const [snapshotSelectedCollectionId, setSnapshotSelectedCollectionId] =
     useState<string | null | undefined>(initialSnapshot?.selectedCollectionId);
+  const [previewSeriesId, setPreviewSeriesId] = useState<string | null>(
+    () => initialSnapshot?.previewSeriesId ?? null,
+  );
+  const [snapshotWarpHighlightSeriesId, setSnapshotWarpHighlightSeriesId] =
+    useState<string | null | undefined>(initialSnapshot?.warpHighlightSeriesId);
+  const [activeVisibleWindowKey, setActiveVisibleWindowKey] =
+    useState<string>("C0:T0-0");
   const [isSearchModalOpen, setIsSearchModalOpen] = useState<boolean>(
     () => initialSnapshot?.searchModalOpen ?? false,
   );
@@ -468,6 +492,7 @@ export function BookshelfPage({
   const manageButtonRef = useRef<HTMLButtonElement | null>(null);
   const upLevelButtonRef = useRef<HTMLButtonElement | null>(null);
   const brokenCollectionEditButtonRef = useRef<HTMLButtonElement | null>(null);
+  const previewTriggerRef = useRef<HTMLElement | null>(null);
   const mainRef = useRef<HTMLElement | null>(null);
   const isMountedRef = useRef<boolean>(true);
   const loggedBrokenCollectionKeysRef = useRef<Set<string>>(new Set());
@@ -490,12 +515,28 @@ export function BookshelfPage({
   const activeAppliedFilter = snapshotAppliedFilter ?? storeAppliedFilter;
   const activeSearchDraftFilter =
     snapshotSearchDraftFilter ?? storeSearchDraftFilter;
+  const activeWarpHighlightSeriesId =
+    snapshotWarpHighlightSeriesId !== undefined
+      ? snapshotWarpHighlightSeriesId
+      : storeWarpHighlightSeriesId;
   const hasActiveFilter = hasActiveBookshelfFilter(activeAppliedFilter);
   const isEditingSmartCollection = editingSmartCollection !== null;
   const activeModalCriteria = isEditingSmartCollection
     ? editingSmartCriteria
     : activeSearchDraftFilter;
-  const isAnyModalOpen = isSearchModalOpen || isCollectionManagerOpen;
+  const previewSeriesItem = useMemo(
+    () =>
+      previewSeriesId === null
+        ? null
+        : (seriesItems.find((item) => item.seriesId === previewSeriesId) ??
+          null),
+    [previewSeriesId, seriesItems],
+  );
+  const isBookPreviewOpen = previewSeriesItem !== null;
+  const isBookPreviewOpenRef = useRef<boolean>(isBookPreviewOpen);
+  isBookPreviewOpenRef.current = isBookPreviewOpen;
+  const isAnyModalOpen =
+    isSearchModalOpen || isCollectionManagerOpen || isBookPreviewOpen;
 
   const effectiveSyncPhase: DriveSyncUiPhase = hasSnapshot
     ? (initialSnapshot.syncPhase ?? "idle")
@@ -788,7 +829,7 @@ export function BookshelfPage({
     wingGateItems,
   ]);
   const viewportScanKey = isWingKineticView
-    ? `wing:${activeViewMode.rootFolderId}:L${resolvedWingPosition.depth}:${resolvedWingPosition.activeStack.id}`
+    ? `wing:${activeViewMode.rootFolderId}:L${resolvedWingPosition.depth}:${resolvedWingPosition.activeStack.id}:${activeSortOrder}:${activeVisibleWindowKey}`
     : activeViewMode.kind === "wing"
       ? `wing:${activeViewMode.rootFolderId}`
       : activeViewMode.kind;
@@ -1306,6 +1347,7 @@ export function BookshelfPage({
     if (isSavingCollectionRef.current) {
       return;
     }
+    setPreviewSeriesId(null);
     setIsCollectionManagerOpen(false);
     setEditingSmartCollection(null);
     setSmartCollectionErrorMessage(null);
@@ -1406,6 +1448,7 @@ export function BookshelfPage({
     if (isSavingCollectionRef.current) {
       return;
     }
+    setPreviewSeriesId(null);
     setIsSearchModalOpen(false);
     setEditingSmartCollection(null);
     setCollectionErrorMessage(null);
@@ -1638,6 +1681,64 @@ export function BookshelfPage({
     [handleQuickRead],
   );
 
+  const handleSelectShelfBook = useCallback(
+    (seriesId: string, triggerElement?: HTMLElement | null) => {
+      previewTriggerRef.current =
+        triggerElement ??
+        (document.activeElement instanceof HTMLElement
+          ? document.activeElement
+          : null);
+      setSnapshotWarpHighlightSeriesId(undefined);
+      clearWarpHighlight();
+      setPreviewSeriesId(seriesId);
+    },
+    [clearWarpHighlight],
+  );
+
+  const handleCloseBookPreview = useCallback(() => {
+    setPreviewSeriesId(null);
+  }, []);
+
+  const handleOpenSeriesDetailFromPreview = useCallback(
+    (seriesId: string) => {
+      setPreviewSeriesId(null);
+      handleOpenSeriesDetail(seriesId);
+    },
+    [handleOpenSeriesDetail],
+  );
+
+  const handleQuickReadFromPreview = useCallback(
+    (seriesId: string, volumeId: string) => {
+      setPreviewSeriesId(null);
+      handleQuickRead(seriesId, volumeId);
+    },
+    [handleQuickRead],
+  );
+
+  const handleWarpToShelf = useCallback(
+    (target: SearchWarpTarget) => {
+      if (activeViewMode.kind === "entrance") {
+        saveScrollY(window.scrollY);
+      }
+      setSnapshotViewMode(undefined);
+      setSnapshotWingNavigation(undefined);
+      setSnapshotAppliedFilter(undefined);
+      setSnapshotSearchDraftFilter(undefined);
+      setSnapshotWarpHighlightSeriesId(undefined);
+      setIsSearchModalOpen(false);
+      setEditingSmartCollection(null);
+      setPreviewSeriesId(null);
+      warpToShelf({
+        rootFolderId: target.wingRootFolderId,
+        l1StackId: target.l1StackId,
+        l2StackId: target.l2StackId,
+        seriesId: target.seriesId,
+      });
+      window.scrollTo(0, 0);
+    },
+    [activeViewMode.kind, saveScrollY, warpToShelf],
+  );
+
   const handleCloseActiveModal = useCallback(() => {
     if (isSavingCollectionRef.current) {
       return;
@@ -1646,8 +1747,12 @@ export function BookshelfPage({
       handleCloseSearch();
       return;
     }
+    if (isBookPreviewOpenRef.current) {
+      handleCloseBookPreview();
+      return;
+    }
     handleCloseCollectionManager();
-  }, [handleCloseCollectionManager, handleCloseSearch]);
+  }, [handleCloseBookPreview, handleCloseCollectionManager, handleCloseSearch]);
 
   useEffect(() => {
     if (!isAnyModalOpen) {
@@ -2041,10 +2146,13 @@ export function BookshelfPage({
                 depth={resolvedWingPosition.depth}
                 visibleStacks={resolvedWingPosition.visibleStacks}
                 activeIndex={resolvedWingPosition.activeIndex}
+                activeShelfKey={activeShelfScrollKey}
                 sortOrder={activeSortOrder}
                 hasActiveFilter={hasActiveFilter}
                 savedScrollTop={activeSavedShelfScrollTop}
                 prefersReducedMotion={prefersReducedMotion}
+                warpHighlightSeriesId={activeWarpHighlightSeriesId}
+                pendingWarpScroll={storePendingWarpScroll}
                 manageButtonRef={manageButtonRef}
                 brokenCollectionEditButtonRef={brokenCollectionEditButtonRef}
                 onSelectStack={handleSelectStack}
@@ -2052,8 +2160,9 @@ export function BookshelfPage({
                 onDiveIntoSubBay={handleDiveIntoSubBay}
                 onRiseToL1={handleRiseToL1}
                 onChangeSortOrder={handleChangeSortOrder}
-                onOpenDetail={handleOpenSeriesDetail}
-                onQuickRead={handleQuickRead}
+                onSelectBook={handleSelectShelfBook}
+                onConsumeWarpScroll={consumePendingWarpScroll}
+                onVisibleWindowKeyChange={setActiveVisibleWindowKey}
                 onOpenManageCollections={handleOpenCollectionManager}
                 onEditBrokenSmartCollection={handleStartEditBrokenSmartFilter}
                 onClearFilter={handleClearFilter}
@@ -2235,6 +2344,7 @@ export function BookshelfPage({
         }}
         onOpenDetail={handleOpenSeriesDetailFromSearch}
         onQuickRead={handleQuickReadFromSearch}
+        onWarpToShelf={handleWarpToShelf}
         onClose={handleCloseSearch}
       />
       <CollectionManagerModal
@@ -2252,6 +2362,14 @@ export function BookshelfPage({
           setCollectionErrorMessage(null);
         }}
         onClose={handleCloseCollectionManager}
+      />
+      <BookPulloutPreviewModal
+        item={previewSeriesItem}
+        wingName={activeWingName}
+        fallbackFocusRef={previewTriggerRef}
+        onQuickRead={handleQuickReadFromPreview}
+        onOpenDetail={handleOpenSeriesDetailFromPreview}
+        onClose={handleCloseBookPreview}
       />
     </div>
   );

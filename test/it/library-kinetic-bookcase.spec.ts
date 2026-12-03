@@ -10,6 +10,8 @@ import type {
 import {
   buildSyntheticThreePageArchive,
   enterWingFromEntrance,
+  openDetailFromShelfTile,
+  quickReadFromShelfTile,
   resetTestDatabase,
   trackPageErrors,
   waitForServicesReady,
@@ -773,15 +775,16 @@ test.describe("SCN-11: 90°回転集密書架・左右 2 分割ナビ・階層�
       .click();
     await expect(stage).toHaveAttribute("data-active-stack-id", "reading-desk");
 
-    // 導線6: カード <button> 起点の横スワイプ（左スワイプ dx=-120）＋ 誤タップ抑止（SCR-02 へ遷移しないこと）
+    // 導線6: 平置き表紙タイル <button> 起点の横スワイプ（左スワイプ dx=-120）＋ 誤タップ抑止（プレビュー未起動・SCR-02 へ遷移しないこと）
     await dispatchHorizontalSwipeOnElement(
       page,
-      '[data-testid="series-card"][data-series-id="s-nav-1"] [data-testid="series-card-open-detail"]',
+      '[data-testid="shelf-book-tile"][data-series-id="s-nav-1"]',
       -120,
       0,
     );
     await expect(stage).toHaveAttribute("data-active-stack-id", "genre");
     await expect(page).toHaveURL(/\/$/);
+    await expect(page.getByTestId("book-pullout-preview-modal")).toHaveCount(0);
 
     // 右スワイプ（dx=+120）で reading-desk へ復帰
     await dispatchHorizontalSwipeOnElement(
@@ -1158,11 +1161,14 @@ test.describe("SCN-11: 90°回転集密書架・左右 2 分割ナビ・階層�
     });
     expect(targetScrollTop).toBeGreaterThan(100);
 
-    // 2. TR-01 (SCR-02) → TR-05 戻りで L1/L2 パス＆棚内スクロール復元（スクロール位置内の可視カード s-fan-05 を選択）
-    await page
-      .locator('[data-testid="series-card"][data-series-id="s-fan-05"]')
-      .getByTestId("series-card-open-detail")
-      .click();
+    // 2. TR-01 (SCR-02) → TR-05 戻りで L1/L2 パス＆棚内スクロール復元（スクロール位置を保持したまま s-fan-05 を選択）
+    await openDetailFromShelfTile(
+      page,
+      page.locator(
+        '[data-testid="shelf-book-tile"][data-series-id="s-fan-05"]',
+      ),
+      { dispatchClick: true },
+    );
     await expect(page).toHaveURL(/\/series\/s-fan-05$/);
     await page.getByTestId("series-detail-back-button").click();
     await expect(page).toHaveURL(/\/$/);
@@ -1176,10 +1182,13 @@ test.describe("SCN-11: 90°回転集密書架・左右 2 分割ナビ・階層�
       .toBeGreaterThanOrEqual(targetScrollTop - 10);
 
     // 3. TR-02b (SCR-03) → TR-08 戻りで L1/L2 パス＆棚内スクロール復元
-    await page
-      .locator('[data-testid="series-card"][data-series-id="s-fan-05"]')
-      .getByTestId("series-card-quick-read")
-      .click();
+    await quickReadFromShelfTile(
+      page,
+      page.locator(
+        '[data-testid="shelf-book-tile"][data-series-id="s-fan-05"]',
+      ),
+      { dispatchClick: true },
+    );
     await expect(page).toHaveURL(/\/read\/volume\/v-fan-05$/);
     await expect(page.getByTestId("reader-canvas")).toHaveAttribute(
       "data-rendered-page",
@@ -1258,10 +1267,12 @@ test.describe("SCN-11: 90°回転集密書架・左右 2 分割ナビ・階層�
     await expect(stage).toHaveAttribute("data-layer-depth", "2");
     await expect(stage).toHaveAttribute("data-active-stack-id", "genre:SF");
 
-    await page
-      .locator('[data-testid="series-card"][data-series-id="s-sf-only"]')
-      .getByTestId("series-card-open-detail")
-      .click();
+    await openDetailFromShelfTile(
+      page,
+      page.locator(
+        '[data-testid="shelf-book-tile"][data-series-id="s-sf-only"]',
+      ),
+    );
     await expect(page).toHaveURL(/\/series\/s-sf-only$/);
     await page.getByTestId("series-open-metadata-edit-button").click();
     await page.getByTestId("metadata-edit-tags-input").fill("");
@@ -1288,10 +1299,12 @@ test.describe("SCN-11: 90°回転集密書架・左右 2 分割ナビ・階層�
       "label:SFレーベル",
     );
 
-    await page
-      .locator('[data-testid="series-card"][data-series-id="s-sf-only"]')
-      .getByTestId("series-card-open-detail")
-      .click();
+    await openDetailFromShelfTile(
+      page,
+      page.locator(
+        '[data-testid="shelf-book-tile"][data-series-id="s-sf-only"]',
+      ),
+    );
     await expect(page).toHaveURL(/\/series\/s-sf-only$/);
     await page.getByTestId("series-open-metadata-edit-button").click();
     await page.getByTestId("metadata-edit-label-input").fill("");
@@ -1338,7 +1351,9 @@ test.describe("SCN-11: 90°回転集密書架・左右 2 分割ナビ・階層�
     await expect(page.getByTestId("bookshelf-search-modal")).toHaveCount(0);
     await expect(brokenEditBtn).toHaveCount(0);
     await expect(
-      page.locator('[data-testid="series-card"][data-series-id="s-sf-only"]'),
+      page.locator(
+        '[data-testid="shelf-book-tile"][data-series-id="s-sf-only"]',
+      ),
     ).toBeVisible();
     await expect(page.getByTestId("breadcrumb-up-level-button")).toBeFocused();
 
@@ -1467,7 +1482,7 @@ test.describe("SCN-11: 90°回転集密書架・左右 2 分割ナビ・階層�
       actionHold.release();
 
       const sfCardImg = page
-        .locator('[data-testid="series-card"][data-series-id="s-cov-sf"]')
+        .locator('[data-testid="shelf-book-tile"][data-series-id="s-cov-sf"]')
         .locator('img[src^="blob:"]');
       await expect(sfCardImg).toBeVisible({ timeout: 15_000 });
 

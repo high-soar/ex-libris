@@ -233,8 +233,9 @@ const meta: Meta<typeof LibraryKineticStage> = {
     onDiveIntoSubBay: () => {},
     onRiseToL1: () => {},
     onChangeSortOrder: () => {},
-    onOpenDetail: () => {},
-    onQuickRead: () => {},
+    onSelectBook: () => {},
+    onConsumeWarpScroll: () => {},
+    onVisibleWindowKeyChange: () => {},
     onOpenManageCollections: () => {},
     onEditBrokenSmartCollection: () => {},
     onClearFilter: () => {},
@@ -273,6 +274,18 @@ export const L2SubBayBooks: Story = {
     depth: 2,
     visibleStacks: GENRE_SUB_BAYS,
     activeIndex: 0,
+  },
+};
+
+/** L2 詳細棚ワープハイライト表示（検索「棚へ →」到着直後の真鍮枠ハイライト） */
+export const L2WarpHighlight: Story = {
+  name: "L2 詳細棚ワープハイライト",
+  args: {
+    depth: 2,
+    visibleStacks: GENRE_SUB_BAYS,
+    activeIndex: 0,
+    activeShelfKey: "L2:genre:genre:ファンタジー",
+    warpHighlightSeriesId: "s-2",
   },
 };
 

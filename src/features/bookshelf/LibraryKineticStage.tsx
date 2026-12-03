@@ -5,6 +5,7 @@ import {
   type RefObject,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
@@ -14,25 +15,43 @@ import {
   resolveTouchSwipeAxisLock,
   type TouchSwipeAxisLock,
 } from "../../shared/bookshelf/kineticStageMath";
-import type {
-  LibraryBooksStack,
-  LibraryL1Stack,
-  LibraryL1StackId,
-  LibrarySubBayItem,
+import {
+  formatShelfScrollKey,
+  type LibraryBooksStack,
+  type LibraryL1Stack,
+  type LibraryL1StackId,
+  type LibrarySubBayItem,
 } from "../../shared/bookshelf/libraryStackModel";
+import {
+  BOOK_SHELF_FOOTER_HEIGHT_PX,
+  computeBookShelfTierHeightPx,
+  computeScrollTopForItemIndex,
+  computeVirtualShelfWindow,
+  DIRECTORY_SHELF_FOOTER_HEIGHT_PX,
+  DIRECTORY_SHELF_TIER_HEIGHT_PX,
+  getFallbackShelfViewportSize,
+  resolveBookShelfColumns,
+  resolveDirectoryShelfColumns,
+  type ShelfViewportSize,
+  type VirtualShelfWindow,
+} from "../../shared/bookshelf/virtualShelfMath";
+import type { PendingWarpScrollRequest } from "./bookshelfUiStateStore";
 import type { BookshelfSortOrder } from "./bookshelfViewModel";
 import { LibraryDirectoryBayList } from "./LibraryDirectoryBayList";
-import { SeriesGridSection } from "./SeriesGridSection";
+import { VirtualBookShelfTiers } from "./VirtualBookShelfTiers";
 
 export interface LibraryKineticStageProps {
   readonly depth: 1 | 2;
   readonly visibleStacks: readonly (LibraryL1Stack | LibrarySubBayItem)[];
   readonly activeIndex: number;
+  readonly activeShelfKey?: string;
   readonly sortOrder: BookshelfSortOrder;
   readonly hasActiveFilter?: boolean;
   readonly savedScrollTop?: number;
   readonly prefersReducedMotion?: boolean;
   readonly isTabletOrWider?: boolean;
+  readonly warpHighlightSeriesId?: string | null;
+  readonly pendingWarpScroll?: PendingWarpScrollRequest | null;
   readonly manageButtonRef?: RefObject<HTMLButtonElement | null>;
   readonly brokenCollectionEditButtonRef?: RefObject<HTMLButtonElement | null>;
   readonly onSelectStack: (stackId: string) => void;
@@ -43,8 +62,12 @@ export interface LibraryKineticStageProps {
   ) => void;
   readonly onRiseToL1: () => void;
   readonly onChangeSortOrder: (sortOrder: BookshelfSortOrder) => void;
-  readonly onOpenDetail: (seriesId: string) => void;
-  readonly onQuickRead: (seriesId: string, volumeId: string) => void;
+  readonly onSelectBook: (
+    seriesId: string,
+    triggerElement?: HTMLElement | null,
+  ) => void;
+  readonly onConsumeWarpScroll?: (nonce: number) => void;
+  readonly onVisibleWindowKeyChange?: (windowKey: string) => void;
   readonly onOpenManageCollections: () => void;
   readonly onEditBrokenSmartCollection?: (collectionId: string) => void;
   readonly onClearFilter?: () => void;
@@ -101,6 +124,30 @@ function formatStackSummaryCount(
   return stack.kind === "books"
     ? `${stack.items.length} 作品`
     : `${stack.children.length} 棚`;
+}
+
+function measureShelfViewportSize(
+  container: HTMLDivElement | null,
+  isTabletOrWider: boolean,
+): ShelfViewportSize {
+  if (
+    container !== null &&
+    container.clientWidth > 0 &&
+    container.clientHeight > 0
+  ) {
+    return {
+      widthPx: container.clientWidth,
+      heightPx: container.clientHeight,
+    };
+  }
+  return getFallbackShelfViewportSize(isTabletOrWider);
+}
+
+function isSameShelfViewportSize(
+  a: ShelfViewportSize,
+  b: ShelfViewportSize,
+): boolean {
+  return a.widthPx === b.widthPx && a.heightPx === b.heightPx;
 }
 
 function ActiveStackHeader({
@@ -370,11 +417,14 @@ export function LibraryKineticStage({
   depth,
   visibleStacks,
   activeIndex,
+  activeShelfKey,
   sortOrder,
   hasActiveFilter = false,
   savedScrollTop = 0,
   prefersReducedMotion = false,
   isTabletOrWider,
+  warpHighlightSeriesId = null,
+  pendingWarpScroll = null,
   manageButtonRef,
   brokenCollectionEditButtonRef,
   onSelectStack,
@@ -382,8 +432,9 @@ export function LibraryKineticStage({
   onDiveIntoSubBay,
   onRiseToL1,
   onChangeSortOrder,
-  onOpenDetail,
-  onQuickRead,
+  onSelectBook,
+  onConsumeWarpScroll,
+  onVisibleWindowKeyChange,
   onOpenManageCollections,
   onEditBrokenSmartCollection,
   onClearFilter,
@@ -437,30 +488,220 @@ export function LibraryKineticStage({
   }, [depth, prefersReducedMotion]);
 
   const activeStack = visibleStacks[activeIndex];
-  const activeShelfKey =
-    activeStack !== undefined ? `${depth}:${activeStack.id}` : "";
+  const resolvedActiveShelfKey =
+    activeShelfKey ??
+    (activeStack !== undefined
+      ? formatShelfScrollKey(depth, activeStack.id)
+      : "");
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const lastReportedScrollRef = useRef<{
     readonly shelfKey: string;
     readonly scrollTop: number;
   } | null>(null);
+  const appliedWarpScrollNonceRef = useRef<number | null>(null);
+  const lastNotifiedWindowKeyRef = useRef<string | null>(null);
+  const onShelfScrollTopChangeRef = useRef(onShelfScrollTopChange);
+  onShelfScrollTopChangeRef.current = onShelfScrollTopChange;
+  const onConsumeWarpScrollRef = useRef(onConsumeWarpScroll);
+  onConsumeWarpScrollRef.current = onConsumeWarpScroll;
+  const onVisibleWindowKeyChangeRef = useRef(onVisibleWindowKeyChange);
+  onVisibleWindowKeyChangeRef.current = onVisibleWindowKeyChange;
+
+  const [viewportSize, setViewportSize] = useState<ShelfViewportSize>(() =>
+    getFallbackShelfViewportSize(resolvedIsTabletOrWider),
+  );
+  const [scrollTop, setScrollTop] = useState<number>(savedScrollTop);
+
+  useLayoutEffect(() => {
+    const container = scrollContainerRef.current;
+    const syncViewportSize = () => {
+      const nextSize = measureShelfViewportSize(
+        container,
+        resolvedIsTabletOrWider,
+      );
+      setViewportSize((prev) =>
+        isSameShelfViewportSize(prev, nextSize) ? prev : nextSize,
+      );
+    };
+    syncViewportSize();
+    if (container === null || typeof ResizeObserver !== "function") {
+      return;
+    }
+    const observer = new ResizeObserver(syncViewportSize);
+    observer.observe(container);
+    return () => {
+      observer.disconnect();
+    };
+  }, [resolvedActiveShelfKey, resolvedIsTabletOrWider]);
 
   useLayoutEffect(() => {
     const container = scrollContainerRef.current;
     if (container === null) {
       return;
     }
+    const measuredSize = measureShelfViewportSize(
+      container,
+      resolvedIsTabletOrWider,
+    );
+    if (!isSameShelfViewportSize(measuredSize, viewportSize)) {
+      return;
+    }
     const lastReported = lastReportedScrollRef.current;
     if (
       lastReported !== null &&
-      lastReported.shelfKey === activeShelfKey &&
+      lastReported.shelfKey === resolvedActiveShelfKey &&
       lastReported.scrollTop === savedScrollTop
     ) {
       return;
     }
     lastReportedScrollRef.current = null;
     container.scrollTop = savedScrollTop;
-  }, [activeShelfKey, savedScrollTop]);
+    setScrollTop(savedScrollTop);
+  }, [
+    resolvedActiveShelfKey,
+    resolvedIsTabletOrWider,
+    savedScrollTop,
+    viewportSize,
+  ]);
+
+  const activeBooksStack =
+    activeStack !== undefined && activeStack.kind === "books"
+      ? activeStack
+      : null;
+  const matchingWarpItemIndex =
+    pendingWarpScroll !== null &&
+    pendingWarpScroll.shelfKey === resolvedActiveShelfKey &&
+    activeBooksStack !== null
+      ? activeBooksStack.items.findIndex(
+          (item) => item.seriesId === pendingWarpScroll.seriesId,
+        )
+      : null;
+
+  useLayoutEffect(() => {
+    if (
+      pendingWarpScroll === null ||
+      activeBooksStack === null ||
+      matchingWarpItemIndex === null ||
+      matchingWarpItemIndex < 0 ||
+      appliedWarpScrollNonceRef.current === pendingWarpScroll.nonce
+    ) {
+      return;
+    }
+    const container = scrollContainerRef.current!;
+    const measuredSize = measureShelfViewportSize(
+      container,
+      resolvedIsTabletOrWider,
+    );
+    if (!isSameShelfViewportSize(measuredSize, viewportSize)) {
+      return;
+    }
+    const columns = resolveBookShelfColumns(measuredSize.widthPx);
+    const tierHeightPx = computeBookShelfTierHeightPx(
+      measuredSize.widthPx,
+      columns,
+    );
+    const targetScrollTop = computeScrollTopForItemIndex({
+      itemIndex: matchingWarpItemIndex,
+      totalItemCount: activeBooksStack.items.length,
+      columns,
+      tierHeightPx,
+      viewportHeightPx: measuredSize.heightPx,
+      footerHeightPx: BOOK_SHELF_FOOTER_HEIGHT_PX,
+    });
+    appliedWarpScrollNonceRef.current = pendingWarpScroll.nonce;
+    lastReportedScrollRef.current = {
+      shelfKey: resolvedActiveShelfKey,
+      scrollTop: targetScrollTop,
+    };
+    container.scrollTop = targetScrollTop;
+    setScrollTop(targetScrollTop);
+    onShelfScrollTopChangeRef.current?.(targetScrollTop);
+  }, [
+    activeBooksStack,
+    matchingWarpItemIndex,
+    pendingWarpScroll,
+    resolvedActiveShelfKey,
+    resolvedIsTabletOrWider,
+    viewportSize,
+  ]);
+
+  const activeVirtualWindow = useMemo<VirtualShelfWindow | null>(() => {
+    if (activeStack === undefined) {
+      return null;
+    }
+    if (activeStack.kind === "books") {
+      if (activeStack.items.length === 0) {
+        return null;
+      }
+      const columns = resolveBookShelfColumns(viewportSize.widthPx);
+      const tierHeightPx = computeBookShelfTierHeightPx(
+        viewportSize.widthPx,
+        columns,
+      );
+      return computeVirtualShelfWindow({
+        totalItemCount: activeStack.items.length,
+        columns,
+        tierHeightPx,
+        scrollTop,
+        viewportHeightPx: viewportSize.heightPx,
+        footerHeightPx: BOOK_SHELF_FOOTER_HEIGHT_PX,
+      });
+    }
+    if (activeStack.children.length === 0) {
+      return null;
+    }
+    const columns = resolveDirectoryShelfColumns(viewportSize.widthPx);
+    return computeVirtualShelfWindow({
+      totalItemCount: activeStack.children.length,
+      columns,
+      tierHeightPx: DIRECTORY_SHELF_TIER_HEIGHT_PX,
+      scrollTop,
+      viewportHeightPx: viewportSize.heightPx,
+      footerHeightPx: DIRECTORY_SHELF_FOOTER_HEIGHT_PX,
+    });
+  }, [activeStack, scrollTop, viewportSize.heightPx, viewportSize.widthPx]);
+
+  const visibleWindowKey =
+    activeVirtualWindow !== null
+      ? `C${activeVirtualWindow.columns}:T${activeVirtualWindow.startTier}-${activeVirtualWindow.endTier}`
+      : null;
+
+  useEffect(() => {
+    if (
+      visibleWindowKey === null ||
+      lastNotifiedWindowKeyRef.current === visibleWindowKey
+    ) {
+      return;
+    }
+    lastNotifiedWindowKeyRef.current = visibleWindowKey;
+    onVisibleWindowKeyChangeRef.current?.(visibleWindowKey);
+  }, [visibleWindowKey]);
+
+  useEffect(() => {
+    if (pendingWarpScroll === null || matchingWarpItemIndex === null) {
+      return;
+    }
+    if (matchingWarpItemIndex < 0) {
+      onConsumeWarpScrollRef.current?.(pendingWarpScroll.nonce);
+      return;
+    }
+    const container = scrollContainerRef.current!;
+    const tiles = container.querySelectorAll<HTMLElement>(
+      '[data-testid="shelf-book-tile"]',
+    );
+    let targetTile: HTMLElement | null = null;
+    for (const tile of tiles) {
+      if (tile.dataset.seriesId === pendingWarpScroll.seriesId) {
+        targetTile = tile;
+        break;
+      }
+    }
+    if (targetTile === null) {
+      return;
+    }
+    targetTile.focus({ preventScroll: true });
+    onConsumeWarpScrollRef.current?.(pendingWarpScroll.nonce);
+  }, [matchingWarpItemIndex, pendingWarpScroll, visibleWindowKey]);
 
   const stageRef = useRef<HTMLDivElement | null>(null);
   const pointerStartRef = useRef<PointerStartState | null>(null);
@@ -667,19 +908,23 @@ export function LibraryKineticStage({
                       onScroll={(event) => {
                         const nextScrollTop = event.currentTarget.scrollTop;
                         lastReportedScrollRef.current = {
-                          shelfKey: activeShelfKey,
+                          shelfKey: resolvedActiveShelfKey,
                           scrollTop: nextScrollTop,
                         };
+                        setScrollTop(nextScrollTop);
                         onShelfScrollTopChange?.(nextScrollTop);
                       }}
-                      className="min-h-0 flex-1 touch-pan-y overflow-y-auto overscroll-contain p-3 sm:p-4"
+                      className={`min-h-0 flex-1 touch-pan-y overflow-y-auto overscroll-contain ${
+                        activeVirtualWindow !== null ? "p-0" : "p-3 sm:p-4"
+                      }`}
                     >
                       {stack.kind === "books" ? (
                         stack.items.length > 0 ? (
-                          <SeriesGridSection
+                          <VirtualBookShelfTiers
                             items={stack.items}
-                            onOpenDetail={onOpenDetail}
-                            onQuickRead={onQuickRead}
+                            virtualWindow={activeVirtualWindow!}
+                            warpHighlightSeriesId={warpHighlightSeriesId}
+                            onSelectSeries={onSelectBook}
                           />
                         ) : (
                           <ActiveBooksEmptyState
@@ -702,6 +947,7 @@ export function LibraryKineticStage({
                         <LibraryDirectoryBayList
                           stackId={stack.id}
                           subBays={stack.children}
+                          virtualWindow={activeVirtualWindow ?? undefined}
                           observeCovers={true}
                           hasActiveFilter={hasActiveFilter}
                           onSelectSubBay={(l2StackId) =>

@@ -653,3 +653,49 @@ export const WithCollectionManagerOpen: Story = {
     },
   },
 };
+
+/** 館内 3D 書架で本引き抜きプレビューモーダルを表示している状態（背面 inert） */
+export const WithBookPulloutPreview: Story = {
+  name: "本引き抜きプレビュー表示中",
+  args: {
+    initialSnapshot: {
+      driveSetupState: { kind: "ready" },
+      initialViewMode: { kind: "wing", rootFolderId: "root-1" },
+      previewSeriesId: "series-frieren",
+      seriesItems: SAMPLE_SERIES_ITEMS,
+      activeRoots: SAMPLE_ACTIVE_ROOTS,
+      collections: SAMPLE_COLLECTIONS,
+      memberships: SAMPLE_MEMBERSHIPS,
+      sortOrder: "lastReadDesc",
+      syncPhase: "completed",
+      lastSyncedAt: FIXED_SYNCED_AT,
+      recentHistory: [],
+    },
+  },
+};
+
+/** 検索「棚へ →」ワープ到着直後の L2 詳細棚ハイライト表示状態 */
+export const WithWarpHighlight: Story = {
+  name: "検索ワープ到着（真鍮ハイライト）",
+  args: {
+    initialSnapshot: {
+      driveSetupState: { kind: "ready" },
+      initialViewMode: { kind: "wing", rootFolderId: "root-1" },
+      initialWingNavigation: {
+        activeL1StackId: "genre",
+        activeL2ParentStackId: "genre",
+        activeL2StackId: "genre:ファンタジー",
+        shelfScrollPositions: {},
+      },
+      warpHighlightSeriesId: "series-dungeon",
+      seriesItems: SAMPLE_SERIES_ITEMS,
+      activeRoots: SAMPLE_ACTIVE_ROOTS,
+      collections: SAMPLE_COLLECTIONS,
+      memberships: SAMPLE_MEMBERSHIPS,
+      sortOrder: "lastReadDesc",
+      syncPhase: "completed",
+      lastSyncedAt: FIXED_SYNCED_AT,
+      recentHistory: [],
+    },
+  },
+};
