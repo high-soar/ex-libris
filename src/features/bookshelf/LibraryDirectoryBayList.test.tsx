@@ -12,6 +12,8 @@ const {
   MyShelvesWithBrokenSmart,
   EmptyMyShelves,
   EmptyFilteredDirectory,
+  VirtualizedSingleColumn,
+  VirtualizedTwoColumns,
 } = composeStories(stories);
 
 describe("LibraryDirectoryBayList", () => {
@@ -124,5 +126,45 @@ describe("LibraryDirectoryBayList", () => {
     render(<EmptyFilteredDirectory onClearFilter={onClearFilter} />);
     await user.click(screen.getByTestId("bookshelf-filter-empty-clear-button"));
     expect(onClearFilter).toHaveBeenCalledTimes(1);
+  });
+
+  it("木製棚板付き固定段高仮想化（1列・2列）で startTier〜endTier の段のみを描画し、各段に shelf-plank を敷くこと (AC-BS-32)", () => {
+    vi.spyOn(CoverThumbnailModule, "CoverThumbnail").mockImplementation(
+      () => null,
+    );
+
+    // virtualWindow 未指定の単体 Story 互換（全件1列・各段 112px + shelf-plank）
+    const { container: defaultContainer, unmount: unmountDefault } = render(
+      <GenreSubBays />,
+    );
+    const defaultTiers = screen.getAllByTestId("directory-shelf-tier");
+    expect(defaultTiers).toHaveLength(2);
+    expect(defaultTiers[0]).toHaveAttribute("data-tier-index", "0");
+    expect(defaultTiers[0]).toHaveStyle({ height: "112px" });
+    expect(defaultContainer.querySelectorAll(".shelf-plank")).toHaveLength(2);
+    unmountDefault();
+
+    // 1列仮想化（startTier=1..endTier=3 の3段のみ描画）
+    const { container: singleContainer, unmount: unmountSingle } = render(
+      <VirtualizedSingleColumn />,
+    );
+    const singleTiers = screen.getAllByTestId("directory-shelf-tier");
+    expect(singleTiers).toHaveLength(3);
+    expect(singleTiers.map((el) => el.getAttribute("data-tier-index"))).toEqual(
+      ["1", "2", "3"],
+    );
+    expect(singleContainer.querySelectorAll(".shelf-plank")).toHaveLength(3);
+    const singleCards = screen.getAllByTestId("library-sub-bay-card");
+    expect(singleCards).toHaveLength(3);
+    expect(singleCards[0]).toHaveAttribute("data-l2-stack-id", "author:著者2");
+    expect(singleCards[2]).toHaveAttribute("data-l2-stack-id", "author:著者4");
+    unmountSingle();
+
+    // 2列仮想化（startTier=0..endTier=2 の3段 = 6枚のみ描画）
+    const { container: twoColContainer } = render(<VirtualizedTwoColumns />);
+    const twoColTiers = screen.getAllByTestId("directory-shelf-tier");
+    expect(twoColTiers).toHaveLength(3);
+    expect(twoColContainer.querySelectorAll(".shelf-plank")).toHaveLength(3);
+    expect(screen.getAllByTestId("library-sub-bay-card")).toHaveLength(6);
   });
 });

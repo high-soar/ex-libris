@@ -15,6 +15,10 @@ import {
   COLLECTION_NAME_MAX_LENGTH,
   validateCollectionName,
 } from "../../shared/bookshelf/collectionFilterCodec";
+import {
+  resolveSearchWarpTarget,
+  type SearchWarpTarget,
+} from "../../shared/bookshelf/searchWarpResolver";
 import { formatWingChipLabel } from "../../shared/bookshelf/wingTheme";
 import { useModalFocusTrap } from "../../shared/ui/useModalFocusTrap";
 import type {
@@ -48,6 +52,7 @@ export interface BookshelfSearchModalProps {
   readonly onClearSmartCollectionError?: () => void;
   readonly onOpenDetail: (seriesId: string) => void;
   readonly onQuickRead: (seriesId: string, volumeId: string) => void;
+  readonly onWarpToShelf?: (target: SearchWarpTarget) => void;
   readonly onClose: () => void;
 }
 
@@ -104,12 +109,16 @@ function getReadStatusMeta(item: BookshelfSeriesCardItem): {
 
 function SearchResultRow({
   item,
+  warpTarget,
   isDisabled,
+  onWarpToShelf,
   onOpenDetail,
   onQuickRead,
 }: {
   readonly item: BookshelfSeriesCardItem;
+  readonly warpTarget: SearchWarpTarget | null;
   readonly isDisabled: boolean;
+  readonly onWarpToShelf?: (target: SearchWarpTarget) => void;
   readonly onOpenDetail: (seriesId: string) => void;
   readonly onQuickRead: (seriesId: string, volumeId: string) => void;
 }): ReactNode {
@@ -135,8 +144,27 @@ function SearchResultRow({
             {statusMeta.label}
           </span>
         </div>
+        {warpTarget !== null && (
+          <p
+            data-testid="bookshelf-search-result-location"
+            className="mt-1 truncate text-[11px] text-amber-200/80"
+          >
+            {warpTarget.locationLabel}
+          </p>
+        )}
       </div>
-      <div className="flex shrink-0 items-center gap-1.5">
+      <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+        {warpTarget !== null && onWarpToShelf !== undefined && (
+          <button
+            type="button"
+            data-testid="bookshelf-search-warp-shelf"
+            disabled={isDisabled}
+            onClick={() => onWarpToShelf(warpTarget)}
+            className="brass-plaque-dark touch-manipulation rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-all hover:brightness-125 disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            棚へ →
+          </button>
+        )}
         <button
           type="button"
           data-testid="bookshelf-search-open-detail"
@@ -183,6 +211,7 @@ export function BookshelfSearchModal({
   onClearSmartCollectionError,
   onOpenDetail,
   onQuickRead,
+  onWarpToShelf,
   onClose,
 }: BookshelfSearchModalProps): ReactNode {
   const dialogRef = useRef<HTMLElement | null>(null);
@@ -520,7 +549,13 @@ export function BookshelfSearchModal({
                   <SearchResultRow
                     key={item.seriesId}
                     item={item}
+                    warpTarget={resolveSearchWarpTarget(
+                      item,
+                      activeRoots,
+                      criteria,
+                    )}
                     isDisabled={isSavingSmartCollection}
+                    onWarpToShelf={isEditMode ? undefined : onWarpToShelf}
                     onOpenDetail={onOpenDetail}
                     onQuickRead={onQuickRead}
                   />

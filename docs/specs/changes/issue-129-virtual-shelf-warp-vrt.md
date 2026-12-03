@@ -41,9 +41,11 @@ related_tests:
   - src/shared/ui/CoverThumbnail.test.tsx
   - src/shared/ui/useViewportVolumeObserver.test.ts
   - src/features/bookshelf/bookshelfUiStateStore.test.ts
+  - src/features/bookshelf/BookPulloutPreviewModal.test.tsx
   - src/features/bookshelf/BookshelfSearchModal.test.tsx
   - src/features/bookshelf/LibraryDirectoryBayList.test.tsx
   - src/features/bookshelf/LibraryKineticStage.test.tsx
+  - src/features/bookshelf/VirtualBookShelfTiers.test.tsx
   - src/features/bookshelf/BookshelfPage.test.tsx
   - test/vrt/vrt.spec.ts
   - test/it/bookshelf-drive-reader.spec.ts

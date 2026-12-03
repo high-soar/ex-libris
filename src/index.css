@@ -201,6 +201,62 @@
   border-bottom: 1px solid rgba(217, 160, 91, 0.18);
 }
 
+/* 木製棚板平置き＆仮想化棚段・平置き表紙フレーム・検索ワープハイライト */
+:root {
+  --shelf-wood-top: #4b3423;
+  --shelf-wood-front: #2e1f15;
+  --shelf-wood-edge: #6b4b33;
+}
+
+.shelf-tier {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  box-sizing: border-box;
+  padding: 12px 8px 0 8px;
+  background: linear-gradient(
+    180deg,
+    var(--wing-light, rgba(217, 160, 91, 0.16)) 0%,
+    rgba(10, 14, 22, 0.15) 38%,
+    rgba(6, 9, 15, 0.48) 100%
+  );
+}
+
+.shelf-plank {
+  height: 11px;
+  margin: 0 -8px;
+  flex-shrink: 0;
+  background: linear-gradient(
+    180deg,
+    var(--shelf-wood-edge) 0%,
+    var(--shelf-wood-top) 32%,
+    var(--shelf-wood-front) 100%
+  );
+  box-shadow:
+    0 6px 12px rgba(0, 0, 0, 0.7),
+    inset 0 1px 0 rgba(255, 220, 175, 0.22);
+  position: relative;
+  z-index: 2;
+}
+
+.book-cover-frame {
+  border-radius: 4px 5px 5px 4px;
+  box-shadow:
+    -3px 6px 12px rgba(0, 0, 0, 0.72),
+    inset 3px 0 6px rgba(255, 255, 255, 0.18),
+    inset -1px 0 2px rgba(0, 0, 0, 0.5);
+  position: relative;
+  overflow: hidden;
+}
+
+.book-tile-warp-highlight {
+  box-shadow:
+    0 0 0 2px #f6d59e,
+    0 0 18px 2px rgba(217, 160, 91, 0.65),
+    -3px 6px 12px rgba(0, 0, 0, 0.72);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .stacks-layer,
   .stack-unit,

@@ -9,6 +9,9 @@ const {
   ReadyImage,
   Error: ErrorStory,
   ErrorFallback,
+  ShelfTilePending,
+  ShelfTileError,
+  ShelfTileReady,
 } = composeStories(stories);
 
 describe("CoverThumbnail", () => {
@@ -125,6 +128,64 @@ describe("CoverThumbnail", () => {
 
       unmount();
       expect(revokeObjectUrlSpy).toHaveBeenCalledTimes(3);
+    } finally {
+      Object.defineProperty(URL, "createObjectURL", {
+        configurable: true,
+        writable: true,
+        value: originalCreate,
+      });
+      Object.defineProperty(URL, "revokeObjectURL", {
+        configurable: true,
+        writable: true,
+        value: originalRevoke,
+      });
+    }
+  });
+
+  it("variant='shelf-tile' ではプレースホルダタイトルを省略し、取得失敗バッジをプレースホルダ中央イニシャル直下へインフロー配置すること (AC-BS-12, AC-BS-32)", () => {
+    const { unmount: unmountPending } = render(<ShelfTilePending />);
+    const pendingPlaceholder = screen.getByTestId(
+      "cover-thumbnail-placeholder",
+    );
+    expect(pendingPlaceholder).toBeInTheDocument();
+    expect(screen.getByTestId("cover-thumbnail-initial")).toHaveTextContent(
+      "葬",
+    );
+    expect(pendingPlaceholder).not.toHaveTextContent("葬送のフリーレン");
+    expect(screen.queryByTestId("cover-thumbnail-error-badge")).toBeNull();
+    unmountPending();
+
+    const { unmount: unmountError } = render(<ShelfTileError />);
+    const errorPlaceholder = screen.getByTestId("cover-thumbnail-placeholder");
+    const errorBadge = screen.getByTestId("cover-thumbnail-error-badge");
+    expect(errorPlaceholder).toContainElement(errorBadge);
+    expect(errorBadge).toHaveTextContent("取得失敗");
+    expect(errorBadge).not.toHaveClass("absolute");
+    expect(errorPlaceholder).not.toHaveTextContent("葬送のフリーレン");
+    unmountError();
+
+    const originalCreate = URL.createObjectURL;
+    const originalRevoke = URL.revokeObjectURL;
+    const createSpy = vi.fn(() => "blob:mock-shelf-tile-1");
+    const revokeSpy = vi.fn();
+    Object.defineProperty(URL, "createObjectURL", {
+      configurable: true,
+      writable: true,
+      value: createSpy,
+    });
+    Object.defineProperty(URL, "revokeObjectURL", {
+      configurable: true,
+      writable: true,
+      value: revokeSpy,
+    });
+    try {
+      const { unmount: unmountReady } = render(<ShelfTileReady />);
+      expect(screen.getByTestId("cover-thumbnail-image")).toHaveAttribute(
+        "src",
+        "blob:mock-shelf-tile-1",
+      );
+      unmountReady();
+      expect(revokeSpy).toHaveBeenCalledWith("blob:mock-shelf-tile-1");
     } finally {
       Object.defineProperty(URL, "createObjectURL", {
         configurable: true,

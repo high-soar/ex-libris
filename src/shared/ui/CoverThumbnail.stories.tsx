@@ -81,3 +81,36 @@ export const ErrorFallback: Story = {
     title: "   ",
   },
 };
+
+/** 棚板平置きタイル用（shelf-tile）の未抽出プレースホルダ表示 */
+export const ShelfTilePending: Story = {
+  name: "平置きタイル（未抽出）",
+  args: {
+    coverBlob: null,
+    coverStatus: "pending",
+    title: "葬送のフリーレン",
+    variant: "shelf-tile",
+  },
+};
+
+/** 棚板平置きタイル用（shelf-tile）の取得失敗表示（中央イニシャル直下配置） */
+export const ShelfTileError: Story = {
+  name: "平置きタイル（取得失敗）",
+  args: {
+    coverBlob: null,
+    coverStatus: "error",
+    title: "葬送のフリーレン",
+    variant: "shelf-tile",
+  },
+};
+
+/** 棚板平置きタイル用（shelf-tile）の表紙画像あり表示 */
+export const ShelfTileReady: Story = {
+  name: "平置きタイル（表紙画像あり）",
+  args: {
+    coverBlob: SAMPLE_COVER_BLOB,
+    coverStatus: "ready",
+    title: "ダンジョン飯",
+    variant: "shelf-tile",
+  },
+};
