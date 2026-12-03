@@ -515,4 +515,86 @@ describe("DriveSyncRootsSection", () => {
     expect(onToggleRootMetadataFetch).not.toHaveBeenCalled();
     expect(onRemoveRoot).not.toHaveBeenCalled();
   });
+
+  it("館設定バリデーションエラーは対象 editingWingFolderId と一致する間のみ表示され、別行切替・フォルダ入力変更・追加・削除時にクリアされること (AC-ST-12, R1-15)", async () => {
+    const user = userEvent.setup();
+    const onChangeFolderInput = vi.fn();
+    const onAddFolderByInput = vi.fn();
+    const onRemoveRoot = vi.fn();
+
+    const { rerender } = render(
+      <EditingWingSettings
+        folderInput="folder-new"
+        editingWingFolderId="1AbCdEfGhIjKlMnOpQrStUvWxYz"
+        onChangeFolderInput={onChangeFolderInput}
+        onAddFolderByInput={onAddFolderByInput}
+        onRemoveRoot={onRemoveRoot}
+      />,
+    );
+
+    const triggerValidationError = async () => {
+      const editor = screen.getByTestId("wing-settings-editor");
+      const nameInput = within(editor).getByTestId("wing-display-name-input");
+      fireEvent.change(nameInput, { target: { value: "あ".repeat(31) } });
+      await user.click(within(editor).getByTestId("save-wing-settings-button"));
+      expect(screen.getByTestId("sync-roots-error")).toHaveTextContent(
+        "30文字以内",
+      );
+    };
+
+    // 1. 親の editingWingFolderId が別行または null へ切り替わると旧行のバリデーションエラーは非表示となり、再展開しても復活しない
+    await triggerValidationError();
+    rerender(
+      <EditingWingSettings
+        folderInput="folder-new"
+        editingWingFolderId="2ZyXwVuTsRqPoNmLkJiHgFeDcBa"
+        onChangeFolderInput={onChangeFolderInput}
+        onAddFolderByInput={onAddFolderByInput}
+        onRemoveRoot={onRemoveRoot}
+      />,
+    );
+    expect(screen.queryByTestId("sync-roots-error")).not.toBeInTheDocument();
+
+    rerender(
+      <EditingWingSettings
+        folderInput="folder-new"
+        editingWingFolderId={null}
+        onChangeFolderInput={onChangeFolderInput}
+        onAddFolderByInput={onAddFolderByInput}
+        onRemoveRoot={onRemoveRoot}
+      />,
+    );
+    expect(screen.queryByTestId("sync-roots-error")).not.toBeInTheDocument();
+
+    rerender(
+      <EditingWingSettings
+        folderInput="folder-new"
+        editingWingFolderId="1AbCdEfGhIjKlMnOpQrStUvWxYz"
+        onChangeFolderInput={onChangeFolderInput}
+        onAddFolderByInput={onAddFolderByInput}
+        onRemoveRoot={onRemoveRoot}
+      />,
+    );
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByTestId("sync-roots-error")).not.toBeInTheDocument();
+
+    // 2. folder-input 変更時に wingValidationError がクリアされること
+    await triggerValidationError();
+    await user.type(screen.getByTestId("folder-input"), "x");
+    expect(onChangeFolderInput).toHaveBeenCalled();
+    expect(screen.queryByTestId("sync-roots-error")).not.toBeInTheDocument();
+
+    // 3. onAddFolderByInput 実行時に wingValidationError がクリアされること
+    await triggerValidationError();
+    await user.click(screen.getByTestId("add-folder-by-input-button"));
+    expect(onAddFolderByInput).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId("sync-roots-error")).not.toBeInTheDocument();
+
+    // 4. onRemoveRoot 実行時に wingValidationError がクリアされること
+    await triggerValidationError();
+    const rows = screen.getAllByTestId("sync-root-item");
+    await user.click(within(rows[0]).getByTestId("remove-sync-root-button"));
+    expect(onRemoveRoot).toHaveBeenCalledWith("1AbCdEfGhIjKlMnOpQrStUvWxYz");
+    expect(screen.queryByTestId("sync-roots-error")).not.toBeInTheDocument();
+  });
 });

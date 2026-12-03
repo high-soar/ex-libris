@@ -1,9 +1,12 @@
-import { type RefObject, useLayoutEffect } from "react";
+import { type RefObject, useLayoutEffect, useRef } from "react";
 
 export interface UseModalFocusTrapOptions {
   readonly isOpen: boolean;
   readonly containerRef: RefObject<HTMLElement | null>;
   readonly fallbackFocusRef?: RefObject<HTMLElement | null>;
+  readonly fallbackFocusRefs?: ReadonlyArray<
+    RefObject<HTMLElement | null> | undefined
+  >;
 }
 
 const FOCUSABLE_SELECTOR = [
@@ -79,11 +82,50 @@ function releaseBackgroundScrollLock(): void {
   }
 }
 
+function restoreModalFocus(
+  previouslyFocused: HTMLElement | null,
+  fallbackFocusRef: RefObject<HTMLElement | null> | undefined,
+  fallbackFocusRefs:
+    ReadonlyArray<RefObject<HTMLElement | null> | undefined> | undefined,
+): void {
+  if (canRestoreFocus(previouslyFocused)) {
+    previouslyFocused.focus();
+    return;
+  }
+  const candidateRefs = [...(fallbackFocusRefs ?? []), fallbackFocusRef];
+  for (const candidateRef of candidateRefs) {
+    const candidateElement = candidateRef?.current ?? null;
+    if (canRestoreFocus(candidateElement)) {
+      candidateElement.focus();
+      return;
+    }
+  }
+}
+
 export function useModalFocusTrap({
   isOpen,
   containerRef,
   fallbackFocusRef,
+  fallbackFocusRefs,
 }: UseModalFocusTrapOptions): void {
+  const latestFallbackRefsRef = useRef<{
+    readonly fallbackFocusRef: RefObject<HTMLElement | null> | undefined;
+    readonly fallbackFocusRefs:
+      ReadonlyArray<RefObject<HTMLElement | null> | undefined> | undefined;
+  }>({
+    fallbackFocusRef,
+    fallbackFocusRefs,
+  });
+
+  useLayoutEffect(() => {
+    if (isOpen) {
+      latestFallbackRefsRef.current = {
+        fallbackFocusRef,
+        fallbackFocusRefs,
+      };
+    }
+  }, [isOpen, fallbackFocusRef, fallbackFocusRefs]);
+
   useLayoutEffect(() => {
     if (!isOpen) {
       return;
@@ -100,7 +142,6 @@ export function useModalFocusTrap({
       document.activeElement instanceof HTMLElement
         ? document.activeElement
         : null;
-    const fallbackElement = fallbackFocusRef?.current ?? null;
 
     const initialFocusables = getFocusableElements(container);
     if (initialFocusables.length > 0) {
@@ -145,13 +186,15 @@ export function useModalFocusTrap({
     return () => {
       document.removeEventListener("keydown", handleKeyDown);
       releaseBackgroundScrollLock();
-      if (canRestoreFocus(previouslyFocused)) {
-        previouslyFocused.focus();
-        return;
-      }
-      if (canRestoreFocus(fallbackElement)) {
-        fallbackElement.focus();
-      }
+      const {
+        fallbackFocusRef: currentFallbackRef,
+        fallbackFocusRefs: currentFallbackRefs,
+      } = latestFallbackRefsRef.current;
+      restoreModalFocus(
+        previouslyFocused,
+        currentFallbackRef,
+        currentFallbackRefs,
+      );
     };
-  }, [isOpen, containerRef, fallbackFocusRef]);
+  }, [isOpen, containerRef]);
 }

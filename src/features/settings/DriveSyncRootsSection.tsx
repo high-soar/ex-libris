@@ -2,6 +2,7 @@ import {
   type FormEvent,
   type ReactNode,
   type RefObject,
+  useEffect,
   useState,
 } from "react";
 import {
@@ -246,7 +247,10 @@ function SyncRootRow({
     folderId: string,
     input: UpdateWingSettingsInput,
   ) => void;
-  readonly onValidationError: (message: string | null) => void;
+  readonly onValidationError: (
+    folderId: string,
+    message: string | null,
+  ) => void;
   readonly onRemoveRoot: (folderId: string) => void;
 }): ReactNode {
   const isEnabled = root.enabled === 1;
@@ -305,7 +309,7 @@ function SyncRootRow({
             aria-label={`${root.folderName} の館設定を${isExpanded ? "閉じる" : "開く"}`}
             disabled={isRowActionsDisabled}
             onClick={() => {
-              onValidationError(null);
+              onValidationError(root.folderId, null);
               onToggleWingEditor(isExpanded ? null : root.folderId);
             }}
             className={`touch-manipulation rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
@@ -367,13 +371,20 @@ function SyncRootRow({
           root={root}
           isDisabled={isRowActionsDisabled}
           isSaving={isSavingSyncRoot}
-          onValidationError={onValidationError}
+          onValidationError={(message) =>
+            onValidationError(root.folderId, message)
+          }
           onSave={(input) => onSaveWingSettings(root.folderId, input)}
           onCancel={() => onToggleWingEditor(null)}
         />
       )}
     </li>
   );
+}
+
+interface WingValidationErrorState {
+  readonly folderId: string;
+  readonly message: string;
 }
 
 export function DriveSyncRootsSection({
@@ -395,16 +406,24 @@ export function DriveSyncRootsSection({
   onSaveWingSettings,
   onRemoveRoot,
 }: DriveSyncRootsSectionProps): ReactNode {
-  const [wingValidationError, setWingValidationError] = useState<string | null>(
-    null,
-  );
+  const [wingValidationError, setWingValidationError] =
+    useState<WingValidationErrorState | null>(null);
+
+  useEffect(() => {
+    setWingValidationError(null);
+  }, [editingWingFolderId]);
 
   const isSavingAny = isSubmitting || isSavingSyncRoot;
   const isRowActionsDisabled = isSyncing || isSavingAny;
   const isAdditionDisabled = !isConnected || isSavingAny || isSyncing;
   const isSubmitDisabled =
     isAdditionDisabled || folderInput.trim().length === 0;
-  const effectiveErrorMessage = wingValidationError ?? errorMessage;
+  const activeWingValidationError =
+    wingValidationError !== null &&
+    wingValidationError.folderId === editingWingFolderId
+      ? wingValidationError.message
+      : null;
+  const effectiveErrorMessage = activeWingValidationError ?? errorMessage;
   const hasError =
     effectiveErrorMessage !== null && effectiveErrorMessage.length > 0;
 
@@ -413,7 +432,20 @@ export function DriveSyncRootsSection({
     if (isSubmitDisabled) {
       return;
     }
+    setWingValidationError(null);
     onAddFolderByInput();
+  };
+
+  const handleWingValidationError = (
+    folderId: string,
+    message: string | null,
+  ) => {
+    setWingValidationError(message === null ? null : { folderId, message });
+  };
+
+  const handleRemoveRoot = (folderId: string) => {
+    setWingValidationError(null);
+    onRemoveRoot(folderId);
   };
 
   const handleToggleWingEditor = (folderId: string | null) => {
@@ -478,7 +510,10 @@ export function DriveSyncRootsSection({
           placeholder="https://drive.google.com/drive/folders/... または フォルダ ID"
           value={folderInput}
           disabled={isAdditionDisabled}
-          onChange={(event) => onChangeFolderInput(event.currentTarget.value)}
+          onChange={(event) => {
+            setWingValidationError(null);
+            onChangeFolderInput(event.currentTarget.value);
+          }}
           className="min-w-0 flex-1 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-100 placeholder:text-slate-500 focus:border-indigo-400 focus:outline-none disabled:cursor-not-allowed disabled:opacity-50 sm:text-sm"
         />
         <button
@@ -521,8 +556,8 @@ export function DriveSyncRootsSection({
               onToggleRootMetadataFetch={onToggleRootMetadataFetch}
               onToggleWingEditor={handleToggleWingEditor}
               onSaveWingSettings={handleSaveWingSettings}
-              onValidationError={setWingValidationError}
-              onRemoveRoot={onRemoveRoot}
+              onValidationError={handleWingValidationError}
+              onRemoveRoot={handleRemoveRoot}
             />
           ))}
         </ul>

@@ -341,10 +341,6 @@ export function SettingsPage({
   isAuthBusyRef.current = isAuthBusy;
   const isSyncingRef = useRef<boolean>(isSyncing);
   isSyncingRef.current = isSyncing;
-  const isSubmittingRootRef = useRef<boolean>(isSubmittingRoot);
-  isSubmittingRootRef.current = isSubmittingRoot;
-  const isPickerSavingRef = useRef<boolean>(isPickerSaving);
-  isPickerSavingRef.current = isPickerSaving;
   const isSavingSyncRootRef = useRef<boolean>(isSavingSyncRoot);
   isSavingSyncRootRef.current = isSavingSyncRoot;
   const isSavingMetadataSettingsRef = useRef<boolean>(isSavingMetadataSettings);
@@ -659,7 +655,7 @@ export function SettingsPage({
 
   const handleAddFolderByInput = useCallback(async () => {
     if (
-      isSubmittingRootRef.current ||
+      isSavingSyncRootRef.current ||
       isSyncingRef.current ||
       authStatusRef.current !== "connected"
     ) {
@@ -679,7 +675,7 @@ export function SettingsPage({
       return;
     }
 
-    isSubmittingRootRef.current = true;
+    isSavingSyncRootRef.current = true;
     setIsSubmittingRoot(true);
     setSyncRootsErrorMessage(null);
     rootsMutationSeqRef.current += 1;
@@ -724,7 +720,7 @@ export function SettingsPage({
         addInputAbortRef.current = null;
       }
       if (isMountedRef.current) {
-        isSubmittingRootRef.current = false;
+        isSavingSyncRootRef.current = false;
         setIsSubmittingRoot(false);
         syncDiagnosticsFromLogger();
       }
@@ -1061,7 +1057,7 @@ export function SettingsPage({
   const handleOpenFolderPicker = useCallback(() => {
     if (
       authStatusRef.current !== "connected" ||
-      isSubmittingRootRef.current ||
+      isSavingSyncRootRef.current ||
       isSyncingRef.current
     ) {
       return;
@@ -1115,7 +1111,7 @@ export function SettingsPage({
 
   const savePickedFolder = useCallback(
     async (folder: DriveFolderMetadata) => {
-      if (isPickerSavingRef.current) {
+      if (isSavingSyncRootRef.current) {
         return;
       }
       if (folder.id.trim().toLowerCase() === "root") {
@@ -1123,7 +1119,7 @@ export function SettingsPage({
         return;
       }
 
-      isPickerSavingRef.current = true;
+      isSavingSyncRootRef.current = true;
       setIsPickerSaving(true);
       setPickerErrorMessage(null);
       rootsMutationSeqRef.current += 1;
@@ -1161,7 +1157,7 @@ export function SettingsPage({
         setPickerErrorMessage("ルートフォルダの保存に失敗しました。");
       } finally {
         if (isMountedRef.current) {
-          isPickerSavingRef.current = false;
+          isSavingSyncRootRef.current = false;
           setIsPickerSaving(false);
           syncDiagnosticsFromLogger();
         }

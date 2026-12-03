@@ -420,4 +420,164 @@ describe("useModalFocusTrap", () => {
     expect(document.body.style.overflow).toBe("");
     expect(document.body.style.overscrollBehavior).toBe("contain");
   });
+
+  it("クローズ時点で fallbackFocusRefs 配列を先頭から順に判定し、最初に有効な候補要素へフォーカス復帰すること (R1-01)", () => {
+    function PriorityFallbackHarness({
+      isOpen,
+      showPrimary = true,
+      primaryDisabled = false,
+      passInlineArray = true,
+      includeTrailingFallback = false,
+      label = "default",
+    }: {
+      readonly isOpen: boolean;
+      readonly showPrimary?: boolean;
+      readonly primaryDisabled?: boolean;
+      readonly passInlineArray?: boolean;
+      readonly includeTrailingFallback?: boolean;
+      readonly label?: string;
+    }): ReactNode {
+      const containerRef = useRef<HTMLDivElement | null>(null);
+      const primaryRef = useRef<HTMLButtonElement | null>(null);
+      const secondaryRef = useRef<HTMLButtonElement | null>(null);
+      const nullRef = useRef<HTMLButtonElement | null>(null);
+      const trailingRef = useRef<HTMLButtonElement | null>(null);
+
+      useModalFocusTrap({
+        isOpen,
+        containerRef,
+        ...(includeTrailingFallback ? { fallbackFocusRef: trailingRef } : {}),
+        ...(passInlineArray
+          ? {
+              fallbackFocusRefs: [undefined, nullRef, primaryRef, secondaryRef],
+            }
+          : {}),
+      });
+
+      return createElement(
+        "div",
+        null,
+        showPrimary
+          ? createElement(
+              "button",
+              {
+                ref: primaryRef,
+                type: "button",
+                disabled: primaryDisabled,
+                "data-testid": "priority-primary",
+              },
+              "第1候補",
+            )
+          : null,
+        createElement(
+          "button",
+          {
+            ref: secondaryRef,
+            type: "button",
+            "data-testid": "priority-secondary",
+          },
+          "第2候補",
+        ),
+        createElement(
+          "button",
+          {
+            ref: trailingRef,
+            type: "button",
+            "data-testid": "priority-trailing",
+          },
+          "単一フォールバック",
+        ),
+        isOpen
+          ? createElement(
+              "div",
+              {
+                ref: containerRef,
+                tabIndex: -1,
+                role: "dialog",
+                "aria-modal": "true",
+                "data-testid": "priority-dialog",
+              },
+              createElement(
+                "button",
+                { type: "button", "data-testid": "priority-first-btn" },
+                `先頭-${label}`,
+              ),
+              createElement(
+                "button",
+                { type: "button", "data-testid": "priority-second-btn" },
+                "2番目",
+              ),
+            )
+          : null,
+      );
+    }
+
+    // 1. 第1候補が残存・有効な場合は第1候補へ復帰し、オープン中の再描画（インライン配列再生成）でもフォーカス移動が再発しない
+    const { rerender, unmount } = render(
+      createElement(PriorityFallbackHarness, { isOpen: false }),
+    );
+    document.body.focus();
+    const bodyActiveSpy = vi
+      .spyOn(document, "activeElement", "get")
+      .mockReturnValue(document.body);
+    rerender(createElement(PriorityFallbackHarness, { isOpen: true }));
+    bodyActiveSpy.mockRestore();
+
+    const secondBtn = screen.getByTestId("priority-second-btn");
+    secondBtn.focus();
+    expect(document.activeElement).toBe(secondBtn);
+
+    // オープン中にインライン配列が変わる再描画が走っても、フォーカスを先頭要素へ巻き戻さない
+    rerender(
+      createElement(PriorityFallbackHarness, {
+        isOpen: true,
+        label: "updated",
+      }),
+    );
+    expect(document.activeElement).toBe(secondBtn);
+
+    // クローズ時に第1候補が残存していれば第1候補へ復帰
+    rerender(createElement(PriorityFallbackHarness, { isOpen: false }));
+    expect(document.activeElement).toBe(screen.getByTestId("priority-primary"));
+
+    // 2. クローズコミット時に第1候補が DOM 消失した場合は第2候補へ復帰
+    const bodyActiveSpy2 = vi
+      .spyOn(document, "activeElement", "get")
+      .mockReturnValue(document.body);
+    rerender(createElement(PriorityFallbackHarness, { isOpen: true }));
+    bodyActiveSpy2.mockRestore();
+    rerender(
+      createElement(PriorityFallbackHarness, {
+        isOpen: false,
+        showPrimary: false,
+      }),
+    );
+    expect(document.activeElement).toBe(
+      screen.getByTestId("priority-secondary"),
+    );
+
+    // 3. 第1候補が disabled の場合も第2候補へフォールバック
+    const bodyActiveSpy3 = vi
+      .spyOn(document, "activeElement", "get")
+      .mockReturnValue(document.body);
+    rerender(
+      createElement(PriorityFallbackHarness, {
+        isOpen: true,
+        showPrimary: true,
+        primaryDisabled: true,
+      }),
+    );
+    bodyActiveSpy3.mockRestore();
+    rerender(
+      createElement(PriorityFallbackHarness, {
+        isOpen: false,
+        showPrimary: true,
+        primaryDisabled: true,
+      }),
+    );
+    expect(document.activeElement).toBe(
+      screen.getByTestId("priority-secondary"),
+    );
+    unmount();
+  });
 });
