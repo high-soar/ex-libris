@@ -2,8 +2,10 @@ import {
   type CSSProperties,
   type ChangeEvent,
   type DragEvent,
+  type RefObject,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -495,6 +497,7 @@ export function BookshelfPage({
   const previewTriggerRef = useRef<HTMLElement | null>(null);
   const mainRef = useRef<HTMLElement | null>(null);
   const isMountedRef = useRef<boolean>(true);
+  const pendingEntranceScrollRestoreRef = useRef<boolean>(false);
   const loggedBrokenCollectionKeysRef = useRef<Set<string>>(new Set());
   const isSearchModalOpenRef = useRef<boolean>(isSearchModalOpen);
   isSearchModalOpenRef.current = isSearchModalOpen;
@@ -629,20 +632,31 @@ export function BookshelfPage({
         : seriesItems,
     [activeViewMode, seriesItems],
   );
+  const isEntranceView = isBranchA && activeViewMode.kind === "entrance";
+  const isWingView = isBranchA && activeViewMode.kind === "wing";
+  const isAllFilteredView = isBranchA && activeViewMode.kind === "all-filtered";
+  const isEmptyWingView = isWingView && wingScopedSeriesItems.length === 0;
+  const isWingKineticView = isWingView && wingScopedSeriesItems.length > 0;
+
   const wingScopedSearchIndex = useMemo(
-    () => buildSeriesSearchIndex(wingScopedSeriesItems),
-    [wingScopedSeriesItems],
+    () =>
+      activeViewMode.kind === "wing"
+        ? buildSeriesSearchIndex(wingScopedSeriesItems)
+        : searchIndex,
+    [activeViewMode.kind, searchIndex, wingScopedSeriesItems],
   );
   const wingEvaluatedCollections = useMemo(
     () =>
-      collections.map((collection) =>
-        evaluateCollectionItem(
-          wingScopedSearchIndex,
-          collection,
-          membershipMap,
-        ),
-      ),
-    [collections, membershipMap, wingScopedSearchIndex],
+      isAllFilteredView
+        ? collections.map((collection) =>
+            evaluateCollectionItem(
+              wingScopedSearchIndex,
+              collection,
+              membershipMap,
+            ),
+          )
+        : [],
+    [collections, isAllFilteredView, membershipMap, wingScopedSearchIndex],
   );
   const selectedEvaluatedCollection = useMemo(
     () =>
@@ -657,16 +671,19 @@ export function BookshelfPage({
   const isCollectionFiltered = selectedCollection !== null;
   const displayedSeriesItems = useMemo(
     () =>
-      filterSeriesByCollectionAndCriteria(
-        wingScopedSearchIndex,
-        selectedCollection,
-        membershipMap,
-        activeAppliedFilter,
-        activeSortOrder,
-      ),
+      isAllFilteredView
+        ? filterSeriesByCollectionAndCriteria(
+            wingScopedSearchIndex,
+            selectedCollection,
+            membershipMap,
+            activeAppliedFilter,
+            activeSortOrder,
+          )
+        : [],
     [
       activeAppliedFilter,
       activeSortOrder,
+      isAllFilteredView,
       membershipMap,
       selectedCollection,
       wingScopedSearchIndex,
@@ -674,8 +691,10 @@ export function BookshelfPage({
   );
   const previewSeriesItems = useMemo(
     () =>
-      searchAndSortSeries(searchIndex, activeModalCriteria, activeSortOrder),
-    [activeModalCriteria, activeSortOrder, searchIndex],
+      isSearchModalOpen
+        ? searchAndSortSeries(searchIndex, activeModalCriteria, activeSortOrder)
+        : [],
+    [activeModalCriteria, activeSortOrder, isSearchModalOpen, searchIndex],
   );
   const totalVolumeCount = useMemo(
     () => seriesItems.reduce((sum, item) => sum + item.volumeCount, 0),
@@ -690,65 +709,82 @@ export function BookshelfPage({
     () => displayedSeriesItems.reduce((sum, item) => sum + item.volumeCount, 0),
     [displayedSeriesItems],
   );
-  const isEntranceView = isBranchA && activeViewMode.kind === "entrance";
-  const isWingView = isBranchA && activeViewMode.kind === "wing";
-  const isAllFilteredView = isBranchA && activeViewMode.kind === "all-filtered";
-  const isEmptyWingView = isWingView && wingScopedSeriesItems.length === 0;
-  const isWingKineticView = isWingView && wingScopedSeriesItems.length > 0;
 
   const activeWingRootFolderId =
     activeViewMode.kind === "wing" ? activeViewMode.rootFolderId : null;
   const wingLibraryStacks = useMemo(
     () =>
-      buildWingLibraryStacks({
-        wingRootFolderId: activeWingRootFolderId,
-        wingSearchIndex: wingScopedSearchIndex,
-        collections,
-        membershipMap,
-        appliedFilter: activeAppliedFilter,
-        sortOrder: activeSortOrder,
-      }),
+      isWingKineticView
+        ? buildWingLibraryStacks({
+            wingRootFolderId: activeWingRootFolderId,
+            wingSearchIndex: wingScopedSearchIndex,
+            collections,
+            membershipMap,
+            appliedFilter: activeAppliedFilter,
+            sortOrder: activeSortOrder,
+          })
+        : null,
     [
       activeAppliedFilter,
       activeSortOrder,
       activeWingRootFolderId,
       collections,
+      isWingKineticView,
       membershipMap,
       wingScopedSearchIndex,
     ],
   );
   const resolvedWingPosition = useMemo(
     () =>
-      resolveActiveWingStackPosition(wingLibraryStacks, activeWingNavigation),
+      wingLibraryStacks !== null
+        ? resolveActiveWingStackPosition(
+            wingLibraryStacks,
+            activeWingNavigation,
+          )
+        : null,
     [activeWingNavigation, wingLibraryStacks],
   );
-  const activeShelfScrollKey = formatShelfScrollKey(
-    resolvedWingPosition.depth,
-    resolvedWingPosition.activeStack.id,
-    resolvedWingPosition.activeL2ParentStackId,
-  );
+  const activeWingDepth = resolvedWingPosition?.depth ?? 1;
+  const activeWingVisibleStacks = resolvedWingPosition?.visibleStacks ?? [];
+  const activeWingIndex = resolvedWingPosition?.activeIndex ?? 0;
+  const activeShelfScrollKey =
+    resolvedWingPosition !== null
+      ? formatShelfScrollKey(
+          resolvedWingPosition.depth,
+          resolvedWingPosition.activeStack.id,
+          resolvedWingPosition.activeL2ParentStackId,
+        )
+      : "L1:reading-desk";
   const activeSavedShelfScrollTop =
     activeWingNavigation.shelfScrollPositions[activeShelfScrollKey] ?? 0;
   const prevWingStack =
-    resolvedWingPosition.visibleStacks[resolvedWingPosition.activeIndex - 1] ??
-    null;
+    resolvedWingPosition !== null
+      ? (resolvedWingPosition.visibleStacks[
+          resolvedWingPosition.activeIndex - 1
+        ] ?? null)
+      : null;
   const nextWingStack =
-    resolvedWingPosition.visibleStacks[resolvedWingPosition.activeIndex + 1] ??
-    null;
+    resolvedWingPosition !== null
+      ? (resolvedWingPosition.visibleStacks[
+          resolvedWingPosition.activeIndex + 1
+        ] ?? null)
+      : null;
   const quickRailItems = useMemo(
     () =>
-      resolvedWingPosition.visibleStacks.map((stack) => ({
-        id: stack.id,
-        code: stack.code,
-        title: stack.title,
-      })),
-    [resolvedWingPosition.visibleStacks],
+      resolvedWingPosition !== null
+        ? resolvedWingPosition.visibleStacks.map((stack) => ({
+            id: stack.id,
+            code: stack.code,
+            title: stack.title,
+          }))
+        : [],
+    [resolvedWingPosition],
   );
 
   useEffect(() => {
     if (
       hasSnapshot ||
-      !isWingKineticView ||
+      resolvedWingPosition === null ||
       !resolvedWingPosition.didFallback
     ) {
       return;
@@ -758,15 +794,7 @@ export function BookshelfPage({
       activeL2ParentStackId: resolvedWingPosition.activeL2ParentStackId,
       activeL2StackId: resolvedWingPosition.activeL2StackId,
     });
-  }, [
-    hasSnapshot,
-    isWingKineticView,
-    reconcileWingNavigation,
-    resolvedWingPosition.activeL1StackId,
-    resolvedWingPosition.activeL2ParentStackId,
-    resolvedWingPosition.activeL2StackId,
-    resolvedWingPosition.didFallback,
-  ]);
+  }, [hasSnapshot, reconcileWingNavigation, resolvedWingPosition]);
 
   useEffect(() => {
     if (typeof window.matchMedia !== "function") {
@@ -783,12 +811,16 @@ export function BookshelfPage({
   }, []);
 
   const entranceQuickResume = useMemo(
-    () => resolveEntranceQuickResume(seriesItems, activeRoots),
-    [activeRoots, seriesItems],
+    () =>
+      isEntranceView
+        ? resolveEntranceQuickResume(seriesItems, activeRoots)
+        : null,
+    [activeRoots, isEntranceView, seriesItems],
   );
   const wingGateItems = useMemo(
-    () => buildLibraryWingGateItems(activeRoots, seriesItems),
-    [activeRoots, seriesItems],
+    () =>
+      isEntranceView ? buildLibraryWingGateItems(activeRoots, seriesItems) : [],
+    [activeRoots, isEntranceView, seriesItems],
   );
   const pendingViewportVolumeIds = useMemo(() => {
     if (!isBranchA) {
@@ -811,7 +843,7 @@ export function BookshelfPage({
       }
       return Array.from(ids);
     }
-    if (isWingKineticView) {
+    if (resolvedWingPosition !== null) {
       return collectPendingVolumeIdsForActiveStack(
         resolvedWingPosition.activeStack,
       );
@@ -824,15 +856,15 @@ export function BookshelfPage({
     displayedSeriesItems,
     entranceQuickResume,
     isBranchA,
-    isWingKineticView,
-    resolvedWingPosition.activeStack,
+    resolvedWingPosition,
     wingGateItems,
   ]);
-  const viewportScanKey = isWingKineticView
-    ? `wing:${activeViewMode.rootFolderId}:L${resolvedWingPosition.depth}:${resolvedWingPosition.activeStack.id}:${activeSortOrder}:${activeVisibleWindowKey}`
-    : activeViewMode.kind === "wing"
-      ? `wing:${activeViewMode.rootFolderId}`
-      : activeViewMode.kind;
+  const viewportScanKey =
+    resolvedWingPosition !== null
+      ? `wing:${activeWingRootFolderId}:L${resolvedWingPosition.depth}:${resolvedWingPosition.activeStack.id}:${activeSortOrder}:${activeVisibleWindowKey}`
+      : activeViewMode.kind === "wing"
+        ? `wing:${activeViewMode.rootFolderId}`
+        : activeViewMode.kind;
 
   useViewportVolumeObserver({
     containerRef: mainRef,
@@ -1228,42 +1260,43 @@ export function BookshelfPage({
   );
 
   const handleReturnToEntrance = useCallback(() => {
+    pendingEntranceScrollRestoreRef.current = true;
     setSnapshotViewMode(undefined);
     setSnapshotWingNavigation(undefined);
     setSnapshotAppliedFilter(undefined);
     setSnapshotSearchDraftFilter(undefined);
     returnToEntrance();
-    window.scrollTo(0, useBookshelfUiStateStore.getState().entranceScrollY);
   }, [returnToEntrance]);
+
+  useLayoutEffect(() => {
+    if (!isEntranceView || !pendingEntranceScrollRestoreRef.current) {
+      return;
+    }
+    pendingEntranceScrollRestoreRef.current = false;
+    window.scrollTo(0, useBookshelfUiStateStore.getState().entranceScrollY);
+  }, [isEntranceView]);
 
   const handleSelectStack = useCallback(
     (stackId: string) => {
       setSnapshotWingNavigation(undefined);
-      if (resolvedWingPosition.depth === 2) {
+      if (activeWingDepth === 2) {
         selectL2Stack(stackId);
         return;
       }
       selectL1Stack(stackId as LibraryL1StackId);
     },
-    [resolvedWingPosition.depth, selectL1Stack, selectL2Stack],
+    [activeWingDepth, selectL1Stack, selectL2Stack],
   );
 
   const handleStepStack = useCallback(
     (delta: -1 | 1) => {
-      const nextStack =
-        resolvedWingPosition.visibleStacks[
-          resolvedWingPosition.activeIndex + delta
-        ];
+      const nextStack = activeWingVisibleStacks[activeWingIndex + delta];
       if (nextStack === undefined) {
         return;
       }
       handleSelectStack(nextStack.id);
     },
-    [
-      handleSelectStack,
-      resolvedWingPosition.activeIndex,
-      resolvedWingPosition.visibleStacks,
-    ],
+    [activeWingIndex, activeWingVisibleStacks, handleSelectStack],
   );
 
   const handleStepPrevStack = useCallback(() => {
@@ -1768,16 +1801,16 @@ export function BookshelfPage({
   const canReturnToEntrance = isBranchA && activeViewMode.kind !== "entrance";
 
   const handleLayerBack = useCallback(() => {
-    if (isWingKineticView && resolvedWingPosition.depth === 2) {
+    if (isWingKineticView && activeWingDepth === 2) {
       handleRiseToL1();
       return;
     }
     handleReturnToEntrance();
   }, [
+    activeWingDepth,
     handleReturnToEntrance,
     handleRiseToL1,
     isWingKineticView,
-    resolvedWingPosition.depth,
   ]);
 
   useEffect(() => {
@@ -1950,9 +1983,18 @@ export function BookshelfPage({
     ? searchButtonRef
     : smartEditOrigin === "manager"
       ? manageButtonRef
-      : isWingKineticView && resolvedWingPosition.depth === 2
+      : isWingKineticView && activeWingDepth === 2
         ? upLevelButtonRef
         : searchButtonRef;
+  const searchModalFallbackFocusRefs = useMemo<
+    readonly RefObject<HTMLElement | null>[] | undefined
+  >(
+    () =>
+      isEditingSmartCollection && smartEditOrigin === "broken-empty"
+        ? [brokenCollectionEditButtonRef, searchModalFallbackFocusRef]
+        : undefined,
+    [isEditingSmartCollection, searchModalFallbackFocusRef, smartEditOrigin],
+  );
 
   const rootStyle = {
     "--wing-accent": currentThemeMeta.accentColor,
@@ -1987,7 +2029,7 @@ export function BookshelfPage({
           onSyncDrive={handleSyncDrive}
           onOpenSettings={handleOpenSettings}
         />
-        {isWingKineticView && (
+        {resolvedWingPosition !== null && (
           <LibraryBreadcrumbBar
             mode="wing"
             wingIcon={activeWingIcon}
@@ -2125,7 +2167,7 @@ export function BookshelfPage({
             />
           )}
 
-          {isWingKineticView && (
+          {resolvedWingPosition !== null && (
             <>
               <LibraryNeighborNavBar
                 prevTitle={prevWingStack?.title ?? null}
@@ -2331,6 +2373,7 @@ export function BookshelfPage({
         matchedItems={previewSeriesItems}
         totalSeriesCount={seriesItems.length}
         fallbackFocusRef={searchModalFallbackFocusRef}
+        fallbackFocusRefs={searchModalFallbackFocusRefs}
         editingSmartCollection={editingSmartCollection}
         isSavingSmartCollection={isSavingCollection}
         smartCollectionErrorMessage={smartCollectionErrorMessage}

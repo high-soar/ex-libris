@@ -203,6 +203,7 @@ export function BookshelfSearchModal({
   matchedItems,
   totalSeriesCount,
   fallbackFocusRef,
+  fallbackFocusRefs,
   editingSmartCollection = null,
   isSavingSmartCollection = false,
   smartCollectionErrorMessage = null,
@@ -223,7 +224,12 @@ export function BookshelfSearchModal({
   const [smartNameInput, setSmartNameInput] = useState<string>("");
   const [localSmartError, setLocalSmartError] = useState<string | null>(null);
 
-  useModalFocusTrap({ isOpen, containerRef: dialogRef, fallbackFocusRef });
+  useModalFocusTrap({
+    isOpen,
+    containerRef: dialogRef,
+    fallbackFocusRef,
+    fallbackFocusRefs,
+  });
 
   const editingSmartId = editingSmartCollection?.id ?? null;
   const prevEditingSmartIdRef = useRef<string | null>(editingSmartId);
@@ -570,7 +576,7 @@ export function BookshelfSearchModal({
                   className="rounded-lg border border-indigo-400/30 bg-indigo-500/10 px-3 py-2 text-center text-xs text-indigo-200"
                 >
                   {isEditMode
-                    ? `他 ${overflowCount} 件の結果があります。「スマート棚を更新」してピル選択すると本棚で全件確認できます`
+                    ? `他 ${overflowCount} 件の結果があります。「スマート棚を更新」してマイ書架／ピル選択すると本棚で全件確認できます`
                     : `他 ${overflowCount} 件の結果があります。「本棚に適用」で全件確認できます`}
                 </p>
               )}

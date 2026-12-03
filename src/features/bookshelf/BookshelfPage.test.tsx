@@ -69,6 +69,7 @@ import type { DriveSyncEngine } from "../../providers/gdrive/types";
 import * as bookshelfSearchEngineModule from "../../shared/bookshelf/bookshelfSearchEngine";
 import { EMPTY_BOOKSHELF_FILTER_CRITERIA } from "../../shared/bookshelf/bookshelfSearchEngine";
 import * as collectionEvaluationModule from "../../shared/bookshelf/collectionEvaluation";
+import { serializeSmartFilterJson } from "../../shared/bookshelf/collectionFilterCodec";
 import * as libraryStackModelModule from "../../shared/bookshelf/libraryStackModel";
 import * as bookshelfViewModelModule from "./bookshelfViewModel";
 import * as BookPulloutPreviewModalModule from "./BookPulloutPreviewModal";
@@ -3423,6 +3424,9 @@ describe("BookshelfPage", () => {
 
     // 4. 更新された publisher / label / tags で検索ヒットする
     act(() => {
+      getLatestHeaderProps().onOpenSearch?.();
+    });
+    act(() => {
       getLatestSearchModalProps().onChangeCriteria({
         query: "新出版社 新レーベル",
         rootFolderId: null,
@@ -5363,7 +5367,7 @@ describe("BookshelfPage", () => {
           c.id === id
             ? {
                 ...c,
-                smartFilterJson: JSON.stringify(filter),
+                smartFilterJson: serializeSmartFilterJson(filter),
                 updatedAt: 2000,
               }
             : c,
@@ -5732,7 +5736,8 @@ describe("BookshelfPage", () => {
     });
     expect(buildIndexSpy).toHaveBeenCalledTimes(1);
     expect(filterByCollectionSpy).toHaveBeenCalledTimes(1);
-    expect(searchAndSortSpy).not.toHaveBeenCalled();
+    // filterSeriesByCollectionAndCriteria 内部の 1 回のみ（previewSeriesItems の重複評価は抑止）
+    expect(searchAndSortSpy).toHaveBeenCalledTimes(1);
     expect(buildWingStacksSpy).not.toHaveBeenCalled();
     expect(quickResumeSpy).not.toHaveBeenCalled();
     expect(wingGateItemsSpy).not.toHaveBeenCalled();
