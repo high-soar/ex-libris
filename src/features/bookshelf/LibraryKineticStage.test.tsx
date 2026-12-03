@@ -1162,4 +1162,147 @@ describe("LibraryKineticStage", () => {
     );
     expect(onConsumeWarpScroll).not.toHaveBeenCalled();
   });
+
+  it("初回マウント時に実寸viewportSizeがDOMへコミットされてから深部ワープおよびsavedScrollTop復元が適用されること (AC-BS-29, AC-BS-34)", () => {
+    const renderedTotalHeights: number[] = [];
+    let latestTotalHeightPx = 0;
+
+    vi.spyOn(
+      VirtualBookShelfTiersModule,
+      "VirtualBookShelfTiers",
+    ).mockImplementation((props) => {
+      renderedTotalHeights.push(props.virtualWindow.totalHeightPx);
+      latestTotalHeightPx = props.virtualWindow.totalHeightPx;
+      const visibleItems = props.items.slice(
+        props.virtualWindow.visibleItemStartIndex,
+        props.virtualWindow.visibleItemEndIndex + 1,
+      );
+      return (
+        <div
+          data-testid="virtual-book-shelf"
+          style={{ height: props.virtualWindow.totalHeightPx }}
+        >
+          {visibleItems.map((item) => (
+            <button
+              key={item.seriesId}
+              type="button"
+              data-testid="shelf-book-tile"
+              data-series-id={item.seriesId}
+            >
+              {item.title}
+            </button>
+          ))}
+        </div>
+      );
+    });
+    vi.spyOn(
+      LibraryDirectoryBayListModule,
+      "LibraryDirectoryBayList",
+    ).mockImplementation(() => null);
+
+    // Android 412px 相当の実寸コンテナ（フォールバック 310x520 より大）を模倣
+    const clientWidthSpy = vi
+      .spyOn(HTMLElement.prototype, "clientWidth", "get")
+      .mockReturnValue(342);
+    const clientHeightSpy = vi
+      .spyOn(HTMLElement.prototype, "clientHeight", "get")
+      .mockReturnValue(680);
+
+    const manyItems = Array.from({ length: 120 }, (_, index) => ({
+      ...(L2SubBayBooks.args!.visibleStacks![0]!.kind === "books"
+        ? L2SubBayBooks.args!.visibleStacks![0]!.items[0]!
+        : (null as never)),
+      seriesId: `s-${index}`,
+      title: `深部作品 ${index}`,
+    }));
+
+    const stacks = [
+      {
+        kind: "books" as const,
+        id: "genre:ファンタジー",
+        code: "A-01",
+        title: "ファンタジー",
+        subtitle: "120作品",
+        items: manyItems,
+        countLabel: "120 作品",
+        description: "120 作品を収録",
+        previewVolumes: [],
+      },
+    ];
+
+    let totalHeightAtWarpApply = 0;
+    const onShelfScrollTopChange = vi.fn((_scrollTop: number) => {
+      totalHeightAtWarpApply = latestTotalHeightPx;
+    });
+    const onConsumeWarpScroll = vi.fn();
+
+    const { unmount } = render(
+      <LibraryKineticStage
+        depth={2}
+        visibleStacks={stacks}
+        activeIndex={0}
+        activeShelfKey="L2:genre:genre:ファンタジー"
+        sortOrder="lastReadDesc"
+        savedScrollTop={0}
+        isTabletOrWider={false}
+        warpHighlightSeriesId="s-115"
+        pendingWarpScroll={{
+          shelfKey: "L2:genre:genre:ファンタジー",
+          seriesId: "s-115",
+          nonce: 21,
+        }}
+        onSelectStack={() => {}}
+        onStepStack={() => {}}
+        onDiveIntoSubBay={() => {}}
+        onRiseToL1={() => {}}
+        onChangeSortOrder={() => {}}
+        onSelectBook={() => {}}
+        onConsumeWarpScroll={onConsumeWarpScroll}
+        onShelfScrollTopChange={onShelfScrollTopChange}
+        onOpenManageCollections={() => {}}
+      />,
+    );
+
+    // フォールバック寸法 (310x520) -> 実寸 (342x680) への同期コミット後にワープが適用されること
+    expect(renderedTotalHeights.length).toBeGreaterThanOrEqual(2);
+    expect(renderedTotalHeights[0]).toBeLessThan(latestTotalHeightPx);
+    expect(totalHeightAtWarpApply).toBe(latestTotalHeightPx);
+    expect(onShelfScrollTopChange).toHaveBeenCalledTimes(1);
+    const targetScrollTop = onShelfScrollTopChange.mock.calls[0]![0];
+    expect(screen.getByTestId("library-active-shelf-scroll").scrollTop).toBe(
+      targetScrollTop,
+    );
+    const targetTile = screen
+      .getAllByTestId("shelf-book-tile")
+      .find((el) => el.getAttribute("data-series-id") === "s-115");
+    expect(targetTile).toBeDefined();
+    expect(targetTile).toHaveFocus();
+    expect(onConsumeWarpScroll).toHaveBeenCalledWith(21);
+    unmount();
+
+    // 高さのみフォールバック (310x520) と異なる場合 (310x700) も同期コミット後に savedScrollTop が復元されること
+    clientWidthSpy.mockReturnValue(310);
+    clientHeightSpy.mockReturnValue(700);
+    render(
+      <LibraryKineticStage
+        depth={2}
+        visibleStacks={stacks}
+        activeIndex={0}
+        activeShelfKey="L2:genre:genre:ファンタジー"
+        sortOrder="lastReadDesc"
+        savedScrollTop={3200}
+        isTabletOrWider={false}
+        onSelectStack={() => {}}
+        onStepStack={() => {}}
+        onDiveIntoSubBay={() => {}}
+        onRiseToL1={() => {}}
+        onChangeSortOrder={() => {}}
+        onSelectBook={() => {}}
+        onOpenManageCollections={() => {}}
+      />,
+    );
+    expect(screen.getByTestId("library-active-shelf-scroll").scrollTop).toBe(
+      3200,
+    );
+  });
 });

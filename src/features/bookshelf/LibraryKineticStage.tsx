@@ -143,6 +143,13 @@ function measureShelfViewportSize(
   return getFallbackShelfViewportSize(isTabletOrWider);
 }
 
+function isSameShelfViewportSize(
+  a: ShelfViewportSize,
+  b: ShelfViewportSize,
+): boolean {
+  return a.widthPx === b.widthPx && a.heightPx === b.heightPx;
+}
+
 function ActiveStackHeader({
   stack,
   countLabel,
@@ -513,9 +520,7 @@ export function LibraryKineticStage({
         resolvedIsTabletOrWider,
       );
       setViewportSize((prev) =>
-        prev.widthPx === nextSize.widthPx && prev.heightPx === nextSize.heightPx
-          ? prev
-          : nextSize,
+        isSameShelfViewportSize(prev, nextSize) ? prev : nextSize,
       );
     };
     syncViewportSize();
@@ -534,6 +539,13 @@ export function LibraryKineticStage({
     if (container === null) {
       return;
     }
+    const measuredSize = measureShelfViewportSize(
+      container,
+      resolvedIsTabletOrWider,
+    );
+    if (!isSameShelfViewportSize(measuredSize, viewportSize)) {
+      return;
+    }
     const lastReported = lastReportedScrollRef.current;
     if (
       lastReported !== null &&
@@ -545,7 +557,12 @@ export function LibraryKineticStage({
     lastReportedScrollRef.current = null;
     container.scrollTop = savedScrollTop;
     setScrollTop(savedScrollTop);
-  }, [resolvedActiveShelfKey, savedScrollTop]);
+  }, [
+    resolvedActiveShelfKey,
+    resolvedIsTabletOrWider,
+    savedScrollTop,
+    viewportSize,
+  ]);
 
   const activeBooksStack =
     activeStack !== undefined && activeStack.kind === "books"
@@ -575,6 +592,9 @@ export function LibraryKineticStage({
       container,
       resolvedIsTabletOrWider,
     );
+    if (!isSameShelfViewportSize(measuredSize, viewportSize)) {
+      return;
+    }
     const columns = resolveBookShelfColumns(measuredSize.widthPx);
     const tierHeightPx = computeBookShelfTierHeightPx(
       measuredSize.widthPx,
@@ -602,6 +622,7 @@ export function LibraryKineticStage({
     pendingWarpScroll,
     resolvedActiveShelfKey,
     resolvedIsTabletOrWider,
+    viewportSize,
   ]);
 
   const activeVirtualWindow = useMemo<VirtualShelfWindow | null>(() => {
