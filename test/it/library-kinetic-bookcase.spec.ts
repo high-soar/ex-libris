@@ -478,6 +478,25 @@ async function setCoverExtractionAutoRun(
 }
 
 async function waitForStageAnimationsSettled(page: Page): Promise<void> {
+  await page.evaluate(async () => {
+    const stage = document.querySelector(
+      '[data-testid="library-kinetic-stage"]',
+    );
+    if (!stage || typeof stage.getAnimations !== "function") {
+      return;
+    }
+    for (let pass = 0; pass < 5; pass += 1) {
+      const running = stage
+        .getAnimations({ subtree: true })
+        .filter((anim) => anim.playState === "running");
+      if (running.length === 0) {
+        return;
+      }
+      await Promise.all(
+        running.map((anim) => anim.finished.catch(() => undefined)),
+      );
+    }
+  });
   await expect
     .poll(
       async () =>
@@ -492,7 +511,7 @@ async function waitForStageAnimationsSettled(page: Page): Promise<void> {
             .getAnimations({ subtree: true })
             .filter((anim) => anim.playState === "running").length;
         }),
-      { timeout: 5_000 },
+      { timeout: 15_000, intervals: [250, 500, 500] },
     )
     .toBe(0);
 }
