@@ -231,6 +231,7 @@ const meta: Meta<typeof BookshelfSearchModal> = {
     onApplyToBookshelf: () => {},
     onOpenDetail: () => {},
     onQuickRead: () => {},
+    onWarpToShelf: () => {},
     onClose: () => {},
   },
 };

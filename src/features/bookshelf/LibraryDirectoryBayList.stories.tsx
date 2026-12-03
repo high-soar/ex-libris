@@ -172,3 +172,60 @@ export const EmptyFilteredDirectory: Story = {
     hasActiveFilter: true,
   },
 };
+
+const MANY_AUTHOR_SUB_BAYS: readonly LibrarySubBayItem[] = Array.from(
+  { length: 8 },
+  (_, index) => ({
+    kind: "books",
+    id: `author:著者${index + 1}`,
+    code: `C-${String(index + 1).padStart(2, "0")}`,
+    title: `サンプル著者 ${index + 1}`,
+    subtitle: `著者「サンプル著者 ${index + 1}」の作品`,
+    items: [],
+    countLabel: `${(index + 1) * 2} 作品`,
+    description: `${(index + 1) * 2} 作品を収録`,
+    previewVolumes: [
+      makePreviewVolume(`va-${index + 1}`, `代表作 ${index + 1}`, "pending"),
+    ],
+  }),
+);
+
+/** 1列仮想化（木製棚板付き・先頭2段のみマウント） */
+export const VirtualizedSingleColumn: Story = {
+  name: "1列仮想化（木製棚板）",
+  args: {
+    stackId: "author",
+    subBays: MANY_AUTHOR_SUB_BAYS,
+    virtualWindow: {
+      columns: 1,
+      tierCount: 8,
+      tierHeightPx: 112,
+      startTier: 1,
+      endTier: 3,
+      offsetTopPx: 112,
+      totalHeightPx: 8 * 112 + 16,
+      visibleItemStartIndex: 1,
+      visibleItemEndIndex: 3,
+    },
+  },
+};
+
+/** 2列仮想化（タブレット向け・木製棚板付き） */
+export const VirtualizedTwoColumns: Story = {
+  name: "2列仮想化（木製棚板）",
+  args: {
+    stackId: "author",
+    subBays: MANY_AUTHOR_SUB_BAYS,
+    virtualWindow: {
+      columns: 2,
+      tierCount: 4,
+      tierHeightPx: 112,
+      startTier: 0,
+      endTier: 2,
+      offsetTopPx: 0,
+      totalHeightPx: 4 * 112 + 16,
+      visibleItemStartIndex: 0,
+      visibleItemEndIndex: 5,
+    },
+  },
+};

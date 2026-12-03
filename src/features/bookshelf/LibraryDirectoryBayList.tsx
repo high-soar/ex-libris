@@ -3,11 +3,13 @@ import type {
   LibraryL1StackId,
   LibrarySubBayItem,
 } from "../../shared/bookshelf/libraryStackModel";
+import type { VirtualShelfWindow } from "../../shared/bookshelf/virtualShelfMath";
 import { CoverThumbnail } from "../../shared/ui/CoverThumbnail";
 
 export interface LibraryDirectoryBayListProps {
   readonly stackId: LibraryL1StackId;
   readonly subBays: readonly LibrarySubBayItem[];
+  readonly virtualWindow?: VirtualShelfWindow;
   readonly observeCovers?: boolean;
   readonly hasActiveFilter?: boolean;
   readonly onSelectSubBay: (l2StackId: string) => void;

@@ -698,4 +698,75 @@ describe("BookshelfSearchModal", () => {
     fireEvent.keyDown(input, { key: "Enter", isComposing: false });
     expect(blurSpy).toHaveBeenCalledTimes(1);
   });
+
+  it("通常検索モードで各結果行に配架ロケーションと「棚へ →」ボタンを表示し、押下で SearchWarpTarget を通知すること (AC-BS-34)", async () => {
+    const user = userEvent.setup();
+    const onWarpToShelf = vi.fn();
+
+    render(<Default onWarpToShelf={onWarpToShelf} />);
+
+    const items = screen.getAllByTestId("bookshelf-search-result-item");
+    expect(items).toHaveLength(3);
+
+    // ダンジョン飯（ファンタジー館 / 先頭タグ ファンタジー）
+    expect(
+      within(items[0]!).getByTestId("bookshelf-search-result-location"),
+    ).toHaveTextContent("✨ ファンタジー館 › ジャンル書架 › ファンタジー");
+
+    const warpButton = within(items[0]!).getByTestId(
+      "bookshelf-search-warp-shelf",
+    );
+    expect(warpButton).toHaveTextContent("棚へ →");
+    expect(warpButton).not.toBeDisabled();
+
+    await user.click(warpButton);
+    expect(onWarpToShelf).toHaveBeenCalledTimes(1);
+    expect(onWarpToShelf).toHaveBeenCalledWith({
+      wingRootFolderId: "root-fantasy",
+      wingIcon: "✨",
+      wingName: "ファンタジー館",
+      l1StackId: "genre",
+      l1Title: "ジャンル書架",
+      l2StackId: "genre:ファンタジー",
+      l2Title: "ファンタジー",
+      seriesId: "series-dungeon",
+      locationLabel: "✨ ファンタジー館 › ジャンル書架 › ファンタジー",
+    });
+  });
+
+  it("スマート棚編集モード・onWarpToShelf未指定・所属館不在時は「棚へ →」ボタンを非表示にし、保存中は非活性化すること (AC-BS-34)", () => {
+    // 1. スマート棚編集モードではロケーションは表示するが「棚へ →」ボタンは非表示
+    const { unmount: unmountEdit } = render(
+      <EditingSmartCollection onWarpToShelf={vi.fn()} />,
+    );
+    expect(
+      screen.getByTestId("bookshelf-search-result-location"),
+    ).toHaveTextContent("✨ ファンタジー館 › ジャンル書架 › ファンタジー");
+    expect(screen.queryByTestId("bookshelf-search-warp-shelf")).toBeNull();
+    unmountEdit();
+
+    // 2. onWarpToShelf 未指定時はロケーションのみ表示し「棚へ →」ボタンは非表示
+    const { unmount: unmountNoHandler } = render(
+      <Default onWarpToShelf={undefined} />,
+    );
+    expect(
+      screen.getAllByTestId("bookshelf-search-result-location"),
+    ).toHaveLength(3);
+    expect(screen.queryByTestId("bookshelf-search-warp-shelf")).toBeNull();
+    unmountNoHandler();
+
+    // 3. activeRoots が空（resolveSearchWarpTarget === null）時はロケーション・ボタンともに非表示
+    const { unmount: unmountNoRoot } = render(
+      <Default activeRoots={[]} onWarpToShelf={vi.fn()} />,
+    );
+    expect(screen.queryByTestId("bookshelf-search-result-location")).toBeNull();
+    expect(screen.queryByTestId("bookshelf-search-warp-shelf")).toBeNull();
+    unmountNoRoot();
+
+    // 4. 通常モードで isSavingSmartCollection=true の場合は「棚へ →」ボタンも disabled
+    render(<Default isSavingSmartCollection={true} onWarpToShelf={vi.fn()} />);
+    for (const btn of screen.getAllByTestId("bookshelf-search-warp-shelf")) {
+      expect(btn).toBeDisabled();
+    }
+  });
 });

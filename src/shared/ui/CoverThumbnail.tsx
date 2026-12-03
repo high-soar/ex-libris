@@ -1,11 +1,14 @@
 import { type ReactNode, useEffect, useState } from "react";
 import type { CoverStatus } from "../../storage/types";
 
+export type CoverThumbnailVariant = "default" | "shelf-tile";
+
 export interface CoverThumbnailProps {
   readonly coverBlob: Blob | null;
   readonly coverStatus: CoverStatus;
   readonly title: string;
   readonly badgeText?: string;
+  readonly variant?: CoverThumbnailVariant;
 }
 
 export function CoverThumbnail({

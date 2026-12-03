@@ -15,6 +15,7 @@ import {
   COLLECTION_NAME_MAX_LENGTH,
   validateCollectionName,
 } from "../../shared/bookshelf/collectionFilterCodec";
+import type { SearchWarpTarget } from "../../shared/bookshelf/searchWarpResolver";
 import { formatWingChipLabel } from "../../shared/bookshelf/wingTheme";
 import { useModalFocusTrap } from "../../shared/ui/useModalFocusTrap";
 import type {
@@ -48,6 +49,7 @@ export interface BookshelfSearchModalProps {
   readonly onClearSmartCollectionError?: () => void;
   readonly onOpenDetail: (seriesId: string) => void;
   readonly onQuickRead: (seriesId: string, volumeId: string) => void;
+  readonly onWarpToShelf?: (target: SearchWarpTarget) => void;
   readonly onClose: () => void;
 }
 
