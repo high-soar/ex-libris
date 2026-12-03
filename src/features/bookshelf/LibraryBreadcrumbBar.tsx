@@ -1,5 +1,22 @@
 import type { ReactNode, RefObject } from "react";
 
+export interface BreadcrumbScrollOverflowState {
+  readonly hasLeftOverflow: boolean;
+  readonly hasRightOverflow: boolean;
+}
+
+export function computeBreadcrumbScrollOverflow(_metrics: {
+  readonly scrollLeft: number;
+  readonly clientWidth: number;
+  readonly scrollWidth: number;
+}): BreadcrumbScrollOverflowState {
+  void _metrics;
+  return {
+    hasLeftOverflow: false,
+    hasRightOverflow: false,
+  };
+}
+
 export interface LibraryBreadcrumbBarProps {
   readonly mode: "wing" | "all-filtered";
   readonly wingIcon?: string;

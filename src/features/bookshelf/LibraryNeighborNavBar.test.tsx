@@ -22,7 +22,7 @@ describe("LibraryNeighborNavBar", () => {
     expect(prevButton).toHaveTextContent("‹");
     expect(prevButton).toHaveTextContent("閲覧デスク");
     expect(nextButton).toBeEnabled();
-    expect(nextButton).toHaveTextContent("タイトル五十音書架");
+    expect(nextButton).toHaveTextContent("ジャンル書架");
     expect(nextButton).toHaveTextContent("›");
     unmountMiddle();
 
@@ -33,7 +33,7 @@ describe("LibraryNeighborNavBar", () => {
     );
     expect(screen.getByTestId("neighbor-nav-next")).toBeEnabled();
     expect(screen.getByTestId("neighbor-nav-next")).toHaveTextContent(
-      "ジャンル書架",
+      "タイトル五十音書架",
     );
     unmountFirst();
 

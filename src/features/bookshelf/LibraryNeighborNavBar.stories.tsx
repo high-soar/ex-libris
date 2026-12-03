@@ -16,7 +16,7 @@ const meta: Meta<typeof LibraryNeighborNavBar> = {
   ],
   args: {
     prevTitle: "閲覧デスク",
-    nextTitle: "タイトル五十音書架",
+    nextTitle: "ジャンル書架",
     onStepPrev: () => {},
     onStepNext: () => {},
   },
@@ -35,7 +35,7 @@ export const FirstStack: Story = {
   name: "左端到達",
   args: {
     prevTitle: null,
-    nextTitle: "ジャンル書架",
+    nextTitle: "タイトル五十音書架",
   },
 };
 

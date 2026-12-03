@@ -19,9 +19,12 @@ describe("LibraryQuickRail", () => {
     expect(items).toHaveLength(6);
     expect(items[0]).toHaveAttribute("data-stack-id", "reading-desk");
     expect(items[0]).not.toHaveAttribute("aria-current");
-    expect(items[1]).toHaveAttribute("data-stack-id", "genre");
-    expect(items[1]).toHaveAttribute("aria-current", "true");
-    expect(items[1]).toHaveTextContent("ジャンル書架");
+    expect(items[1]).toHaveAttribute("data-stack-id", "title-kana");
+    expect(items[1]).toHaveTextContent("タイトル五十音書架");
+    expect(items[1]).not.toHaveAttribute("aria-current");
+    expect(items[2]).toHaveAttribute("data-stack-id", "genre");
+    expect(items[2]).toHaveAttribute("aria-current", "true");
+    expect(items[2]).toHaveTextContent("ジャンル書架");
     unmount();
 
     render(<L2SubBays />);

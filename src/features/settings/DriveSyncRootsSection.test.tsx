@@ -273,7 +273,7 @@ describe("DriveSyncRootsSection", () => {
 
     const nameInput = within(editor).getByTestId("wing-display-name-input");
     expect(nameInput).toHaveValue("少年・青年マンガ館");
-    expect(nameInput).toHaveAttribute("maxLength", "30");
+    expect(nameInput).not.toHaveAttribute("maxLength");
     expect(nameInput).toHaveAttribute(
       "placeholder",
       "自炊マンガ（完結）（未入力時はフォルダ名を使用）",
@@ -299,12 +299,16 @@ describe("DriveSyncRootsSection", () => {
       ),
     ).toHaveAttribute("aria-pressed", "true");
 
-    // 30文字超過の入力でバリデーションエラー（sync-roots-error）を表示し onSaveWingSettings を呼ばない
-    fireEvent.change(nameInput, { target: { value: "あ".repeat(31) } });
+    // 31文字以上入力しても切り詰められず、保存押下時にバリデーションエラー（sync-roots-error）を表示し onSaveWingSettings を呼ばない
+    await user.clear(nameInput);
+    await user.type(nameInput, "あ".repeat(31));
+    expect(nameInput).toHaveValue("あ".repeat(31));
     await user.click(within(editor).getByTestId("save-wing-settings-button"));
     const validationAlert = screen.getByTestId("sync-roots-error");
     expect(validationAlert).toHaveAttribute("role", "alert");
-    expect(validationAlert).toHaveTextContent("30文字以内");
+    expect(validationAlert).toHaveTextContent(
+      "館表示名は30文字以内で入力してください。",
+    );
     expect(onSaveWingSettings).not.toHaveBeenCalled();
 
     // 入力修正でバリデーションエラーがクリアされ、アイコン・照明変更後に保存が実行される

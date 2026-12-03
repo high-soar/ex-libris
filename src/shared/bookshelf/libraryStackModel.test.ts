@@ -188,7 +188,7 @@ describe("libraryStackModel", () => {
       }
 
       const titleKana = stacks[1] as LibraryDirectoryStack;
-      expect(titleKana.code).toBe("AISLE-B");
+      expect(titleKana.code).toBe("AISLE-A");
       expect(titleKana.children.map((c) => c.id)).toEqual(["kana:wa"]);
       expect(titleKana.children[0]).toMatchObject({
         code: "わ行",
@@ -318,16 +318,27 @@ describe("libraryStackModel", () => {
 
       expect(stacks.map((s) => s.id)).toEqual([
         "reading-desk",
-        "genre",
         "title-kana",
+        "genre",
         "author",
         "label",
         "my-shelves",
       ]);
 
+      // タイトル五十音: 1件以上の行のみ定義順（あ行・さ行・た行・は行・英数・その他）
+      const titleKana = stacks[1] as LibraryDirectoryStack;
+      expect(titleKana.code).toBe("AISLE-A");
+      expect(titleKana.children.map((c) => c.id)).toEqual([
+        "kana:a",
+        "kana:sa",
+        "kana:ta",
+        "kana:ha",
+        "kana:other",
+      ]);
+
       // ジャンル: ファンタジー(4) → グルメ(1)・青春(1)・冒険(1) は五十音昇順（グルメ < 青春 < 冒険）
-      const genre = stacks[1] as LibraryDirectoryStack;
-      expect(genre.code).toBe("AISLE-A");
+      const genre = stacks[2] as LibraryDirectoryStack;
+      expect(genre.code).toBe("AISLE-B");
       expect(genre.children.map((c) => c.id)).toEqual([
         "genre:ファンタジー",
         "genre:グルメ",
@@ -341,16 +352,6 @@ describe("libraryStackModel", () => {
         "s-1",
         "s-6",
         "s-2",
-      ]);
-
-      // タイトル五十音: 1件以上の行のみ定義順（あ行・さ行・た行・は行・英数・その他）
-      const titleKana = stacks[2] as LibraryDirectoryStack;
-      expect(titleKana.children.map((c) => c.id)).toEqual([
-        "kana:a",
-        "kana:sa",
-        "kana:ta",
-        "kana:ha",
-        "kana:other",
       ]);
 
       // 著者別: 九井諒子(2) が先頭、続いて1作品群が五十音昇順、共著重複配架・空白/作品内重複排除
@@ -598,7 +599,7 @@ describe("libraryStackModel", () => {
         appliedFilter: EMPTY_BOOKSHELF_FILTER_CRITERIA,
         sortOrder: "lastReadDesc",
       });
-      // reading-desk(0), genre(1), title-kana(2), my-shelves(3)
+      // reading-desk(0), title-kana(1), genre(2), my-shelves(3)
 
       // 1. L1 正常解決
       const l1Hit = resolveActiveWingStackPosition(stacks, {
@@ -607,7 +608,7 @@ describe("libraryStackModel", () => {
         activeL2StackId: null,
       });
       expect(l1Hit.depth).toBe(1);
-      expect(l1Hit.activeIndex).toBe(1);
+      expect(l1Hit.activeIndex).toBe(2);
       expect(l1Hit.activeStack.id).toBe("genre");
       expect(l1Hit.didFallback).toBe(false);
 
@@ -642,7 +643,7 @@ describe("libraryStackModel", () => {
         activeL2StackId: "genre:消滅タグ",
       });
       expect(l2Missing.depth).toBe(1);
-      expect(l2Missing.activeIndex).toBe(1);
+      expect(l2Missing.activeIndex).toBe(2);
       expect(l2Missing.activeL1StackId).toBe("genre");
       expect(l2Missing.activeL2ParentStackId).toBeNull();
       expect(l2Missing.activeL2StackId).toBeNull();
