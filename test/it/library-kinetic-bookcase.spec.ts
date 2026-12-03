@@ -520,6 +520,10 @@ async function waitForStageAnimationsSettled(page: Page): Promise<void> {
 }
 
 test.describe("SCN-11: 90°回転集密書架・左右 2 分割ナビ・階層ダイブ（L1 ↔ L2）・往復復元・正面書架限定表紙抽出結合検証", () => {
+  test.beforeEach(() => {
+    test.setTimeout(60_000);
+  });
+
   test("(1) 館入室時の 6 種 L1 大書架生成（メタデータ 0 件館での 3 書架自動非表示＆マイ書架 0 件案内、メタデータあり館での全 6 書架表示＆L2 並び順）", async ({
     page,
   }) => {
@@ -1162,7 +1166,7 @@ test.describe("SCN-11: 90°回転集密書架・左右 2 分割ナビ・階層�
     });
     expect(targetScrollTop).toBeGreaterThan(100);
 
-    // 2. TR-01 (SCR-02) → TR-05 戻りで L1/L2 パス＆棚内スクロール復元（スクロール位置を保持したまま s-fan-05 を選択）
+    // 2. TR-01 (SCR-02) → TR-05 戻り（ボタン＆popstate）で L1/L2 パス＆棚内スクロール復元（スクロール位置を保持したまま s-fan-05 を選択）
     await openDetailFromShelfTile(
       page,
       page.locator(
@@ -1182,7 +1186,20 @@ test.describe("SCN-11: 90°回転集密書架・左右 2 分割ナビ・階層�
       .poll(async () => shelfScroll.evaluate((el) => Math.round(el.scrollTop)))
       .toBeGreaterThanOrEqual(targetScrollTop - 10);
 
-    // 3. TR-02b (SCR-03) → TR-08 戻りで L1/L2 パス＆棚内スクロール復元
+    await page.goForward();
+    await expect(page).toHaveURL(/\/series\/s-fan-05$/);
+    await page.goBack();
+    await expect(page).toHaveURL(/\/$/);
+    await expect(stage).toHaveAttribute("data-layer-depth", "2");
+    await expect(stage).toHaveAttribute(
+      "data-active-stack-id",
+      "genre:ファンタジー",
+    );
+    await expect
+      .poll(async () => shelfScroll.evaluate((el) => Math.round(el.scrollTop)))
+      .toBeGreaterThanOrEqual(targetScrollTop - 10);
+
+    // 3. TR-02b (SCR-03) → TR-08 戻り（Escape＆popstate）で L1/L2 パス＆棚内スクロール復元
     await quickReadFromShelfTile(
       page,
       page.locator(
@@ -1207,10 +1224,41 @@ test.describe("SCN-11: 90°回転集密書架・左右 2 分割ナビ・階層�
       .poll(async () => shelfScroll.evaluate((el) => Math.round(el.scrollTop)))
       .toBeGreaterThanOrEqual(targetScrollTop - 10);
 
-    // 4. TR-03 (SCR-04) → TR-09 戻りで L1/L2 パス＆棚内スクロール復元
+    await page.goForward();
+    await expect(page).toHaveURL(/\/read\/volume\/v-fan-05$/);
+    await expect(page.getByTestId("reader-canvas")).toHaveAttribute(
+      "data-rendered-page",
+      "0",
+      { timeout: 15_000 },
+    );
+    await page.goBack();
+    await expect(page).toHaveURL(/\/$/);
+    await expect(stage).toHaveAttribute("data-layer-depth", "2");
+    await expect(stage).toHaveAttribute(
+      "data-active-stack-id",
+      "genre:ファンタジー",
+    );
+    await expect
+      .poll(async () => shelfScroll.evaluate((el) => Math.round(el.scrollTop)))
+      .toBeGreaterThanOrEqual(targetScrollTop - 10);
+
+    // 4. TR-03 (SCR-04) → TR-09 戻り（ボタン＆popstate）で L1/L2 パス＆棚内スクロール復元
     await page.getByTestId("header-settings-button").click();
     await expect(page).toHaveURL(/\/settings$/);
     await page.getByTestId("settings-back-button").click();
+    await expect(page).toHaveURL(/\/$/);
+    await expect(stage).toHaveAttribute("data-layer-depth", "2");
+    await expect(stage).toHaveAttribute(
+      "data-active-stack-id",
+      "genre:ファンタジー",
+    );
+    await expect
+      .poll(async () => shelfScroll.evaluate((el) => Math.round(el.scrollTop)))
+      .toBeGreaterThanOrEqual(targetScrollTop - 10);
+
+    await page.goForward();
+    await expect(page).toHaveURL(/\/settings$/);
+    await page.goBack();
     await expect(page).toHaveURL(/\/$/);
     await expect(stage).toHaveAttribute("data-layer-depth", "2");
     await expect(stage).toHaveAttribute(
@@ -1276,9 +1324,10 @@ test.describe("SCN-11: 90°回転集密書架・左右 2 分割ナビ・階層�
     );
     await expect(page).toHaveURL(/\/series\/s-sf-only$/);
     await page.getByTestId("series-open-metadata-edit-button").click();
+    await expect(page.getByTestId("series-metadata-edit-modal")).toBeVisible();
     await page.getByTestId("metadata-edit-tags-input").fill("");
     await page.getByTestId("metadata-edit-submit-button").click();
-    await expect(page.getByTestId("metadata-edit-modal")).toHaveCount(0);
+    await expect(page.getByTestId("series-metadata-edit-modal")).toHaveCount(0);
     await page.getByTestId("series-detail-back-button").click();
     await expect(page).toHaveURL(/\/$/);
     await expect(stage).toHaveAttribute("data-layer-depth", "1");
@@ -1308,9 +1357,10 @@ test.describe("SCN-11: 90°回転集密書架・左右 2 分割ナビ・階層�
     );
     await expect(page).toHaveURL(/\/series\/s-sf-only$/);
     await page.getByTestId("series-open-metadata-edit-button").click();
+    await expect(page.getByTestId("series-metadata-edit-modal")).toBeVisible();
     await page.getByTestId("metadata-edit-label-input").fill("");
     await page.getByTestId("metadata-edit-submit-button").click();
-    await expect(page.getByTestId("metadata-edit-modal")).toHaveCount(0);
+    await expect(page.getByTestId("series-metadata-edit-modal")).toHaveCount(0);
     await page.getByTestId("series-detail-back-button").click();
     await expect(page).toHaveURL(/\/$/);
     await expect(stage).toHaveAttribute("data-layer-depth", "1");
@@ -1436,11 +1486,34 @@ test.describe("SCN-11: 90°回転集密書架・左右 2 分割ナビ・階層�
       await page.reload();
       await waitForServicesReady(page);
 
+      // IntersectionObserver による viewport-high 昇格完了を決定論的に確認するため setViewportVolumeIds をフック
+      await page.evaluate(() => {
+        const scheduler = window.__exLibrisServices?.coverExtractionScheduler;
+        if (!scheduler) {
+          throw new Error("coverExtractionScheduler is not available");
+        }
+        let latestBookshelfViewportIds: string[] = [];
+        const originalSetViewport =
+          scheduler.setViewportVolumeIds.bind(scheduler);
+        scheduler.setViewportVolumeIds = (screenKey, volumeIds) => {
+          if (screenKey === "bookshelf") {
+            latestBookshelfViewportIds = Array.from(volumeIds);
+          }
+          originalSetViewport(screenKey, volumeIds);
+        };
+        (
+          window as unknown as {
+            __getLatestBookshelfViewportIds?: () => string[];
+          }
+        ).__getLatestBookshelfViewportIds = () => latestBookshelfViewportIds;
+      });
+
       // 既定の test-harness 停止中に genre:アクション L2 へ移動して DOM 監視対象を検証
       await enterWingFromEntrance(page, "root-cov");
       await page
         .locator('[data-testid="quick-rail-item"][data-stack-id="genre"]')
         .click();
+      await waitForStageAnimationsSettled(page);
       await page
         .locator(
           '[data-testid="library-sub-bay-card"][data-l2-stack-id="genre:アクション"]',
@@ -1453,6 +1526,7 @@ test.describe("SCN-11: 90°回転集密書架・左右 2 分割ナビ・階層�
         "data-active-stack-id",
         "genre:アクション",
       );
+      await waitForStageAnimationsSettled(page);
 
       // 正面書架 (genre:アクション) のみ data-cover-volume-id が付与され、待機書架 (ミステリー / SF) は一切付与されないこと
       const activeObservedIds = await page.evaluate(() =>
@@ -1461,23 +1535,48 @@ test.describe("SCN-11: 90°回転集密書架・左右 2 分割ナビ・階層�
         ),
       );
       expect(activeObservedIds).toEqual(["v-cov-action"]);
+      await expect
+        .poll(() =>
+          page.evaluate(
+            () =>
+              (
+                window as unknown as {
+                  __getLatestBookshelfViewportIds?: () => string[];
+                }
+              ).__getLatestBookshelfViewportIds?.() ?? [],
+          ),
+        )
+        .toEqual(["v-cov-action"]);
 
       // 正面書架 v-cov-action の通信をホールドした状態で自動抽出を有効化し、最優先 (viewport-high) で通信開始されることを確認
       const actionHold = routeController.holdFile("drive-v-cov-action");
       await setCoverExtractionAutoRun(page, true);
       await actionHold.arrived;
 
-      // この時点で待機書架の v-cov-sf へ直接切替（ミステリーをスキップ）→ scanKey 変更による再走査で DOM 監視対象が v-cov-sf のみへ切替わる
+      // この時点で待機書架の v-cov-sf へ直接切替（ミステリーをスキップ）→ scanKey 変更による再走査で DOM 監視対象と viewport-high 昇格が v-cov-sf のみへ切替わる
       await page
         .locator('[data-testid="quick-rail-item"][data-stack-id="genre:SF"]')
         .click();
       await expect(stage).toHaveAttribute("data-active-stack-id", "genre:SF");
+      await waitForStageAnimationsSettled(page);
       const switchedObservedIds = await page.evaluate(() =>
         Array.from(document.querySelectorAll("[data-cover-volume-id]")).map(
           (el) => el.getAttribute("data-cover-volume-id"),
         ),
       );
       expect(switchedObservedIds).toEqual(["v-cov-sf"]);
+      await expect
+        .poll(() =>
+          page.evaluate(
+            () =>
+              (
+                window as unknown as {
+                  __getLatestBookshelfViewportIds?: () => string[];
+                }
+              ).__getLatestBookshelfViewportIds?.() ?? [],
+          ),
+        )
+        .toEqual(["v-cov-sf"]);
 
       // ホールド解除 → v-cov-action 完了直後に、新正面書架の v-cov-sf が待機書架 v-cov-mystery より先に抽出・描画されること
       actionHold.release();
@@ -1485,7 +1584,7 @@ test.describe("SCN-11: 90°回転集密書架・左右 2 分割ナビ・階層�
       const sfCardImg = page
         .locator('[data-testid="shelf-book-tile"][data-series-id="s-cov-sf"]')
         .locator('img[src^="blob:"]');
-      await expect(sfCardImg).toBeVisible({ timeout: 15_000 });
+      await expect(sfCardImg).toBeVisible({ timeout: 30_000 });
 
       // リクエスト順で drive-v-cov-action → drive-v-cov-sf が drive-v-cov-mystery より先に処理されたことを検証
       const firstRequestSeqByFile = new Map<string, number>();

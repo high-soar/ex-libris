@@ -557,12 +557,19 @@ test.describe("SCN-09: カスタム / スマートコレクション基盤・SCR
     );
     expect(await getShelfBookTileIds(page)).toEqual(["s-crud-1"]);
 
-    // 親 L1（マイ書架）へ戻って管理モーダルからインライン確認ステップ付き論理削除
-    await page.getByTestId("breadcrumb-up-level-button").click();
-    await expect(page.getByTestId("library-kinetic-stage")).toHaveAttribute(
-      "data-layer-depth",
-      "1",
+    // all-filtered ビューへ切替し、削除対象ピルを選択 (aria-pressed="true") した状態からインライン確認付き論理削除を実行 (AC-BS-19)
+    await page.getByTestId("header-entrance-button").click();
+    await openAllWingsView(page);
+    const targetPill = page.locator(
+      `[data-testid="collection-pill"][data-collection-id="${targetCollectionId}"]`,
     );
+    await targetPill.click();
+    await expect(targetPill).toHaveAttribute("aria-pressed", "true");
+    await expect(page.getByTestId("bookshelf-series-count")).toHaveText(
+      "絞り込み中: 1 / 全 2 作品（1 / 2 冊）",
+    );
+    expect(await getSeriesCardIds(page)).toEqual(["s-crud-1"]);
+
     await page.getByTestId("bookshelf-manage-collections-button").click();
     const deleteTargetRow = page.locator(
       `[data-testid="collection-manager-item"][data-collection-id="${targetCollectionId}"]`,
@@ -577,7 +584,22 @@ test.describe("SCN-09: カスタム / スマートコレクション基盤・SCR
 
     await expect(page.getByTestId("collection-manager-item")).toHaveCount(2);
     await page.getByTestId("collection-manager-close-button").click();
+    await expect(page.getByTestId("collection-manager-modal")).toHaveCount(0);
 
+    // 選択中コレクション削除後は collection-pill-all が自動選択状態へ復帰し、全作品表示へ戻る
+    await expect(page.getByTestId("collection-pill-all")).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    await expect(page.getByTestId("bookshelf-series-count")).toHaveText(
+      "全 2 作品 / 2 冊",
+    );
+    expect(await getSeriesCardIds(page)).toEqual(["s-crud-1", "s-crud-2"]);
+
+    // 館内マイ書架 L1 でも削除済み棚が除外されていること
+    await page.getByTestId("header-entrance-button").click();
+    await enterWingFromEntrance(page);
+    await openMyShelvesL1();
     await expect(page.getByTestId("library-sub-bay-card")).toHaveCount(2);
     expect(await getSubBayTitles()).toEqual([
       "週末イッキ読み",

@@ -571,11 +571,13 @@ describe("Android build, Capacitor & Remote Agent governance invariants", () => 
       /@Nullable\s+private\s+SharedPreferences\s+getAuthPreferences\(\)\s*\{\s*Context\s+context\s*=\s*getContext\(\);\s*if\s*\(\s*context\s*==\s*null\s*\)\s*\{\s*return\s+null;\s*\}/,
     );
 
-    // AndroidManifest は INTERNET のみを維持
+    // AndroidManifest は INTERNET および online 復帰検知用の ACCESS_NETWORK_STATE の 2 権限のみを維持
     const manifest = fs.readFileSync(
       path.resolve(repoRoot, "android/app/src/main/AndroidManifest.xml"),
       "utf8",
     );
     expect(manifest).toContain("android.permission.INTERNET");
+    expect(manifest).toContain("android.permission.ACCESS_NETWORK_STATE");
+    expect(manifest.match(/<uses-permission\b/g)?.length ?? 0).toBe(2);
   });
 });
