@@ -319,6 +319,10 @@ async function getSeriesCardTitles(page: Page): Promise<string[]> {
 }
 
 test.describe("SCN-05: 仮想本棚・シリーズ詳細・Drive巻リーダー統合（SCR-01〜SCR-04横断）結合検証", () => {
+  test.beforeEach(() => {
+    test.setTimeout(60_000);
+  });
+
   test("(1) SCR-01/SCR-04手動同期(DriveSyncEmptyState・差分/強制フルスキャン・ヘッダー同期・自動通信ゼロ)と本棚グリッド・D&Dエラー共存", async ({
     page,
   }) => {

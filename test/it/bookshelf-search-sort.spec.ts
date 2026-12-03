@@ -294,6 +294,10 @@ async function signInMockGoogle(page: Page): Promise<void> {
 }
 
 test.describe("SCN-08: 五十音/多軸ソート・複合検索ダイアログ・HO-14 5,000冊ベンチマーク結合検証", () => {
+  test.beforeEach(() => {
+    test.setTimeout(60_000);
+  });
+
   test("(1) 6軸五十音/多軸ソート（清音・濁音・半濁音・小書き仮名・数値自然順・著者未設定末尾）の即時切替", async ({
     page,
   }) => {

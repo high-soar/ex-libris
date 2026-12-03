@@ -1377,11 +1377,36 @@ test.describe("SCN-12: 木製棚板平置き＆レスポンシブ列数・本引
       expect(authorL2HeadUnitCount).toBeGreaterThan(0);
       expect(authorL2HeadUnitCount).toBeLessThanOrEqual(9);
 
-      await page.getByTestId("quick-rail-item").nth(100).click();
+      const midQuickRailItem = page.getByTestId("quick-rail-item").nth(100);
+      const midStackId = await midQuickRailItem.getAttribute("data-stack-id");
+      expect(midStackId).toBeTruthy();
+      await midQuickRailItem.click();
+      await expect(midQuickRailItem).toHaveAttribute("aria-current", "true");
+      if (midStackId) {
+        await expect(page.getByTestId("library-kinetic-stage")).toHaveAttribute(
+          "data-active-stack-id",
+          midStackId,
+        );
+      }
+      await expect
+        .poll(() =>
+          page.evaluate(() => {
+            const stage = document.querySelector(
+              '[data-testid="library-kinetic-stage"]',
+            );
+            if (!stage || typeof stage.getAnimations !== "function") {
+              return 0;
+            }
+            return stage
+              .getAnimations({ subtree: true })
+              .filter((anim) => anim.playState === "running").length;
+          }),
+        )
+        .toBe(0);
       const authorL2MidUnitCount = await page
         .getByTestId("library-stack-unit")
         .count();
-      expect(authorL2MidUnitCount).toBeGreaterThan(0);
+      expect(authorL2MidUnitCount).toBeGreaterThan(5);
       expect(authorL2MidUnitCount).toBeLessThanOrEqual(9);
 
       // 4. ベンチマーク③：950 番目付近の深部作品への検索「棚へ →」ワープ計測
