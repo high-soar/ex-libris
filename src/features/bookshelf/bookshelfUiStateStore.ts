@@ -3,9 +3,10 @@ import {
   EMPTY_BOOKSHELF_FILTER_CRITERIA,
   type BookshelfFilterCriteria,
 } from "../../shared/bookshelf/bookshelfSearchEngine";
-import type {
-  LibraryL1StackId,
-  WingStackNavigationTarget,
+import {
+  formatShelfScrollKey,
+  type LibraryL1StackId,
+  type WingStackNavigationTarget,
 } from "../../shared/bookshelf/libraryStackModel";
 import type { BookshelfSortOrder } from "./bookshelfViewModel";
 
@@ -41,6 +42,19 @@ export const INITIAL_BOOKSHELF_VIEW_MODE: BookshelfViewMode = {
   kind: "entrance",
 };
 
+export interface PendingWarpScrollRequest {
+  readonly shelfKey: string;
+  readonly seriesId: string;
+  readonly nonce: number;
+}
+
+export interface WarpToShelfTarget {
+  readonly rootFolderId: string;
+  readonly l1StackId: LibraryL1StackId;
+  readonly l2StackId: string;
+  readonly seriesId: string;
+}
+
 export interface BookshelfUiState {
   readonly viewMode: BookshelfViewMode;
   readonly wingNavigation: WingLibraryNavigationState;
@@ -53,6 +67,8 @@ export interface BookshelfUiState {
   readonly appliedFilter: BookshelfFilterCriteria;
   readonly searchDraftFilter: BookshelfFilterCriteria;
   readonly hasSearchDraftEdits: boolean;
+  readonly warpHighlightSeriesId: string | null;
+  readonly pendingWarpScroll: PendingWarpScrollRequest | null;
   readonly saveScrollY: (scrollY: number) => void;
   readonly clearScrollY: () => void;
   readonly enterWing: (
@@ -74,6 +90,9 @@ export interface BookshelfUiState {
   readonly saveShelfScrollTop: (shelfKey: string, scrollTop: number) => void;
   readonly clearShelfScrollTop: (shelfKey: string) => void;
   readonly reconcileWingNavigation: (next: WingStackNavigationTarget) => void;
+  readonly warpToShelf: (target: WarpToShelfTarget) => void;
+  readonly consumePendingWarpScroll: (nonce: number) => void;
+  readonly clearWarpHighlight: () => void;
   readonly setSortOrder: (sortOrder: BookshelfSortOrder) => void;
   readonly setSelectedCollectionId: (collectionId: string | null) => void;
   readonly saveSeriesDetailScroll: (seriesId: string, scrollY: number) => void;
@@ -110,6 +129,13 @@ function cloneFilterCriteria(
   };
 }
 
+const CLEARED_WARP_STATE = {
+  warpHighlightSeriesId: null,
+  pendingWarpScroll: null,
+} as const;
+
+let warpScrollNonceCounter = 0;
+
 export const useBookshelfUiStateStore = create<BookshelfUiState>((set) => ({
   viewMode: INITIAL_BOOKSHELF_VIEW_MODE,
   wingNavigation: INITIAL_WING_LIBRARY_NAVIGATION,
@@ -122,6 +148,7 @@ export const useBookshelfUiStateStore = create<BookshelfUiState>((set) => ({
   appliedFilter: EMPTY_BOOKSHELF_FILTER_CRITERIA,
   searchDraftFilter: EMPTY_BOOKSHELF_FILTER_CRITERIA,
   hasSearchDraftEdits: false,
+  ...CLEARED_WARP_STATE,
   saveScrollY: (scrollY: number) => {
     const normalized = normalizeScrollY(scrollY);
     set((state) =>
@@ -159,6 +186,7 @@ export const useBookshelfUiStateStore = create<BookshelfUiState>((set) => ({
         rootFolderId: trimmedRootId,
       },
       hasSearchDraftEdits: false,
+      ...CLEARED_WARP_STATE,
     });
   },
   enterAllFiltered: (
@@ -178,6 +206,7 @@ export const useBookshelfUiStateStore = create<BookshelfUiState>((set) => ({
         rootFolderId: null,
       },
       hasSearchDraftEdits: false,
+      ...CLEARED_WARP_STATE,
     });
   },
   returnToEntrance: () => {
@@ -189,6 +218,7 @@ export const useBookshelfUiStateStore = create<BookshelfUiState>((set) => ({
       appliedFilter: EMPTY_BOOKSHELF_FILTER_CRITERIA,
       searchDraftFilter: EMPTY_BOOKSHELF_FILTER_CRITERIA,
       hasSearchDraftEdits: false,
+      ...CLEARED_WARP_STATE,
     }));
   },
   selectL1Stack: (stackId: LibraryL1StackId) => {
@@ -199,6 +229,7 @@ export const useBookshelfUiStateStore = create<BookshelfUiState>((set) => ({
         activeL2ParentStackId: null,
         activeL2StackId: null,
       },
+      ...CLEARED_WARP_STATE,
     }));
   },
   diveIntoL2Stack: (parentStackId: LibraryL1StackId, l2StackId: string) => {
@@ -213,6 +244,7 @@ export const useBookshelfUiStateStore = create<BookshelfUiState>((set) => ({
         activeL2ParentStackId: parentStackId,
         activeL2StackId: trimmedId,
       },
+      ...CLEARED_WARP_STATE,
     }));
   },
   riseToL1Stack: () => {
@@ -225,6 +257,7 @@ export const useBookshelfUiStateStore = create<BookshelfUiState>((set) => ({
         activeL2ParentStackId: null,
         activeL2StackId: null,
       },
+      ...CLEARED_WARP_STATE,
     }));
   },
   selectL2Stack: (l2StackId: string) => {
@@ -241,6 +274,7 @@ export const useBookshelfUiStateStore = create<BookshelfUiState>((set) => ({
           ...state.wingNavigation,
           activeL2StackId: trimmedId,
         },
+        ...CLEARED_WARP_STATE,
       };
     });
   },
@@ -298,8 +332,77 @@ export const useBookshelfUiStateStore = create<BookshelfUiState>((set) => ({
           activeL2ParentStackId: next.activeL2ParentStackId,
           activeL2StackId: next.activeL2StackId,
         },
+        ...CLEARED_WARP_STATE,
       };
     });
+  },
+  warpToShelf: (target: WarpToShelfTarget) => {
+    const trimmedRootId = target.rootFolderId.trim();
+    const trimmedL2StackId = target.l2StackId.trim();
+    const trimmedSeriesId = target.seriesId.trim();
+    if (
+      trimmedRootId.length === 0 ||
+      trimmedL2StackId.length === 0 ||
+      trimmedSeriesId.length === 0
+    ) {
+      return;
+    }
+    const shelfKey = formatShelfScrollKey(
+      2,
+      trimmedL2StackId,
+      target.l1StackId,
+    );
+    set((state) => {
+      const isSameWing =
+        state.viewMode.kind === "wing" &&
+        state.viewMode.rootFolderId === trimmedRootId;
+      let nextShelfScrollPositions: Readonly<Record<string, number>> = {};
+      if (isSameWing) {
+        const copied: Record<string, number> = {
+          ...state.wingNavigation.shelfScrollPositions,
+        };
+        delete copied[shelfKey];
+        nextShelfScrollPositions = copied;
+      }
+      warpScrollNonceCounter += 1;
+      return {
+        viewMode: { kind: "wing", rootFolderId: trimmedRootId },
+        wingNavigation: {
+          activeL1StackId: target.l1StackId,
+          activeL2ParentStackId: target.l1StackId,
+          activeL2StackId: trimmedL2StackId,
+          shelfScrollPositions: nextShelfScrollPositions,
+        },
+        wingScrollY: 0,
+        scrollY: 0,
+        appliedFilter: EMPTY_BOOKSHELF_FILTER_CRITERIA,
+        searchDraftFilter: {
+          ...EMPTY_BOOKSHELF_FILTER_CRITERIA,
+          rootFolderId: trimmedRootId,
+        },
+        hasSearchDraftEdits: false,
+        warpHighlightSeriesId: trimmedSeriesId,
+        pendingWarpScroll: {
+          shelfKey,
+          seriesId: trimmedSeriesId,
+          nonce: warpScrollNonceCounter,
+        },
+      };
+    });
+  },
+  consumePendingWarpScroll: (nonce: number) => {
+    set((state) => {
+      if (
+        state.pendingWarpScroll === null ||
+        state.pendingWarpScroll.nonce !== nonce
+      ) {
+        return state;
+      }
+      return { pendingWarpScroll: null };
+    });
+  },
+  clearWarpHighlight: () => {
+    set({ ...CLEARED_WARP_STATE });
   },
   setSortOrder: (sortOrder: BookshelfSortOrder) => {
     set({ sortOrder });
@@ -348,6 +451,7 @@ export const useBookshelfUiStateStore = create<BookshelfUiState>((set) => ({
 }));
 
 export function resetBookshelfUiState(): void {
+  warpScrollNonceCounter = 0;
   useBookshelfUiStateStore.setState({
     viewMode: INITIAL_BOOKSHELF_VIEW_MODE,
     wingNavigation: INITIAL_WING_LIBRARY_NAVIGATION,
@@ -360,5 +464,6 @@ export function resetBookshelfUiState(): void {
     appliedFilter: EMPTY_BOOKSHELF_FILTER_CRITERIA,
     searchDraftFilter: EMPTY_BOOKSHELF_FILTER_CRITERIA,
     hasSearchDraftEdits: false,
+    ...CLEARED_WARP_STATE,
   });
 }

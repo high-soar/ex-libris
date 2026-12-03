@@ -10,8 +10,10 @@ import {
   buildWingLibraryStacks,
   classifyTitleKanaRow,
   formatShelfScrollKey,
+  getTitleKanaRowTitle,
   resolveActiveWingStackPosition,
   type LibraryDirectoryStack,
+  type TitleKanaRowId,
 } from "./libraryStackModel";
 
 function createVolume(seriesId: string, volumeNumber = 1): VolumeRecord {
@@ -681,6 +683,122 @@ describe("libraryStackModel", () => {
       expect(formatShelfScrollKey(2, "reading-desk", null)).toBe(
         "L1:reading-desk",
       );
+    });
+  });
+
+  describe("getTitleKanaRowTitle", () => {
+    it("全11区分のTitleKanaRowIdに対してSSOT定義の表示タイトルを返すこと (AC-BS-34)", () => {
+      const expected: ReadonlyArray<readonly [TitleKanaRowId, string]> = [
+        ["a", "あ行"],
+        ["ka", "か行"],
+        ["sa", "さ行"],
+        ["ta", "た行"],
+        ["na", "な行"],
+        ["ha", "は行"],
+        ["ma", "ま行"],
+        ["ya", "や行"],
+        ["ra", "ら行"],
+        ["wa", "わ行"],
+        ["other", "英数・その他"],
+      ];
+      for (const [rowId, title] of expected) {
+        expect(getTitleKanaRowTitle(rowId)).toBe(title);
+      }
+    });
+  });
+
+  describe("1,000シリーズ×5巻=5,000冊 UT ベンチマーク (HO-15 / NFR-03)", () => {
+    it("メイン館1,000作品（計5,000冊・一部巻は第2館跨ぎ）に対するbuildWingLibraryStacksが50ms未満で完了すること (AC-BS-35)", () => {
+      const kanaPrefixes = [
+        "あ",
+        "か",
+        "さ",
+        "た",
+        "な",
+        "は",
+        "ま",
+        "や",
+        "ら",
+        "わ",
+        "A",
+      ];
+      const genres = [
+        "ファンタジー",
+        "SF",
+        "ミステリー",
+        "日常",
+        "グルメ",
+        "バトル",
+        "歴史",
+        "スポーツ",
+      ];
+      const items: BookshelfSeriesCardItem[] = [];
+      let totalVolumes = 0;
+
+      for (let index = 0; index < 1000; index += 1) {
+        const seriesId = `bench-series-${index + 1}`;
+        const hasSecondWing = index % 5 === 0;
+        const volumesPerSeries = 5;
+        totalVolumes += volumesPerSeries;
+        const prefix = kanaPrefixes[index % kanaPrefixes.length]!;
+        items.push(
+          createSeriesCardItem({
+            seriesId,
+            title: `${prefix}作品_${index + 1}`,
+            titleReading: `${prefix}さくひん_${index + 1}`,
+            authors: [`著者${(index % 80) + 1}`],
+            publisher: `出版社${(index % 10) + 1}`,
+            label: `レーベル${(index % 15) + 1}`,
+            tags: [genres[index % genres.length]!],
+            rootFolderIds: hasSecondWing ? ["root-1", "root-2"] : ["root-1"],
+            volumeCount: volumesPerSeries,
+            volumeCountByRootFolderId: hasSecondWing
+              ? { "root-1": 4, "root-2": 1 }
+              : { "root-1": 5 },
+            lastReadAt: 1_700_000_000_000 + index * 1000,
+          }),
+        );
+      }
+
+      const wingSearchIndex = buildSeriesSearchIndex(items);
+      const collections: CollectionRecord[] = [
+        createCollection({
+          id: "col-manual",
+          name: "お気に入り",
+          kind: "manual",
+        }),
+        createCollection({
+          id: "col-smart",
+          name: "ファンタジー棚",
+          kind: "smart",
+          smartFilterJson: serializeSmartFilterJson({
+            ...EMPTY_BOOKSHELF_FILTER_CRITERIA,
+            tags: ["ファンタジー"],
+          }),
+        }),
+      ];
+      const membershipMap = new Map<string, ReadonlySet<string>>([
+        ["col-manual", new Set(["bench-series-1", "bench-series-2"])],
+      ]);
+
+      const startedAt = performance.now();
+      const stacks = buildWingLibraryStacks({
+        wingRootFolderId: "root-1",
+        wingSearchIndex,
+        collections,
+        membershipMap,
+        appliedFilter: EMPTY_BOOKSHELF_FILTER_CRITERIA,
+        sortOrder: "lastReadDesc",
+      });
+      const elapsedMs = performance.now() - startedAt;
+
+      expect(totalVolumes).toBe(5000);
+      expect(stacks).toHaveLength(6);
+      expect(stacks[0].kind).toBe("books");
+      if (stacks[0].kind === "books") {
+        expect(stacks[0].items).toHaveLength(1000);
+      }
+      expect(elapsedMs).toBeLessThan(50);
     });
   });
 });
