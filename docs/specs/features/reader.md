@@ -3,7 +3,7 @@ type: spec-feature
 title: "WebGL2 ストリーミングリーダー画面仕様書（SCR-03: Reader）"
 description: "SCR-03（/read/local および /read/volume/:volumeId）のDrive/ローカル共通ストリーミング、閲覧最優先の表紙抽出・書誌リクエスト／自動補完プリエンプション連携、インテリジェント見開き、1ページずらし、右開き/左開き、シークバー、1パス画質補正シート、readingProgress＆series.lastReadAt自動更新、およびTR-07/TR-08/TR-10仕様の正本"
 status: "Approved"
-updated: "2026-11-30"
+updated: "2026-12-03"
 tags:
   [
     feature,
