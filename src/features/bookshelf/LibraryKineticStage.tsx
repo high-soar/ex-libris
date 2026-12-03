@@ -151,6 +151,21 @@ function isSameShelfViewportSize(
   return a.widthPx === b.widthPx && a.heightPx === b.heightPx;
 }
 
+function clampShelfScrollTop(scrollTop: number, maxScrollTop: number): number {
+  const safeScrollTop = scrollTop > 0 ? scrollTop : 0;
+  return Math.min(safeScrollTop, maxScrollTop);
+}
+
+function computeStackRenderRange(
+  activeIndex: number,
+  stackCount: number,
+): { readonly startIndex: number; readonly endIndex: number } {
+  return {
+    startIndex: Math.max(0, activeIndex - MAX_RENDERED_STACK_OFFSET),
+    endIndex: Math.min(stackCount - 1, activeIndex + MAX_RENDERED_STACK_OFFSET),
+  };
+}
+
 function ActiveStackHeader({
   stack,
   countLabel,
@@ -599,9 +614,8 @@ export function LibraryKineticStage({
       return;
     }
 
-    const normalizedSavedScrollTop = savedScrollTop > 0 ? savedScrollTop : 0;
-    const clampedSavedScrollTop = Math.min(
-      normalizedSavedScrollTop,
+    const clampedSavedScrollTop = clampShelfScrollTop(
+      savedScrollTop,
       maxScrollTop,
     );
     const lastReported = lastReportedScrollRef.current;
@@ -884,11 +898,8 @@ export function LibraryKineticStage({
     return null;
   }
 
-  const stackWindowStart = Math.max(0, activeIndex - MAX_RENDERED_STACK_OFFSET);
-  const stackWindowEnd = Math.min(
-    visibleStacks.length - 1,
-    activeIndex + MAX_RENDERED_STACK_OFFSET,
-  );
+  const { startIndex: stackWindowStart, endIndex: stackWindowEnd } =
+    computeStackRenderRange(activeIndex, visibleStacks.length);
 
   const handlePointerDown = (event: PointerEvent<HTMLDivElement>) => {
     if (event.pointerType === "touch" || event.button !== 0) {
@@ -1002,8 +1013,8 @@ export function LibraryKineticStage({
                         ref={scrollContainerRef}
                         data-testid="library-active-shelf-scroll"
                         onScroll={(event) => {
-                          const nextScrollTop = Math.min(
-                            Math.max(0, event.currentTarget.scrollTop),
+                          const nextScrollTop = clampShelfScrollTop(
+                            event.currentTarget.scrollTop,
                             maxScrollTop,
                           );
                           lastReportedScrollRef.current = {

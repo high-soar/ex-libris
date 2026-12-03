@@ -66,6 +66,13 @@ function normalizeOverscanTiers(value: number | undefined): number {
   return value > 0 ? Math.floor(value) : 0;
 }
 
+function computeMaxScrollTop(
+  totalHeightPx: number,
+  safeViewportHeight: number,
+): number {
+  return Math.max(0, totalHeightPx - safeViewportHeight);
+}
+
 export function getFallbackShelfViewportSize(
   isTabletOrWider: boolean,
 ): ShelfViewportSize {
@@ -142,7 +149,7 @@ export function computeVirtualShelfWindow(
     input.footerHeightPx ?? 0,
   );
   const totalHeightPx = tierCount * safeTierHeightPx + safeFooterHeight;
-  const maxScrollTop = Math.max(0, totalHeightPx - safeViewportHeight);
+  const maxScrollTop = computeMaxScrollTop(totalHeightPx, safeViewportHeight);
   const effectiveScrollTop = Math.min(safeScrollTop, maxScrollTop);
 
   const firstVisibleTier = Math.floor(effectiveScrollTop / safeTierHeightPx);
@@ -201,7 +208,7 @@ export function computeScrollTopForItemIndex(
   const tierIndex = Math.floor(clampedIndex / safeColumns);
   const tierCount = Math.ceil(safeTotalItemCount / safeColumns);
   const totalHeightPx = tierCount * safeTierHeightPx + safeFooterHeight;
-  const maxScrollTop = Math.max(0, totalHeightPx - safeViewportHeight);
+  const maxScrollTop = computeMaxScrollTop(totalHeightPx, safeViewportHeight);
 
   const tierTopPx = tierIndex * safeTierHeightPx;
   const centerOffsetPx = Math.max(
