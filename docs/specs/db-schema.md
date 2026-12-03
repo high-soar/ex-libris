@@ -3,7 +3,7 @@ type: spec-db-schema
 title: "Dexie.js（IndexedDB）ローカルDBスキーマ・インデックス定義"
 description: "仮想本棚、指定ルートフォルダ同期、ZIP目次キャッシュ、ローカル一時ZIP共用レジューム、および appDataFolder LWW 端末間同期を支える全9テーブル定義の正本"
 status: "Review (#127)"
-updated: "2026-12-01"
+updated: "2026-12-03"
 tags:
   [database, dexie, indexeddb, schema, bookshelf, lww-sync, reading-progress]
 related_specs:
@@ -53,6 +53,7 @@ related_tests:
   - test/it/bookshelf-search-sort.spec.ts
   - test/it/bookshelf-collections.spec.ts
   - test/it/library-entrance.spec.ts
+  - test/it/library-kinetic-bookcase.spec.ts
   - test/it/library-virtual-shelf-warp.spec.ts
 ---
 

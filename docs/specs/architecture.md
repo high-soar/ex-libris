@@ -3,7 +3,7 @@ type: spec-architecture
 title: "4層＋マルチスレッドアーキテクチャと共通インターフェース契約"
 description: "Streaming & Provider・Engine Worker・Storage・Viewer & Bridge の4層責務境界、Zero-Copy 転送、メモリ予算定数、および TypeScript コア契約の正本"
 status: "Review (#129)"
-updated: "2026-12-02"
+updated: "2026-12-03"
 tags:
   [
     architecture,
@@ -62,6 +62,7 @@ related_tests:
   - src/engine/zip/zipParser.test.ts
   - src/features/bookshelf/BookPulloutPreviewModal.test.tsx
   - src/features/bookshelf/BookshelfCollectionBar.test.tsx
+  - src/features/bookshelf/BookshelfPage.test.tsx
   - src/features/bookshelf/BookshelfSearchModal.test.tsx
   - src/features/bookshelf/BookshelfWingStatusStrip.test.tsx
   - src/features/bookshelf/CollectionManagerModal.test.tsx
@@ -75,6 +76,7 @@ related_tests:
   - src/features/bookshelf/LibraryWingGateList.test.tsx
   - src/features/bookshelf/RecentLocalHistorySection.test.tsx
   - src/features/bookshelf/VirtualBookShelfTiers.test.tsx
+  - src/features/bookshelf/bookshelfUiStateStore.test.ts
   - src/features/reader/localReaderSessionStore.test.ts
   - src/features/reader/spreadLayout.test.ts
   - src/features/reader/ReaderHudOverlay.test.tsx
@@ -129,7 +131,9 @@ related_tests:
   - src/features/series-detail/SeriesMetadataEditModal.test.tsx
   - src/features/series-detail/metadataDisplay.test.ts
   - src/features/settings/CoverExtractionSection.test.tsx
+  - src/features/settings/DriveSyncRootsSection.test.tsx
   - src/features/settings/MetadataProviderSection.test.tsx
+  - src/features/settings/SettingsPage.test.tsx
   - src/webgl/ReaderCanvas.test.tsx
   - src/webgl/WebGLRendererCore.test.ts
   - src/webgl/l1PageCache.test.ts

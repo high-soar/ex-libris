@@ -3,7 +3,7 @@ type: spec-feature
 title: "仮想本棚ホーム画面仕様書（SCR-01: Bookshelf）"
 description: "SCR-01（/）の第 0 層「書庫エントランス」（1タップ再開バー・館ゲートカード・ローカルZIP導線）、館内 90°回転集密書架（CSS 3D・6種 L1 大書架↔L2 詳細棚・左右 2 分割ナビ・下部クイック書架レール・横スワイプ・prefers-reduced-motion・木製棚板平置き＆固定段高仮想化・本引き抜きプレビュー）、館別照明ダークテーマ、4要素シンプルヘッダー、図書館パンくず（L1/L2）、手動Drive同期、6軸五十音/多軸ソート＆10msインクリメンタル複合検索、館スコープチップ連動＆「棚へ →」ワープ対応🔍検索ダイアログ、コレクション統合（マイ書架＆全館絞り込みピルバー）、正面書架仮想窓連動表紙WebP抽出、およびTR-01〜09・優先度 4.5（L2→L1→L0）階層戻る制御仕様の正本"
 status: "Review (#129)"
-updated: "2026-12-02"
+updated: "2026-12-03"
 tags:
   [
     feature,
@@ -242,7 +242,7 @@ related_tests:
          - `CollectionManagerModal` から起動する際は `CollectionManagerModal` を閉じて `BookshelfSearchModal`（編集モード）を **単一モーダルとして排他表示** する（2 つの `useModalFocusTrap` を同時マウントしない）。
          - 編集対象条件は `bookshelfUiStateStore.searchDraftFilter` を汚染しない独立ローカル状態 `editingSmartCriteria`（有効スマート棚は `parsedCriteria`、破損スマート棚は `EMPTY_BOOKSHELF_FILTER_CRITERIA` で初期化）で保持し、プレビュー評価は常に全有効シリーズ（`seriesItems`）を母集団とする。
          - ヘッダーに編集中スマート棚名バナーを表示し、フッターは **「本棚に適用」「スマート棚として保存」を非表示** とし、**「条件をリセット」** と **「スマート棚を更新」ボタン**（`data-testid="bookshelf-search-update-smart-button"`、`hasActiveBookshelfFilter(criteria) && !isSavingSmartCollection` 時活性）を表示して既存スマートコレクションの `smartFilterJson` を上書き保存する。
-         - 編集モードの閉鎖（閉じるボタン・`Escape`・バックドロップ・優先度 2 戻る）および「スマート棚を更新」完了時は **全モーダルを閉鎖（`editingSmartCollection = null`）** し、`fallbackFocusRef` によりフォーカスを安全復帰する（`CollectionManagerModal` 起点時は「棚を管理」ボタン `manageButtonRef`、館内 L2 破損スマート棚の「条件を編集」起点時はキャンセル閉鎖でボタン残存時は `brokenCollectionEditButtonRef`・更新成功等で消失時はパンくず `breadcrumbUpButtonRef` または `searchButtonRef`、通常検索モード閉鎖時は `BookshelfHeader` の `searchButtonRef` へ復帰）。
+         - 編集モードの閉鎖（閉じるボタン・`Escape`・バックドロップ・優先度 2 戻る）および「スマート棚を更新」完了時は **全モーダルを閉鎖（`editingSmartCollection = null`）** し、`fallbackFocusRef` によりフォーカスを安全復帰する（`CollectionManagerModal` 起点時は「棚を管理」ボタン `manageButtonRef`、館内 L2 破損スマート棚の「条件を編集」起点時はキャンセル閉鎖でボタン残存時は `brokenCollectionEditButtonRef`・更新成功等で消失時はパンくず `upLevelButtonRef` または `searchButtonRef`、通常検索モード閉鎖時は `BookshelfHeader` の `searchButtonRef` へ復帰）。
    - **フィルタ初期スコープ連動・レイヤー切替時リセット・解除および失効ルート正規化ルール**:
      - ダイアログ起動時（通常モード）：同一レイヤー内で下書き未編集（`!hasSearchDraftEdits`）の場合、`defaultRootFolderId = viewMode.kind === "wing" ? viewMode.rootFolderId : null` とし、`searchDraftFilter` を `{ ...appliedFilter, rootFolderId: defaultRootFolderId }`（`hasSearchDraftEdits: false`）へ同期する。これにより、館内で 🔍 を開いて適用せずに閉じた後、L0 エントランスへ戻るか別館へ移って再度開いても旧館スコープが固着せず、常に現在のレイヤー（L0/`all-filtered`＝`全館`、館内＝`現在の館`）へ初期連動する（同一レイヤー内で条件を変更した下書き `hasSearchDraftEdits === true` がある場合はそのまま再開する）。
      - レイヤー切替および「絞り込み解除」実行時：ゲートカード選択による `enterWing(rootFolderId)` および L0 への復帰 `returnToEntrance()`（ヘッダー `⌂ エントランス`・パンくず・`Escape`・優先度 4.5 戻る）実行時は、レイヤー切替に伴い `appliedFilter`・`searchDraftFilter`・`hasSearchDraftEdits` をクリアする（`SCR-02` / `SCR-03` / `SCR-04` との画面往復 `TR-05` / `TR-08` / `TR-09` で同一有効レイヤーへ復帰する場合は保持・復元）。`BookshelfWingStatusStrip`（館内 3D）・`BookshelfToolbar`（`all-filtered`）・またはフィルタ 0 件案内からの「絞り込み解除」実行時も `resetSearchFilters()` により `appliedFilter`・`searchDraftFilter`・`hasSearchDraftEdits` をリセットする（`viewMode.kind === "all-filtered" && viewMode.returnToEntranceOnClear` の場合は同時に `returnToEntrance()` で L0 エントランスへ復帰する。`all-filtered` の選択中コレクションは維持し、コレクション解除はピルバーの `すべて` で行う；館内 3D ビューでは「マイ書架」L2 滞在時はそのまま L2 を維持し、「親書架へ戻る」または「閲覧デスク」切替で解除する）。

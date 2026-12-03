@@ -3,7 +3,7 @@ type: spec-requirements
 title: "全体要件定義・機能一覧・ミニMilestoneロードマップ"
 description: "ExLibris のプロダクトゴール、前提制約、非機能要件（TTFP・メモリ予算）、全機能カタログ割当、および Phase 3〜v1.0 マイルストーン計画の正本"
 status: "Review (#129)"
-updated: "2026-12-02"
+updated: "2026-12-03"
 tags: [requirements, roadmap, mvp, non-functional, ex-libris, android]
 related_specs:
   - docs/index.md
@@ -43,9 +43,12 @@ related_tests:
   - src/shared/bookshelf/bookshelfSearchEngine.test.ts
   - src/shared/bookshelf/collectionEvaluation.test.ts
   - src/shared/bookshelf/collectionFilterCodec.test.ts
+  - src/shared/bookshelf/kineticStageMath.test.ts
+  - src/shared/bookshelf/libraryStackModel.test.ts
   - src/shared/bookshelf/searchWarpResolver.test.ts
   - src/shared/bookshelf/seriesOrdering.test.ts
   - src/shared/bookshelf/virtualShelfMath.test.ts
+  - src/shared/bookshelf/wingTheme.test.ts
   - src/shared/sync/metadataEnrichmentStateStore.test.ts
   - src/storage/repositories/collectionsRepository.test.ts
   - src/storage/repositories/metadataSettingsRepository.test.ts
@@ -61,8 +64,13 @@ related_tests:
   - src/features/bookshelf/BookshelfSearchModal.test.tsx
   - src/features/bookshelf/BookshelfToolbar.test.tsx
   - src/features/bookshelf/CollectionManagerModal.test.tsx
+  - src/features/bookshelf/LibraryKineticStage.test.tsx
+  - src/features/bookshelf/LibraryQuickResumeBar.test.tsx
+  - src/features/bookshelf/LibraryWingGateList.test.tsx
   - src/features/bookshelf/RecentLocalHistorySection.test.tsx
   - src/features/bookshelf/VirtualBookShelfTiers.test.tsx
+  - src/features/bookshelf/bookshelfUiStateStore.test.ts
+  - src/features/bookshelf/bookshelfViewModel.test.ts
   - src/features/reader/ReaderHudOverlay.test.tsx
   - src/features/reader/ReaderShaderSheet.test.tsx
   - src/features/reader/ReaderPage.test.tsx
@@ -71,6 +79,7 @@ related_tests:
   - src/features/series-detail/SeriesDetailPage.test.tsx
   - src/features/series-detail/SeriesMetadataEditModal.test.tsx
   - src/features/series-detail/metadataDisplay.test.ts
+  - src/features/settings/DriveSyncRootsSection.test.tsx
   - src/features/settings/MetadataProviderSection.test.tsx
   - src/features/settings/SettingsPage.test.tsx
   - test/vrt/vrt.spec.ts
@@ -121,13 +130,13 @@ related_tests:
 
 ## 3. 非機能要件・システムリソース基準（`NFR-xx`）
 
-|   要件 ID    | カテゴリ                                              | 基準値・必須振る舞い                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| :----------: | :---------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **`NFR-01`** | **初速性能（TTFP）**                                  | 標準的な単行本 ZIP に対し、Google Drive 初回オープン時（末尾 128KB CD 取得 1 RTT ＋ Fast-Path 1 RTT）で **1.0 秒未満**、2回目以降（`zipIndexCache` ヒットによる CD 取得 0 RTT 時）で **0.5 秒未満**（ローカル ZIP は **0.2 秒未満**）で1ページ目を描画開始すること。（検証分担・測定条件: CI モック環境［`SCN-02` ローカル・`SCN-05` Drive Range］では初回 `fromIndexCache=false`・2 回目 `fromIndexCache=true` の `performance.now()` TTFP 計測・CI 健全性上限 `< 5000ms` アサート・`test.info().annotations` 記録および診断ログタイムスタンプ出力で構造・回帰を担保する。一方、実回線 Android 実機では通信遅延・Drive API RTT に依存するため、上記 `< 1.0s` / `< 0.5s` / `< 0.2s` は良好な Wi-Fi 回線下での設計目標とし、診断ログのタイムスタンプ実測値採取［`HO-05`/`HO-06`/`HO-10` および各 Milestone 実機検証］で継続追跡する）                           |
-| **`NFR-02`** | **L1 / L2 メモリ・VRAM 予算**                         | ・**L1 キャッシュ（UI/GPU `ImageBitmap`）**：最大 **5 ページ**（現在表示 1〜2 枚 ＋ 進行方向 2 枚 ＋ 逆方向 1 枚）。ウィンドウ外に出た瞬間・シーク世代更新時・リーダー終了時に必ず `bitmap.close()` を呼び出し、Android WebView の VRAM OOM を防止する。<br>・**L2 キャッシュ（Worker 圧縮 `Uint8Array`）**：上限 **80MB**（LRU 退避。単一ページで 80MB を超える例外画像のみ現在表示中の一時保持を許容）。<br>・**Warm Prefetch 予算**：Fast-Path 完了後、1 リクエストあたり上限 **10MB**、かつ物理オフセット昇順でギャップ **64KB** 以内のエントリのみ結合取得する。                                                                                                                                                                                                                                                                                          |
-| **`NFR-03`** | **ローカル本棚検索応答性**                            | 5,000 冊規模の蔵書データに対し、本棚一覧表示・五十音ソート・タグ/コレクション絞り込み・インクリメンタル検索・高速図書館の書架切替/棚板表示/検索ワープがネットワーク通信ゼロ（100% IndexedDB 完結）かつ **50ms 以内（目標 10ms 台）** で応答すること。（検証分担・計測範囲: 50ms 基準はインメモリ検索・ソート・コレクション評価・階層書架構築・仮想棚段窓計算・検索ワープ解決計算［UT 厳格アサート `< 50ms`］に適用し、Playwright IT［`SCN-08` / `SCN-09`（500 シリーズ × 10 巻）、および `v0.4` `SCN-12`（1,000 シリーズ × 5 巻 = 5,000 冊：仮想化マウント DOM 上限・`ObjectURL` 非リーク検証含む）］は通信ゼロ＋`test.info().annotations` 実測記録＋CI 健全性上限 `< 500ms` として検証する。`v0.2` では自動通信ゼロ［`SCN-05`］および N+1 クエリ回避［UT］を担保、`v0.3` にて `HO-14` 完了、続く `v0.4` 回帰ベンチマークは `HO-15` にて Issue `#129` で実施） |
-| **`NFR-04`** | **API レート制限回避・閲覧優先制御**                  | バックグラウンド表紙 WebP 抽出は「ビューポート内即時優先 ＋ 画面外は最大 **2 冊/秒** の低速キュー」で実行し、公開書誌 API（NDL サーチ / AniList / Google Books）はプロバイダ別最小間隔制御（NDL/Google Books `1s`・AniList `2s`）および `429`/`5xx` バックオフを適用すること。またリーダー（`SCR-03`）起動中および Fast-Path 通信中は、バックグラウンド表紙抽出および進行中の公開書誌 API リクエストを即座に一時停止・中断（プリエンプション）して Rate Limit と帯域競合を防ぐこと。                                                                                                                                                                                                                                                                                                                                                                           |
-| **`NFR-05`** | **ゼロコンフィグ動作・PCレス実機診断・APK上書き互換** | 外部認証情報（`.env.local` や Google OAuth、Android 署名 Secrets）が未設定の PR / ローカル開発環境でも全ビルド・単体テスト・Storybook VRT・Playwright IT・`ci.yml` (`android-compile`) が 100% PASS すること。一方、配布 APK ビルド（`build-android.yml` / `release.yml`）は固定署名キーストアと共通単調増加 `versionCode`（[architecture.md §6](architecture.md#6-android-ビルド署名バージョン管理リリース自動化契約ac-apk-0105)）によりアンインストール不要の上書き更新を保証すること。また実機トラブル時は `Bearer` トークンや API キーを自動マスク（`[REDACTED]`）したオンメモリ診断ログを 1 タップでクリップボードへコピーできること。                                                                                                                                                                                                                    |
+|   要件 ID    | カテゴリ                                              | 基準値・必須振る舞い                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| :----------: | :---------------------------------------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **`NFR-01`** | **初速性能（TTFP）**                                  | 標準的な単行本 ZIP に対し、Google Drive 初回オープン時（末尾 128KB CD 取得 1 RTT ＋ Fast-Path 1 RTT）で **1.0 秒未満**、2回目以降（`zipIndexCache` ヒットによる CD 取得 0 RTT 時）で **0.5 秒未満**（ローカル ZIP は **0.2 秒未満**）で1ページ目を描画開始すること。（検証分担・測定条件: CI モック環境［`SCN-02` ローカル・`SCN-05` Drive Range］では初回 `fromIndexCache=false`・2 回目 `fromIndexCache=true` の `performance.now()` TTFP 計測・CI 健全性上限 `< 5000ms` アサート・`test.info().annotations` 記録および診断ログタイムスタンプ出力で構造・回帰を担保する。一方、実回線 Android 実機では通信遅延・Drive API RTT に依存するため、上記 `< 1.0s` / `< 0.5s` / `< 0.2s` は良好な Wi-Fi 回線下での設計目標とし、診断ログのタイムスタンプ実測値採取［`HO-05`/`HO-06`/`HO-10` および各 Milestone 実機検証］で継続追跡する）                                                 |
+| **`NFR-02`** | **L1 / L2 メモリ・VRAM 予算**                         | ・**L1 キャッシュ（UI/GPU `ImageBitmap`）**：最大 **5 ページ**（現在表示 1〜2 枚 ＋ 進行方向 2 枚 ＋ 逆方向 1 枚）。ウィンドウ外に出た瞬間・シーク世代更新時・リーダー終了時に必ず `bitmap.close()` を呼び出し、Android WebView の VRAM OOM を防止する。<br>・**L2 キャッシュ（Worker 圧縮 `Uint8Array`）**：上限 **80MB**（LRU 退避。単一ページで 80MB を超える例外画像のみ現在表示中の一時保持を許容）。<br>・**Warm Prefetch 予算**：Fast-Path 完了後、1 リクエストあたり上限 **10MB**、かつ物理オフセット昇順でギャップ **64KB** 以内のエントリのみ結合取得する。                                                                                                                                                                                                                                                                                                                |
+| **`NFR-03`** | **ローカル本棚検索応答性**                            | 5,000 冊規模の蔵書データに対し、本棚一覧表示・五十音ソート・タグ/コレクション絞り込み・インクリメンタル検索・高速図書館の書架切替/棚板表示/検索ワープがネットワーク通信ゼロ（100% IndexedDB 完結）かつ **50ms 以内（目標 10ms 台）** で応答すること。（検証分担・計測範囲: 50ms 基準はインメモリ検索・ソート・コレクション評価・階層書架構築・仮想棚段窓計算・検索ワープ解決計算［UT 厳格アサート `< 50ms`］に適用し、Playwright IT［`SCN-08` / `SCN-09`（500 シリーズ × 10 巻）、および `v0.4` `SCN-12`（1,000 シリーズ × 5 巻 = 5,000 冊：仮想化マウント DOM 上限・`ObjectURL` 非リーク検証含む）］は通信ゼロ＋`test.info().annotations` 実測記録＋CI 健全性上限 `< 500ms` として検証する。`v0.2` では自動通信ゼロ［`SCN-05`］および N+1 クエリ回避［UT］を担保、`v0.3` にて `HO-14` 完了、`v0.4` 回帰ベンチマークは `HO-15` にて Issue `#129`［`SCN-12`］で実施済み・`Resolved`） |
+| **`NFR-04`** | **API レート制限回避・閲覧優先制御**                  | バックグラウンド表紙 WebP 抽出は「ビューポート内即時優先 ＋ 画面外は最大 **2 冊/秒** の低速キュー」で実行し、公開書誌 API（NDL サーチ / AniList / Google Books）はプロバイダ別最小間隔制御（NDL/Google Books `1s`・AniList `2s`）および `429`/`5xx` バックオフを適用すること。またリーダー（`SCR-03`）起動中および Fast-Path 通信中は、バックグラウンド表紙抽出および進行中の公開書誌 API リクエストを即座に一時停止・中断（プリエンプション）して Rate Limit と帯域競合を防ぐこと。                                                                                                                                                                                                                                                                                                                                                                                                 |
+| **`NFR-05`** | **ゼロコンフィグ動作・PCレス実機診断・APK上書き互換** | 外部認証情報（`.env.local` や Google OAuth、Android 署名 Secrets）が未設定の PR / ローカル開発環境でも全ビルド・単体テスト・Storybook VRT・Playwright IT・`ci.yml` (`android-compile`) が 100% PASS すること。一方、配布 APK ビルド（`build-android.yml` / `release.yml`）は固定署名キーストアと共通単調増加 `versionCode`（[architecture.md §6](architecture.md#6-android-ビルド署名バージョン管理リリース自動化契約ac-apk-0105)）によりアンインストール不要の上書き更新を保証すること。また実機トラブル時は `Bearer` トークンや API キーを自動マスク（`[REDACTED]`）したオンメモリ診断ログを 1 タップでクリップボードへコピーできること。                                                                                                                                                                                                                                          |
 
 ---
 
