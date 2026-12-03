@@ -205,8 +205,16 @@ export function classifyTitleKanaRow(
   return "other";
 }
 
-export function getTitleKanaRowTitle(_rowId: TitleKanaRowId): string {
-  return "";
+const TITLE_KANA_ROW_TITLE_MAP: Readonly<Record<TitleKanaRowId, string>> =
+  Object.fromEntries(
+    TITLE_KANA_ROW_DEFINITIONS.map((definition) => [
+      definition.id,
+      definition.title,
+    ]),
+  ) as Record<TitleKanaRowId, string>;
+
+export function getTitleKanaRowTitle(rowId: TitleKanaRowId): string {
+  return TITLE_KANA_ROW_TITLE_MAP[rowId];
 }
 
 interface GroupedSubBayConfig {
