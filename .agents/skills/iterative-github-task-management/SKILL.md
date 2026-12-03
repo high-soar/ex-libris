@@ -37,7 +37,7 @@ description: "Use when breaking down a Feature Request Issue into an iterative m
 2. 実装（MK）および結合テスト（IT）の **Sub-issue 分割案** を策定する。
    - **推奨分割粒度（1 PR = 200〜400行目安）**:
      - Sub-issue ①: Streaming Engine / Provider / Storage / Bridge のロジック実装 ＋ 単体テスト（Vitest TDD）
-     - Sub-issue ②: WebGL2 パイプライン・子 UI コンポーネント群の実装 ＋ Storybook（`*.stories.tsx`）＋ Portable Stories UT ＋ VRT（1280px/375px）
+     - Sub-issue ②: WebGL2 パイプライン・子 UI コンポーネント群の実装 ＋ Storybook（`*.stories.tsx`）＋ Portable Stories UT ＋ 2 パターン VRT（768px/1280px ＆ 375px）
      - Sub-issue ③: Page 結合 ＋ ルーティング ＋ Playwright 実ブラウザ IT シナリオ（`SCN-xx`）更新
      - ※小規模な要望の場合は 1〜2 個の Sub-issue に統合してよい。
 3. 設計更新 PR（`Refs #親Issue番号`）を作成し、Task Completion Gate を経て人間がマージした時点で、差分仕様および更新された App 全体正本は **`Approved`（局所的再承認）** となる。
@@ -73,7 +73,7 @@ description: "Use when breaking down a Feature Request Issue into an iterative m
 ## 完了条件（Task Completion Gate）
 
 - [ ] `docs/guidelines/testing.md` に準拠した TDD（Red → Green → Refactor コミット）で実装されていること
-- [ ] 全対象ファイルの単体テストおよび C0/C1/Functions 100% カバレッジを達成していること（UI 変更時は 1対1 Story/UT・親子分離・VRT 1280px/375px PASS）
+- [ ] 全対象ファイルの単体テストおよび C0/C1/Functions 100% カバレッジを達成していること（UI 変更時は 1対1 Story/UT・親子分離・2 パターン VRT［768px/1280px & 375px］PASS）
 - [ ] 検出された不備や申し送り事項が `docs/quality/bug-and-handover-log.md` に記録されていること（原因 `D` は設計書同時修正）
 - [ ] CI / VRT / IT が PASS し、`pr-reviewer` による独立レビューと全スレッド Resolve を経て、PR マージ（`Closes #本Issue番号`：中間 MK PR は AI 自律マージ、最終 IT PR は人間マージ）で完了すること
 ```

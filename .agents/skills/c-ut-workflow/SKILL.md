@@ -7,7 +7,7 @@ description: "Use when implementing production code and unit/VRT tests in MK tas
 
 このスキルは、MK（実装・単体テスト・Storybook VRT）フェーズにおける **AI エージェントの実行手順およびサブエージェント（`self`）への直列委託（オーケストレーション）手順** を定めます。
 
-4層アーキテクチャの責務境界、TDD コミット規約、1対1 Story/UT 原則、親子コンポーネント分離原則、カバレッジ基準（C0/C1/Functions 100%）、VRT（1280px / 375px）、およびバグ記録・原因 `D` 設計同期ルールの正本（SSOT）は **[docs/guidelines/testing.md](../../../docs/guidelines/testing.md)** です。作業前に必ず正本を読了してください。
+4層アーキテクチャの責務境界、TDD コミット規約、1対1 Story/UT 原則、親子コンポーネント分離原則、カバレッジ基準（C0/C1/Functions 100%）、VRT（`Reader/*`・`WebGL/*`: 1280px/375px、その他: 768px/375px）、およびバグ記録・原因 `D` 設計同期ルールの正本（SSOT）は **[docs/guidelines/testing.md](../../../docs/guidelines/testing.md)** です。作業前に必ず正本を読了してください。
 
 ---
 
@@ -40,7 +40,7 @@ MK 作業はファイル編集数やテスト・VRT 実行ログが多く、メ�
 3. 完了前検証:
    - `npm run lint:okf`, `npm run typecheck`, `npm run lint`, `npm run format:check`, `npm run test:coverage`（C0/C1/Functions/Lines 100%）を実行し PASS を確認すること。
    - `.env.local` の有無に関わらずテスト・ビルドが 100% 決定論的に PASS することを確認すること（モック DI 徹底）。
-   - UI/Story 変更時は `npm run test:vrt:update` および `npm run test:vrt`（1280px / 375px）を実行し PASS を確認すること。
+   - UI/Story 変更時は `npm run test:vrt:update` および `npm run test:vrt`（`Reader/*`・`WebGL/*`: 1280px/375px、その他: 768px/375px）を実行し PASS を確認すること。
 4. 報告内容:
    - 作成したコミット SHA 一覧、カバレッジ・VRT 検証結果、記録した不備（L/S/D/B/A）と申し送り（HO-xx）を報告してください（※push や PR 作成は親が行います）。
 ```
@@ -82,5 +82,5 @@ MK 作業はファイル編集数やテスト・VRT 実行ログが多く、メ�
 
 1. `npm run test:coverage` を実行し、変更・追加した全ファイルの **C0 / C1 / Functions カバレッジが 100%** であることを確認する（不正な `v8 ignore` は使用禁止）。
 2. `npm run lint:okf`, `npm run typecheck`, `npm run lint`, `npm run format:check` を実行し PASS を確認する。
-3. Story を追加・変更した場合は `npm run test:vrt:update` → `npm run test:vrt` を実行し、1280px / 375px のスナップショット整合と孤児ファイル 0 件を確認する。
+3. Story を追加・変更した場合は `npm run test:vrt:update` → `npm run test:vrt` を実行し、2 パターン VRT（`Reader/*`・`WebGL/*`: 1280px/375px、その他: 768px/375px）のスナップショット整合と孤児ファイル 0 件を確認する。
 4. 作業中に検出した不備や後続への申し送り（`HO-xx`）を [docs/quality/bug-and-handover-log.md](../../../docs/quality/bug-and-handover-log.md) に記録する（原因 `D` は設計書も同時修正）。

@@ -34,7 +34,7 @@ description: "Use when orchestrating a cross-deliverable review at the end of a 
 2. **観点の分割と読み取り専用サブエージェントの起動**:
    対象範囲に応じて、以下の 3 観点に分割して読み取り専用サブエージェントを起動する：
    - **観点 A（仕様・設計正本とトレーサビリティ）**: `docs/specs/` 間の整合性（`requirements.md`, `architecture.md`, `db-schema.md`, `screen-transitions.md`, `features/*.md`, `engine/*.md`, `providers/*.md`）、受け入れ条件（`AC-xx`）・画面遷移（`TR-xx`）の双方向リンク、未消化の申し送り事項（`HO-xx`）の有無。
-   - **観点 B（4層実装・メモリ/スレッド安全性・単体テスト/VRT 規律）**: `src/` 配下の実装が `docs/specs/` の契約に 1対1 準拠しているか（ZIP/ZIP64 境界、L1 `ImageBitmap.close()` 解放、Worker `AbortSignal`、WebGL2 `MAX_TEXTURE_SIZE`、Dexie トランザクション）、`docs/guidelines/testing.md`（1対1 Story/UT、親子分離、C0/C1 100%、不正な `v8 ignore` なし、1280px/375px VRT 網羅）を満たしているか。
+   - **観点 B（4層実装・メモリ/スレッド安全性・単体テスト/VRT 規律）**: `src/` 配下の実装が `docs/specs/` の契約に 1対1 準拠しているか（ZIP/ZIP64 境界、L1 `ImageBitmap.close()` 解放、Worker `AbortSignal`、WebGL2 `MAX_TEXTURE_SIZE`、Dexie トランザクション）、`docs/guidelines/testing.md`（1対1 Story/UT、親子分離、C0/C1 100%、不正な `v8 ignore` なし、2 パターン VRT［768px/1280px & 375px］網羅）を満たしているか。
    - **観点 C（結合テスト回帰保証と品質記録の整合性）**: `test/it/` の `SCN-01`〜 が過去機能を含め最新仕様を網羅しているか、`docs/quality/bug-and-handover-log.md` に原因 `D` の設計同期漏れがないか。
 
    各サブエージェントへの指示プロンプトには以下を明記する：

@@ -28,7 +28,7 @@ Review changes critically and independently in an isolated subagent context. Foc
      - Mandatory 1-to-1 `*.stories.tsx` and `*.test.tsx` (`composeStories`) for every `*.tsx`, and `*.test.ts` for every `*.ts` (respecting documented exceptions in `testing.md §1.5`)
      - Strict parent-child component test isolation (`vi.spyOn(...).mockImplementation(() => null)`) and zero React `act(...)` warnings
      - 100% C0/C1/Functions/Lines coverage without unauthorized `v8 ignore`
-     - Storybook VRT snapshots updated for 1280px / 375px
+     - Storybook VRT snapshots updated for 2-pattern viewports (`Reader/*` & `WebGL/*`: 1280px/375px; all other stories: 768px/375px)
      - Defect log and Design Sync (cause `D` must include `docs/specs/` update in the same PR)
    - **Integration Testing (`test/it/`, `playwright*.ts`)**: Check [docs/specs/screen-transitions.md §5](../../docs/specs/screen-transitions.md#5-結合テストシナリオscn-xxトレーサビリティ対応表) for the canonical `SCN-01`+ traceability matrix (`SCR-xx`/`TR-xx`/`AC-xx`) and [docs/guidelines/testing.md](../../docs/guidelines/testing.md) for `waitForServicesReady(page)` immediately after navigation, deterministic DB reset (`resetTestDatabase(page)`) before each test, explicit `setViewportSize({ width: 375, height: 667 })` on single-page layout scenarios, `TR-02a`/`TR-02b`/`popstate` round-trips, Priority 1 saving-state `popstate` suppression, `toBeFocused()` restoration on inert modal close, and exact-match assertions for count badges/benchmarks.
    - **Repository Config, AI Skills/Agents & CI (`.agents/`, `.github/`, `.githooks/`, `AGENTS.md`)**: Check [repo-config-management](../skills/repo-config-management/SKILL.md) and [hook-ci-guidance](../skills/hook-ci-guidance/SKILL.md).

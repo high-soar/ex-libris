@@ -25,12 +25,37 @@ const stories = Object.values(rawEntries).filter(
   (entry) => entry.type !== "docs" && !entry.tags?.includes("skip-vrt"),
 );
 
-const viewports = [
-  { name: "1280px", width: 1280, height: 800 },
-  { name: "375px", width: 375, height: 667 },
-];
+const VIEWPORT_MOBILE_PORTRAIT = {
+  name: "375px",
+  width: 375,
+  height: 667,
+} as const;
+const VIEWPORT_TABLET_PORTRAIT = {
+  name: "768px",
+  width: 768,
+  height: 1024,
+} as const;
+const VIEWPORT_TABLET_LANDSCAPE = {
+  name: "1280px",
+  width: 1280,
+  height: 800,
+} as const;
 
-test.describe("Storybook VRT (1280px / 375px)", () => {
+type VrtViewport =
+  | typeof VIEWPORT_MOBILE_PORTRAIT
+  | typeof VIEWPORT_TABLET_PORTRAIT
+  | typeof VIEWPORT_TABLET_LANDSCAPE;
+
+function getViewportsForStory(
+  story: StoryEntry,
+): readonly [VrtViewport, VrtViewport] {
+  if (story.title.startsWith("Reader/") || story.title.startsWith("WebGL/")) {
+    return [VIEWPORT_TABLET_LANDSCAPE, VIEWPORT_MOBILE_PORTRAIT];
+  }
+  return [VIEWPORT_TABLET_PORTRAIT, VIEWPORT_MOBILE_PORTRAIT];
+}
+
+test.describe("Storybook VRT (2-Pattern: 768px/1280px & 375px)", () => {
   test("Storybook index にストーリーが存在すること（0件空振り防止）", () => {
     expect(stories.length).toBeGreaterThan(0);
   });
@@ -43,7 +68,7 @@ test.describe("Storybook VRT (1280px / 375px)", () => {
       .filter((file) => file.endsWith(".png"));
     const expectedFiles = new Set<string>();
     for (const story of stories) {
-      for (const viewport of viewports) {
+      for (const viewport of getViewportsForStory(story)) {
         expectedFiles.add(`${story.id}-${viewport.name}.png`);
       }
     }
@@ -57,7 +82,7 @@ test.describe("Storybook VRT (1280px / 375px)", () => {
   });
 
   for (const story of stories) {
-    for (const viewport of viewports) {
+    for (const viewport of getViewportsForStory(story)) {
       test(`${story.id} [${viewport.name}]`, async ({ page }) => {
         await page.setViewportSize({
           width: viewport.width,
