@@ -60,6 +60,7 @@ related_tests:
   - src/engine/zip/decompressSlice.test.ts
   - src/engine/zip/zipIndexValidation.test.ts
   - src/engine/zip/zipParser.test.ts
+  - src/features/bookshelf/BookPulloutPreviewModal.test.tsx
   - src/features/bookshelf/BookshelfCollectionBar.test.tsx
   - src/features/bookshelf/BookshelfSearchModal.test.tsx
   - src/features/bookshelf/BookshelfWingStatusStrip.test.tsx
@@ -73,6 +74,7 @@ related_tests:
   - src/features/bookshelf/LibraryQuickResumeBar.test.tsx
   - src/features/bookshelf/LibraryWingGateList.test.tsx
   - src/features/bookshelf/RecentLocalHistorySection.test.tsx
+  - src/features/bookshelf/VirtualBookShelfTiers.test.tsx
   - src/features/reader/localReaderSessionStore.test.ts
   - src/features/reader/spreadLayout.test.ts
   - src/features/reader/ReaderHudOverlay.test.tsx
@@ -97,7 +99,9 @@ related_tests:
   - src/shared/bookshelf/collectionEvaluation.test.ts
   - src/shared/bookshelf/kineticStageMath.test.ts
   - src/shared/bookshelf/libraryStackModel.test.ts
+  - src/shared/bookshelf/searchWarpResolver.test.ts
   - src/shared/bookshelf/seriesOrdering.test.ts
+  - src/shared/bookshelf/virtualShelfMath.test.ts
   - src/shared/bookshelf/wingTheme.test.ts
   - src/shared/constants/app.test.ts
   - src/shared/router/RouterProvider.test.tsx
@@ -143,6 +147,7 @@ related_tests:
   - test/it/bookshelf-collections.spec.ts
   - test/it/library-entrance.spec.ts
   - test/it/library-kinetic-bookcase.spec.ts
+  - test/it/library-virtual-shelf-warp.spec.ts
 ---
 
 # ExLibris 4層＋マルチスレッドアーキテクチャと共通インターフェース契約

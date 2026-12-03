@@ -49,6 +49,7 @@ related_specs:
 related_tests:
   - scripts/android-build-config.test.ts
   - src/App.test.tsx
+  - src/features/bookshelf/BookPulloutPreviewModal.test.tsx
   - src/features/bookshelf/BookshelfCollectionBar.test.tsx
   - src/features/bookshelf/BookshelfPage.test.tsx
   - src/features/bookshelf/BookshelfHeader.test.tsx
@@ -70,6 +71,7 @@ related_tests:
   - src/features/bookshelf/RecentLocalHistorySection.test.tsx
   - src/features/bookshelf/SeriesCard.test.tsx
   - src/features/bookshelf/SeriesGridSection.test.tsx
+  - src/features/bookshelf/VirtualBookShelfTiers.test.tsx
   - src/features/bookshelf/bookshelfUiStateStore.test.ts
   - src/features/bookshelf/bookshelfViewModel.test.ts
   - src/features/reader/localReaderSessionStore.test.ts
@@ -78,7 +80,9 @@ related_tests:
   - src/shared/bookshelf/collectionEvaluation.test.ts
   - src/shared/bookshelf/kineticStageMath.test.ts
   - src/shared/bookshelf/libraryStackModel.test.ts
+  - src/shared/bookshelf/searchWarpResolver.test.ts
   - src/shared/bookshelf/seriesOrdering.test.ts
+  - src/shared/bookshelf/virtualShelfMath.test.ts
   - src/shared/bookshelf/wingTheme.test.ts
   - src/shared/sync/coverExtractionStateStore.test.ts
   - src/shared/sync/driveSyncStateStore.test.ts
@@ -102,6 +106,7 @@ related_tests:
   - test/it/bookshelf-collections.spec.ts
   - test/it/library-entrance.spec.ts
   - test/it/library-kinetic-bookcase.spec.ts
+  - test/it/library-virtual-shelf-warp.spec.ts
 ---
 
 # 仮想本棚ホーム画面仕様書（`SCR-01`: Bookshelf）

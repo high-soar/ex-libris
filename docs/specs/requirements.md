@@ -43,7 +43,9 @@ related_tests:
   - src/shared/bookshelf/bookshelfSearchEngine.test.ts
   - src/shared/bookshelf/collectionEvaluation.test.ts
   - src/shared/bookshelf/collectionFilterCodec.test.ts
+  - src/shared/bookshelf/searchWarpResolver.test.ts
   - src/shared/bookshelf/seriesOrdering.test.ts
+  - src/shared/bookshelf/virtualShelfMath.test.ts
   - src/shared/sync/metadataEnrichmentStateStore.test.ts
   - src/storage/repositories/collectionsRepository.test.ts
   - src/storage/repositories/metadataSettingsRepository.test.ts
@@ -52,6 +54,7 @@ related_tests:
   - src/webgl/l1PageCache.test.ts
   - src/webgl/shaderParams.test.ts
   - src/webgl/WebGLRendererCore.test.ts
+  - src/features/bookshelf/BookPulloutPreviewModal.test.tsx
   - src/features/bookshelf/BookshelfCollectionBar.test.tsx
   - src/features/bookshelf/BookshelfHeader.test.tsx
   - src/features/bookshelf/BookshelfPage.test.tsx
@@ -59,6 +62,7 @@ related_tests:
   - src/features/bookshelf/BookshelfToolbar.test.tsx
   - src/features/bookshelf/CollectionManagerModal.test.tsx
   - src/features/bookshelf/RecentLocalHistorySection.test.tsx
+  - src/features/bookshelf/VirtualBookShelfTiers.test.tsx
   - src/features/reader/ReaderHudOverlay.test.tsx
   - src/features/reader/ReaderShaderSheet.test.tsx
   - src/features/reader/ReaderPage.test.tsx
@@ -81,6 +85,7 @@ related_tests:
   - test/it/bookshelf-collections.spec.ts
   - test/it/library-entrance.spec.ts
   - test/it/library-kinetic-bookcase.spec.ts
+  - test/it/library-virtual-shelf-warp.spec.ts
 ---
 
 # ExLibris 全体要件定義・機能一覧・ミニMilestoneロードマップ

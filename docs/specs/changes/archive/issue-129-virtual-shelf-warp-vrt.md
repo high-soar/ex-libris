@@ -2,8 +2,8 @@
 type: spec-delta
 title: "Issue #129 差分仕様: 棚板平置き上下スクロール＆仮想化（HO-15）・検索からの「棚へ →」ワープ ＆ VRT 2 パターン最適化"
 description: "SCR-01 館内 3D 正面書架の木製棚板平置き＆固定段高仮想化（作品書架 3/4/5 列・ディレクトリ書架 1/2 列・ObjectURL 即時解放・表紙抽出 scanKey 連動）、本引き抜きプレビュー（BookPulloutPreviewModal）、検索ダイアログからの「棚へ →」ワープ＆ハイライトフォーカス、HO-15（1,000 シリーズ × 5 巻 = 5,000 冊）回帰ベンチマーク（UT / SCN-12）、および Storybook VRT 2 パターン最適化（768×1024 / 1280×800）の差分仕様"
-status: "Review (#129)"
-updated: "2026-12-02"
+status: "Completed (Archived)"
+updated: "2026-12-03"
 issue: "#129"
 tags:
   [
@@ -55,13 +55,14 @@ related_tests:
   - test/it/bookshelf-collections.spec.ts
   - test/it/library-entrance.spec.ts
   - test/it/library-kinetic-bookcase.spec.ts
+  - test/it/library-virtual-shelf-warp.spec.ts
 ---
 
 # Issue #129 差分仕様: 棚板平置き上下スクロール＆仮想化（`HO-15`）・検索からの「棚へ →」ワープ ＆ VRT 2 パターン最適化
 
 ## 1. 背景・目的（Why）
 
-- `[v0.4][1/3]`（`#127`）および `[v0.4][2/3]`（`#128`）で構築した個人用「高速図書館」本棚 UX（第 0 層書庫エントランス・90°回転集密書架・左右 2 分割ナビ・L1↔L2 階層ダイブ）を、**1,000 シリーズ / 5,000 冊規模** でも軽快・省メモリに動作する実用完成度へ引き上げる（参考モック: [bookshelf-kinetic-library-mock.html](../../../reference/bookshelf-kinetic-library-mock.html)）。
+- `[v0.4][1/3]`（`#127`）および `[v0.4][2/3]`（`#128`）で構築した個人用「高速図書館」本棚 UX（第 0 層書庫エントランス・90°回転集密書架・左右 2 分割ナビ・L1↔L2 階層ダイブ）を、**1,000 シリーズ / 5,000 冊規模** でも軽快・省メモリに動作する実用完成度へ引き上げる（参考モック: [bookshelf-kinetic-library-mock.html](../../../../reference/bookshelf-kinetic-library-mock.html)）。
 - 正面書架フレームを固定したまま内側の木製棚板段ごとにシリーズ表紙を平置き表示し上下スクロールする **棚段仮想化（Virtual Shelf Tiers）** と **本引き抜きプレビュー（`BookPulloutPreviewModal`）**、検索ダイアログから該当作品の配架書架（L2）へ直接飛ぶ **「棚へ →」ワープ**、`HO-15`（`NFR-03`）5,000 冊回帰ベンチマーク、および縦画面メインの利用実態に合わせた **Storybook VRT 2 パターン最適化（CI 実行時間増ゼロ）** を統合し、`v0.4` の全機能を完成させる。
 
 ### 1.1 Step 1 合意事項（`/grill-me` 確定内容：`Q1`〜`Q10`）
@@ -96,7 +97,7 @@ related_tests:
    - それ以外の全ストーリー（`Bookshelf/*`・`SeriesDetail/*`・`Settings/*`・`Shell/*`・`App/*`・`Router/*`・`Shared/*`）→ **スマホ縦（`375×667`）＋ タブレット縦（`768×1024`）**
    - `test/vrt/vrt.spec.ts`・スナップショット置換・ガバナンス文書同期（`docs/guidelines/testing.md`・`docs/guidelines/workflow.md`・`AGENTS.md`・`.agents/`・`.github/workflows/ci.yml`・`.github/pull_request_template.md`・`.github/ISSUE_TEMPLATE/feature_request.md`）は、棚板 UI 実装より先の独立 Sub-issue PR（MK-1：`workflow.md §4.1` により人間マージ）で先行実施し、MK-3/MK-4 の新設棚板 UI から即座に `768×1024` 4 列 VRT を検証する。
 9. **Android 実機検証タイミング判断（Q9・`HO-21`）**:
-   - `#129` は `v0.4` の最終機能 Issue（`[3/3]`）であるため、**区分 B（`Milestone v0.4 完了前` / `#131` Step 2 で一括実施）** とする。`#129` の実機確認観点を **`HO-21`** として [bug-and-handover-log.md](../../quality/bug-and-handover-log.md) へ登録し、直後の `#131` Step 2 横断レビュー是正後に `HO-19` と合わせて 1 回の `app-debug.apk` 検証で一括確認する。
+   - `#129` は `v0.4` の最終機能 Issue（`[3/3]`）であるため、**区分 B（`Milestone v0.4 完了前` / `#131` Step 2 で一括実施）** とする。`#129` の実機確認観点を **`HO-21`** として [bug-and-handover-log.md](../../../quality/bug-and-handover-log.md) へ登録し、直後の `#131` Step 2 横断レビュー是正後に `HO-19` と合わせて 1 回の `app-debug.apk` 検証で一括確認する。
 10. **`reference/bookshelf-kinetic-library-mock.html` の処遇（Q10・`HO-22`）**:
     - `#131` Step 1 横断レビュー＆Step 2 実機検証の対照比較が終わるまで維持し、**Milestone `#131` Step 3（`v0.4` 完了承認 PR）にて削除**＋`docs/` 内 4 箇所（`requirements.md`・`archive/issue-127`・`archive/issue-128`・アーカイブ後の `archive/issue-129`）の相対リンクを `lint:okf` 準拠の平文表記へ整理する（**`HO-22`** として台帳へ登録）。
 
@@ -113,17 +114,17 @@ related_tests:
 > [!NOTE]
 > ガバナンス文書群（`docs/guidelines/testing.md`・`docs/guidelines/workflow.md`・`AGENTS.md`・`.agents/skills/*`・`.agents/agents/pr-reviewer.md`・`.github/workflows/ci.yml`・`.github/pull_request_template.md`・`.github/ISSUE_TEMPLATE/feature_request.md`）の VRT 規約表記は、Q8 の合意に基づき **MK-1（VRT 2 パターン最適化 PR：人間マージ）** にて `test/vrt/vrt.spec.ts` およびスナップショット置換と原子的に同時更新します。本 Step 2 設計 PR では以下 9 ファイルを同時更新します。
 
-|   種別   | 正本ファイル                                                     | 変更概要                                                                                                                                                                                                                                                                                                              |
-| :------: | :--------------------------------------------------------------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **更新** | [bookshelf.md](../features/bookshelf.md)                         | §1 館内 3D 木製棚板平置き＆固定段高仮想化（作品 3/4/5 列・ディレクトリ 1/2 列）・本引き抜きプレビュー・検索「棚へ →」ワープ＆ロケーション表示・`scanKey` 連動、§2 プレビュー経由 `TR-01`/`TR-02b`・優先度 2 戻る、§3 新規モジュール/コンポーネント構成＆768px/375px VRT、§4 既存 AC 同期＆`AC-BS-32`〜`AC-BS-36` 追加 |
-| **更新** | [screen-transitions.md](../screen-transitions.md)                | §2 `SCR-01` 責務、§3 `TR-01`/`TR-02b`/`TR-05`/`TR-08`（本引き抜きプレビュー経由遷移・往復閉鎖）、§4 優先度 2（`BookPulloutPreviewModal` 追加）、§5 `SCN-05`/`06`/`11` 同期＆`SCN-12`（`test/it/library-virtual-shelf-warp.spec.ts`）定義新設                                                                          |
-| **更新** | [cover-extraction.md](../engine/cover-extraction.md)             | §4.2 `SCR-01` 館内 3D 書架のソート・列数・仮想化棚段レンジ連動 `scanKey`（`wing:${rootFolderId}:L${depth}:${activeStack.id}:${sortOrder}:C${columns}:T${startTier}-${endTier}`）、画面外段アンマウント時の `ObjectURL` 即時解放、および本引き抜きプレビューのインプレース表紙反映契約を同期                           |
-| **更新** | [architecture.md](../architecture.md)                            | §1.1 Layer 4 に `virtualShelfMath.ts`・`searchWarpResolver.ts`・`VirtualBookShelfTiers`・`BookPulloutPreviewModal`・仮想化 `LibraryDirectoryBayList`・`bookshelfUiStateStore` ワープ/ハイライト状態を追記                                                                                                             |
-| **更新** | [requirements.md](../requirements.md)                            | §3 `NFR-03` に `v0.4` `HO-15` の検証分担（1,000 シリーズ × 5 巻 = 5,000 冊、UT `< 50ms`、Playwright IT `SCN-12` 仮想化 DOM 上限・`ObjectURL` 非リーク・通信ゼロ・CI 上限 `< 500ms`）を同期                                                                                                                            |
-| **更新** | [series-detail.md](../features/series-detail.md)                 | §1 `bookshelf.md §1` 参照アンカー更新、§2 `TR-01` 起点へ `BookPulloutPreviewModal` 追記、§3/§4（`AC-SD-06`）の VRT ビューポートを `768px / 375px` へ同期                                                                                                                                                              |
-| **更新** | [settings.md](../features/settings.md)                           | §3/§4（`AC-ST-07`）の VRT ビューポートを `768px / 375px` へ同期                                                                                                                                                                                                                                                       |
-| **更新** | [metadata-api.md](../providers/metadata-api.md)                  | §6（`AC-MD-10`）の `src/features/settings/` VRT ビューポートを `768px / 375px` へ同期                                                                                                                                                                                                                                 |
-| **更新** | [bug-and-handover-log.md](../../quality/bug-and-handover-log.md) | 前段 No. 11〜13 を `PR #200 @ 8bb835c` へ正規化（`R1-05`）、`HO-15` 解決先を `#129`（UT / `SCN-12`）へ具体化、`HO-21`（`#129` 区分 B 実機検証）・`HO-22`（`#131` Step 3 モック HTML 削除）を新規登録し、次回採番を `HO-23` へ更新                                                                                     |
+|   種別   | 正本ファイル                                                        | 変更概要                                                                                                                                                                                                                                                                                                              |
+| :------: | :------------------------------------------------------------------ | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **更新** | [bookshelf.md](../../features/bookshelf.md)                         | §1 館内 3D 木製棚板平置き＆固定段高仮想化（作品 3/4/5 列・ディレクトリ 1/2 列）・本引き抜きプレビュー・検索「棚へ →」ワープ＆ロケーション表示・`scanKey` 連動、§2 プレビュー経由 `TR-01`/`TR-02b`・優先度 2 戻る、§3 新規モジュール/コンポーネント構成＆768px/375px VRT、§4 既存 AC 同期＆`AC-BS-32`〜`AC-BS-36` 追加 |
+| **更新** | [screen-transitions.md](../../screen-transitions.md)                | §2 `SCR-01` 責務、§3 `TR-01`/`TR-02b`/`TR-05`/`TR-08`（本引き抜きプレビュー経由遷移・往復閉鎖）、§4 優先度 2（`BookPulloutPreviewModal` 追加）、§5 `SCN-05`/`06`/`11` 同期＆`SCN-12`（`test/it/library-virtual-shelf-warp.spec.ts`）定義新設                                                                          |
+| **更新** | [cover-extraction.md](../../engine/cover-extraction.md)             | §4.2 `SCR-01` 館内 3D 書架のソート・列数・仮想化棚段レンジ連動 `scanKey`（`wing:${rootFolderId}:L${depth}:${activeStack.id}:${sortOrder}:C${columns}:T${startTier}-${endTier}`）、画面外段アンマウント時の `ObjectURL` 即時解放、および本引き抜きプレビューのインプレース表紙反映契約を同期                           |
+| **更新** | [architecture.md](../../architecture.md)                            | §1.1 Layer 4 に `virtualShelfMath.ts`・`searchWarpResolver.ts`・`VirtualBookShelfTiers`・`BookPulloutPreviewModal`・仮想化 `LibraryDirectoryBayList`・`bookshelfUiStateStore` ワープ/ハイライト状態を追記                                                                                                             |
+| **更新** | [requirements.md](../../requirements.md)                            | §3 `NFR-03` に `v0.4` `HO-15` の検証分担（1,000 シリーズ × 5 巻 = 5,000 冊、UT `< 50ms`、Playwright IT `SCN-12` 仮想化 DOM 上限・`ObjectURL` 非リーク・通信ゼロ・CI 上限 `< 500ms`）を同期                                                                                                                            |
+| **更新** | [series-detail.md](../../features/series-detail.md)                 | §1 `bookshelf.md §1` 参照アンカー更新、§2 `TR-01` 起点へ `BookPulloutPreviewModal` 追記、§3/§4（`AC-SD-06`）の VRT ビューポートを `768px / 375px` へ同期                                                                                                                                                              |
+| **更新** | [settings.md](../../features/settings.md)                           | §3/§4（`AC-ST-07`）の VRT ビューポートを `768px / 375px` へ同期                                                                                                                                                                                                                                                       |
+| **更新** | [metadata-api.md](../../providers/metadata-api.md)                  | §6（`AC-MD-10`）の `src/features/settings/` VRT ビューポートを `768px / 375px` へ同期                                                                                                                                                                                                                                 |
+| **更新** | [bug-and-handover-log.md](../../../quality/bug-and-handover-log.md) | 前段 No. 11〜13 を `PR #200 @ 8bb835c` へ正規化（`R1-05`）、`HO-15` 解決先を `#129`（UT / `SCN-12`）へ具体化、`HO-21`（`#129` 区分 B 実機検証）・`HO-22`（`#131` Step 3 モック HTML 削除）を新規登録し、次回採番を `HO-23` へ更新                                                                                     |
 
 ---
 
@@ -140,7 +141,7 @@ related_tests:
        - `768px`（タブレット縦 `768×1024`：縦画面メイン 4 列棚板・詳細・設定検証用）
        - `375px`（スマホ縦 `375×667`：縦画面メイン 3 列棚板・詳細・設定検証用）
    - 孤児スナップショット検出テスト（`test/vrt/snapshots/*.png` と `storybook-static/index.json` の 1 対 1 整合検証）を `getViewportsForStory(story)` ベースへ更新し、非リーダー系の旧 `*-1280px.png` を削除・新 `*-768px.png` を生成して孤児 0 件・全件 PASS を保証する。
-2. **ガバナンス文書・CI ラベルの原子的同期（[repo-config-management](../../../.agents/skills/repo-config-management/SKILL.md) 準拠）**:
+2. **ガバナンス文書・CI ラベルの原子的同期（[repo-config-management](../../../../.agents/skills/repo-config-management/SKILL.md) 準拠）**:
    - 同一 PR 内で `docs/guidelines/testing.md`・`docs/guidelines/workflow.md`（§4 条件 2）・`AGENTS.md`・`.agents/skills/c-ut-workflow/SKILL.md`・`.agents/skills/git-workflow/SKILL.md`・`.agents/skills/iterative-github-task-management/SKILL.md`・`.agents/skills/phase-final-review/SKILL.md`・`.agents/agents/pr-reviewer.md`・`.github/workflows/ci.yml`（ステップ表示名）・`.github/pull_request_template.md`・`.github/ISSUE_TEMPLATE/feature_request.md` の VRT ビューポート規約を 2 パターン構成へ一括同期する。
 
 ### 3.2 棚段仮想化計算・検索ワープ先解決・UI ストア拡張 ＆ 1,000 作品 UT ベンチマーク（MK-2）
@@ -301,7 +302,7 @@ related_tests:
 ### 5.1 Android 実機検証の実施判断（区分 B：`Milestone v0.4 完了前`・`HO-21` 登録） ＆ 参考モック処遇（`HO-22`）
 
 - 本 Issue `#129` は `v0.4` の最終機能 Issue（`[3/3]`）であり、直後に Milestone `#131` Step 2 の全体横断レビュー後実機検証（`HO-19` 含む）が実施されるため、Q9 合意に基づき **区分 B（`Milestone v0.4 完了前`）** とする。
-- 実機確認観点（①スマホ縦 3 列・タブレット縦 4 列の木製棚板スクロール 60fps 滑らかさと大量蔵書でのメモリ安定性、②仮想化棚板の縦慣性スクロールと 3D 書架横スワイプの物理タッチ共存、③本引き抜きプレビューのボトムシート視認性・セーフエリア・Android 戻る優先度 2、④検索ダイアログからの「棚へ →」ワープ到着時の自動スクロール＆真鍮ハイライト視認性）を **`HO-21`** として [bug-and-handover-log.md](../../quality/bug-and-handover-log.md) へ登録し、`#131` Step 2 にて `HO-19` とまとめて 1 回の `app-debug.apk` で一括確認する。
+- 実機確認観点（①スマホ縦 3 列・タブレット縦 4 列の木製棚板スクロール 60fps 滑らかさと大量蔵書でのメモリ安定性、②仮想化棚板の縦慣性スクロールと 3D 書架横スワイプの物理タッチ共存、③本引き抜きプレビューのボトムシート視認性・セーフエリア・Android 戻る優先度 2、④検索ダイアログからの「棚へ →」ワープ到着時の自動スクロール＆真鍮ハイライト視認性）を **`HO-21`** として [bug-and-handover-log.md](../../../quality/bug-and-handover-log.md) へ登録し、`#131` Step 2 にて `HO-19` とまとめて 1 回の `app-debug.apk` で一括確認する。
 - あわせて Q10 合意に基づき、`reference/bookshelf-kinetic-library-mock.html` の削除および `docs/` 内 4 箇所（`requirements.md`・`archive/issue-127`・`archive/issue-128`・アーカイブ後の `archive/issue-129`）の相対リンク平文整理を **`HO-22`**（完了ゲート：`Milestone v0.4 完了前`、`#131` Step 3 で実施）として登録する。
 
 ### 5.2 実装 Sub-issue 分割計画（Step 2 マージ後に起票）
