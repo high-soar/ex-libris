@@ -2,6 +2,7 @@ import {
   type FormEvent,
   type ReactNode,
   type RefObject,
+  useEffect,
   useState,
 } from "react";
 import {
@@ -407,6 +408,10 @@ export function DriveSyncRootsSection({
 }: DriveSyncRootsSectionProps): ReactNode {
   const [wingValidationError, setWingValidationError] =
     useState<WingValidationErrorState | null>(null);
+
+  useEffect(() => {
+    setWingValidationError(null);
+  }, [editingWingFolderId]);
 
   const isSavingAny = isSubmitting || isSavingSyncRoot;
   const isRowActionsDisabled = isSyncing || isSavingAny;

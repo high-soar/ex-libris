@@ -575,9 +575,11 @@ describe("DriveSyncRootsSection", () => {
         onRemoveRoot={onRemoveRoot}
       />,
     );
-    expect(screen.getByTestId("sync-roots-error")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByTestId("sync-roots-error")).not.toBeInTheDocument();
 
     // 2. folder-input 変更時に wingValidationError がクリアされること
+    await triggerValidationError();
     await user.type(screen.getByTestId("folder-input"), "x");
     expect(onChangeFolderInput).toHaveBeenCalled();
     expect(screen.queryByTestId("sync-roots-error")).not.toBeInTheDocument();

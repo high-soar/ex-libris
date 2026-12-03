@@ -5469,7 +5469,7 @@ describe("BookshelfPage", () => {
     unmount();
   });
 
-  it("handleReturnToEntrance は L0 DOM コミット後（h-[100dvh] overflow-hidden 解除後）の useLayoutEffect で entranceScrollY を復元し、通常初回ロードや L0 内再描画では発火しないこと (AC-BS-26, R1-11)", async () => {
+  it("handleReturnToEntrance は L0 DOM コミット後（h-[100dvh] overflow-hidden 解除後）の useLayoutEffect で entranceScrollY を復元し、通常初回ロードや L0 内再描画では発火しないこと (AC-BS-24, R1-11)", async () => {
     const root: DriveSyncRootRecord = {
       folderId: "root-1",
       folderName: "マンガ本棚",
