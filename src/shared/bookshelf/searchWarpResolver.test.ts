@@ -192,7 +192,7 @@ describe("searchWarpResolver", () => {
   });
 
   describe("1,000作品規模 UT ベンチマーク (HO-15 / NFR-03)", () => {
-    it("1,000作品全件に対するワープ先解決が50ms未満で完了すること (AC-BS-36)", () => {
+    it("1,000作品全件に対するワープ先解決が50ms未満で完了すること (AC-BS-35)", () => {
       const items = Array.from({ length: 1000 }, (_, index) => ({
         seriesId: `series-${index + 1}`,
         title: `作品タイトル ${index + 1}`,

@@ -325,7 +325,7 @@ describe("virtualShelfMath", () => {
   });
 
   describe("1,000作品規模 UT ベンチマーク (HO-15 / NFR-03)", () => {
-    it("1,000作品に対する仮想窓計算およびターゲットスクロール位置計算が50ms未満で完了すること (AC-BS-36)", () => {
+    it("1,000作品に対する仮想窓計算およびターゲットスクロール位置計算が50ms未満で完了すること (AC-BS-35)", () => {
       const totalItemCount = 1000;
       const columns = resolveBookShelfColumns(560);
       const tierHeightPx = computeBookShelfTierHeightPx(560, columns);

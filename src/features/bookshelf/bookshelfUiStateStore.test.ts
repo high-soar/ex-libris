@@ -631,7 +631,7 @@ describe("bookshelfUiStateStore", () => {
     });
   });
 
-  it("warpToShelf・consumePendingWarpScroll・clearWarpHighlightおよび既存アクション連携でのハイライト自動クリアが正しく動作すること (AC-BS-34, AC-BS-35)", () => {
+  it("warpToShelf・consumePendingWarpScroll・clearWarpHighlightおよび既存アクション連携でのハイライト自動クリアが正しく動作すること (AC-BS-34)", () => {
     const { result } = renderHook(() => useBookshelfUiStateStore());
 
     // 初期状態

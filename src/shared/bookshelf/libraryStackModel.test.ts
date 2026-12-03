@@ -708,7 +708,7 @@ describe("libraryStackModel", () => {
   });
 
   describe("1,000シリーズ×5巻=5,000冊 UT ベンチマーク (HO-15 / NFR-03)", () => {
-    it("メイン館1,000作品（計5,000冊・一部巻は第2館跨ぎ）に対するbuildWingLibraryStacksが50ms未満で完了すること (AC-BS-36)", () => {
+    it("メイン館1,000作品（計5,000冊・一部巻は第2館跨ぎ）に対するbuildWingLibraryStacksが50ms未満で完了すること (AC-BS-35)", () => {
       const kanaPrefixes = [
         "あ",
         "か",
