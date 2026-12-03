@@ -455,6 +455,7 @@ async function dispatchHorizontalSwipeOnElement(
         new MouseEvent("click", {
           bubbles: true,
           cancelable: true,
+          detail: 1,
           clientX: startX + dx,
           clientY: startY + dy,
         }),
