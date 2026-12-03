@@ -2,8 +2,8 @@
 type: spec-provider
 title: "公開書誌 API クライアント ＆ CORS 回避 HTTP ブリッジ仕様書（NDLサーチ / AniList / Google Books）"
 description: "CapacitorHttp.enabled: false を維持した MetadataHttpClient 抽象、プロバイダ別レート制御・429/5xx バックオフ・SCR-03 閲覧優先プリエンプション、NDLサーチ OpenSearch XML・AniList GraphQL・Google Books API の3種クライアント、および Google Books 任意 API キー端末ローカル保存契約の正本"
-status: "Approved"
-updated: "2026-12-01"
+status: "Review (#129)"
+updated: "2026-12-02"
 tags:
   [
     provider,
@@ -452,7 +452,7 @@ export interface MetadataEnrichmentScheduler {
 | `AC-MD-07` | Dexie `version(4)` で `driveSyncRoots` に `metadataFetchEnabled: 0 \| 1` および `collections` / `seriesCollections` が加算定義され、`version(3)` 既存データからのアップグレード時に既存行へ `metadataFetchEnabled: 1` が補完（`updatedAt` 非汚染）され、`DriveSyncRootsRepository.setMetadataFetchEnabled` が FIFO 直列化＋`updatedAt` 更新で動作する。 |
 | `AC-MD-08` | `MetadataSettingsRepository` が `syncMeta['metadataSettingsJson']` へ Google Books 任意 API キーを FIFO 直列化で保存・削除・取得でき、破損レコード時は自動削除して `null` へ安全フォールバックする。                                                                                                                                                    |
 | `AC-MD-09` | `SCR-04`（`/settings`）でルートフォルダ行ごとに「同期: 有効/無効」と「書誌連携: ON/OFF」を独立切替でき、かつ `MetadataProviderSection` で Google Books 任意 API キーの保存（入力欄クリア）・`"設定済み（マスク保護）"` 表示・削除ができる（未連携時ローカル操作可・Drive 同期中 `disabled`・保存中優先度 1 ブロック）。                                 |
-| `AC-MD-10` | `src/bridges/http/`, `src/providers/metadata/`, `src/storage/`, `src/features/settings/` の全対象モジュールが実通信ゼロのローカルフィクスチャ単体テスト（C0/C1/Functions/Lines 100%）および 1280px/375px VRT を PASS する。                                                                                                                             |
+| `AC-MD-10` | `src/bridges/http/`, `src/providers/metadata/`, `src/storage/`, `src/features/settings/` の全対象モジュールが実通信ゼロのローカルフィクスチャ単体テスト（C0/C1/Functions/Lines 100%）および 768px/375px VRT を PASS する。                                                                                                                              |
 | `AC-MD-11` | `metadataMatcher` が厳格タイトル照合（正規化タイトル完全一致、または副題除去後一致＋著者一致）により誤マッチ候補を棄却し、`series.title` を変更せずに 3 API 優先順位で自動補完パッチを統合でき、手動再検索時は 3 API 並列検索結果を正規化タイトルキーで `MergedMetadataCandidate` へ集約しつつ部分失敗を `providerErrors` として返却できる。            |
 | `AC-MD-12` | `MetadataEnrichmentSchedulerCore` が有効巻 1 冊以上が書誌連携 ON ルートに属する未ロック・`pending` シリーズのみをバックグラウンド自動補完し、全有効巻 OFF ルート所属および `metadataLocked === true` のシリーズを抑止する。一部 API 失敗（キーレス Google Books `429` 等）でも他 API 一致時は `resolved` 保存し、`series.updatedAt` を一切変更しない。  |
 | `AC-MD-13` | 自動補完で一致 0 件かつ一過性エラー 0 件（キーレス `isRetryable === false` 除外）のシリーズを `metadataStatus: "not_found"` へ収束させて無限再照会を防止し、一過性通信障害時は `pending` 維持＋指数バックオフで保護し、`retryNotFoundMetadata()` で対象 `not_found` シリーズを `pending` へ戻して再照会できる。                                         |

@@ -2,8 +2,8 @@
 type: spec-feature
 title: "シリーズ詳細・巻一覧画面仕様書（SCR-02: Series Detail）"
 description: "SCR-02（/series/:seriesId）の作品サマリ、続きを読むクイック起動、書誌メタデータ表示・候補再検索・手動編集・ロック制御、所属カスタムコレクションチップ＆コレクション設定モーダル、単巻＋合本混在の所属有効巻一覧・進捗バー、ビューポート優先表紙抽出連携・エラー再試行導線、未存在/0件エンプティ案内、およびTR-01/TR-04/TR-05/TR-07・スクロール復元・優先度1/2/4戻る制御の正本"
-status: "Review (#128)"
-updated: "2026-12-01"
+status: "Review (#129)"
+updated: "2026-12-02"
 tags:
   [
     feature,
@@ -114,7 +114,7 @@ related_tests:
      - あらすじ（`data-testid="series-detail-synopsis"`：`synopsis` が非空のとき表示。120 文字を超える場合は初期折りたたみ表示とし、`data-testid="series-synopsis-toggle-button"` で「続きを読む / 閉じる」をトグル可能とする）
      - 外部ソース識別子表示（`data-testid="series-detail-external-sources"`：`externalIds` に `ndlId` / `anilistId` / `googleBooksId` が 1 件以上ある場合、`NDL` / `AniList` / `Google Books` バッジを表示）
    - **アクション行（プライマリ CTA ＋ 書誌管理・コレクション設定ボタン群）**:
-     - **プライマリ CTA（クイック起動ボタン：`data-testid="series-detail-primary-read-button"`, `TR-04`）**: [bookshelf.md §1](bookshelf.md#1-画面責務とレイアウト構成v01--v04-23) と同一の決定論ルール（`resolveQuickLaunchVolume`）で対象巻を決定し起動する。
+     - **プライマリ CTA（クイック起動ボタン：`data-testid="series-detail-primary-read-button"`, `TR-04`）**: [bookshelf.md §1](bookshelf.md#1-画面責務とレイアウト構成v01--v04-33) と同一の決定論ルール（`resolveQuickLaunchVolume`）で対象巻を決定し起動する。
      - **「コレクション設定」ボタン**（`data-testid="series-open-collections-button"`, `v0.3 [4/4]` 新設）：`SeriesCollectionsModal` を開く（書誌またはコレクション保存中は `disabled`）。
      - **「書誌を再検索」ボタン**（`data-testid="series-open-metadata-search-button"`）：`MetadataSearchModal` を開く（書誌連携 OFF ルート所属シリーズでも利用可）。
      - **「手動で編集」ボタン**（`data-testid="series-open-metadata-edit-button"`）：`SeriesMetadataEditModal` を開く。
@@ -159,7 +159,7 @@ related_tests:
 ## 2. 画面遷移（`TR-01` / `TR-04` / `TR-05` / `TR-07`）・プリエンプション・スクロール復元・戻る優先度制御
 
 1. **`TR-01`（`SCR-01` → `SCR-02`）と `TR-05`（`SCR-02` → `SCR-01`）**:
-   - `SCR-01`（館内 L1・L2 3D 書架・全館横断絞り込み・検索モーダル）でシリーズを選択した際、`bookshelfUiStateStore` に `SCR-01` の現在表示モード（`viewMode`）・館内階層パス（`wingNavigation`）・ソート順・選択コレクション・適用フィルタと表示モード／書架対応のスクロール位置（`entranceScrollY` / `wingScrollY` / `shelfScrollPositions`）を保持しつつ `clearSeriesDetailScroll()` で未消費詳細スクロールをクリアして `/series/:seriesId` へ遷移する（`TR-01`）。
+   - `SCR-01`（館内 L1・L2 3D 書架の本引き抜きプレビュー `BookPulloutPreviewModal`「詳細・巻一覧」・全館横断絞り込み `SeriesCard`・検索モーダル）でシリーズ詳細を選択した際、`bookshelfUiStateStore` に `SCR-01` の現在表示モード（`viewMode`）・館内階層パス（`wingNavigation`）・ソート順・選択コレクション・適用フィルタと表示モード／書架対応のスクロール位置（`entranceScrollY` / `wingScrollY` / `shelfScrollPositions`）を保持しつつ（開いていたプレビュー／検索モーダルは閉じた状態へ戻し）`clearSeriesDetailScroll()` で未消費詳細スクロールをクリアして `/series/:seriesId` へ遷移する（`TR-01`）。
    - `SCR-02` でヘッダー戻る・エンプティ戻る・ブラウザ戻る・Android ハードウェア戻る（優先度 4：`router.back()`）を実行した際、`/` へ復帰して `SCR-01` の表示モード・館内 L1/L2 書架位置（消滅 L2 は親 L1 へ安全浮上）・ソート順・選択コレクション・適用フィルタ・スクロール位置を復元する（`TR-05`）。
 2. **`TR-04`（`SCR-02` → `SCR-03`）同期プリエンプションと `TR-07`（`SCR-03` → `SCR-02`）スクロール位置復元**:
    - サマリ CTA または巻行タップで `/read/volume/:volumeId` へ遷移する直前に `bookshelfUiStateStore.saveSeriesDetailScroll(seriesId, window.scrollY)` を記録し、**即座に `coverExtractionScheduler.pause("reader")`・`metadataRequestController.pause("reader")`・`metadataEnrichmentScheduler.pause("reader")` を同期呼び出し** した上で遷移する（`TR-04`）。
@@ -187,7 +187,7 @@ related_tests:
 | `useViewportVolumeObserver` | `src/shared/ui/useViewportVolumeObserver.ts`             | `SCR-01` / `SCR-02` 共用の `data-cover-volume-id` 要素 `IntersectionObserver` 監視による `viewport-high` 表紙抽出優先度同期フック                                         |
 
 - **親子分離 UT**: 親 `SeriesDetailPage` の単体テストでは直下の子コンポーネント（`SeriesDetailHeader`, `SeriesSummaryCard`, `MetadataSearchModal`, `SeriesMetadataEditModal`, `SeriesCollectionsModal`, `SeriesVolumeListSection`, `SeriesDetailEmptyState`）をすべて `vi.spyOn(...).mockImplementation(() => null)` で完全分離する。同様に `SeriesSummaryCard` / `SeriesVolumeListSection` の単体テストでは `CoverThumbnail` を `vi.spyOn` で分離する。
-- **Storybook / VRT 決定論性保証**: `SeriesDetailPageProps` の `initialSnapshot?: SeriesDetailPageInitialSnapshot`（`loading` / `ready`［`series` + 巻配列 + オプショナルな `isGoogleConnected` / `isSyncing` / `manualCollections` / `assignedCollectionIds` / `searchModalState` / `editModalState` / `collectionsModalState`］/ `empty`）により、1280px / 375px VRT を 100% 決定論的に描画する。
+- **Storybook / VRT 決定論性保証**: `SeriesDetailPageProps` の `initialSnapshot?: SeriesDetailPageInitialSnapshot`（`loading` / `ready`［`series` + 巻配列 + オプショナルな `isGoogleConnected` / `isSyncing` / `manualCollections` / `assignedCollectionIds` / `searchModalState` / `editModalState` / `collectionsModalState`］/ `empty`）により、タブレット縦 `768px` / スマホ縦 `375px` VRT を 100% 決定論的に描画する。
 
 ---
 
@@ -195,12 +195,12 @@ related_tests:
 
 |   AC ID    | 受け入れ条件                                                                                                                                                                                                                                                                                                            |
 | :--------: | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `AC-SD-01` | `SCR-01` のシリーズカード選択により `/series/:seriesId`（`SCR-02`）へ遷移（`TR-01`）でき、作品タイトル・著者・所持巻数・読了数サマリ・代表表紙（未抽出時はプレースホルダ）がネットワーク通信ゼロ（IndexedDB 完結）で表示される。                                                                                        |
+| `AC-SD-01` | `SCR-01` からの詳細遷移（本引き抜きプレビュー「詳細・巻一覧」・`all-filtered` `SeriesCard`・検索モーダル「詳細」）により `/series/:seriesId`（`SCR-02`）へ遷移（`TR-01`）でき、作品タイトル・著者・所持巻数・読了数サマリ・代表表紙（未抽出時はプレースホルダ）がネットワーク通信ゼロ（IndexedDB 完結）で表示される。   |
 | `AC-SD-02` | 有効な同期ルート配下かつ `isTrashed === 0` の所属巻（単巻・小数巻・上下巻・合本・単発本）が決定論的昇順で表示され、合本バッジおよび各巻の読書ステータス（`未読` / `読書中` / `読了`）・ページ進捗バーが表示される。                                                                                                     |
 | `AC-SD-03` | 作品サマリのプライマリ CTA または任意の巻行を選択すると、現在スクロール位置を保持し表紙抽出キュー・書誌リクエスト／補完スケジューラを一時停止した上で起点 `series-detail` として `/read/volume/:volumeId`（`SCR-03`）が起動（`TR-04`）し、終了時（`TR-07`）にスクロール位置が復元される。                               |
 | `AC-SD-04` | 存在しない `seriesId`・論理削除済みシリーズ・または有効巻 0 件（全巻ゴミ箱化／ルート一時無効化中）の場合はクラッシュせず案内ビュー（`series-detail-empty`）と「本棚へ戻る」ボタンを表示する。                                                                                                                           |
 | `AC-SD-05` | ヘッダー戻るボタン・案内ビュー戻るボタン・ブラウザ戻る・Android ハードウェア戻る（優先度 4）で `/` へ復帰（`TR-05`）し、`SCR-01` の表示モード（L0/館内 L1・L2/全館絞り込み）・選択書架・ソート順・選択コレクション・適用フィルタおよびスクロール位置が復元される。                                                      |
-| `AC-SD-06` | `SCR-02` の全コンポーネントが 1対1 の `*.stories.tsx`・親子分離 `*.test.tsx`（C0/C1/Functions/Lines 100%）・決定的初期状態注入による 1280px/375px VRT を PASS する。                                                                                                                                                    |
+| `AC-SD-06` | `SCR-02` の全コンポーネントが 1対1 の `*.stories.tsx`・親子分離 `*.test.tsx`（C0/C1/Functions/Lines 100%）・決定的初期状態注入による 768px/375px VRT を PASS する。                                                                                                                                                     |
 | `AC-SD-07` | `SCR-02` で可視領域の `pending` 巻が `viewport-high` で優先抽出されてスクロール位置を崩さずインプレース反映され、シリーズ内に `coverStatus === "error"` の巻が存在する場合は再試行バーから当該シリーズのエラー巻を再抽出できる。                                                                                        |
 | `AC-SD-08` | `SeriesSummaryCard` に取得済み書誌メタデータ（読み仮名・出版社/レーベル・連載状況/既刊巻数・ジャンルタグ・120 文字超折りたたみ式あらすじ・取得元ソースバッジ・書誌ロック状態バッジ）が表示され、バックグラウンド自動補完完了イベントでインプレース反映される。                                                          |
 | `AC-SD-09` | 「書誌を再検索」から `MetadataSearchModal` を開き、タイトル・任意著者で 3 API 並列検索した統合候補カード（取得元バッジ付き・一部失敗時は部分警告付き）から選択適用すると、旧誤マッチ残骸を残さず一括置換・`metadataLocked = true`・`updatedAt` 更新で永続化される（OFF ルート所属でも利用可）。                         |
