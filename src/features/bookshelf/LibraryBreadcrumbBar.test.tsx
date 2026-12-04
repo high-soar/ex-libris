@@ -98,6 +98,33 @@ describe("LibraryBreadcrumbBar", () => {
     );
   });
 
+  it("末尾の現在階層セグメント(aria-current='page')4パターンすべてでmin-w-0/truncateを使わずshrink-0で潰れず横スクロール可能にすること (AC-BS-24)", () => {
+    const assertCurrentSegmentNotTruncated = () => {
+      const currentEl = screen
+        .getByTestId("library-breadcrumb-bar")
+        .querySelector('[aria-current="page"]');
+      expect(currentEl).not.toBeNull();
+      expect(currentEl).toHaveClass("shrink-0");
+      expect(currentEl).not.toHaveClass("min-w-0");
+      expect(currentEl).not.toHaveClass("truncate");
+    };
+
+    const { unmount: unmountWing } = render(<WingMode />);
+    assertCurrentSegmentNotTruncated();
+    unmountWing();
+
+    const { unmount: unmountL1 } = render(<WingL1Mode />);
+    assertCurrentSegmentNotTruncated();
+    unmountL1();
+
+    const { unmount: unmountL2 } = render(<WingL2Mode />);
+    assertCurrentSegmentNotTruncated();
+    unmountL2();
+
+    render(<AllFilteredMode />);
+    assertCurrentSegmentNotTruncated();
+  });
+
   it("computeBreadcrumbScrollOverflowで1px許容誤差付きの左右溢れ判定を正しく行うこと", () => {
     expect(
       computeBreadcrumbScrollOverflow({
