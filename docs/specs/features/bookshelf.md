@@ -3,7 +3,7 @@ type: spec-feature
 title: "仮想本棚ホーム画面仕様書（SCR-01: Bookshelf）"
 description: "SCR-01（/）の第 0 層「書庫エントランス」（1タップ再開バー・館ゲートカード・ローカルZIP導線）、館内 90°回転集密書架（CSS 3D・6種 L1 大書架↔L2 詳細棚・左右 2 分割ナビ・下部クイック書架レール・横スワイプ・prefers-reduced-motion・木製棚板平置き＆固定段高仮想化・本引き抜きプレビュー）、館別照明ダークテーマ、4要素シンプルヘッダー、図書館パンくず（L1/L2）、手動Drive同期、6軸五十音/多軸ソート＆10msインクリメンタル複合検索、館スコープチップ連動＆「棚へ →」ワープ対応🔍検索ダイアログ、コレクション統合（マイ書架＆全館絞り込みピルバー）、正面書架仮想窓連動表紙WebP抽出、およびTR-01〜09・優先度 4.5（L2→L1→L0）階層戻る制御仕様の正本"
 status: "Review (#129)"
-updated: "2026-12-03"
+updated: "2026-12-04"
 tags:
   [
     feature,
@@ -157,7 +157,7 @@ related_tests:
             - **① 拡張図書館パンくずバー（`LibraryBreadcrumbBar`）**:
               - L1 表示時：`エントランス` (`breadcrumb-entrance-button`) `›` `${icon} ${resolvedName}` `›` `${activeL1.title}`
               - L2 表示時：`エントランス` `›` `${icon} ${resolvedName}` (`breadcrumb-wing-root-button`) `›` `${parentL1.title}` (`breadcrumb-parent-stack-button`) `›` `${activeL2.title}` ＋ 右端に **`↑ 上へ` ボタン**（`data-testid="breadcrumb-up-level-button"`）
-              - **横スクロール溢れフェード視覚ヒント**: スクロール領域（`overflow-x-auto whitespace-nowrap`）を `relative min-w-0 flex-1` でラップし、純粋計算ヘルパー `computeBreadcrumbScrollOverflow`（1px 許容誤差 `scrollLeft > 1` / `scrollLeft + clientWidth < scrollWidth - 1`）と `useLayoutEffect` / `ResizeObserver` / `onScroll` により溢れ状態を検出して、左溢れ時は左端フェード（`data-testid="breadcrumb-fade-left"`, `aria-hidden="true"`, `pointer-events-none`）、右溢れ時は右端フェード（`data-testid="breadcrumb-fade-right"`, `aria-hidden="true"`, `pointer-events-none`）を描画する。
+              - **横スクロール溢れフェード視覚ヒント ＆ 末尾セグメント非省略保護**: スクロール領域（`overflow-x-auto whitespace-nowrap`）を `relative min-w-0 flex-1` でラップし、末尾の現在階層セグメント（`aria-current="page"`）を含む全階層セグメントへ `shrink-0` を適用して長い館名時でも `width: 0px` への潰れや切り詰めを防止し（単独館ルート表示を含む全モードで横スクロール可能）、純粋計算ヘルパー `computeBreadcrumbScrollOverflow`（1px 許容誤差 `scrollLeft > 1` / `scrollLeft + clientWidth < scrollWidth - 1`）と `useLayoutEffect` / `ResizeObserver` / `onScroll` により溢れ状態を検出して、左溢れ時は左端フェード（`data-testid="breadcrumb-fade-left"`, `aria-hidden="true"`, `pointer-events-none`）、右溢れ時は右端フェード（`data-testid="breadcrumb-fade-right"`, `aria-hidden="true"`, `pointer-events-none`）を描画する。
             - **② 左右 2 分割ナビゲータ（`LibraryNeighborNavBar` / `data-testid="library-neighbor-nav"`）**:
               - パンくずと 3D ステージの間に配置する `grid-cols-[1fr_auto_1fr]`（中央 1px 仕切り線のみ・中央タイトル非表示）。左ボタン（`neighbor-nav-prev`：`‹ ${prev.title}`／左端時は `disabled`＋`— 左端 —`）・右ボタン（`neighbor-nav-next`：`${next.title} ›`／右端時は `disabled`＋`— 右端 —`）で同階層書架を 1 タップ回転移動できる。
             - **③ コンパクト状態帯（`BookshelfWingStatusStrip`）**:
