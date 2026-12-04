@@ -898,7 +898,7 @@ describe("BookshelfPage", () => {
     });
     expect(getLatestNeighborNavProps()).toEqual({
       prevTitle: null,
-      nextTitle: "ジャンル書架",
+      nextTitle: "タイトル五十音書架",
       onStepPrev: expect.any(Function),
       onStepNext: expect.any(Function),
     });
@@ -4655,13 +4655,13 @@ describe("BookshelfPage", () => {
     });
     expect(getLatestQuickRailProps().activeStackId).toBe("reading-desk");
 
-    // 隣接ナビ onStepNext でジャンル書架へ移動
+    // 隣接ナビ onStepNext でタイトル五十音書架へ移動
     act(() => {
       getLatestNeighborNavProps().onStepNext();
     });
-    expect(getLatestQuickRailProps().activeStackId).toBe("genre");
+    expect(getLatestQuickRailProps().activeStackId).toBe("title-kana");
     expect(getLatestNeighborNavProps().prevTitle).toBe("閲覧デスク");
-    expect(getLatestNeighborNavProps().nextTitle).toBe("タイトル五十音書架");
+    expect(getLatestNeighborNavProps().nextTitle).toBe("ジャンル書架");
 
     // ArrowRight / ArrowLeft キーボードで書架移動（修飾キー・IME・フォーム要素はガード）
     act(() => {
@@ -4672,7 +4672,7 @@ describe("BookshelfPage", () => {
         new KeyboardEvent("keydown", { key: "ArrowRight", isComposing: true }),
       );
     });
-    expect(getLatestQuickRailProps().activeStackId).toBe("genre");
+    expect(getLatestQuickRailProps().activeStackId).toBe("title-kana");
 
     const inputEl = document.createElement("input");
     document.body.appendChild(inputEl);
@@ -4680,16 +4680,21 @@ describe("BookshelfPage", () => {
       fireEvent.keyDown(inputEl, { key: "ArrowRight" });
       fireEvent.keyDown(inputEl, { key: "Escape" });
     });
-    expect(getLatestQuickRailProps().activeStackId).toBe("genre");
+    expect(getLatestQuickRailProps().activeStackId).toBe("title-kana");
     inputEl.remove();
 
     act(() => {
       window.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight" }));
     });
-    expect(getLatestQuickRailProps().activeStackId).toBe("title-kana");
+    expect(getLatestQuickRailProps().activeStackId).toBe("genre");
 
     act(() => {
       window.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft" }));
+    });
+    expect(getLatestQuickRailProps().activeStackId).toBe("title-kana");
+
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight" }));
     });
     expect(getLatestQuickRailProps().activeStackId).toBe("genre");
 

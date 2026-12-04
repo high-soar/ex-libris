@@ -49,6 +49,16 @@ export const WingL2Mode: Story = {
   },
 };
 
+/** 館内 L2 横溢れ時の右端フェード視覚化ストーリー */
+export const WingL2OverflowFade: Story = {
+  name: "館内 L2 横溢れフェード表示",
+  args: {
+    wingName: "テストああああああああああああ",
+    activeL1Title: "ジャンル書架",
+    activeL2Title: "青年",
+  },
+};
+
 /** 全館横断絞り込み表示時のパンくずナビゲーションバー */
 export const AllFilteredMode: Story = {
   name: "全館絞り込み表示",

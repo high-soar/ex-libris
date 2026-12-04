@@ -139,7 +139,7 @@ const L1_STACKS: readonly LibraryL1Stack[] = [
   {
     kind: "directory",
     id: "genre",
-    code: "AISLE-A",
+    code: "AISLE-B",
     title: "ジャンル書架",
     subtitle: "タグ・ジャンル別の詳細棚へ潜る",
     children: GENRE_SUB_BAYS,

@@ -7,7 +7,7 @@ import {
   within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { DriveSyncRootsSection } from "./DriveSyncRootsSection";
 import * as stories from "./DriveSyncRootsSection.stories";
 
@@ -24,6 +24,11 @@ const {
 } = composeStories(stories);
 
 describe("DriveSyncRootsSection", () => {
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
   it("UnlinkedEmptyストーリーで未連携案内・追加系ボタン非活性・登録0件メッセージを表示すること (AC-ST-04)", () => {
     render(<UnlinkedEmpty />);
 
@@ -273,7 +278,13 @@ describe("DriveSyncRootsSection", () => {
 
     const nameInput = within(editor).getByTestId("wing-display-name-input");
     expect(nameInput).toHaveValue("少年・青年マンガ館");
-    expect(nameInput).toHaveAttribute("maxLength", "30");
+    expect(nameInput).not.toHaveAttribute("maxLength");
+    expect(nameInput).toHaveAttribute("aria-invalid", "false");
+    expect(nameInput).not.toHaveAttribute("aria-describedby");
+    expect(nameInput).toHaveClass("border-slate-700");
+    expect(
+      within(editor).queryByTestId("wing-display-name-error"),
+    ).not.toBeInTheDocument();
     expect(nameInput).toHaveAttribute(
       "placeholder",
       "自炊マンガ（完結）（未入力時はフォルダ名を使用）",
@@ -299,17 +310,39 @@ describe("DriveSyncRootsSection", () => {
       ),
     ).toHaveAttribute("aria-pressed", "true");
 
-    // 30文字超過の入力でバリデーションエラー（sync-roots-error）を表示し onSaveWingSettings を呼ばない
-    fireEvent.change(nameInput, { target: { value: "あ".repeat(31) } });
+    // 31文字以上入力しても切り詰められず、保存押下時にインラインバリデーションエラー（wing-display-name-error）を入力欄直下へ表示し、上部 sync-roots-error には出さず onSaveWingSettings を呼ばない
+    const focusSpy = vi.spyOn(HTMLElement.prototype, "focus");
+    await user.clear(nameInput);
+    await user.type(nameInput, "あ".repeat(31));
+    expect(nameInput).toHaveValue("あ".repeat(31));
     await user.click(within(editor).getByTestId("save-wing-settings-button"));
-    const validationAlert = screen.getByTestId("sync-roots-error");
+    const expectedErrorId =
+      "wing-display-name-error-1AbCdEfGhIjKlMnOpQrStUvWxYz";
+    const validationAlert = within(editor).getByTestId(
+      "wing-display-name-error",
+    );
+    expect(validationAlert).toHaveAttribute("id", expectedErrorId);
     expect(validationAlert).toHaveAttribute("role", "alert");
-    expect(validationAlert).toHaveTextContent("30文字以内");
+    expect(validationAlert).toHaveTextContent(
+      "館表示名は30文字以内で入力してください。",
+    );
+    expect(nameInput.nextElementSibling).toBe(validationAlert);
+    expect(nameInput).toHaveAttribute("aria-invalid", "true");
+    expect(nameInput).toHaveAttribute("aria-describedby", expectedErrorId);
+    expect(nameInput).toHaveClass("border-rose-500/80");
+    expect(focusSpy).toHaveBeenLastCalledWith({ preventScroll: true });
+    expect(nameInput).toHaveFocus();
+    expect(screen.queryByTestId("sync-roots-error")).not.toBeInTheDocument();
     expect(onSaveWingSettings).not.toHaveBeenCalled();
 
     // 入力修正でバリデーションエラーがクリアされ、アイコン・照明変更後に保存が実行される
     await user.clear(nameInput);
-    expect(screen.queryByTestId("sync-roots-error")).not.toBeInTheDocument();
+    expect(
+      within(editor).queryByTestId("wing-display-name-error"),
+    ).not.toBeInTheDocument();
+    expect(nameInput).toHaveAttribute("aria-invalid", "false");
+    expect(nameInput).not.toHaveAttribute("aria-describedby");
+    expect(nameInput).toHaveClass("border-slate-700");
     await user.type(nameInput, "  特設画集館  ");
 
     const artBtn = iconButtons.find(
@@ -516,18 +549,21 @@ describe("DriveSyncRootsSection", () => {
     expect(onRemoveRoot).not.toHaveBeenCalled();
   });
 
-  it("館設定バリデーションエラーは対象 editingWingFolderId と一致する間のみ表示され、別行切替・フォルダ入力変更・追加・削除時にクリアされること (AC-ST-12, R1-15)", async () => {
+  it("館設定バリデーションエラーは対象 editingWingFolderId と一致する間のみ表示され、別行切替・キャンセル・フォルダ入力変更・追加・削除・親roots更新時にクリアされること (AC-ST-12, R1-15)", async () => {
     const user = userEvent.setup();
     const onChangeFolderInput = vi.fn();
     const onAddFolderByInput = vi.fn();
+    const onToggleWingEditor = vi.fn();
     const onRemoveRoot = vi.fn();
 
+    const baseRoots = EditingWingSettings.args.roots!;
     const { rerender } = render(
       <EditingWingSettings
         folderInput="folder-new"
         editingWingFolderId="1AbCdEfGhIjKlMnOpQrStUvWxYz"
         onChangeFolderInput={onChangeFolderInput}
         onAddFolderByInput={onAddFolderByInput}
+        onToggleWingEditor={onToggleWingEditor}
         onRemoveRoot={onRemoveRoot}
       />,
     );
@@ -537,9 +573,10 @@ describe("DriveSyncRootsSection", () => {
       const nameInput = within(editor).getByTestId("wing-display-name-input");
       fireEvent.change(nameInput, { target: { value: "あ".repeat(31) } });
       await user.click(within(editor).getByTestId("save-wing-settings-button"));
-      expect(screen.getByTestId("sync-roots-error")).toHaveTextContent(
-        "30文字以内",
-      );
+      expect(
+        within(editor).getByTestId("wing-display-name-error"),
+      ).toHaveTextContent("30文字以内");
+      expect(screen.queryByTestId("sync-roots-error")).not.toBeInTheDocument();
     };
 
     // 1. 親の editingWingFolderId が別行または null へ切り替わると旧行のバリデーションエラーは非表示となり、再展開しても復活しない
@@ -550,10 +587,13 @@ describe("DriveSyncRootsSection", () => {
         editingWingFolderId="2ZyXwVuTsRqPoNmLkJiHgFeDcBa"
         onChangeFolderInput={onChangeFolderInput}
         onAddFolderByInput={onAddFolderByInput}
+        onToggleWingEditor={onToggleWingEditor}
         onRemoveRoot={onRemoveRoot}
       />,
     );
-    expect(screen.queryByTestId("sync-roots-error")).not.toBeInTheDocument();
+    expect(
+      screen.queryByTestId("wing-display-name-error"),
+    ).not.toBeInTheDocument();
 
     rerender(
       <EditingWingSettings
@@ -561,10 +601,13 @@ describe("DriveSyncRootsSection", () => {
         editingWingFolderId={null}
         onChangeFolderInput={onChangeFolderInput}
         onAddFolderByInput={onAddFolderByInput}
+        onToggleWingEditor={onToggleWingEditor}
         onRemoveRoot={onRemoveRoot}
       />,
     );
-    expect(screen.queryByTestId("sync-roots-error")).not.toBeInTheDocument();
+    expect(
+      screen.queryByTestId("wing-display-name-error"),
+    ).not.toBeInTheDocument();
 
     rerender(
       <EditingWingSettings
@@ -572,29 +615,194 @@ describe("DriveSyncRootsSection", () => {
         editingWingFolderId="1AbCdEfGhIjKlMnOpQrStUvWxYz"
         onChangeFolderInput={onChangeFolderInput}
         onAddFolderByInput={onAddFolderByInput}
+        onToggleWingEditor={onToggleWingEditor}
         onRemoveRoot={onRemoveRoot}
       />,
     );
     expect(screen.queryByRole("alert")).toBeNull();
-    expect(screen.queryByTestId("sync-roots-error")).not.toBeInTheDocument();
+    expect(
+      screen.queryByTestId("wing-display-name-error"),
+    ).not.toBeInTheDocument();
 
     // 2. folder-input 変更時に wingValidationError がクリアされること
     await triggerValidationError();
     await user.type(screen.getByTestId("folder-input"), "x");
     expect(onChangeFolderInput).toHaveBeenCalled();
-    expect(screen.queryByTestId("sync-roots-error")).not.toBeInTheDocument();
+    expect(
+      screen.queryByTestId("wing-display-name-error"),
+    ).not.toBeInTheDocument();
 
     // 3. onAddFolderByInput 実行時に wingValidationError がクリアされること
     await triggerValidationError();
     await user.click(screen.getByTestId("add-folder-by-input-button"));
     expect(onAddFolderByInput).toHaveBeenCalledTimes(1);
-    expect(screen.queryByTestId("sync-roots-error")).not.toBeInTheDocument();
+    expect(
+      screen.queryByTestId("wing-display-name-error"),
+    ).not.toBeInTheDocument();
 
     // 4. onRemoveRoot 実行時に wingValidationError がクリアされること
     await triggerValidationError();
     const rows = screen.getAllByTestId("sync-root-item");
     await user.click(within(rows[0]).getByTestId("remove-sync-root-button"));
     expect(onRemoveRoot).toHaveBeenCalledWith("1AbCdEfGhIjKlMnOpQrStUvWxYz");
-    expect(screen.queryByTestId("sync-roots-error")).not.toBeInTheDocument();
+    expect(
+      screen.queryByTestId("wing-display-name-error"),
+    ).not.toBeInTheDocument();
+
+    // 5. キャンセルボタン押下時に wingValidationError がクリアされること
+    await triggerValidationError();
+    await user.click(screen.getByTestId("cancel-wing-settings-button"));
+    expect(onToggleWingEditor).toHaveBeenCalledWith(null);
+    expect(
+      screen.queryByTestId("wing-display-name-error"),
+    ).not.toBeInTheDocument();
+
+    // 6. 親 roots 更新で編集中ルートが維持される間はエラーを保持し、対象ルートが消滅した後の再登場では復活しないこと
+    await triggerValidationError();
+    rerender(
+      <EditingWingSettings
+        folderInput="folder-new"
+        roots={[
+          baseRoots[0],
+          { ...baseRoots[1], enabled: baseRoots[1].enabled === 1 ? 0 : 1 },
+        ]}
+        editingWingFolderId="1AbCdEfGhIjKlMnOpQrStUvWxYz"
+        onChangeFolderInput={onChangeFolderInput}
+        onAddFolderByInput={onAddFolderByInput}
+        onToggleWingEditor={onToggleWingEditor}
+        onRemoveRoot={onRemoveRoot}
+      />,
+    );
+    expect(screen.getByTestId("wing-display-name-error")).toHaveTextContent(
+      "30文字以内",
+    );
+
+    rerender(
+      <EditingWingSettings
+        folderInput="folder-new"
+        roots={[baseRoots[1]]}
+        editingWingFolderId="1AbCdEfGhIjKlMnOpQrStUvWxYz"
+        onChangeFolderInput={onChangeFolderInput}
+        onAddFolderByInput={onAddFolderByInput}
+        onToggleWingEditor={onToggleWingEditor}
+        onRemoveRoot={onRemoveRoot}
+      />,
+    );
+    expect(
+      screen.queryByTestId("wing-display-name-error"),
+    ).not.toBeInTheDocument();
+
+    rerender(
+      <EditingWingSettings
+        folderInput="folder-new"
+        roots={baseRoots}
+        editingWingFolderId="1AbCdEfGhIjKlMnOpQrStUvWxYz"
+        onChangeFolderInput={onChangeFolderInput}
+        onAddFolderByInput={onAddFolderByInput}
+        onToggleWingEditor={onToggleWingEditor}
+        onRemoveRoot={onRemoveRoot}
+      />,
+    );
+    expect(
+      screen.queryByTestId("wing-display-name-error"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("保存押下時の館表示名バリデーションエラーで scrollIntoView（定義済み/未定義双方）と focus({ preventScroll: true }) を呼び出すこと (AC-ST-12)", async () => {
+    const user = userEvent.setup();
+    const originalScrollIntoViewDescriptor = Object.getOwnPropertyDescriptor(
+      HTMLElement.prototype,
+      "scrollIntoView",
+    );
+    const focusSpy = vi.spyOn(HTMLElement.prototype, "focus");
+
+    // 1. JSDOM 既定（scrollIntoView 未定義）でも例外にならず focus({ preventScroll: true }) とエラー表示が動作する
+    Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView");
+    try {
+      const { unmount } = render(<EditingWingSettings />);
+      const editor = screen.getByTestId("wing-settings-editor");
+      const nameInput = within(editor).getByTestId("wing-display-name-input");
+      fireEvent.change(nameInput, { target: { value: "あ".repeat(31) } });
+      await user.click(within(editor).getByTestId("save-wing-settings-button"));
+
+      expect(
+        within(editor).getByTestId("wing-display-name-error"),
+      ).toHaveTextContent("館表示名は30文字以内で入力してください。");
+      expect(focusSpy).toHaveBeenLastCalledWith({ preventScroll: true });
+      expect(nameInput).toHaveFocus();
+      unmount();
+
+      // 2. scrollIntoView 定義済み環境では behavior: "smooth", block: "center" で scrollIntoView と focus({ preventScroll: true }) が呼ばれる
+      const scrollIntoViewMock = vi.fn();
+      Object.defineProperty(HTMLElement.prototype, "scrollIntoView", {
+        configurable: true,
+        writable: true,
+        value: scrollIntoViewMock,
+      });
+      focusSpy.mockClear();
+
+      render(<EditingWingSettings />);
+      const editor2 = screen.getByTestId("wing-settings-editor");
+      const nameInput2 = within(editor2).getByTestId("wing-display-name-input");
+      fireEvent.change(nameInput2, { target: { value: "い".repeat(31) } });
+      await user.click(
+        within(editor2).getByTestId("save-wing-settings-button"),
+      );
+
+      expect(scrollIntoViewMock).toHaveBeenCalledTimes(1);
+      expect(scrollIntoViewMock.mock.instances[0]).toBe(nameInput2);
+      expect(scrollIntoViewMock).toHaveBeenCalledWith({
+        behavior: "smooth",
+        block: "center",
+      });
+      expect(focusSpy).toHaveBeenLastCalledWith({ preventScroll: true });
+      expect(nameInput2).toHaveFocus();
+    } finally {
+      if (originalScrollIntoViewDescriptor) {
+        Object.defineProperty(
+          HTMLElement.prototype,
+          "scrollIntoView",
+          originalScrollIntoViewDescriptor,
+        );
+      } else {
+        Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView");
+      }
+    }
+  });
+
+  it("インライン館表示名バリデーションエラーと親からの sync-roots-error（同期・DB保存エラー等）が競合せず独立表示されること (AC-ST-12)", async () => {
+    const user = userEvent.setup();
+    render(
+      <EditingWingSettings errorMessage="館設定の保存に失敗しました（DB エラー）。" />,
+    );
+
+    const topAlert = screen.getByTestId("sync-roots-error");
+    expect(topAlert).toHaveRole("alert");
+    expect(topAlert).toHaveTextContent(
+      "館設定の保存に失敗しました（DB エラー）。",
+    );
+
+    const editor = screen.getByTestId("wing-settings-editor");
+    const nameInput = within(editor).getByTestId("wing-display-name-input");
+    fireEvent.change(nameInput, { target: { value: "う".repeat(31) } });
+    await user.click(within(editor).getByTestId("save-wing-settings-button"));
+
+    const inlineAlert = within(editor).getByTestId("wing-display-name-error");
+    expect(inlineAlert).toHaveRole("alert");
+    expect(inlineAlert).toHaveTextContent(
+      "館表示名は30文字以内で入力してください。",
+    );
+    expect(screen.getByTestId("sync-roots-error")).toHaveTextContent(
+      "館設定の保存に失敗しました（DB エラー）。",
+    );
+
+    // 入力変更でインラインエラーのみが消え、親の errorMessage は維持される
+    await user.type(nameInput, "a");
+    expect(
+      within(editor).queryByTestId("wing-display-name-error"),
+    ).not.toBeInTheDocument();
+    expect(screen.getByTestId("sync-roots-error")).toHaveTextContent(
+      "館設定の保存に失敗しました（DB エラー）。",
+    );
   });
 });

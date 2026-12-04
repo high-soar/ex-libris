@@ -625,8 +625,8 @@ test.describe("SCN-11: 90°回転集密書架・左右 2 分割ナビ・階層�
     await expect(stage).toHaveAttribute("data-active-stack-id", "reading-desk");
     expect(await getQuickRailStackIds(page)).toEqual([
       "reading-desk",
-      "genre",
       "title-kana",
+      "genre",
       "author",
       "label",
       "my-shelves",
@@ -709,7 +709,7 @@ test.describe("SCN-11: 90°回転集密書架・左右 2 分割ナビ・階層�
     await expect(prevNav).toBeDisabled();
     await expect(prevNav).toContainText("— 左端 —");
     await expect(nextNav).toBeEnabled();
-    await expect(nextNav).toContainText("ジャンル書架");
+    await expect(nextNav).toContainText("タイトル五十音書架");
 
     // タブレット幅（1280px）ではフローティング矢印が表示される
     await expect(stagePrev).toBeVisible();
@@ -717,13 +717,13 @@ test.describe("SCN-11: 90°回転集密書架・左右 2 分割ナビ・階層�
     await expect(stageNext).toBeVisible();
     await expect(stageNext).toBeEnabled();
 
-    // 導線1: タブレット幅フローティング矢印 › で次書架へ
+    // 導線1: タブレット幅フローティング矢印 › で次書架（title-kana）へ
     await stageNext.click();
-    await expect(stage).toHaveAttribute("data-active-stack-id", "genre");
-
-    // 導線2: 上部左右 2 分割ナビで次書架へ
-    await nextNav.click();
     await expect(stage).toHaveAttribute("data-active-stack-id", "title-kana");
+
+    // 導線2: 上部左右 2 分割ナビで次書架（genre）へ
+    await nextNav.click();
+    await expect(stage).toHaveAttribute("data-active-stack-id", "genre");
     await waitForStageAnimationsSettled(page);
 
     // 導線3: 待機書架の側面プレートタップで右隣 author へ（3D回転静止後に中央書架とステージ右端の間の露出領域をタップ）
@@ -787,14 +787,14 @@ test.describe("SCN-11: 90°回転集密書架・左右 2 分割ナビ・階層�
       -120,
       0,
     );
-    await expect(stage).toHaveAttribute("data-active-stack-id", "genre");
+    await expect(stage).toHaveAttribute("data-active-stack-id", "title-kana");
     await expect(page).toHaveURL(/\/$/);
     await expect(page.getByTestId("book-pullout-preview-modal")).toHaveCount(0);
 
     // 右スワイプ（dx=+120）で reading-desk へ復帰
     await dispatchHorizontalSwipeOnElement(
       page,
-      '[data-testid="library-sub-bay-card"][data-l2-stack-id="genre:SF"]',
+      '[data-testid="library-sub-bay-card"][data-l2-stack-id="kana:a"]',
       120,
       0,
     );
@@ -815,6 +815,8 @@ test.describe("SCN-11: 90°回転集密書架・左右 2 分割ナビ・階層�
     expect(transitionDuration).toBe("0s");
 
     // reduced-motion 下でも回転・L2 ダイブが正常動作すること
+    await nextNav.click();
+    await expect(stage).toHaveAttribute("data-active-stack-id", "title-kana");
     await nextNav.click();
     await expect(stage).toHaveAttribute("data-active-stack-id", "genre");
     await page

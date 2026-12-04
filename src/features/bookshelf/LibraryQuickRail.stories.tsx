@@ -6,8 +6,8 @@ import {
 
 const L1_ITEMS: readonly LibraryQuickRailItem[] = [
   { id: "reading-desk", code: "DESK-01", title: "閲覧デスク" },
-  { id: "genre", code: "AISLE-A", title: "ジャンル書架" },
-  { id: "title-kana", code: "AISLE-B", title: "タイトル五十音書架" },
+  { id: "title-kana", code: "AISLE-A", title: "タイトル五十音書架" },
+  { id: "genre", code: "AISLE-B", title: "ジャンル書架" },
   { id: "author", code: "AISLE-C", title: "著者別書架" },
   { id: "label", code: "AISLE-D", title: "レーベル書架" },
   { id: "my-shelves", code: "MY-SHELF", title: "マイ書架" },
