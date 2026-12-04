@@ -131,7 +131,7 @@ export function LibraryBreadcrumbBar({
           {mode === "all-filtered" && (
             <span
               aria-current="page"
-              className="min-w-0 truncate font-semibold text-slate-100"
+              className="shrink-0 font-semibold text-slate-100"
             >
               🔍 全館絞り込み
             </span>
@@ -140,7 +140,7 @@ export function LibraryBreadcrumbBar({
           {mode === "wing" && !isWingL1 && !isWingL2 && (
             <span
               aria-current="page"
-              className="min-w-0 truncate font-semibold text-slate-100"
+              className="shrink-0 font-semibold text-slate-100"
             >
               {wingLabel}
             </span>
@@ -154,7 +154,7 @@ export function LibraryBreadcrumbBar({
               </span>
               <span
                 aria-current="page"
-                className="min-w-0 truncate font-semibold text-slate-100"
+                className="shrink-0 font-semibold text-slate-100"
               >
                 {activeL1Title}
               </span>
@@ -187,7 +187,7 @@ export function LibraryBreadcrumbBar({
               </span>
               <span
                 aria-current="page"
-                className="min-w-0 truncate font-semibold text-slate-100"
+                className="shrink-0 font-semibold text-slate-100"
               >
                 {activeL2Title}
               </span>
