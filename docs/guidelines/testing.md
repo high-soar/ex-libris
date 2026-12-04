@@ -3,7 +3,7 @@ type: guideline
 title: "テスト・実装規律の正本（SSOT）"
 description: "ExLibrisの4層テスト体系（Streaming Engine / Metadata Provider / Dexie Storage / WebGL2 Viewer & Bridge）、TDDコミット規約、1対1 Story/UT、親子分離、C0/C1 100%、VRT、およびKaizen再発防止ルールの正本。"
 status: "Approved"
-updated: "2026-12-01"
+updated: "2026-12-04"
 tags:
   [
     testing,
@@ -158,12 +158,14 @@ flowchart TB
 3. **Playwright IT の確定的初期化待機・明示ビューポート・仮想時計 ＆ CI 契約検証**:
    - 全 `page.goto(...)` / `page.reload()` の直後には、DOM 探索より先に必ず `waitForServicesReady(page)`（`window.__exLibrisServices?.isReady === true`）を待機する。
    - `SpreadMode = "auto"` 環境下で単ページ表示・ページ順を検証する結合テストでは、暗黙の既定ウィンドウ幅へ依存せず必ず `page.setViewportSize({ width: 375, height: 667 })` を明示指定する（`R1-15`）。
-   - 条件分岐（`if (await el.isVisible())`）による暗黙スキップや `page.waitForTimeout`、固定カレンダー日付（Time-bomb）は禁止し、`expect.poll` および `window.Date` `Proxy` 仮想時計（または `Date.now()` 相対オフセット）に統一する。
+   - 条件分岐（`if (await el.isVisible())`）による暗黙スキップや `page.waitForTimeout`、固定カレンダー日付（Time-bomb）は禁止し、`expect.poll` および `window.Date` `Proxy` 仮想時計（または `Date.now()` 相対オフセット）に統一する。また SwiftShader 3D アニメーションや非同期 DB 永続化・`IntersectionObserver` 昇格を連続検証するシナリオでは `test.setTimeout(60_000)`・ネイティブ `anim.finished` 待機・状態フック `expect.poll` を用いて実行レースを排除し、タッチジェスチャー合成時は `detail: 1` 等のブラウザイベント互換プロパティを忠実に付与する（`v0.4` Step 2 Kaizen）。
    - 主要画面の結合テスト（`SCN-xx`）では、`TR-02a`/`TR-02b`/`popstate` 往復による状態復元・プリエンプション、優先度 1 保存中（`isBackBlocked`）の `popstate` 抑止、背面 `inert` モーダル閉鎖時のトリガー要素フォーカス復帰（`toBeFocused()`）、および件数バッジ・ベンチマーク結果件数の完全一致アサート（部分一致 `toContainText` や緩い正規表現に留めない）を検証する（`R1-10`, `R1-15`, `R1-22`, `R1-23`）。
    - `.github/workflows/release.yml` 等を変更する際は `scripts/android-build-config.test.ts` で CI `quality-gate` 成功検証・SemVer 後退防止・品質レポート検出正規表現（`v<major>.<minor>.md`）の契約テストを追加維持する（`R1-16`, `R1-20`）。
-4. **モーダル A11y・モバイル UX・SPA スクロール制御・UT 警告ゼロ化規律**:
-   - 非同期保存失敗時は直前の state へロールバックして `role="alert"` で通知する。確認・選択モーダル／ボトムシートは処理中の Escape/背景タップ閉鎖を抑止し、背面 `inert` 化（`useLayoutEffect` で `inert` 適用前に `document.activeElement` を捕捉し、`document.body`/`document.documentElement` を復帰対象外として `fallbackFocusRef` へ安全復帰）、循環フォーカストラップ、および参照カウント付き背面スクロールロック（`useModalFocusTrap` による `html`/`body` の `overflow: hidden`・`overscrollBehavior: none` 適用および全クローズ時の元インラインスタイル復元）を行う（`R1-23`, `HO-17`）。
-   - モバイル縦画面の検索・フィルタモーダルでは、大量チップ領域に高さ上限と独立スクロール（`max-h-24 overflow-y-auto overscroll-contain` 等）を設けて結果リスト・フッターの押し出しを防ぎ、検索入力欄へ `enterKeyHint="search"` および非 IME 変換中 `Enter` によるキーボード閉鎖（`blur()`）を備える（`HO-17`）。また、スマート棚編集・検索条件に現在蔵書へ存在しない失効ルートや失効選択タグが含まれる場合は、フォールバック表示（`無効または未登録のルート` / `#tag（該当なし）`）によって可視化し、ユーザー操作で個別解除・再選択できることを Story/UT/VRT で保証する（`R1-20`, `HO-17`, `HO-18`）。
+4. **モーダル A11y・モバイル UX・SPA スクロール制御・3D 書架／仮想棚・UT 警告ゼロ化規律**:
+   - 非同期保存失敗時は直前の state へロールバックして `role="alert"` で通知する。長い設定一覧内やソフトウェアキーボード展開中に発火し得る入力バリデーションエラーはリスト上端バナーへ逃がさず **入力欄直下にインライン表示**（`role="alert"`・`aria-invalid`・`aria-describedby`）し、保存エラー押下時に対象入力欄へ `scrollIntoView`（JSDOM 非関数環境考慮の型確認付き）＋ `focus({ preventScroll: true })` で誘導する（`v0.4` 実機 Kaizen）。
+   - 確認・選択モーダル／ボトムシートは処理中の Escape/背景タップ閉鎖を抑止し、背面 `inert` 化（`useLayoutEffect` で `inert` 適用前に `document.activeElement` を捕捉し、`document.body`/`document.documentElement` を復帰対象外としてクローズ時点評価の優先順付き `fallbackFocusRefs` へ安全復帰）、循環フォーカストラップ、および参照カウント付き背面スクロールロック（`useModalFocusTrap` による `html`/`body` の `overflow: hidden`・`overscrollBehavior: none` 適用および全クローズ時の元インラインスタイル復元）を行う（`R1-23`, `HO-17`, `v0.4 R1-01`）。
+   - モバイル縦画面の検索・フィルタモーダルでは、大量チップ領域に高さ上限と独立スクロール（`max-h-24 overflow-y-auto overscroll-contain` 等）を設けて結果リスト・フッターの押し出しを防ぎ、検索入力欄へ `enterKeyHint="search"` および非 IME 変換中 `Enter` によるキーボード閉鎖（`blur()`）を備える（`HO-17`）。また、スマート棚編集・検索条件に現在蔵書へ存在しない失効ルート（館）や失効選択タグが含まれる場合は、フォールバック表示（`無効または未登録の館（${folderId}）` / `#tag（該当なし）`）によって可視化し、ユーザー操作で個別解除・再選択できることを Story/UT/VRT で保証する（`R1-20`, `HO-17`, `HO-18`, `v0.4 R1-19`）。
+   - CSS 3D `preserve-3d` 空間や横溢れスクロール UI・仮想化スクロール領域では、①3D ステージラッパーを `pointer-events: none`・可視ユニットのみ有界ウィンドウ（`±4` 本）＋ `pointer-events: auto` とし不可視ユニットへ `inert` を付与、②横溢れパンくず末尾現在階層 `<span aria-current="page">` へは `min-w-0 truncate` ではなく `shrink-0` を指定して左右フェード溢れ検出と両立、③レイアウト構造や実寸（`h-[100dvh] overflow-hidden` 解除や `ResizeObserver` 実寸確定）に依存する `window.scrollTo` / `scrollTop` 復元・自動ワープは対象コンテナの DOM コミット後（`useLayoutEffect`＋実寸一致待機）に実行して `maxScrollTop` へクランプ、④横スワイプ（ネイティブ `touchmove` `{ passive: false }` 軸ロック）と `detail === 0` A11y クリックの非干渉分離を UT で 100% 検証する（`v0.4` Step 2 Kaizen）。
    - SPA 遷移時は順方向で `window.scrollTo(0, 0)`、戻り遷移時は `0px` を含む保存位置を復元する。`src/test/setup.ts` で JSDOM `window.scrollTo` スタブ・`window.scrollY = 0` リセットを行い、Page UT の `afterEach` では必ず先頭で `cleanup()` を呼んでからストアをリセットして React `act(...)` 警告 0 件を維持する。また `vi.spyOn(...)` を使用するテストファイルは `describe` 先頭に `afterEach(() => { vi.restoreAllMocks(); })` を必須配置する（`R1-20`, `R1-21`, `R1-26`）。
 
 ---

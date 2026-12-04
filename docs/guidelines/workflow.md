@@ -3,7 +3,7 @@ type: guideline
 title: "開発プロセス・ワークフロー標準（SSOT）"
 description: "ハイブリッド進行モデル、Issue駆動マイクロ・ウォーターフォール、Android実機検証の実施判断・試験項目提示ルール、OKFステータス管理、Task Completion Gate 7条件（中間PR自律マージ＆エスカレーション規律）、およびミニMilestone運用（Step 3での品質分析・アーカイブ統合）の正本。"
 status: "Approved"
-updated: "2026-11-28"
+updated: "2026-12-04"
 tags:
   [
     workflow,
