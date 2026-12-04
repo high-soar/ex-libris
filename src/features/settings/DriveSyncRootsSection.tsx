@@ -3,6 +3,7 @@ import {
   type ReactNode,
   type RefObject,
   useEffect,
+  useRef,
   useState,
 } from "react";
 import {
@@ -54,6 +55,7 @@ function WingSettingsEditor({
   root,
   isDisabled,
   isSaving,
+  validationError,
   onValidationError,
   onSave,
   onCancel,
@@ -61,6 +63,7 @@ function WingSettingsEditor({
   readonly root: DriveSyncRootRecord;
   readonly isDisabled: boolean;
   readonly isSaving: boolean;
+  readonly validationError: string | null;
   readonly onValidationError: (message: string | null) => void;
   readonly onSave: (input: UpdateWingSettingsInput) => void;
   readonly onCancel: () => void;
@@ -72,13 +75,21 @@ function WingSettingsEditor({
   const [themePreset, setThemePreset] = useState<WingThemePreset>(
     root.themePreset,
   );
+  const nameInputRef = useRef<HTMLInputElement | null>(null);
 
   const inputId = `wing-display-name-${root.folderId}`;
+  const errorId = `wing-display-name-error-${root.folderId}`;
+  const hasValidationError = validationError !== null;
 
   const handleSaveClick = () => {
     const validation = normalizeWingDisplayNameInput(displayNameInput);
     if (!validation.ok) {
       onValidationError(validation.error);
+      const nameInput = nameInputRef.current!;
+      if (typeof nameInput.scrollIntoView === "function") {
+        nameInput.scrollIntoView({ behavior: "smooth", block: "center" });
+      }
+      nameInput.focus({ preventScroll: true });
       return;
     }
     onValidationError(null);
@@ -107,18 +118,35 @@ function WingSettingsEditor({
           館表示名（任意・最大 {WING_DISPLAY_NAME_MAX_LENGTH} 文字）
         </label>
         <input
+          ref={nameInputRef}
           id={inputId}
           type="text"
           data-testid="wing-display-name-input"
           placeholder={`${root.folderName}（未入力時はフォルダ名を使用）`}
           value={displayNameInput}
           disabled={isDisabled}
+          aria-invalid={hasValidationError}
+          aria-describedby={hasValidationError ? errorId : undefined}
           onChange={(event) => {
             setDisplayNameInput(event.currentTarget.value);
             onValidationError(null);
           }}
-          className="mt-1.5 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-100 placeholder:text-slate-500 focus:border-amber-400 focus:outline-none disabled:cursor-not-allowed disabled:opacity-50 sm:text-sm"
+          className={`mt-1.5 w-full rounded-lg border bg-slate-950 px-3 py-2 text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none disabled:cursor-not-allowed disabled:opacity-50 sm:text-sm ${
+            hasValidationError
+              ? "border-rose-500/80 focus:border-rose-400"
+              : "border-slate-700 focus:border-amber-400"
+          }`}
         />
+        {hasValidationError && (
+          <p
+            id={errorId}
+            role="alert"
+            data-testid="wing-display-name-error"
+            className="mt-1.5 text-xs font-medium text-rose-300"
+          >
+            {validationError}
+          </p>
+        )}
       </div>
 
       <div>
@@ -222,6 +250,7 @@ function SyncRootRow({
   isRowActionsDisabled,
   isSavingSyncRoot,
   isExpanded,
+  validationError,
   onToggleRootEnabled,
   onToggleRootMetadataFetch,
   onToggleWingEditor,
@@ -233,6 +262,7 @@ function SyncRootRow({
   readonly isRowActionsDisabled: boolean;
   readonly isSavingSyncRoot: boolean;
   readonly isExpanded: boolean;
+  readonly validationError: string | null;
   readonly onToggleRootEnabled: (
     folderId: string,
     nextEnabled: boolean,
@@ -370,6 +400,7 @@ function SyncRootRow({
           root={root}
           isDisabled={isRowActionsDisabled}
           isSaving={isSavingSyncRoot}
+          validationError={validationError}
           onValidationError={(message) =>
             onValidationError(root.folderId, message)
           }
@@ -412,6 +443,14 @@ export function DriveSyncRootsSection({
     setWingValidationError(null);
   }, [editingWingFolderId]);
 
+  useEffect(() => {
+    setWingValidationError((prev) =>
+      prev !== null && roots.some((root) => root.folderId === prev.folderId)
+        ? prev
+        : null,
+    );
+  }, [roots]);
+
   const isSavingAny = isSubmitting || isSavingSyncRoot;
   const isRowActionsDisabled = isSyncing || isSavingAny;
   const isAdditionDisabled = !isConnected || isSavingAny || isSyncing;
@@ -422,9 +461,7 @@ export function DriveSyncRootsSection({
     wingValidationError.folderId === editingWingFolderId
       ? wingValidationError.message
       : null;
-  const effectiveErrorMessage = activeWingValidationError ?? errorMessage;
-  const hasError =
-    effectiveErrorMessage !== null && effectiveErrorMessage.length > 0;
+  const hasError = errorMessage !== null && errorMessage.length > 0;
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -531,7 +568,7 @@ export function DriveSyncRootsSection({
           data-testid="sync-roots-error"
           className="mt-3 rounded-lg border border-rose-500/40 bg-rose-950/50 px-3 py-2 text-xs font-medium text-rose-300"
         >
-          {effectiveErrorMessage}
+          {errorMessage}
         </p>
       )}
 
@@ -551,6 +588,7 @@ export function DriveSyncRootsSection({
               isRowActionsDisabled={isRowActionsDisabled}
               isSavingSyncRoot={isSavingSyncRoot}
               isExpanded={editingWingFolderId === root.folderId}
+              validationError={activeWingValidationError}
               onToggleRootEnabled={onToggleRootEnabled}
               onToggleRootMetadataFetch={onToggleRootMetadataFetch}
               onToggleWingEditor={handleToggleWingEditor}
