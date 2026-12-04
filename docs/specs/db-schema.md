@@ -2,7 +2,7 @@
 type: spec-db-schema
 title: "Dexie.js（IndexedDB）ローカルDBスキーマ・インデックス定義"
 description: "仮想本棚、指定ルートフォルダ同期、ZIP目次キャッシュ、ローカル一時ZIP共用レジューム、および appDataFolder LWW 端末間同期を支える全9テーブル定義の正本"
-status: "Approved"
+status: "Review (#225)"
 updated: "2026-12-04"
 tags:
   [database, dexie, indexeddb, schema, bookshelf, lww-sync, reading-progress]
@@ -102,7 +102,7 @@ erDiagram
 |  6  | **`volumes`**           | `"id, seriesId, [seriesId+volumeNumber], &driveFileId, rootFolderId, md5Checksum, coverStatus, isTrashed, addedAt, updatedAt"` |     `v0.2`     | **メタ設定のみ同期対象**（`coverBlob` バイナリは各端末抽出） |
 |  7  | **`collections`**       | `"id, kind, sortOrder, updatedAt, deletedAt"`                                                                                  |     `v0.3`     |                     **同期対象（LWW）**                      |
 |  8  | **`seriesCollections`** | `"id, collectionId, seriesId, updatedAt, deletedAt"`                                                                           |     `v0.3`     |                     **同期対象（LWW）**                      |
-|  9  | **`bookmarks`**         | `"id, volumeId, [volumeId+pageIndex], updatedAt, deletedAt"`                                                                   |     `v0.5`     |                     **同期対象（LWW）**                      |
+|  9  | **`bookmarks`**         | `"id, volumeId, [volumeId+pageIndex], updatedAt, deletedAt"`                                                                   |     `v0.6`     |                     **同期対象（LWW）**                      |
 
 ---
 
@@ -116,7 +116,7 @@ erDiagram
 | `value`  | `string` |    -    | JSON 文字列またはトークン文字列                                                                                                                                                     |
 
 - **`'defaultReaderSettingsJson'` 保存・正規化契約（`ReaderSettingsRepository` / `v0.1`〜）**:
-  - 保存形式は `{ version: 1, shader: ShaderCorrectionParams }` の JSON 文字列とする（将来の `v0.5` 拡張を見据えたバージョン付き構造）。
+  - 保存形式は `{ version: 1, shader: ShaderCorrectionParams }` の JSON 文字列とする（将来の `v0.6` 拡張を見据えたバージョン付き構造）。
   - 取得時に未保存の場合は `DEFAULT_SHADER_CORRECTION_PARAMS`（`{ sharpness: 0, whitePoint: 1, blackPoint: 0, gamma: 1 }`）を返す。JSON パース失敗、ルート値が非プレーンオブジェクト（`null`・プリミティブ・配列）、または自前の `shader` プロパティ（`Object.prototype.hasOwnProperty.call` 判定）が存在するのに非プレーンオブジェクト（`null`・プリミティブ・配列）である場合は、破損レコードとして `syncMeta` から該当キーを削除して初期値へフォールバックし、プレーンオブジェクト内の部分欠落・範囲外数値は `normalizeShaderCorrectionParams` で許容範囲へクランプ・正規化する。
 - **`'metadataSettingsJson'` 保存・正規化契約（`MetadataSettingsRepository` / `v0.3 [1/4]`〜）**:
   - 保存形式は `{ version: 1, googleBooksApiKey: string | null }` の JSON 文字列とする（端末ローカル固有、`appDataFolder` 同期対象外）。
@@ -209,7 +209,7 @@ erDiagram
 | `sourceTitleKeys`        | `string[]`                                                       |      -      | ファイル名由来の正規化名寄せエイリアスキー配列（`v0.3 [2/4]`〜：タイトル編集後の新刊 Drive 同期によるシリーズ分裂防止用） |
 | `metadataLocked`         | `boolean`                                                        |      -      | 手動編集保護ロック（`true` の場合は自動書誌上書きを抑止）                                                                 |
 | `representativeVolumeId` | `string \| null`                                                 |      -      | シリーズカードの代表表紙に使用する `volumes.id`（`null` 時は最小巻）                                                      |
-| `readerPresetJson`       | `string \| null`                                                 |      -      | 作品別 WebGL2 画質補正・読み方向・オートクロップ設定 JSON（`v0.5`〜）                                                     |
+| `readerPresetJson`       | `string \| null`                                                 |      -      | 作品別 WebGL2 画質補正・読み方向・オートクロップ設定 JSON（`v0.6`〜）                                                     |
 | `lastReadAt`             | `number \| null`                                                 |     Yes     | 所属巻の最新読書日時（本棚「最近読んだ順」高速ソート用）                                                                  |
 | `addedAt`                | `number`                                                         |     Yes     | 初回取り込み日時（UNIX ms）                                                                                               |
 | `updatedAt`              | `number`                                                         |     Yes     | **ユーザー論理更新日時（UNIX ms、LWW 同期用）**                                                                           |
@@ -260,7 +260,7 @@ erDiagram
     - `saveCoverError({ volumeId, expectedMd5Checksum, expectedFileSize, coverUpdatedAt? })`: 上記と同一の整合ガードの下で `{ ...existing, coverBlob: null, coverStatus: "error", coverUpdatedAt: coverUpdatedAt ?? now }` を保存して更新後レコードを返す（条件不一致時は `null`、**`existing.updatedAt` は一切更新しない**）。
     - `resetErrorCoversToPending({ enabledRootIds, seriesId? })`: 単一 `rw` トランザクション内で `isTrashed === 0 && enabledRootIds.has(rootFolderId) && coverStatus === "error"`（`seriesId` 指定時は `record.seriesId === seriesId` も満たす）の有効レコードを抽出し、`{ ...record, coverBlob: null, coverStatus: "pending", coverUpdatedAt: null }` へ一括更新（**`record.updatedAt` は一切更新しない**）して表示順ソート済み配列を返却する。
 
-### 3.7 `collections` / `seriesCollections` / `bookmarks`（`v0.3`〜`v0.5`）
+### 3.7 `collections` / `seriesCollections` / `bookmarks`（`v0.3`〜`v0.6`）
 
 - **`collections`（カスタム棚・スマートコレクション定義 / `v0.3 [4/4]`〜）**:
   - `id` (PK: UUID v4), `name` (`string`: 前後トリム済み 1〜40 文字), `kind` (`'manual' | 'smart'`), `smartFilterJson` (`string | null`: `kind === 'manual'` は `null`、`kind === 'smart'` は `{ version: 1, criteria: BookshelfFilterCriteria }` JSON), `sortOrder` (`number`, Indexed), `createdAt` (`number`), `updatedAt` (`number`, Indexed: LWW 同期用), `deletedAt` (`number | null`, Indexed: Tombstone)
@@ -275,7 +275,7 @@ erDiagram
     - 新規作成時の `sortOrder` はアクティブ棚の最大 `sortOrder + 1`（0 件時は `0`）とする。`moveCollectionOrder(id, "up" | "down")` は戻り値 `Promise<boolean>` とし、先頭を `"up"`・末尾を `"down"`・未存在/論理削除済み ID 指定時は `updatedAt` 非変更の no-op で `false` を返す。移動可能な場合は単一 `rw` トランザクションで隣接アクティブ棚と `sortOrder` をスワップし双方の `updatedAt = now` を更新して `true` を返す（将来 LWW 同期等で隣接 2 行の `sortOrder` が同値になっていた場合は、アクティブ棚全体の `sortOrder` を `0, 1, 2, ...` へ連番正規化しつつ対象 2 行の順序を入れ替え、変更対象行の `updatedAt = now` を更新して順序入替を確実に保証する）。
   - **単一 `rw` カスケード論理削除（Tombstone）**: `softDeleteCollection(id)` は戻り値 `Promise<boolean>` とし、未存在または既に論理削除済みの場合は `updatedAt` 非変更の no-op で `false` を返す。アクティブ行の場合は単一 `rw` トランザクション内で対象 `collections` 行と紐づく全アクティブ `seriesCollections` 行へ `deletedAt = now, updatedAt = now` を同時設定して `true` を返す。
   - **手動棚所属の一括同期（Tombstone 復活＆元 `addedAt` 維持）**: `setSeriesCollections(seriesId, targetCollectionIds)` は入力 `targetCollectionIds` から重複を排除した上で、現在アクティブ（`deletedAt === null`）かつ `kind === "manual"` のコレクション ID のみへ安全にフィルタし（`kind === "smart"`・論理削除済み・未存在 ID は無視）、単一 `rw` トランザクションで所属差分を同期する。新規追加は `${collectionId}:${seriesId}` で作成（`addedAt = updatedAt = now, deletedAt = null`）、過去解除済み Tombstone 行の再追加は **元の `addedAt` を維持** したまま `deletedAt = null, updatedAt = now` へ復活させ、解除対象は `deletedAt = now, updatedAt = now` を設定する。
-- **`bookmarks`（一言メモ付きページしおり / `v0.5`〜）**:
+- **`bookmarks`（一言メモ付きページしおり / `v0.6`〜）**:
   - `id` (PK: UUID v4), `volumeId` (Indexed), `pageIndex` (`[volumeId+pageIndex]` 複合インデックス), `note` (`string`), `createdAt`, `updatedAt` (Indexed), `deletedAt` (Indexed)
 
 ---
@@ -286,7 +286,7 @@ erDiagram
    - `Phase 1` 時点では `version(1)`（`syncMeta`）が稼働中。
    - `v0.1` で `version(2)`（`zipIndexCache`, `readingProgress`）を先行定義し、`#19` で `ZipIndexCacheRepository` による `zipIndexCache` 読み書き・LRU 整理を有効化し、`#22` で `readingProgress` の Repository / UI 利用を有効化する。
    - `v0.2` では第 1 弾の `#23` で `version(3)`（`driveSyncRoots`, `series`, `volumes`）の 3 テーブル定義を先行確定させて `DriveSyncRootsRepository`（および `SCR-04` ルートフォルダ管理 UI）を有効化し、続く `#24` で `series` / `volumes` の Repository および Drive スキャン・差分同期を有効化する。
-   - `v0.3` では第 1 弾の `#123` で `version(4)`（`driveSyncRoots` への `metadataFetchEnabled` インデックス拡張および `collections`, `seriesCollections` の 2 テーブル先行定義）を加算定義し、`.upgrade()` で既存 `version(3)` の `driveSyncRoots` 行へ `metadataFetchEnabled: 1` を `updatedAt` 非汚染で補完する（`collections` / `seriesCollections` の `CollectionsRepository` および UI は `#126` で有効化）。`v0.4`（`#127`）では `version(4)` を維持したまま `driveSyncRoots` へ館表示メタ 3 属性（`displayName`, `iconPreset`, `themePreset`）を非インデックス後方互換拡張として追加し（読み取り時透過正規化）、`v0.5` で `version(5)`（`bookmarks`）を加算的に定義する。
+   - `v0.3` では第 1 弾の `#123` で `version(4)`（`driveSyncRoots` への `metadataFetchEnabled` インデックス拡張および `collections`, `seriesCollections` の 2 テーブル先行定義）を加算定義し、`.upgrade()` で既存 `version(3)` の `driveSyncRoots` 行へ `metadataFetchEnabled: 1` を `updatedAt` 非汚染で補完する（`collections` / `seriesCollections` の `CollectionsRepository` および UI は `#126` で有効化）。`v0.4`（`#127`）では `version(4)` を維持したまま `driveSyncRoots` へ館表示メタ 3 属性（`displayName`, `iconPreset`, `themePreset`）を非インデックス後方互換拡張として追加し（読み取り時透過正規化）、`v0.6` で `version(5)`（`bookmarks`）を加算的に定義する。
 2. **`resetTestDb()` の不変契約**:
    - `resetTestDb(targetDb = db)` は、その時点で `ExLibrisDatabase` に定義されている **`targetDb.tables` 全件に対して `table.clear()` をトランザクションまたは並列で実行** し、テスト間の状態汚染を完全にゼロにする。
    - `ServiceProvider` による `window.__exLibrisServices` テスト用フック（`resetTestDb`・`collectionsRepo`・`coverExtractionScheduler`・`setTestCoverExtractionAutoRun`・`metadataEnrichmentScheduler`・`setTestMetadataEnrichmentAutoRun`・`mockMetadataHttpClient`・`metadataRequestController` 等）の公開は `!Capacitor.isNativePlatform() && (import.meta.env.DEV || import.meta.env.MODE === "test" || navigator.webdriver === true)`（`shouldExposeResetTestDb`）を満たす開発・テスト・E2E（WebDriver）環境のみに限定し（`resetTestDb` ではモックアダプタ［`mockGoogleAuthAdapter` / `mockDriveFolderClient` / `mockDriveSyncClient` / `mockMetadataHttpClient`］・`sessionStorage` テストフラグ初期化に加えて `await coverExtractionScheduler.resetForTest()`・`await metadataEnrichmentScheduler.resetForTest()`［WebDriver 環境では既定の `pause("test-harness")` も再適用］・`metadataRequestController.resetForTest()`・`resetCoverExtractionState()`・`resetMetadataEnrichmentState()`・`resetBookshelfUiState()`・`resetDriveSyncState()` を同時実行して進行中バックグラウンドジョブとオンメモリ UI/同期/表紙/書誌制御状態を完全初期化する）、Android ネイティブ実機および通常の本番ブラウザ環境ではプロパティを省略（`undefined`）して誤削除・テスト制御経路を公開しない。
