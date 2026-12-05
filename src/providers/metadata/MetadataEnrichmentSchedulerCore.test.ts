@@ -1199,4 +1199,267 @@ describe("MetadataEnrichmentSchedulerCore", () => {
     expect(updatedEvents).toHaveLength(0);
     scheduler.dispose();
   });
+
+  it("副題付きタイトルで初回 fulfilled かつ一致 0 件のプロバイダのみ副題除去タイトルで 1 回再照会し、初回成功・失敗プロバイダへは再照会せず厳格一致を維持すること (AC-MD-12)", async () => {
+    await db.driveSyncRoots.put(makeRoot());
+    await db.series.put(
+      makeSeries({
+        id: "s-sub",
+        title: "キングダム -KINGDOM-",
+        authors: ["原泰久"],
+        metadataStatus: "pending",
+        updatedAt: 7_000,
+      }),
+    );
+    await db.volumes.put(makeVolume({ id: "v-sub", seriesId: "s-sub" }));
+
+    // NDL は初回で完全一致成功 -> 再照会しない
+    const ndlClient = makeClient("ndl", async (q) =>
+      q.title === "キングダム -KINGDOM-"
+        ? [
+            makeCandidate({
+              provider: "ndl",
+              externalId: "ndl-k",
+              title: "キングダム -KINGDOM-",
+              titleReading: "きんぐだむ",
+              authors: ["原泰久"],
+              publisher: "集英社",
+            }),
+          ]
+        : [],
+    );
+    // AniList は初回 0 件（fulfilled）-> 副題除去「キングダム」で 1 回再照会し著者一致で採用
+    const anilistClient = makeClient("anilist", async (q) =>
+      q.title === "キングダム"
+        ? [
+            makeCandidate({
+              provider: "anilist",
+              externalId: "ani-k",
+              title: "キングダム",
+              authors: ["原 泰久"],
+              tags: ["歴史", "アクション"],
+              publicationStatus: "ongoing",
+              knownTotalVolumes: 74,
+            }),
+          ]
+        : [],
+    );
+    // Google Books は初回 429（rejected）-> 再照会しない
+    const googleBooksClient = makeClient("google-books", async () => {
+      throw new MetadataHttpError("RATE_LIMITED", "keyless 429", {
+        httpStatus: 429,
+        isRetryable: false,
+      });
+    });
+
+    const { scheduler, seriesRepo } = createScheduler({
+      ndlClient,
+      anilistClient,
+      googleBooksClient,
+    });
+
+    await scheduler.syncQueue();
+    const snap = await waitForSnapshot(scheduler);
+    expect(snap).toMatchObject({
+      phase: "idle",
+      resolvedCount: 1,
+      pendingCount: 0,
+    });
+
+    expect(ndlClient.search).toHaveBeenCalledTimes(1);
+    expect(anilistClient.search).toHaveBeenCalledTimes(2);
+    expect(anilistClient.search).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({ title: "キングダム" }),
+    );
+    expect(googleBooksClient.search).toHaveBeenCalledTimes(1);
+
+    const saved = await seriesRepo.getById("s-sub");
+    expect(saved).toMatchObject({
+      title: "キングダム -KINGDOM-",
+      titleReading: "きんぐだむ",
+      publisher: "集英社",
+      tags: ["歴史", "アクション"],
+      publicationStatus: "ongoing",
+      knownTotalVolumes: 74,
+      externalIds: { ndlId: "ndl-k", anilistId: "ani-k" },
+      metadataStatus: "resolved",
+      updatedAt: 7_000,
+    });
+
+    scheduler.dispose();
+  });
+
+  it("自動補完の副題フォールバックで著者不一致棄却・再照会時一過性障害バックオフ・再照会時 ABORTED 中断・ASCII 1 文字縮退抑止が正しく動作すること (AC-MD-12)", async () => {
+    // 1. 副題フォールバック候補でも著者不一致なら厳格照合で棄却され not_found へ収束
+    await db.driveSyncRoots.put(makeRoot());
+    await db.series.put(
+      makeSeries({
+        id: "s-mismatch",
+        title: "キングダム -KINGDOM-",
+        authors: ["原泰久"],
+        metadataStatus: "pending",
+      }),
+    );
+    await db.volumes.put(
+      makeVolume({ id: "v-mismatch", seriesId: "s-mismatch" }),
+    );
+
+    const mismatchNdl = makeClient("ndl", async (q) =>
+      q.title === "キングダム"
+        ? [
+            makeCandidate({
+              provider: "ndl",
+              externalId: "ndl-wrong",
+              title: "キングダム",
+              authors: ["別作家"],
+            }),
+          ]
+        : [],
+    );
+    const { scheduler: s1, seriesRepo: repo1 } = createScheduler({
+      ndlClient: mismatchNdl,
+    });
+    await s1.syncQueue();
+    await waitForSnapshot(s1);
+    expect(mismatchNdl.search).toHaveBeenCalledTimes(2);
+    expect((await repo1.getById("s-mismatch"))?.metadataStatus).toBe(
+      "not_found",
+    );
+    s1.dispose();
+
+    // 2. 再照会時に一過性障害が発生した場合は not_found にせず pending 維持でバックオフ
+    await resetTestDb();
+    await db.driveSyncRoots.put(makeRoot());
+    await db.series.put(
+      makeSeries({
+        id: "s-fb-err",
+        title: "キングダム -KINGDOM-",
+        authors: ["原泰久"],
+        metadataStatus: "pending",
+      }),
+    );
+    await db.volumes.put(makeVolume({ id: "v-fb-err", seriesId: "s-fb-err" }));
+
+    let fbAttempts = 0;
+    const fbErrNdl = makeClient("ndl", async (q) => {
+      if (q.title === "キングダム") {
+        fbAttempts += 1;
+        if (fbAttempts === 1) {
+          throw new MetadataHttpError("TIMEOUT", "fallback timeout");
+        }
+        return [
+          makeCandidate({
+            provider: "ndl",
+            externalId: "ndl-fb-ok",
+            title: "キングダム",
+            authors: ["原泰久"],
+          }),
+        ];
+      }
+      return [];
+    });
+    const sleepCalls: number[] = [];
+    const { scheduler: s2, seriesRepo: repo2 } = createScheduler({
+      ndlClient: fbErrNdl,
+      sleep: async (ms) => {
+        sleepCalls.push(ms);
+      },
+    });
+    await s2.syncQueue();
+    await waitForSnapshot(s2);
+    expect(sleepCalls).toEqual([1_000]);
+    expect((await repo2.getById("s-fb-err"))?.metadataStatus).toBe("resolved");
+    s2.dispose();
+
+    // 3. 再照会時に pause("reader") で ABORTED が発生した場合は DB 未更新で即時中断（pending 維持）
+    await resetTestDb();
+    await db.driveSyncRoots.put(makeRoot());
+    await db.series.put(
+      makeSeries({
+        id: "s-fb-abort",
+        title: "キングダム -KINGDOM-",
+        authors: ["原泰久"],
+        metadataStatus: "pending",
+      }),
+    );
+    await db.volumes.put(
+      makeVolume({ id: "v-fb-abort", seriesId: "s-fb-abort" }),
+    );
+
+    const fbStarted = createDeferred<void>();
+    const fbAbortNdl = makeClient("ndl", async (q) => {
+      if (q.title === "キングダム") {
+        fbStarted.resolve();
+        return new Promise((_, reject) => {
+          q.signal?.addEventListener("abort", () => {
+            reject(new MetadataHttpError("ABORTED", "aborted on fallback"));
+          });
+        });
+      }
+      return [];
+    });
+    const { scheduler: s3, seriesRepo: repo3 } = createScheduler({
+      ndlClient: fbAbortNdl,
+    });
+    await s3.syncQueue();
+    await fbStarted.promise;
+    s3.pause("reader");
+    await waitForSnapshot(s3, (snap) => snap.phase === "paused");
+    expect((await repo3.getById("s-fb-abort"))?.metadataStatus).toBe("pending");
+    s3.dispose();
+
+    // 3b. スケジューラ未停止状態でプロバイダ単独 ABORTED が再照会で返った場合は requeueFront して次回解決できること
+    let fbAbortedOnce = false;
+    const singleAbortNdl = makeClient("ndl", async (q) => {
+      if (q.title === "キングダム") {
+        if (!fbAbortedOnce) {
+          fbAbortedOnce = true;
+          throw new MetadataHttpError("ABORTED", "controller paused first");
+        }
+        return [
+          makeCandidate({
+            provider: "ndl",
+            externalId: "ndl-requeued-ok",
+            title: "キングダム",
+            authors: ["原泰久"],
+          }),
+        ];
+      }
+      return [];
+    });
+    const { scheduler: s3b, seriesRepo: repo3b } = createScheduler({
+      ndlClient: singleAbortNdl,
+    });
+    await s3b.syncQueue();
+    await waitForSnapshot(s3b);
+    expect(fbAbortedOnce).toBe(true);
+    expect((await repo3b.getById("s-fb-abort"))?.metadataStatus).toBe(
+      "resolved",
+    );
+    s3b.dispose();
+
+    // 4. ASCII 1 文字縮退タイトル（X-MEN）は副題フォールバックを行わない
+    await resetTestDb();
+    await db.driveSyncRoots.put(makeRoot());
+    await db.series.put(
+      makeSeries({
+        id: "s-xmen",
+        title: "X-MEN",
+        authors: ["Stan Lee"],
+        metadataStatus: "pending",
+      }),
+    );
+    await db.volumes.put(makeVolume({ id: "v-xmen", seriesId: "s-xmen" }));
+
+    const xmenNdl = makeClient("ndl", async () => []);
+    const { scheduler: s4, seriesRepo: repo4 } = createScheduler({
+      ndlClient: xmenNdl,
+    });
+    await s4.syncQueue();
+    await waitForSnapshot(s4);
+    expect(xmenNdl.search).toHaveBeenCalledTimes(1);
+    expect((await repo4.getById("s-xmen"))?.metadataStatus).toBe("not_found");
+    s4.dispose();
+  });
 });

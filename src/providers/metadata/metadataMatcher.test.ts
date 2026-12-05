@@ -4,6 +4,7 @@ import type { SeriesRecord } from "../../storage/types";
 import {
   matchesAutoEnrichmentCandidate,
   mergeAutoEnrichmentPatch,
+  resolveSubtitleFallbackTitle,
   searchMergedMetadataCandidates,
   selectBestAutoCandidate,
   stripSubtitle,
@@ -682,6 +683,150 @@ describe("metadataMatcher", () => {
       });
       expect(emptyResult).toEqual({ candidates: [], providerErrors: [] });
       expect(emptyNdl.search).not.toHaveBeenCalled();
+    });
+
+    it("resolveSubtitleFallbackTitle が副題除去後の有効タイトルのみ返し、ASCII 1 文字縮退を抑止して日本語 1 文字を許容すること (AC-MD-11)", () => {
+      expect(resolveSubtitleFallbackTitle("キングダム -KINGDOM-")).toBe(
+        "キングダム",
+      );
+      expect(resolveSubtitleFallbackTitle("進撃の巨人：Before the Fall")).toBe(
+        "進撃の巨人",
+      );
+      expect(resolveSubtitleFallbackTitle("ダンジョン飯")).toBeNull();
+      expect(
+        resolveSubtitleFallbackTitle("Re:ゼロから始める異世界生活"),
+      ).toBeNull();
+      expect(resolveSubtitleFallbackTitle("   ")).toBeNull();
+      expect(resolveSubtitleFallbackTitle("（仮）")).toBeNull();
+      // ASCII 1 文字縮退は抑止
+      expect(resolveSubtitleFallbackTitle("X-MEN")).toBeNull();
+      expect(resolveSubtitleFallbackTitle("G-Unit")).toBeNull();
+      expect(resolveSubtitleFallbackTitle("3-gatsu no Lion")).toBeNull();
+      // 日本語 1 文字タイトルは許容
+      expect(resolveSubtitleFallbackTitle("咲 -SAKI-")).toBe("咲");
+      expect(resolveSubtitleFallbackTitle("龍 -RON-")).toBe("龍");
+    });
+
+    it("初回 3 API 検索が 0 件かつ副題フォールバック可能な場合、初回 fulfilled プロバイダのみで 1 回再検索し初回エラーを維持・新規エラーを追記すること (AC-MD-11)", async () => {
+      const ndlClient = makeClient("ndl", async (query) => {
+        if (query.title === "キングダム") {
+          return [
+            makeCandidate({
+              provider: "ndl",
+              externalId: "ndl-kingdom",
+              title: "キングダム",
+              titleReading: "きんぐだむ",
+              authors: ["原泰久"],
+              publisher: "集英社",
+            }),
+          ];
+        }
+        return [];
+      });
+      const anilistClient = makeClient("anilist", async (query) => {
+        if (query.title === "キングダム") {
+          throw new MetadataHttpError("TIMEOUT", "fallback timeout");
+        }
+        return [];
+      });
+      const googleBooksClient = makeClient("google-books", async () => {
+        throw new MetadataHttpError("RATE_LIMITED", "initial 429", {
+          httpStatus: 429,
+          isRetryable: false,
+        });
+      });
+
+      const result = await searchMergedMetadataCandidates({
+        query: { title: "キングダム -KINGDOM-", authors: ["原泰久"] },
+        ndlClient,
+        anilistClient,
+        googleBooksClient,
+      });
+
+      expect(ndlClient.search).toHaveBeenCalledTimes(2);
+      expect(ndlClient.search).toHaveBeenNthCalledWith(
+        1,
+        expect.objectContaining({ title: "キングダム -KINGDOM-" }),
+      );
+      expect(ndlClient.search).toHaveBeenNthCalledWith(
+        2,
+        expect.objectContaining({ title: "キングダム" }),
+      );
+      expect(anilistClient.search).toHaveBeenCalledTimes(2);
+      // 初回で rejected だった Google Books には再検索しない
+      expect(googleBooksClient.search).toHaveBeenCalledTimes(1);
+
+      expect(result.candidates).toHaveLength(1);
+      expect(result.candidates[0]).toMatchObject({
+        title: "キングダム",
+        sources: ["ndl"],
+        externalIds: { ndlId: "ndl-kingdom" },
+      });
+      expect(result.providerErrors).toEqual([
+        {
+          provider: "google-books",
+          code: "RATE_LIMITED",
+          message: "initial 429",
+          isRetryable: false,
+        },
+        {
+          provider: "anilist",
+          code: "TIMEOUT",
+          message: "fallback timeout",
+          isRetryable: true,
+        },
+      ]);
+    });
+
+    it("手動検索の副題フォールバックで ABORTED が発生した場合は即時再送出し、ASCII 1 文字縮退や全プロバイダ失敗時は再検索しないこと (AC-MD-11)", async () => {
+      // 1. 再検索時の ABORTED は即時再送出
+      const abortOnFallbackNdl = makeClient("ndl", async (query) => {
+        if (query.title === "キングダム") {
+          throw new MetadataHttpError("ABORTED", "aborted during fallback");
+        }
+        return [];
+      });
+      await expect(
+        searchMergedMetadataCandidates({
+          query: { title: "キングダム -KINGDOM-" },
+          ndlClient: abortOnFallbackNdl,
+          anilistClient: makeClient("anilist", async () => []),
+          googleBooksClient: makeClient("google-books", async () => []),
+        }),
+      ).rejects.toMatchObject({ code: "ABORTED" });
+
+      // 2. ASCII 1 文字縮退（X-MEN）は再検索しない
+      const xmenNdl = makeClient("ndl", async () => []);
+      const xmenRes = await searchMergedMetadataCandidates({
+        query: { title: "X-MEN" },
+        ndlClient: xmenNdl,
+        anilistClient: makeClient("anilist", async () => []),
+        googleBooksClient: makeClient("google-books", async () => []),
+      });
+      expect(xmenRes.candidates).toEqual([]);
+      expect(xmenNdl.search).toHaveBeenCalledTimes(1);
+
+      // 3. 初回全プロバイダ失敗時は再検索対象 0 件のため再検索しない
+      const allFailNdl = makeClient("ndl", async () => {
+        throw new MetadataHttpError("TIMEOUT", "t1");
+      });
+      const allFailAni = makeClient("anilist", async () => {
+        throw new MetadataHttpError("TIMEOUT", "t2");
+      });
+      const allFailGb = makeClient("google-books", async () => {
+        throw new MetadataHttpError("TIMEOUT", "t3");
+      });
+      const allFailRes = await searchMergedMetadataCandidates({
+        query: { title: "キングダム -KINGDOM-" },
+        ndlClient: allFailNdl,
+        anilistClient: allFailAni,
+        googleBooksClient: allFailGb,
+      });
+      expect(allFailRes.candidates).toEqual([]);
+      expect(allFailRes.providerErrors).toHaveLength(3);
+      expect(allFailNdl.search).toHaveBeenCalledTimes(1);
+      expect(allFailAni.search).toHaveBeenCalledTimes(1);
+      expect(allFailGb.search).toHaveBeenCalledTimes(1);
     });
   });
 });

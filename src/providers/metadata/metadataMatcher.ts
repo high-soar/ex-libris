@@ -193,8 +193,23 @@ function isAbortedReason(reason: unknown): boolean {
   );
 }
 
+const SINGLE_ASCII_ALPHANUMERIC_PATTERN = /^[a-z0-9]$/i;
+
 export function stripSubtitle(title: string): string {
   return title.trim().replace(SUBTITLE_DELIMITER_PATTERN, "").trim();
+}
+
+export function resolveSubtitleFallbackTitle(title: string): string | null {
+  const stripped = stripSubtitle(title);
+  const strippedKey = normalizeSeriesTitleKey(stripped);
+  if (
+    strippedKey.length === 0 ||
+    strippedKey === normalizeSeriesTitleKey(title) ||
+    SINGLE_ASCII_ALPHANUMERIC_PATTERN.test(strippedKey)
+  ) {
+    return null;
+  }
+  return stripped;
 }
 
 export function matchesAutoEnrichmentCandidate(
@@ -264,6 +279,26 @@ interface CandidateGroupBucket {
   readonly byProvider: Partial<Record<MetadataProviderId, MetadataCandidate>>;
 }
 
+function toProviderSearchError(
+  provider: MetadataProviderId,
+  reason: unknown,
+): MetadataProviderSearchError {
+  if (reason instanceof MetadataHttpError) {
+    return {
+      provider,
+      code: reason.code,
+      message: reason.message,
+      isRetryable: reason.isRetryable,
+    };
+  }
+  return {
+    provider,
+    code: "NETWORK_ERROR",
+    message: reason instanceof Error ? reason.message : String(reason),
+    isRetryable: true,
+  };
+}
+
 export async function searchMergedMetadataCandidates(
   options: SearchMergedMetadataCandidatesOptions,
 ): Promise<MergedMetadataSearchResult> {
@@ -292,65 +327,74 @@ export async function searchMergedMetadataCandidates(
     ["google-books", options.googleBooksClient],
   ];
 
-  const settled = await Promise.allSettled(
-    clients.map(([, client]) => client.search(providerQuery)),
-  );
-
-  for (const outcome of settled) {
-    if (outcome.status === "rejected" && isAbortedReason(outcome.reason)) {
-      throw outcome.reason;
-    }
-  }
-
   const providerErrors: MetadataProviderSearchError[] = [];
   const groups = new Map<string, CandidateGroupBucket>();
   let nextOrder = 0;
 
-  for (let i = 0; i < clients.length; i += 1) {
-    const [providerId] = clients[i];
-    const outcome = settled[i];
+  const runProviders = async (
+    targetClients: readonly [MetadataProviderId, MetadataProviderClient][],
+    query: MetadataSearchQuery,
+  ): Promise<readonly [MetadataProviderId, MetadataProviderClient][]> => {
+    const settled = await Promise.allSettled(
+      targetClients.map(([, client]) => client.search(query)),
+    );
 
-    if (outcome.status === "rejected") {
-      const reason = outcome.reason;
-      if (reason instanceof MetadataHttpError) {
-        providerErrors.push({
-          provider: providerId,
-          code: reason.code,
-          message: reason.message,
-          isRetryable: reason.isRetryable,
-        });
-      } else {
-        providerErrors.push({
-          provider: providerId,
-          code: "NETWORK_ERROR",
-          message: reason instanceof Error ? reason.message : String(reason),
-          isRetryable: true,
-        });
+    for (const outcome of settled) {
+      if (outcome.status === "rejected" && isAbortedReason(outcome.reason)) {
+        throw outcome.reason;
       }
-      continue;
     }
 
-    for (const candidate of outcome.value) {
-      const groupKey = normalizeSeriesTitleKey(candidate.title);
-      if (groupKey.length === 0) {
+    const fulfilledClients: [MetadataProviderId, MetadataProviderClient][] = [];
+
+    for (let i = 0; i < targetClients.length; i += 1) {
+      const entry = targetClients[i];
+      const [providerId] = entry;
+      const outcome = settled[i];
+
+      if (outcome.status === "rejected") {
+        providerErrors.push(toProviderSearchError(providerId, outcome.reason));
         continue;
       }
 
-      let bucket = groups.get(groupKey);
-      if (bucket === undefined) {
-        bucket = {
-          groupKey,
-          title: candidate.title.trim(),
-          order: nextOrder,
-          byProvider: {},
-        };
-        nextOrder += 1;
-        groups.set(groupKey, bucket);
-      }
+      fulfilledClients.push(entry);
 
-      if (bucket.byProvider[providerId] === undefined) {
-        bucket.byProvider[providerId] = candidate;
+      for (const candidate of outcome.value) {
+        const groupKey = normalizeSeriesTitleKey(candidate.title);
+        if (groupKey.length === 0) {
+          continue;
+        }
+
+        let bucket = groups.get(groupKey);
+        if (bucket === undefined) {
+          bucket = {
+            groupKey,
+            title: candidate.title.trim(),
+            order: nextOrder,
+            byProvider: {},
+          };
+          nextOrder += 1;
+          groups.set(groupKey, bucket);
+        }
+
+        if (bucket.byProvider[providerId] === undefined) {
+          bucket.byProvider[providerId] = candidate;
+        }
       }
+    }
+
+    return fulfilledClients;
+  };
+
+  const fulfilledClients = await runProviders(clients, providerQuery);
+
+  if (groups.size === 0 && fulfilledClients.length > 0) {
+    const fallbackTitle = resolveSubtitleFallbackTitle(options.query.title);
+    if (fallbackTitle !== null) {
+      await runProviders(fulfilledClients, {
+        ...providerQuery,
+        title: fallbackTitle,
+      });
     }
   }
 
