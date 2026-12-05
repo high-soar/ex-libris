@@ -8,7 +8,9 @@ import {
   DEFAULT_METADATA_REQUEST_TIMEOUT_MS,
   MAX_METADATA_RETRIES,
   METADATA_RATE_LIMITS,
+  METADATA_REQUEST_TIMEOUTS,
   MetadataRequestController,
+  RATE_LIMITED_METADATA_BACKOFF_MS,
 } from "./metadataRequestController";
 
 describe("MetadataRequestController", () => {
@@ -19,13 +21,19 @@ describe("MetadataRequestController", () => {
 
   it("プロバイダ別最小間隔・既定タイムアウト・最大リトライ回数の定数と maxResults クランプを提供する (AC-MD-05)", () => {
     expect(METADATA_RATE_LIMITS).toEqual({
-      ndl: 1_000,
+      ndl: 2_500,
       anilist: 2_000,
       "google-books": 1_000,
+    });
+    expect(METADATA_REQUEST_TIMEOUTS).toEqual({
+      ndl: 15_000,
+      anilist: 10_000,
+      "google-books": 10_000,
     });
     expect(DEFAULT_METADATA_REQUEST_TIMEOUT_MS).toBe(10_000);
     expect(MAX_METADATA_RETRIES).toBe(2);
     expect(BASE_METADATA_BACKOFF_MS).toBe(1_000);
+    expect(RATE_LIMITED_METADATA_BACKOFF_MS).toBe(3_000);
     expect(DEFAULT_METADATA_MAX_RESULTS).toBe(5);
     expect(clampMetadataMaxResults(undefined)).toBe(5);
     expect(clampMetadataMaxResults(Number.NaN)).toBe(5);
@@ -35,7 +43,7 @@ describe("MetadataRequestController", () => {
     expect(clampMetadataMaxResults(7.8)).toBe(7);
   });
 
-  it("同一プロバイダへの連続リクエストを最小間隔（NDL 1s / AniList 2s）で直列実行し、異プロバイダは並列実行する (AC-MD-05)", async () => {
+  it("同一プロバイダへの連続リクエストを最小間隔（NDL 2.5s / AniList 2s）で直列実行し、異プロバイダは並列実行する (AC-MD-05)", async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-11-28T00:00:00.000Z"));
 
@@ -80,18 +88,66 @@ describe("MetadataRequestController", () => {
     expect(callTimes.ndl).toHaveLength(1);
     expect(callTimes.anilist).toHaveLength(1);
 
-    // 1000ms 経過で NDL 2 件目が発火、AniList はまだ待機中
-    await vi.advanceTimersByTimeAsync(1_000);
-    await expect(pNdl2).resolves.toMatchObject({ bodyText: "ndl-ok" });
-    expect(callTimes.ndl[1] - callTimes.ndl[0]).toBeGreaterThanOrEqual(1_000);
-    expect(callTimes.anilist).toHaveLength(1);
-
-    // さらに 1000ms（計 2000ms）経過で AniList 2 件目が発火
-    await vi.advanceTimersByTimeAsync(1_000);
+    // 2000ms 経過で AniList 2 件目が発火、NDL（2500ms）はまだ待機中
+    await vi.advanceTimersByTimeAsync(2_000);
     await expect(pAni2).resolves.toMatchObject({ bodyText: "anilist-ok" });
     expect(callTimes.anilist[1] - callTimes.anilist[0]).toBeGreaterThanOrEqual(
       2_000,
     );
+    expect(callTimes.ndl).toHaveLength(1);
+
+    // さらに 500ms（計 2500ms）経過で NDL 2 件目が発火
+    await vi.advanceTimersByTimeAsync(500);
+    await expect(pNdl2).resolves.toMatchObject({ bodyText: "ndl-ok" });
+    expect(callTimes.ndl[1] - callTimes.ndl[0]).toBeGreaterThanOrEqual(2_500);
+  });
+
+  it("プロバイダ別既定タイムアウト（NDL 15s / 他 10s）を適用し、request.timeoutMs と options.timeoutMs の明示指定を優先する (AC-MD-05)", async () => {
+    const httpClient = new MockMetadataHttpClient();
+    httpClient.setResponse(/^https:\/\/timeout-test/, {
+      status: 200,
+      bodyText: "ok",
+    });
+
+    const controller = new MetadataRequestController({
+      httpClient,
+      rateLimits: { ndl: 0, anilist: 0, "google-books": 0 },
+    });
+
+    await controller.request("ndl", {
+      url: "https://timeout-test/ndl-default",
+      method: "GET",
+    });
+    await controller.request("anilist", {
+      url: "https://timeout-test/anilist-default",
+      method: "POST",
+    });
+    await controller.request("google-books", {
+      url: "https://timeout-test/gb-default",
+      method: "GET",
+    });
+    await controller.request(
+      "ndl",
+      {
+        url: "https://timeout-test/options-override",
+        method: "GET",
+      },
+      { timeoutMs: 8_000 },
+    );
+    await controller.request(
+      "ndl",
+      {
+        url: "https://timeout-test/request-override",
+        method: "GET",
+        timeoutMs: 6_000,
+      },
+      { timeoutMs: 8_000 },
+    );
+
+    const requests = httpClient.getRequests();
+    expect(requests.map((r) => r.timeoutMs)).toEqual([
+      15_000, 10_000, 10_000, 8_000, 6_000,
+    ]);
   });
 
   it("5xx / TIMEOUT / NETWORK_ERROR を最大 2 回指数バックオフ（1000ms -> 2000ms）でリトライし 3 回目成功を返す (AC-MD-05)", async () => {
@@ -113,7 +169,7 @@ describe("MetadataRequestController", () => {
     });
 
     const controller = new MetadataRequestController({ httpClient });
-    const promise = controller.request("ndl", {
+    const promise = controller.request("google-books", {
       url: "https://example.com/retry",
       method: "GET",
     });
@@ -124,6 +180,40 @@ describe("MetadataRequestController", () => {
     expect(count).toBe(3);
     expect(attemptTimes[1] - attemptTimes[0]).toBe(1_000);
     expect(attemptTimes[2] - attemptTimes[1]).toBe(2_000);
+  });
+
+  it("429 応答かつ Retry-After 未指定時は 3000ms -> 6000ms の指数バックオフで最大 2 回リトライする (AC-MD-05)", async () => {
+    vi.useFakeTimers();
+    const httpClient = new MockMetadataHttpClient();
+    const attemptTimes: number[] = [];
+
+    httpClient.setResponse("https://example.com/429-no-ra", () => {
+      attemptTimes.push(Date.now());
+      if (attemptTimes.length <= 2) {
+        return { status: 429 };
+      }
+      return { status: 200, bodyText: "recovered-429" };
+    });
+
+    const controller = new MetadataRequestController({ httpClient });
+    const promise = controller.request("ndl", {
+      url: "https://example.com/429-no-ra",
+      method: "GET",
+    });
+
+    await vi.advanceTimersByTimeAsync(2_999);
+    expect(attemptTimes).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(attemptTimes).toHaveLength(2);
+
+    await vi.advanceTimersByTimeAsync(5_999);
+    expect(attemptTimes).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(1);
+
+    await expect(promise).resolves.toMatchObject({ bodyText: "recovered-429" });
+    expect(attemptTimes).toHaveLength(3);
+    expect(attemptTimes[1] - attemptTimes[0]).toBe(3_000);
+    expect(attemptTimes[2] - attemptTimes[1]).toBe(6_000);
   });
 
   it("429 応答時は Retry-After を指数バックオフより優先し、最大回数超過で最終エラーを送出する (AC-MD-05)", async () => {
@@ -249,7 +339,7 @@ describe("MetadataRequestController", () => {
     // resume 後は正常実行可能
     controller.resume("reader");
     expect(controller.isPaused()).toBe(false);
-    await vi.advanceTimersByTimeAsync(1_000);
+    await vi.advanceTimersByTimeAsync(2_500);
     await expect(
       controller.request("ndl", {
         url: "https://example.com/fast",

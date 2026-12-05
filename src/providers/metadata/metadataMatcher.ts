@@ -197,6 +197,11 @@ export function stripSubtitle(title: string): string {
   return title.trim().replace(SUBTITLE_DELIMITER_PATTERN, "").trim();
 }
 
+export function resolveSubtitleFallbackTitle(_title: string): string | null {
+  void _title;
+  return null;
+}
+
 export function matchesAutoEnrichmentCandidate(
   seriesTitle: string,
   seriesAuthors: readonly string[],

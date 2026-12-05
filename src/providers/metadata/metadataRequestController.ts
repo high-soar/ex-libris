@@ -19,9 +19,18 @@ export const METADATA_RATE_LIMITS: Readonly<
   "google-books": 1_000,
 };
 
+export const METADATA_REQUEST_TIMEOUTS: Readonly<
+  Record<MetadataProviderId, number>
+> = {
+  ndl: 10_000,
+  anilist: 10_000,
+  "google-books": 10_000,
+};
+
 export const DEFAULT_METADATA_REQUEST_TIMEOUT_MS = 10_000;
 export const MAX_METADATA_RETRIES = 2;
 export const BASE_METADATA_BACKOFF_MS = 1_000;
+export const RATE_LIMITED_METADATA_BACKOFF_MS = 1_000;
 export const DEFAULT_METADATA_MAX_RESULTS = 5;
 
 export function clampMetadataMaxResults(maxResults?: number): number {
