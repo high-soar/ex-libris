@@ -39,7 +39,7 @@ export function LibraryQuickRail({
     <nav
       aria-label="クイック書架レール"
       data-testid="library-quick-rail"
-      className="shrink-0 border-t border-slate-800/90 bg-slate-950/90 px-3 py-2 backdrop-blur-sm sm:px-6"
+      className="library-quick-rail shrink-0 border-t border-slate-800/90 bg-slate-950/90 px-3 py-2 backdrop-blur-sm sm:px-6"
     >
       <div className="mx-auto flex max-w-6xl items-center gap-1.5 overflow-x-auto pb-0.5">
         {items.map((item) => {
@@ -59,7 +59,7 @@ export function LibraryQuickRail({
               data-stack-id={item.id}
               aria-current={isActive ? "true" : undefined}
               onClick={() => onSelectStack(item.id)}
-              className={`flex shrink-0 touch-manipulation items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-[#d9a05b]/70 ${
+              className={`quick-rail-chip flex shrink-0 touch-manipulation items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-[#d9a05b]/70 ${
                 isActive
                   ? "brass-plaque shadow-md"
                   : "border-slate-800 bg-slate-900/90 text-slate-300 hover:border-[#d9a05b]/45 hover:text-amber-100"

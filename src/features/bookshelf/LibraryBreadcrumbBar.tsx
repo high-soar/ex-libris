@@ -108,7 +108,7 @@ export function LibraryBreadcrumbBar({
     <nav
       aria-label="書庫ナビゲーション"
       data-testid="library-breadcrumb-bar"
-      className="flex items-center justify-between gap-2 border-b border-slate-800/80 bg-slate-950/70 px-4 py-2 text-xs backdrop-blur-sm sm:px-6"
+      className="library-breadcrumb-bar flex items-center justify-between gap-2 border-b border-slate-800/80 bg-slate-950/70 px-4 py-2 text-xs backdrop-blur-sm sm:px-6"
     >
       <div className="relative min-w-0 flex-1">
         <div

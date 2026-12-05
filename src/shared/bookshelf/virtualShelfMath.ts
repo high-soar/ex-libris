@@ -86,12 +86,18 @@ export function getFallbackShelfViewportSize(
 
 export function resolveBookShelfColumns(
   containerWidthPx: number,
-  _isCompactLandscape = false,
+  isCompactLandscape = false,
 ): 3 | 4 | 5 {
   if (!Number.isFinite(containerWidthPx) || containerWidthPx <= 0) {
     return 3;
   }
   if (containerWidthPx >= BOOK_SHELF_WIDE_WIDTH_PX) {
+    return 5;
+  }
+  if (
+    isCompactLandscape &&
+    containerWidthPx >= BOOK_SHELF_COMPACT_LANDSCAPE_FIVE_COL_WIDTH_PX
+  ) {
     return 5;
   }
   if (containerWidthPx >= BOOK_SHELF_TABLET_WIDTH_PX) {

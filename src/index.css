@@ -261,6 +261,60 @@
     -3px 6px 12px rgba(0, 0, 0, 0.72);
 }
 
+/* スマホ横向き狭高コンパクトモード（HO-23: 縦クローム圧縮・LibraryNeighborNavBar非表示） */
+@media (orientation: landscape) and (max-height: 500px) {
+  .bookshelf-header {
+    --bookshelf-header-py: 0.375rem;
+  }
+
+  .library-breadcrumb-bar {
+    padding-top: 0.25rem;
+    padding-bottom: 0.25rem;
+  }
+
+  .neighbor-nav {
+    display: none;
+  }
+
+  .wing-status-strip {
+    padding-top: 0.25rem;
+    padding-bottom: 0.25rem;
+  }
+
+  .stack-unit {
+    top: 2px;
+    bottom: 4px;
+  }
+
+  .stack-top-light {
+    height: 2px;
+  }
+
+  .floor-rails {
+    height: 20px;
+  }
+
+  .active-stack-header {
+    padding-top: 0.375rem;
+    padding-bottom: 0.375rem;
+    flex-wrap: nowrap;
+  }
+
+  .active-stack-subtitle {
+    display: none;
+  }
+
+  .library-quick-rail {
+    padding-top: 0.25rem;
+    padding-bottom: 0.25rem;
+  }
+
+  .quick-rail-chip {
+    padding-top: 0.25rem;
+    padding-bottom: 0.25rem;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .stacks-layer,
   .stack-unit,
