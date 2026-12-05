@@ -14,9 +14,14 @@ describe("LibraryQuickRail", () => {
 
   it("全Storybookストーリーを描画し、書架ボタン一覧と aria-current を検証すること (AC-BS-27)", () => {
     const { unmount } = render(<L1Stacks />);
-    expect(screen.getByTestId("library-quick-rail")).toBeInTheDocument();
+    const quickRail = screen.getByTestId("library-quick-rail");
+    expect(quickRail).toBeInTheDocument();
+    expect(quickRail).toHaveClass("library-quick-rail");
     const items = screen.getAllByTestId("quick-rail-item");
     expect(items).toHaveLength(6);
+    for (const item of items) {
+      expect(item).toHaveClass("quick-rail-chip");
+    }
     expect(items[0]).toHaveAttribute("data-stack-id", "reading-desk");
     expect(items[0]).not.toHaveAttribute("aria-current");
     expect(items[1]).toHaveAttribute("data-stack-id", "title-kana");

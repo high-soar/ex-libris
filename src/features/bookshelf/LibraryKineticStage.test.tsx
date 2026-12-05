@@ -13,6 +13,12 @@ import type {
   LibraryL1Stack,
   LibrarySubBayItem,
 } from "../../shared/bookshelf/libraryStackModel";
+import {
+  BOOK_SHELF_FOOTER_HEIGHT_PX,
+  COMPACT_LANDSCAPE_MEDIA_QUERY,
+  computeBookShelfTierHeightPx,
+  computeScrollTopForItemIndex,
+} from "../../shared/bookshelf/virtualShelfMath";
 import * as LibraryDirectoryBayListModule from "./LibraryDirectoryBayList";
 import { LibraryKineticStage } from "./LibraryKineticStage";
 import * as stories from "./LibraryKineticStage.stories";
@@ -755,10 +761,12 @@ describe("LibraryKineticStage", () => {
 
     const originalMatchMedia = window.matchMedia;
     let mediaChangeListener: (() => void) | null = null;
-    const matchMediaMock = vi.fn().mockImplementation(() => ({
-      matches: true,
+    const matchMediaMock = vi.fn().mockImplementation((query: string) => ({
+      matches: query === "(min-width: 768px)",
       addEventListener: (_event: string, listener: () => void) => {
-        mediaChangeListener = listener;
+        if (query === "(min-width: 768px)") {
+          mediaChangeListener = listener;
+        }
       },
       removeEventListener: vi.fn(),
     }));
@@ -1879,6 +1887,205 @@ describe("LibraryKineticStage", () => {
       expect(clearTimeoutSpy).toHaveBeenCalled();
     } finally {
       vi.useRealTimers();
+    }
+  });
+
+  it("横向き狭高モードの5列化（prop注入・matchMedia動的change追従・ワープ5列再計算・matchMedia非サポートフォールバック）とActiveStackHeaderクラス契約を検証すること (AC-BS-37)", () => {
+    const shelfSpy = vi
+      .spyOn(VirtualBookShelfTiersModule, "VirtualBookShelfTiers")
+      .mockImplementation(() => null);
+    vi.spyOn(
+      LibraryDirectoryBayListModule,
+      "LibraryDirectoryBayList",
+    ).mockImplementation(() => null);
+
+    const scrollableStacks = createScrollableTestStacks();
+
+    // 1. ActiveStackHeader の .active-stack-header / .active-stack-subtitle クラス付与、
+    //    および isCompactLandscape prop 注入による 560px 幅での 4列/5列 切替
+    const { rerender, unmount: unmountPropTest } = render(
+      <L1ReadingDesk
+        visibleStacks={scrollableStacks}
+        isTabletOrWider={true}
+        isCompactLandscape={false}
+      />,
+    );
+    const stage = screen.getByTestId("library-kinetic-stage");
+    const activeHeader = stage.querySelector("header.active-stack-header");
+    expect(activeHeader).not.toBeNull();
+    const activeSubtitle = activeHeader?.querySelector(
+      "p.active-stack-subtitle",
+    );
+    expect(activeSubtitle).not.toBeNull();
+    expect(activeSubtitle).toHaveTextContent(scrollableStacks[0]!.subtitle);
+
+    expect(shelfSpy.mock.calls.at(-1)?.[0]).toEqual(
+      expect.objectContaining({
+        virtualWindow: expect.objectContaining({
+          columns: 4,
+          tierHeightPx: computeBookShelfTierHeightPx(560, 4),
+        }),
+      }),
+    );
+
+    rerender(
+      <L1ReadingDesk
+        visibleStacks={scrollableStacks}
+        isTabletOrWider={true}
+        isCompactLandscape={true}
+      />,
+    );
+    expect(shelfSpy.mock.calls.at(-1)?.[0]).toEqual(
+      expect.objectContaining({
+        virtualWindow: expect.objectContaining({
+          columns: 5,
+          tierHeightPx: computeBookShelfTierHeightPx(560, 5),
+        }),
+      }),
+    );
+    unmountPropTest();
+
+    // 2. pendingWarpScroll が isCompactLandscape=true (560px幅) で 5列・1段高171px 基準の scrollTop を算出すること
+    const onShelfScrollTopChange = vi.fn();
+    const { unmount: unmountWarp } = render(
+      <L1ReadingDesk
+        depth={1}
+        visibleStacks={scrollableStacks}
+        activeIndex={0}
+        activeShelfKey="L1:reading-desk"
+        isTabletOrWider={true}
+        isCompactLandscape={true}
+        pendingWarpScroll={{
+          nonce: 77,
+          shelfKey: "L1:reading-desk",
+          seriesId: "scroll-s-20",
+        }}
+        onShelfScrollTopChange={onShelfScrollTopChange}
+      />,
+    );
+    const expectedWarpScrollTop = computeScrollTopForItemIndex({
+      itemIndex: 20,
+      totalItemCount: 24,
+      columns: 5,
+      tierHeightPx: computeBookShelfTierHeightPx(560, 5),
+      viewportHeightPx: 760,
+      footerHeightPx: BOOK_SHELF_FOOTER_HEIGHT_PX,
+    });
+    expect(screen.getByTestId("library-active-shelf-scroll").scrollTop).toBe(
+      expectedWarpScrollTop,
+    );
+    expect(onShelfScrollTopChange).toHaveBeenCalledWith(expectedWarpScrollTop);
+    unmountWarp();
+
+    // 3. matchMedia(COMPACT_LANDSCAPE_MEDIA_QUERY) の初期評価・動的 change イベント追従・アンマウント時クリーンアップ
+    const originalMatchMedia = window.matchMedia;
+    let compactMatches = false;
+    let compactChangeListener: (() => void) | null = null;
+    const compactRemoveListenerSpy = vi.fn();
+    const matchMediaMock = vi.fn().mockImplementation((query: string) => {
+      if (query === COMPACT_LANDSCAPE_MEDIA_QUERY) {
+        return {
+          get matches() {
+            return compactMatches;
+          },
+          addEventListener: (_event: string, listener: () => void) => {
+            compactChangeListener = listener;
+          },
+          removeEventListener: compactRemoveListenerSpy,
+        };
+      }
+      return {
+        matches: false,
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+      };
+    });
+    Object.defineProperty(window, "matchMedia", {
+      configurable: true,
+      writable: true,
+      value: matchMediaMock,
+    });
+
+    try {
+      shelfSpy.mockClear();
+      const { unmount: unmountMedia } = render(
+        <L1ReadingDesk
+          visibleStacks={scrollableStacks}
+          isTabletOrWider={true}
+          isCompactLandscape={undefined}
+        />,
+      );
+      expect(matchMediaMock).toHaveBeenCalledWith(
+        COMPACT_LANDSCAPE_MEDIA_QUERY,
+      );
+      expect(shelfSpy.mock.calls.at(-1)?.[0]).toEqual(
+        expect.objectContaining({
+          virtualWindow: expect.objectContaining({
+            columns: 4,
+          }),
+        }),
+      );
+
+      // 横向き狭高へ変化 → 5列へ追従
+      expect(compactChangeListener).not.toBeNull();
+      compactMatches = true;
+      act(() => {
+        compactChangeListener!();
+      });
+      expect(shelfSpy.mock.calls.at(-1)?.[0]).toEqual(
+        expect.objectContaining({
+          virtualWindow: expect.objectContaining({
+            columns: 5,
+          }),
+        }),
+      );
+
+      // 縦画面へ復帰 → 4列へ追従
+      compactMatches = false;
+      act(() => {
+        compactChangeListener!();
+      });
+      expect(shelfSpy.mock.calls.at(-1)?.[0]).toEqual(
+        expect.objectContaining({
+          virtualWindow: expect.objectContaining({
+            columns: 4,
+          }),
+        }),
+      );
+
+      unmountMedia();
+      expect(compactRemoveListenerSpy).toHaveBeenCalledWith(
+        "change",
+        compactChangeListener,
+      );
+
+      // 4. matchMedia 非サポート環境フォールバック（isCompactLandscape 未指定でも安全に 4列）
+      Object.defineProperty(window, "matchMedia", {
+        configurable: true,
+        writable: true,
+        value: undefined,
+      });
+      shelfSpy.mockClear();
+      render(
+        <L1ReadingDesk
+          visibleStacks={scrollableStacks}
+          isTabletOrWider={true}
+          isCompactLandscape={undefined}
+        />,
+      );
+      expect(shelfSpy.mock.calls.at(-1)?.[0]).toEqual(
+        expect.objectContaining({
+          virtualWindow: expect.objectContaining({
+            columns: 4,
+          }),
+        }),
+      );
+    } finally {
+      Object.defineProperty(window, "matchMedia", {
+        configurable: true,
+        writable: true,
+        value: originalMatchMedia,
+      });
     }
   });
 });

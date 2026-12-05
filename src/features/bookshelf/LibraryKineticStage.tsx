@@ -25,6 +25,7 @@ import {
 } from "../../shared/bookshelf/libraryStackModel";
 import {
   BOOK_SHELF_FOOTER_HEIGHT_PX,
+  COMPACT_LANDSCAPE_MEDIA_QUERY,
   computeBookShelfTierHeightPx,
   computeScrollTopForItemIndex,
   computeVirtualShelfWindow,
@@ -51,6 +52,7 @@ export interface LibraryKineticStageProps {
   readonly savedScrollTop?: number;
   readonly prefersReducedMotion?: boolean;
   readonly isTabletOrWider?: boolean;
+  readonly isCompactLandscape?: boolean;
   readonly warpHighlightSeriesId?: string | null;
   readonly pendingWarpScroll?: PendingWarpScrollRequest | null;
   readonly manageButtonRef?: RefObject<HTMLButtonElement | null>;
@@ -182,7 +184,7 @@ function ActiveStackHeader({
   readonly onOpenManageCollections: () => void;
 }): ReactNode {
   return (
-    <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-800/90 bg-slate-950/75 px-3.5 py-2.5 sm:px-5">
+    <header className="active-stack-header flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-800/90 bg-slate-950/75 px-3.5 py-2.5 sm:px-5">
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-center gap-2">
           <span className="brass-plaque rounded px-1.5 py-0.5 font-mono text-[10px]">
@@ -198,7 +200,7 @@ function ActiveStackHeader({
             {countLabel}
           </span>
         </div>
-        <p className="mt-0.5 truncate text-[11px] text-slate-400">
+        <p className="active-stack-subtitle mt-0.5 truncate text-[11px] text-slate-400">
           {stack.subtitle}
         </p>
       </div>
@@ -447,6 +449,7 @@ export function LibraryKineticStage({
   savedScrollTop = 0,
   prefersReducedMotion = false,
   isTabletOrWider,
+  isCompactLandscape,
   warpHighlightSeriesId = null,
   pendingWarpScroll = null,
   manageButtonRef,
@@ -487,6 +490,32 @@ export function LibraryKineticStage({
       queryList.removeEventListener("change", handleChange);
     };
   }, [isTabletOrWider]);
+
+  const [viewportIsCompactLandscape, setViewportIsCompactLandscape] =
+    useState<boolean>(() =>
+      typeof window.matchMedia === "function"
+        ? window.matchMedia(COMPACT_LANDSCAPE_MEDIA_QUERY).matches
+        : false,
+    );
+  const resolvedIsCompactLandscape =
+    isCompactLandscape ?? viewportIsCompactLandscape;
+
+  useEffect(() => {
+    if (
+      isCompactLandscape !== undefined ||
+      typeof window.matchMedia !== "function"
+    ) {
+      return;
+    }
+    const queryList = window.matchMedia(COMPACT_LANDSCAPE_MEDIA_QUERY);
+    const handleChange = () => {
+      setViewportIsCompactLandscape(queryList.matches);
+    };
+    queryList.addEventListener("change", handleChange);
+    return () => {
+      queryList.removeEventListener("change", handleChange);
+    };
+  }, [isCompactLandscape]);
 
   const prevDepthRef = useRef<1 | 2>(depth);
   const [layerAnimClass, setLayerAnimClass] = useState<string>("");
@@ -546,7 +575,10 @@ export function LibraryKineticStage({
       if (activeStack.items.length === 0) {
         return null;
       }
-      const columns = resolveBookShelfColumns(viewportSize.widthPx);
+      const columns = resolveBookShelfColumns(
+        viewportSize.widthPx,
+        resolvedIsCompactLandscape,
+      );
       const tierHeightPx = computeBookShelfTierHeightPx(
         viewportSize.widthPx,
         columns,
@@ -572,7 +604,13 @@ export function LibraryKineticStage({
       viewportHeightPx: viewportSize.heightPx,
       footerHeightPx: DIRECTORY_SHELF_FOOTER_HEIGHT_PX,
     });
-  }, [activeStack, scrollTop, viewportSize.heightPx, viewportSize.widthPx]);
+  }, [
+    activeStack,
+    resolvedIsCompactLandscape,
+    scrollTop,
+    viewportSize.heightPx,
+    viewportSize.widthPx,
+  ]);
 
   const maxScrollTop =
     activeVirtualWindow !== null
@@ -687,7 +725,10 @@ export function LibraryKineticStage({
     if (!isSameShelfViewportSize(measuredSize, viewportSize)) {
       return;
     }
-    const columns = resolveBookShelfColumns(measuredSize.widthPx);
+    const columns = resolveBookShelfColumns(
+      measuredSize.widthPx,
+      resolvedIsCompactLandscape,
+    );
     const tierHeightPx = computeBookShelfTierHeightPx(
       measuredSize.widthPx,
       columns,
@@ -713,6 +754,7 @@ export function LibraryKineticStage({
     matchingWarpItemIndex,
     pendingWarpScroll,
     resolvedActiveShelfKey,
+    resolvedIsCompactLandscape,
     resolvedIsTabletOrWider,
     viewportSize,
   ]);

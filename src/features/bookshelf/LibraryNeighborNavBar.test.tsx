@@ -15,7 +15,9 @@ describe("LibraryNeighborNavBar", () => {
 
   it("全Storybookストーリーを描画し、左右2分割ナビと端到達時の無効化表示を検証すること (AC-BS-27)", () => {
     const { unmount: unmountMiddle } = render(<MiddleStack />);
-    expect(screen.getByTestId("library-neighbor-nav")).toBeInTheDocument();
+    const navBar = screen.getByTestId("library-neighbor-nav");
+    expect(navBar).toBeInTheDocument();
+    expect(navBar).toHaveClass("neighbor-nav");
     const prevButton = screen.getByTestId("neighbor-nav-prev");
     const nextButton = screen.getByTestId("neighbor-nav-next");
     expect(prevButton).toBeEnabled();
