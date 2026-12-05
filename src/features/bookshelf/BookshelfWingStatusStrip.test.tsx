@@ -39,9 +39,9 @@ describe("BookshelfWingStatusStrip", () => {
     const { unmount: unmountFilter } = render(
       <ActiveFilterOnly onClearFilter={onClearFilter} />,
     );
-    expect(
-      screen.getByTestId("bookshelf-wing-status-strip"),
-    ).toBeInTheDocument();
+    const statusStrip = screen.getByTestId("bookshelf-wing-status-strip");
+    expect(statusStrip).toBeInTheDocument();
+    expect(statusStrip).toHaveClass("wing-status-strip");
     const filters = screen.getByTestId("bookshelf-active-filters");
     expect(filters).toHaveTextContent("キーワード: フリーレン");
     expect(filters).toHaveTextContent("状態: 読書中");

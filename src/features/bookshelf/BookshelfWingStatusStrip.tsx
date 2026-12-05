@@ -68,7 +68,7 @@ export function BookshelfWingStatusStrip({
     <section
       aria-label="館内ステータス"
       data-testid="bookshelf-wing-status-strip"
-      className="shrink-0 border-b border-slate-800/80 bg-slate-950/80 px-4 py-2 text-xs sm:px-6"
+      className="wing-status-strip shrink-0 border-b border-slate-800/80 bg-slate-950/80 px-4 py-2 text-xs sm:px-6"
     >
       <div className="mx-auto flex max-w-6xl flex-col gap-2">
         {hasActiveFilter && (

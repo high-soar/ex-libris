@@ -1,6 +1,9 @@
 export const VIRTUAL_SHELF_OVERSCAN_TIERS = 2;
 export const BOOK_SHELF_TABLET_WIDTH_PX = 480;
+export const BOOK_SHELF_COMPACT_LANDSCAPE_FIVE_COL_WIDTH_PX = 520;
 export const BOOK_SHELF_WIDE_WIDTH_PX = 720;
+export const COMPACT_LANDSCAPE_MEDIA_QUERY =
+  "(orientation: landscape) and (max-height: 500px)";
 export const BOOK_SHELF_HORIZONTAL_PADDING_PX = 16;
 export const BOOK_SHELF_COLUMN_GAP_PX = 10;
 export const BOOK_SHELF_MIN_TILE_WIDTH_PX = 64;
@@ -81,11 +84,20 @@ export function getFallbackShelfViewportSize(
     : { widthPx: 310, heightPx: 520 };
 }
 
-export function resolveBookShelfColumns(containerWidthPx: number): 3 | 4 | 5 {
+export function resolveBookShelfColumns(
+  containerWidthPx: number,
+  isCompactLandscape = false,
+): 3 | 4 | 5 {
   if (!Number.isFinite(containerWidthPx) || containerWidthPx <= 0) {
     return 3;
   }
   if (containerWidthPx >= BOOK_SHELF_WIDE_WIDTH_PX) {
+    return 5;
+  }
+  if (
+    isCompactLandscape &&
+    containerWidthPx >= BOOK_SHELF_COMPACT_LANDSCAPE_FIVE_COL_WIDTH_PX
+  ) {
     return 5;
   }
   if (containerWidthPx >= BOOK_SHELF_TABLET_WIDTH_PX) {
