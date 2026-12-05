@@ -366,19 +366,42 @@ export class DexieSeriesRepository implements SeriesRepository {
             record.sourceTitleKeys.includes(targetKey),
         );
         if (matched) {
-          if (!matched.metadataLocked && incomingAuthors.length > 0) {
-            const mergedAuthors = mergeUniqueStrings(
-              matched.authors,
-              incomingAuthors,
-            );
-            if (mergedAuthors.length > matched.authors.length) {
-              const updated: SeriesRecord = {
-                ...matched,
-                authors: mergedAuthors,
-              };
-              await this.database.series.put(updated);
-              return updated;
-            }
+          const mergedAuthors =
+            !matched.metadataLocked && incomingAuthors.length > 0
+              ? mergeUniqueStrings(matched.authors, incomingAuthors)
+              : matched.authors;
+          const authorsChanged = mergedAuthors.length > matched.authors.length;
+          const shouldRefreshParsedTitle =
+            input.refreshParsedTitleIfUnedited === true &&
+            !matched.metadataLocked &&
+            matched.updatedAt === matched.addedAt &&
+            matched.title !== title;
+
+          if (authorsChanged || shouldRefreshParsedTitle) {
+            const updated: SeriesRecord = {
+              ...matched,
+              authors: mergedAuthors,
+              ...(shouldRefreshParsedTitle
+                ? {
+                    title,
+                    titleReading:
+                      matched.metadataStatus !== "resolved"
+                        ? titleReading
+                        : matched.titleReading,
+                    sourceTitleKeys: mergeSourceTitleKeys(
+                      matched.sourceTitleKeys,
+                      matched.title,
+                      title,
+                    ),
+                    metadataStatus:
+                      matched.metadataStatus === "not_found"
+                        ? "pending"
+                        : matched.metadataStatus,
+                  }
+                : {}),
+            };
+            await this.database.series.put(updated);
+            return updated;
           }
           return matched;
         }
