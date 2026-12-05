@@ -19,6 +19,7 @@ import type {
   MetadataEnrichmentScheduler,
   MetadataEnrichmentSeriesUpdateEvent,
   MetadataProviderClient,
+  MetadataProviderId,
   MetadataSearchQuery,
 } from "./types";
 
@@ -82,6 +83,15 @@ function isAbortedReason(reason: unknown): boolean {
   return (
     (reason instanceof MetadataHttpError && reason.code === "ABORTED") ||
     isAbortError(reason)
+  );
+}
+
+function hasAbortedOutcome(
+  outcomes: readonly PromiseSettledResult<unknown>[],
+): boolean {
+  return outcomes.some(
+    (outcome) =>
+      outcome.status === "rejected" && isAbortedReason(outcome.reason),
   );
 }
 
@@ -415,12 +425,9 @@ export class MetadataEnrichmentSchedulerCore implements MetadataEnrichmentSchedu
         ]);
       this.assertEpochActive(epoch, signal);
 
-      const outcomes = [ndlOutcome, anilistOutcome, googleBooksOutcome];
-      for (const outcome of outcomes) {
-        if (outcome.status === "rejected" && isAbortedReason(outcome.reason)) {
-          this.requeueFront(seriesId);
-          return { backoffMs: null, aborted: true };
-        }
+      if (hasAbortedOutcome([ndlOutcome, anilistOutcome, googleBooksOutcome])) {
+        this.requeueFront(seriesId);
+        return { backoffMs: null, aborted: true };
       }
 
       let transientFailureCount = 0;
@@ -441,7 +448,7 @@ export class MetadataEnrichmentSchedulerCore implements MetadataEnrichmentSchedu
       };
 
       const providers: readonly {
-        readonly id: "ndl" | "anilist" | "google-books";
+        readonly id: MetadataProviderId;
         readonly client: MetadataProviderClient;
         readonly outcome: PromiseSettledResult<readonly MetadataCandidate[]>;
       }[] = [
@@ -459,7 +466,7 @@ export class MetadataEnrichmentSchedulerCore implements MetadataEnrichmentSchedu
       ];
 
       const bestByProvider: Record<
-        "ndl" | "anilist" | "google-books",
+        MetadataProviderId,
         MetadataCandidate | null
       > = {
         ndl: pickBest(ndlOutcome),
@@ -485,14 +492,9 @@ export class MetadataEnrichmentSchedulerCore implements MetadataEnrichmentSchedu
           );
           this.assertEpochActive(epoch, signal);
 
-          for (const outcome of fallbackOutcomes) {
-            if (
-              outcome.status === "rejected" &&
-              isAbortedReason(outcome.reason)
-            ) {
-              this.requeueFront(seriesId);
-              return { backoffMs: null, aborted: true };
-            }
+          if (hasAbortedOutcome(fallbackOutcomes)) {
+            this.requeueFront(seriesId);
+            return { backoffMs: null, aborted: true };
           }
 
           for (let i = 0; i < fallbackTargets.length; i += 1) {

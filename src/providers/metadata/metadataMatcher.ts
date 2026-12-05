@@ -279,6 +279,26 @@ interface CandidateGroupBucket {
   readonly byProvider: Partial<Record<MetadataProviderId, MetadataCandidate>>;
 }
 
+function toProviderSearchError(
+  provider: MetadataProviderId,
+  reason: unknown,
+): MetadataProviderSearchError {
+  if (reason instanceof MetadataHttpError) {
+    return {
+      provider,
+      code: reason.code,
+      message: reason.message,
+      isRetryable: reason.isRetryable,
+    };
+  }
+  return {
+    provider,
+    code: "NETWORK_ERROR",
+    message: reason instanceof Error ? reason.message : String(reason),
+    isRetryable: true,
+  };
+}
+
 export async function searchMergedMetadataCandidates(
   options: SearchMergedMetadataCandidatesOptions,
 ): Promise<MergedMetadataSearchResult> {
@@ -333,22 +353,7 @@ export async function searchMergedMetadataCandidates(
       const outcome = settled[i];
 
       if (outcome.status === "rejected") {
-        const reason = outcome.reason;
-        if (reason instanceof MetadataHttpError) {
-          providerErrors.push({
-            provider: providerId,
-            code: reason.code,
-            message: reason.message,
-            isRetryable: reason.isRetryable,
-          });
-        } else {
-          providerErrors.push({
-            provider: providerId,
-            code: "NETWORK_ERROR",
-            message: reason instanceof Error ? reason.message : String(reason),
-            isRetryable: true,
-          });
-        }
+        providerErrors.push(toProviderSearchError(providerId, outcome.reason));
         continue;
       }
 

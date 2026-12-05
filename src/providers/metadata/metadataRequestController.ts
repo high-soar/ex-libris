@@ -31,7 +31,24 @@ export const DEFAULT_METADATA_REQUEST_TIMEOUT_MS = 10_000;
 export const MAX_METADATA_RETRIES = 2;
 export const BASE_METADATA_BACKOFF_MS = 1_000;
 export const RATE_LIMITED_METADATA_BACKOFF_MS = 3_000;
+export const MAX_METADATA_BACKOFF_MS = 30_000;
 export const DEFAULT_METADATA_MAX_RESULTS = 5;
+
+function computeRetryBackoffMs(
+  error: MetadataHttpError,
+  attempt: number,
+): number {
+  if (error.retryAfterMs !== undefined) {
+    return error.retryAfterMs;
+  }
+  if (error.code === "RATE_LIMITED") {
+    return Math.min(
+      MAX_METADATA_BACKOFF_MS,
+      RATE_LIMITED_METADATA_BACKOFF_MS * 2 ** attempt,
+    );
+  }
+  return BASE_METADATA_BACKOFF_MS * 2 ** attempt;
+}
 
 export function clampMetadataMaxResults(maxResults?: number): number {
   if (maxResults === undefined || !Number.isFinite(maxResults)) {
@@ -242,11 +259,7 @@ export class MetadataRequestController implements MetadataRequestGate {
           throw error;
         }
 
-        const backoffMs =
-          error.retryAfterMs ??
-          (error.code === "RATE_LIMITED"
-            ? Math.min(30_000, RATE_LIMITED_METADATA_BACKOFF_MS * 2 ** attempt)
-            : BASE_METADATA_BACKOFF_MS * 2 ** attempt);
+        const backoffMs = computeRetryBackoffMs(error, attempt);
         const waitMs = Math.max(
           backoffMs,
           this.getRemainingIntervalMs(providerId, minIntervalMs),
