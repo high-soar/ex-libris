@@ -2,8 +2,8 @@
 type: spec-provider
 title: "Google OAuth（Single-Flight）・Google Drive フォルダ参照 ＆ 差分同期プロバイダ仕様書"
 description: "Android ネイティブ GoogleAuthPlugin・Web モック自動フォールバック、Single-Flight トークン管理、機密マスク、Drive ルートフォルダ参照、および指定ルート配下フルスキャン＆changes.list 増分差分同期エンジンの正本"
-status: "Review (#151)"
-updated: "2026-12-04"
+status: "Approved (#151)"
+updated: "2026-12-05"
 tags:
   [
     provider,
