@@ -1,7 +1,6 @@
 import { composeStories } from "@storybook/react";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { APP_VERSION } from "../../shared/constants/app";
 import { SeriesDetailHeader } from "./SeriesDetailHeader";
 import * as stories from "./SeriesDetailHeader.stories";
 
@@ -14,14 +13,12 @@ describe("SeriesDetailHeader", () => {
     vi.restoreAllMocks();
   });
 
-  it("全Storybookストーリーを描画し、タイトルとバージョンバッジと戻る活性状態を表示する (AC-SD-01, AC-SD-06, AC-SD-11)", () => {
+  it("全Storybookストーリーを描画し、タイトルと戻る活性状態を表示しつつバージョンバッジを非表示にすること (AC-SD-01, AC-SD-06, AC-SD-11, AC-ST-13)", () => {
     const { unmount: unmountWithTitle } = render(<WithTitle />);
     expect(screen.getByTestId("series-detail-header-title")).toHaveTextContent(
       "ダンジョン飯",
     );
-    expect(screen.getByTestId("series-detail-app-version")).toHaveTextContent(
-      `v${APP_VERSION}`,
-    );
+    expect(screen.queryByTestId("series-detail-app-version")).toBeNull();
     expect(screen.getByTestId("series-detail-back-button")).toHaveTextContent(
       "本棚へ戻る",
     );
@@ -44,7 +41,7 @@ describe("SeriesDetailHeader", () => {
     expect(screen.getByTestId("series-detail-back-button")).toBeDisabled();
   });
 
-  it("空白のみのタイトルや省略時はデフォルト見出しを表示し、戻るボタン押下でonBackを呼び出す (AC-SD-05)", () => {
+  it("空白のみのタイトルや省略時はデフォルト見出しと0.625remセーフエリア余白を表示し、戻るボタン押下でonBackを呼び出す (AC-SD-05)", () => {
     const onBack = vi.fn();
     render(<SeriesDetailHeader title="   " onBack={onBack} />);
 
@@ -53,8 +50,9 @@ describe("SeriesDetailHeader", () => {
     );
 
     const header = screen.getByRole("banner");
+    expect(header).toHaveClass("px-4", "py-2.5", "sm:px-6");
     expect(header).toHaveStyle({
-      paddingTop: "calc(1rem + env(safe-area-inset-top, 0px))",
+      paddingTop: "calc(0.625rem + env(safe-area-inset-top, 0px))",
     });
     expect(header.style.paddingTop).toContain("safe-area-inset-top");
 

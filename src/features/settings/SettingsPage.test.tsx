@@ -56,6 +56,7 @@ import type { DriveSyncMetaRepository } from "../../storage/repositories/driveSy
 import type { DriveSyncRootsRepository } from "../../storage/repositories/driveSyncRootsRepository";
 import type { MetadataSettingsRepository } from "../../storage/repositories/metadataSettingsRepository";
 import type { DriveSyncRootRecord } from "../../storage/types";
+import * as AppInfoSectionModule from "./AppInfoSection";
 import * as CoverExtractionSectionModule from "./CoverExtractionSection";
 import * as DiagnosticsSectionModule from "./DiagnosticsSection";
 import * as DriveFolderPickerModalModule from "./DriveFolderPickerModal";
@@ -305,6 +306,7 @@ describe("SettingsPage", () => {
   let diagnosticsSpy: MockInstance<
     typeof DiagnosticsSectionModule.DiagnosticsSection
   >;
+  let appInfoSpy: MockInstance<typeof AppInfoSectionModule.AppInfoSection>;
 
   beforeEach(async () => {
     await resetTestDb();
@@ -336,6 +338,9 @@ describe("SettingsPage", () => {
       .mockImplementation(() => null);
     diagnosticsSpy = vi
       .spyOn(DiagnosticsSectionModule, "DiagnosticsSection")
+      .mockImplementation(() => null);
+    appInfoSpy = vi
+      .spyOn(AppInfoSectionModule, "AppInfoSection")
       .mockImplementation(() => null);
   });
 
@@ -504,6 +509,7 @@ describe("SettingsPage", () => {
       getSyncRootsProps().openFolderPickerButtonRef,
     );
     expect(getDiagnosticsProps().entries).toHaveLength(3);
+    expect(appInfoSpy).toHaveBeenCalled();
     u1();
 
     const { unmount: u2 } = await renderAndFlush(<AuthProcessing />);
