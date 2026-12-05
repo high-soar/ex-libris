@@ -1044,4 +1044,172 @@ describe("DexieSeriesRepository", () => {
       await repo.resetNotFoundMetadataToPending(new Set(["s-3-locked"])),
     ).toBe(0);
   });
+
+  it("findOrCreateByParsedTitle の refreshParsedTitleIfUnedited が未編集・未ロック衝突シリーズのタイトル等を updatedAt 非汚染で更新し、手動編集済み・ロック済みは保護すること (AC-GD-12)", async () => {
+    let clock = 10_000;
+    const repo = new DexieSeriesRepository(db, { now: () => clock });
+
+    await db.series.bulkPut([
+      createValidSeries({
+        id: "s-unedited-not-found",
+        title: "3x3_Eyes",
+        titleReading: "3x3_eyes",
+        authors: ["高田裕三"],
+        metadataStatus: "not_found",
+        sourceTitleKeys: ["3x3_eyes"],
+        metadataLocked: false,
+        addedAt: 1_000,
+        updatedAt: 1_000,
+      }),
+      createValidSeries({
+        id: "s-unedited-resolved",
+        title: "旧_解決済み",
+        titleReading: "きゅうかいけつずみ",
+        authors: ["著者R"],
+        metadataStatus: "resolved",
+        sourceTitleKeys: ["旧 解決済み"],
+        metadataLocked: false,
+        addedAt: 2_000,
+        updatedAt: 2_000,
+      }),
+      createValidSeries({
+        id: "s-manually-edited",
+        title: "手動_作品",
+        titleReading: "しゅどうさくひん",
+        authors: ["著者M"],
+        metadataStatus: "not_found",
+        sourceTitleKeys: ["手動 作品"],
+        metadataLocked: false,
+        addedAt: 3_000,
+        updatedAt: 3_500,
+      }),
+      createValidSeries({
+        id: "s-locked",
+        title: "ロック_作品",
+        titleReading: "ろっくさくひん",
+        authors: ["著者L"],
+        metadataStatus: "not_found",
+        sourceTitleKeys: ["ロック 作品"],
+        metadataLocked: true,
+        addedAt: 4_000,
+        updatedAt: 4_000,
+      }),
+    ]);
+
+    // refreshParsedTitleIfUnedited 未指定（false）の場合は title を書き換えない
+    const withoutFlag = await repo.findOrCreateByParsedTitle({
+      title: "3x3 Eyes",
+      titleReading: "3x3 eyes",
+      authors: ["高田裕三"],
+    });
+    expect(withoutFlag.title).toBe("3x3_Eyes");
+    expect(withoutFlag.metadataStatus).toBe("not_found");
+    expect(withoutFlag.updatedAt).toBe(1_000);
+
+    // refreshParsedTitleIfUnedited: true で未編集・未ロック・not_found の場合:
+    // title / titleReading / sourceTitleKeys / authors / metadataStatus("pending") を updatedAt 非汚染で更新
+    clock = 20_000;
+    const refreshedNotFound = await repo.findOrCreateByParsedTitle({
+      title: "3x3 Eyes",
+      titleReading: "3x3 eyes",
+      authors: ["高田裕三", "新共著者"],
+      refreshParsedTitleIfUnedited: true,
+    });
+    expect(refreshedNotFound).toMatchObject({
+      id: "s-unedited-not-found",
+      title: "3x3 Eyes",
+      titleReading: "3x3 eyes",
+      authors: ["高田裕三", "新共著者"],
+      sourceTitleKeys: ["3x3_eyes", "3x3 eyes"],
+      metadataStatus: "pending",
+      addedAt: 1_000,
+      updatedAt: 1_000,
+    });
+
+    // 同一タイトルになった後の再実行では no-op（updatedAt も維持）
+    const refreshedSameTitle = await repo.findOrCreateByParsedTitle({
+      title: "3x3 Eyes",
+      titleReading: "別読み",
+      authors: ["高田裕三"],
+      refreshParsedTitleIfUnedited: true,
+    });
+    expect(refreshedSameTitle.title).toBe("3x3 Eyes");
+    expect(refreshedSameTitle.titleReading).toBe("3x3 eyes");
+    expect(refreshedSameTitle.updatedAt).toBe(1_000);
+
+    // metadataStatus === "resolved" の未編集シリーズは title と sourceTitleKeys を更新するが、
+    // 既存の titleReading と metadataStatus("resolved") は維持し updatedAt 非汚染
+    const refreshedResolved = await repo.findOrCreateByParsedTitle({
+      title: "旧 解決済み",
+      titleReading: "きゅう かいけつずみ",
+      authors: ["著者R"],
+      refreshParsedTitleIfUnedited: true,
+    });
+    expect(refreshedResolved).toMatchObject({
+      id: "s-unedited-resolved",
+      title: "旧 解決済み",
+      titleReading: "きゅうかいけつずみ",
+      metadataStatus: "resolved",
+      sourceTitleKeys: ["旧 解決済み"],
+      updatedAt: 2_000,
+    });
+
+    // metadataStatus === "pending" の未編集シリーズも title / titleReading / sourceTitleKeys を更新し pending を維持（updatedAt 非汚染）
+    await db.series.put(
+      createValidSeries({
+        id: "s-unedited-pending",
+        title: "未解決_作品",
+        titleReading: "未解決_作品",
+        authors: ["著者P"],
+        metadataStatus: "pending",
+        sourceTitleKeys: ["未解決_作品"],
+        metadataLocked: false,
+        addedAt: 2_500,
+        updatedAt: 2_500,
+      }),
+    );
+    const refreshedPending = await repo.findOrCreateByParsedTitle({
+      title: "未解決 作品",
+      titleReading: "みかいけつ さくひん",
+      authors: ["著者P"],
+      refreshParsedTitleIfUnedited: true,
+    });
+    expect(refreshedPending).toMatchObject({
+      id: "s-unedited-pending",
+      title: "未解決 作品",
+      titleReading: "みかいけつ さくひん",
+      metadataStatus: "pending",
+      sourceTitleKeys: ["未解決_作品", "未解決 作品"],
+      updatedAt: 2_500,
+    });
+
+    // 手動編集済み（updatedAt !== addedAt）は title / metadataStatus を変更しない
+    const keptManual = await repo.findOrCreateByParsedTitle({
+      title: "手動 作品",
+      titleReading: "しゅどう さくひん",
+      authors: ["著者M"],
+      refreshParsedTitleIfUnedited: true,
+    });
+    expect(keptManual).toMatchObject({
+      id: "s-manually-edited",
+      title: "手動_作品",
+      metadataStatus: "not_found",
+      updatedAt: 3_500,
+    });
+
+    // ロック済み（metadataLocked === true）は title / authors / metadataStatus を変更しない
+    const keptLocked = await repo.findOrCreateByParsedTitle({
+      title: "ロック 作品",
+      titleReading: "ろっく さくひん",
+      authors: ["著者L", "新規著者"],
+      refreshParsedTitleIfUnedited: true,
+    });
+    expect(keptLocked).toMatchObject({
+      id: "s-locked",
+      title: "ロック_作品",
+      authors: ["著者L"],
+      metadataStatus: "not_found",
+      updatedAt: 4_000,
+    });
+  });
 });

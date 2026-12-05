@@ -145,11 +145,17 @@ export class DefaultDriveSyncEngine implements DriveSyncEngine {
       }
     }
 
-    return this.executeFullScan(enabledRoots, enabledRootIds, signal);
+    return this.executeFullScan(
+      enabledRoots,
+      enabledRootIds,
+      signal,
+      options?.forceFullScan === true,
+    );
   }
 
   private async upsertArchiveFile(
     archive: DiscoveredArchive,
+    reparseExisting = false,
   ): Promise<{ readonly invalidatedCache: boolean }> {
     const {
       file,
@@ -195,7 +201,10 @@ export class DefaultDriveSyncEngine implements DriveSyncEngine {
     const nameOrParentChanged =
       existing.rawFileName !== file.name ||
       existing.parentFolderId !== parentFolderId;
-    if (nameOrParentChanged && existing.updatedAt === existing.addedAt) {
+    if (
+      (nameOrParentChanged || reparseExisting) &&
+      existing.updatedAt === existing.addedAt
+    ) {
       const currentSeries = await this.seriesRepo.getById(existing.seriesId);
       if (currentSeries === null || !currentSeries.metadataLocked) {
         const parsed = parseMangaFilename({
@@ -207,6 +216,7 @@ export class DefaultDriveSyncEngine implements DriveSyncEngine {
           title: parsed.title,
           titleReading: parsed.titleReading,
           authors: parsed.authors,
+          refreshParsedTitleIfUnedited: reparseExisting,
         });
         seriesId = nextSeries.id;
         volumeNumber = parsed.volumeNumber;
@@ -238,6 +248,7 @@ export class DefaultDriveSyncEngine implements DriveSyncEngine {
     enabledRoots: readonly DriveSyncRootRecord[],
     enabledRootIds: ReadonlySet<string>,
     signal?: AbortSignal,
+    reparseExisting = false,
   ): Promise<DriveSyncResult> {
     throwIfAborted(signal);
     // BFS 開始前に startPageToken を確保してスキャン中の変更取りこぼしを防ぐ
@@ -314,7 +325,10 @@ export class DefaultDriveSyncEngine implements DriveSyncEngine {
     let invalidatedZipCaches = 0;
     for (const archive of discoveredArchives.values()) {
       throwIfAborted(signal);
-      const { invalidatedCache } = await this.upsertArchiveFile(archive);
+      const { invalidatedCache } = await this.upsertArchiveFile(
+        archive,
+        reparseExisting,
+      );
       upsertedVolumes += 1;
       if (invalidatedCache) {
         invalidatedZipCaches += 1;

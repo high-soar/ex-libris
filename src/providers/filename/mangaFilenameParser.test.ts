@@ -643,8 +643,16 @@ describe("parseMangaFilename", () => {
       expect(trailingZero.volumeNumber).toBeNull();
     });
 
-    it("拡張子のみや空文字に近い入力でも例外を送出せず非空の不変条件を満たす (AC-FP-05)", () => {
-      for (const fileName of [".zip", "  .CBZ  ", "", "   "]) {
+    it("拡張子のみや空文字・アンダースコアのみの入力でも例外を送出せず非空の不変条件を満たす (AC-FP-05)", () => {
+      for (const fileName of [
+        ".zip",
+        "  .CBZ  ",
+        "",
+        "   ",
+        "_.cbz",
+        "___.zip",
+        "＿.cbz",
+      ]) {
         const result = parseMangaFilename({ fileName });
         expect(result.title).toBe("無題");
         expect(result.normalizedTitleKey).toBe("無題");
@@ -656,6 +664,235 @@ describe("parseMangaFilename", () => {
         expect(result.editionNote).toBeNull();
         expect(result.authors).toEqual([]);
       }
+    });
+  });
+
+  describe("一般コミック精度強化（完タグ・_正規化・巻副題分離・親フォルダ前方一致） (AC-FP-07)", () => {
+    it("(完)・（完）および先頭/区切り/末尾アンダースコアを正規化して同一シリーズへ名寄せする (AC-FP-07)", () => {
+      const completedHalf = parseMangaFilename({
+        fileName: "[作者A] 名作コミック 第10巻 (完).cbz",
+      });
+      const completedFull = parseMangaFilename({
+        fileName: "[作者A] 名作コミック 第09巻 （完）.cbz",
+      });
+      expect(completedHalf).toMatchObject({
+        title: "名作コミック",
+        normalizedTitleKey: "名作コミック",
+        authors: ["作者A"],
+        volumeNumber: 10,
+        volumeLabel: "第10巻",
+      });
+      expect(completedFull.normalizedTitleKey).toBe(
+        completedHalf.normalizedTitleKey,
+      );
+
+      const leadingUnderscore = parseMangaFilename({
+        fileName: "_[水無月すう]そらのおとしもの_01.cbz",
+      });
+      expect(leadingUnderscore).toMatchObject({
+        title: "そらのおとしもの",
+        normalizedTitleKey: "そらのおとしもの",
+        authors: ["水無月すう"],
+        volumeNumber: 1,
+        volumeLabel: "第01巻",
+      });
+
+      const wordUnderscore = parseMangaFilename({
+        fileName: "3x3_Eyes_01_.cbz",
+      });
+      const wordSpace = parseMangaFilename({
+        fileName: "3x3 Eyes 第02巻.cbz",
+      });
+      expect(wordUnderscore).toMatchObject({
+        title: "3x3 Eyes",
+        normalizedTitleKey: "3x3 eyes",
+        volumeNumber: 1,
+        volumeLabel: "第01巻",
+      });
+      expect(wordUnderscore.normalizedTitleKey).toBe(
+        wordSpace.normalizedTitleKey,
+      );
+    });
+
+    it("明示的巻副題（半角 + / 全角 ＋ と「...」/『...』）を巻数解析前に除去して名寄せする (AC-FP-07)", () => {
+      const halfPlus = parseMangaFilename({
+        fileName: "三国志 01 + 「進攻玄徳軍」.cbz",
+      });
+      const fullPlus = parseMangaFilename({
+        fileName: "三国志 02 ＋ 「長坂坡の戦い」.cbz",
+      });
+      const doubleCorner = parseMangaFilename({
+        fileName: "三国志 第03巻 + 『赤壁の戦い』.zip",
+      });
+
+      expect(halfPlus).toMatchObject({
+        title: "三国志",
+        normalizedTitleKey: "三国志",
+        volumeNumber: 1,
+        volumeLabel: "第01巻",
+      });
+      expect(fullPlus).toMatchObject({
+        title: "三国志",
+        normalizedTitleKey: "三国志",
+        volumeNumber: 2,
+        volumeLabel: "第02巻",
+      });
+      expect(doubleCorner).toMatchObject({
+        title: "三国志",
+        normalizedTitleKey: "三国志",
+        volumeNumber: 3,
+        volumeLabel: "第03巻",
+      });
+    });
+
+    it("非ルート親サブフォルダ名との前方一致＋区切り文字で巻副題付きファイルを親タイトルへ名寄せする (AC-FP-07)", () => {
+      const spaceSep = parseMangaFilename({
+        fileName: "三国志 進攻玄徳軍 第01巻.cbz",
+        parentFolderName: "[横山光輝] 三国志",
+        isParentSyncRoot: false,
+      });
+      expect(spaceSep).toMatchObject({
+        title: "三国志",
+        normalizedTitleKey: "三国志",
+        authors: ["横山光輝"],
+        volumeNumber: 1,
+      });
+
+      const colonSep = parseMangaFilename({
+        fileName: "名探偵コナン：黒鉄の魚影 01.cbz",
+        parentFolderName: "名探偵コナン",
+        isParentSyncRoot: false,
+      });
+      expect(colonSep.title).toBe("名探偵コナン");
+
+      const bracketSep = parseMangaFilename({
+        fileName: "3x3_Eyes「妖魔の章」 02.cbz",
+        parentFolderName: "3x3_Eyes",
+        isParentSyncRoot: false,
+      });
+      expect(bracketSep.title).toBe("3x3 Eyes");
+      expect(bracketSep.normalizedTitleKey).toBe("3x3 eyes");
+
+      const tildeSep = parseMangaFilename({
+        fileName: "異世界物語～旅立ち～ 03.cbz",
+        parentFolderName: "異世界物語",
+        isParentSyncRoot: false,
+      });
+      expect(tildeSep.title).toBe("異世界物語");
+
+      expect(
+        parseMangaFilename({
+          fileName: "銀河戦記+外伝 第01巻.cbz",
+          parentFolderName: "銀河戦記",
+          isParentSyncRoot: false,
+        }).title,
+      ).toBe("銀河戦記");
+      expect(
+        parseMangaFilename({
+          fileName: "銀河戦記-黎明編 第02巻.cbz",
+          parentFolderName: "銀河戦記",
+          isParentSyncRoot: false,
+        }).title,
+      ).toBe("銀河戦記");
+      expect(
+        parseMangaFilename({
+          fileName: "銀河戦記『決戦』 第03巻.cbz",
+          parentFolderName: "銀河戦記",
+          isParentSyncRoot: false,
+        }).title,
+      ).toBe("銀河戦記");
+    });
+
+    it("カテゴリフォルダ・語幹偶然一致・ルートフォルダ直下では親フォルダ前方一致を発火させない (AC-FP-07)", () => {
+      const stemCoincidence = parseMangaFilename({
+        fileName: "ドラゴンボール 第01巻.cbz",
+        parentFolderName: "ドラゴン",
+        isParentSyncRoot: false,
+      });
+      expect(stemCoincidence.title).toBe("ドラゴンボール");
+
+      const categoryNoiseFolder = parseMangaFilename({
+        fileName: "オリジナル作品 第01巻.cbz",
+        parentFolderName: "(同人CG集)",
+        isParentSyncRoot: false,
+      });
+      expect(categoryNoiseFolder.title).toBe("オリジナル作品");
+
+      const categoryLabelFolder = parseMangaFilename({
+        fileName: "冒険物語 第01巻.cbz",
+        parentFolderName: "少年漫画",
+        isParentSyncRoot: false,
+      });
+      expect(categoryLabelFolder.title).toBe("冒険物語");
+
+      const syncRootDirect = parseMangaFilename({
+        fileName: "Comics 外伝 第01巻.cbz",
+        parentFolderName: "Comics",
+        isParentSyncRoot: true,
+      });
+      expect(syncRootDirect.title).toBe("Comics 外伝");
+    });
+  });
+
+  describe("成人向け・同人誌・同人CG集タグ解析と [サークル (著者)] / (原作名) 保持 (AC-FP-08)", () => {
+    it("成人向け固定ノイズタグ・イベント表記・ストア特典タグを除去し [サークル (著者)] と末尾 (原作名) を保持する (AC-FP-08)", () => {
+      const doujinCg = parseMangaFilename({
+        fileName:
+          "(同人CG集) (C100) [サークル名 (著者名)] タイトル本体 (進撃の巨人) [無修正] 【DLsite限定特典付き】 [DL版].cbz",
+      });
+      expect(doujinCg).toMatchObject({
+        title: "タイトル本体 (進撃の巨人)",
+        normalizedTitleKey: "タイトル本体 (進撃の巨人)",
+        authors: ["サークル名 (著者名)"],
+        volumeNumber: null,
+        volumeLabel: "単巻",
+        editionNote: null,
+      });
+
+      const originalAdult = parseMangaFilename({
+        fileName:
+          "(成年コミック) (c99) [作者B] 創作作品 第02巻 (オリジナル) (修正版) (更新版) 【電子版特典付き】 【FANZA限定】.zip",
+      });
+      expect(originalAdult).toMatchObject({
+        title: "創作作品",
+        authors: ["作者B"],
+        volumeNumber: 2,
+        volumeLabel: "第02巻",
+        editionNote: null,
+      });
+
+      const storeLimitedPrefix = parseMangaFilename({
+        fileName:
+          "[サークルX (ペンネームY)] 新作 【DLsite限定】 【FANZA限定 描き下ろし】 【DLsite限定・小冊子】.cbz",
+      });
+      expect(storeLimitedPrefix).toMatchObject({
+        title: "新作",
+        authors: ["サークルX (ペンネームY)"],
+        volumeNumber: null,
+        volumeLabel: "単巻",
+      });
+    });
+
+    it("フルカラー・デジタル特装版を括弧内および末尾独立トークン双方で editionNote として抽出する (AC-FP-08)", () => {
+      const bracketed = parseMangaFilename({
+        fileName: "[作者C] 作品名 第01巻 (フルカラー) 【デジタル特装版】.cbz",
+      });
+      expect(bracketed).toMatchObject({
+        title: "作品名",
+        volumeNumber: 1,
+        volumeLabel: "第01巻 フルカラー デジタル特装版",
+        editionNote: "フルカラー デジタル特装版",
+      });
+
+      const standalone = parseMangaFilename({
+        fileName: "作品名 第02巻 フルカラー デジタル特装版.cbz",
+      });
+      expect(standalone).toMatchObject({
+        title: "作品名",
+        volumeNumber: 2,
+        volumeLabel: "第02巻 フルカラー デジタル特装版",
+        editionNote: "フルカラー デジタル特装版",
+      });
     });
   });
 });

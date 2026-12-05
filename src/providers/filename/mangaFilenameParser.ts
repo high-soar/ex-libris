@@ -5,6 +5,7 @@ import {
 import type { ParseMangaFilenameInput, ParsedMangaFilename } from "./types";
 
 const ARCHIVE_EXTENSION_PATTERN = /\.(?:zip|cbz)$/i;
+const UNDERSCORE_RUN_PATTERN = /_+/g;
 const WHITESPACE_RUN_PATTERN = /\s+/g;
 const BRACKET_TOKEN_PATTERN =
   /(?:\([^()]*\)|（[^（）]*）|\[[^[\]]*\]|［[^［］]*］|【[^【】]*】)/g;
@@ -14,6 +15,7 @@ const NOISE_TAGS = new Set<string>([
   "成年コミック",
   "成人コミック",
   "同人誌",
+  "同人cg集",
   "商業誌",
   "雑誌",
   "青年コミック",
@@ -25,6 +27,13 @@ const NOISE_TAGS = new Set<string>([
   "電子版",
   "dl版",
   "完結",
+  "完",
+  "オリジナル",
+  "無修正",
+  "修正版",
+  "更新版",
+  "dlsite限定",
+  "fanza限定",
   "raw",
   "jpg",
   "jpeg",
@@ -37,11 +46,19 @@ const NOISE_TAGS = new Set<string>([
   "日本語",
 ]);
 
+const NOISE_TAG_PATTERNS: readonly RegExp[] = [
+  /^c\d{2,3}$/i,
+  /(?:限定)?特典付き$/u,
+  /^(?:dlsite|fanza)限定(?:$|[\s・])/iu,
+];
+
 const EDITION_NOTES = new Set<string>([
   "初回限定版",
   "電子限定版",
   "フルカラー版",
+  "フルカラー",
   "小冊子付き",
+  "デジタル特装版",
   "特装版",
   "限定版",
   "特別版",
@@ -53,7 +70,21 @@ const EDITION_NOTES = new Set<string>([
 ]);
 
 const STANDALONE_EDITION_PATTERN =
-  /(?:^|[\s_]|(?<=巻))(初回限定版|電子限定版|フルカラー版|小冊子付き|特装版|限定版|特別版|完全版|新装版|愛蔵版|ワイド版|カラー版)(?=$|[\s_])/g;
+  /(?:^|[\s_]|(?<=巻))(初回限定版|電子限定版|フルカラー版|フルカラー|小冊子付き|デジタル特装版|特装版|限定版|特別版|完全版|新装版|愛蔵版|ワイド版|カラー版)(?=$|[\s_])/g;
+
+const EXPLICIT_VOLUME_SUBTITLE_PATTERN =
+  /\s*[+＋]\s*(?:「[^」]*」|『[^』]*』)/gu;
+
+const PARENT_PREFIX_SEPARATOR_SET = new Set([
+  " ",
+  "+",
+  "-",
+  ":",
+  "：",
+  "~",
+  "「",
+  "『",
+]);
 
 const LEADING_AUTHOR_BRACKET_PATTERN =
   /^(?:\[([^[\]]+)\]|［([^［］]+)］|【([^【】]+)】)\s*(.*)$/;
@@ -121,6 +152,10 @@ function collapseSpaces(value: string): string {
   return value.replace(WHITESPACE_RUN_PATTERN, " ").trim();
 }
 
+function replaceUnderscoresAndCollapseSpaces(value: string): string {
+  return collapseSpaces(value.replace(UNDERSCORE_RUN_PATTERN, " "));
+}
+
 function cleanRemainingTitle(raw: string): string {
   return collapseSpaces(raw.replace(/[\s_]+$/, "").replace(/\s+[-–—]\s*$/, ""));
 }
@@ -141,6 +176,13 @@ function pushUnique(target: string[], item: string): void {
   }
 }
 
+function isNoiseTag(inner: string): boolean {
+  return (
+    NOISE_TAGS.has(inner.toLowerCase()) ||
+    NOISE_TAG_PATTERNS.some((pattern) => pattern.test(inner))
+  );
+}
+
 function stripNoiseAndEditionNotes(input: string): {
   readonly text: string;
   readonly editionNote: string | null;
@@ -151,7 +193,7 @@ function stripNoiseAndEditionNotes(input: string): {
     BRACKET_TOKEN_PATTERN,
     (fullMatch: string) => {
       const inner = collapseSpaces(fullMatch.slice(1, -1).normalize("NFKC"));
-      if (NOISE_TAGS.has(inner.toLowerCase())) {
+      if (isNoiseTag(inner)) {
         return " ";
       }
       if (EDITION_NOTES.has(inner)) {
@@ -174,6 +216,10 @@ function stripNoiseAndEditionNotes(input: string): {
     text: collapseSpaces(withoutStandaloneEdition),
     editionNote: editionNotes.length > 0 ? editionNotes.join(" ") : null,
   };
+}
+
+function stripExplicitVolumeSubtitles(input: string): string {
+  return collapseSpaces(input.replace(EXPLICIT_VOLUME_SUBTITLE_PATTERN, " "));
 }
 
 function splitAuthorTokens(rawBlock: string): string[] {
@@ -451,53 +497,92 @@ function extractVolume(
   return buildOneshotResult(text, editionNote);
 }
 
+function applyParentFolderFallback(
+  title: string,
+  authors: readonly string[],
+  input: ParseMangaFilenameInput,
+): { readonly title: string; readonly authors: readonly string[] } {
+  const parentFolderName = input.parentFolderName?.trim() ?? "";
+  if (input.isParentSyncRoot === true || parentFolderName.length === 0) {
+    return { title, authors };
+  }
+
+  const parentPreprocessed =
+    replaceUnderscoresAndCollapseSpaces(parentFolderName);
+  const parentStripped = stripNoiseAndEditionNotes(parentPreprocessed);
+  const parentAuthorExtracted = extractLeadingAuthors(parentStripped.text);
+  const parentTitle = cleanRemainingTitle(parentAuthorExtracted.text);
+  const parentTitleKey = normalizeSeriesTitleKey(parentTitle);
+
+  let nextTitle = title;
+  if (parentTitleKey.length > 0) {
+    if (nextTitle.length === 0) {
+      nextTitle = parentTitle;
+    } else {
+      const titleKey = normalizeSeriesTitleKey(nextTitle);
+      const nextChar = titleKey[parentTitleKey.length];
+      if (
+        titleKey.startsWith(parentTitleKey) &&
+        nextChar !== undefined &&
+        PARENT_PREFIX_SEPARATOR_SET.has(nextChar)
+      ) {
+        nextTitle = parentTitle;
+      }
+    }
+  }
+
+  const nextAuthors =
+    authors.length === 0 && parentAuthorExtracted.authors.length > 0
+      ? parentAuthorExtracted.authors
+      : authors;
+
+  return { title: nextTitle, authors: nextAuthors };
+}
+
 export function parseMangaFilename(
   input: ParseMangaFilenameInput,
 ): ParsedMangaFilename {
-  // Step 1: 拡張子除去と前処理
+  // Step 1: 拡張子除去と前処理（_ -> 半角スペース正規化）
   const rawBaseName = input.fileName
     .trim()
     .replace(ARCHIVE_EXTENSION_PATTERN, "")
     .trim();
+  const preprocessedBaseName = replaceUnderscoresAndCollapseSpaces(rawBaseName);
 
   // Step 2: ノイズタグ除去と版付記抽出
-  const stripped = stripNoiseAndEditionNotes(rawBaseName);
+  const stripped = stripNoiseAndEditionNotes(preprocessedBaseName);
 
   // Step 3: 先頭著者タグ抽出
   const authorExtracted = extractLeadingAuthors(stripped.text);
-  let authors = authorExtracted.authors;
 
-  // Step 4: 巻数・合本・上下巻解析
-  const volumeExtracted = extractVolume(
+  // Step 4: 巻副題分離 ＆ 巻数・合本・上下巻解析
+  const withoutVolumeSubtitle = stripExplicitVolumeSubtitles(
     authorExtracted.text,
+  );
+  const volumeExtracted = extractVolume(
+    withoutVolumeSubtitle,
     stripped.editionNote,
   );
-  let title = volumeExtracted.title;
 
-  // Step 5: 親サブフォルダ名フォールバック ＆ 安全フォールバック
-  const parentFolderName = input.parentFolderName?.trim() ?? "";
-  if (input.isParentSyncRoot !== true && parentFolderName.length > 0) {
-    const parentStripped = stripNoiseAndEditionNotes(parentFolderName);
-    const parentAuthorExtracted = extractLeadingAuthors(parentStripped.text);
-    const parentTitle = cleanRemainingTitle(parentAuthorExtracted.text);
-
-    if (title.length === 0 && parentTitle.length > 0) {
-      title = parentTitle;
-    }
-    if (authors.length === 0 && parentAuthorExtracted.authors.length > 0) {
-      authors = parentAuthorExtracted.authors;
-    }
-  }
-
-  if (title.length === 0) {
-    title = rawBaseName.length > 0 ? rawBaseName : "無題";
+  // Step 5: 親サブフォルダ名補完・前方一致名寄せ ＆ 非空不変条件フォールバック
+  const resolved = applyParentFolderFallback(
+    volumeExtracted.title,
+    authorExtracted.authors,
+    input,
+  );
+  let title = resolved.title;
+  let normalizedTitleKey = normalizeSeriesTitleKey(title);
+  if (normalizedTitleKey.length === 0) {
+    title =
+      normalizeSeriesTitleKey(rawBaseName).length > 0 ? rawBaseName : "無題";
+    normalizedTitleKey = normalizeSeriesTitleKey(title);
   }
 
   return {
     title,
-    normalizedTitleKey: normalizeSeriesTitleKey(title),
+    normalizedTitleKey,
     titleReading: generateInitialTitleReading(title),
-    authors,
+    authors: resolved.authors,
     volumeNumber: volumeExtracted.volumeNumber,
     volumeLabel: volumeExtracted.volumeLabel,
     isOmnibus: volumeExtracted.isOmnibus,
