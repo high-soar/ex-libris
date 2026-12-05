@@ -2,8 +2,8 @@
 type: spec-delta
 title: "Issue #151 差分仕様: ファイル名パーサー精度強化（一般コミック・成人向け統合）＆ 既存巻再解析・書誌 API チューニング"
 description: "自炊ファイル名パーサーの _ 正規化・一般/成人向けノイズ＆版付記拡張・巻副題分離/親フォルダ前方一致名寄せ、DriveSyncEngine の forceFullScan 時既存巻＆未編集シリーズ再解析、および書誌 API の副題除去フォールバック・NDL レート/タイムアウト/429 バックオフ緩和を定義する差分仕様"
-status: "Review (#151)"
-updated: "2026-12-04"
+status: "Completed (Archived)"
+updated: "2026-12-05"
 issue: "#151"
 tags:
   [
@@ -86,12 +86,12 @@ related_tests:
 |   種別   | 正本ファイル                                                                       | 変更概要                                                                                                                                                                                                                    |
 | :------: | :--------------------------------------------------------------------------------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **新規** | [issue-151-parser-and-metadata-tuning.md](issue-151-parser-and-metadata-tuning.md) | 本差分仕様（Step 1 合意事項・差分設計・テスト計画・Sub-issue 分割・`HO-24` 実機検証計画）                                                                                                                                   |
-| **更新** | [filename-parser.md](../providers/filename-parser.md)                              | Step 1 `_` 正規化、Step 2 一般/成人向けノイズ＆版付記拡張、Step 3 `[サークル (著者)]` 維持明文化、Step 4 巻副題（半角 `+` / 全角 `＋`）除去、Step 5 親フォルダ前方一致名寄せ＆非空不変条件ガード、`AC-FP-05`/`07`/`08`      |
-| **更新** | [db-schema.md](../db-schema.md)                                                    | §3.5 `SeriesRepository.findOrCreateByParsedTitle` に `refreshParsedTitleIfUnedited`（未編集・未ロック衝突シリーズの `title`/`titleReading`/`sourceTitleKeys`/`not_found`→`pending` の LWW 非汚染更新）契約を追記            |
-| **更新** | [google-drive.md](../providers/google-drive.md)                                    | §5.3 6. ＆ `AC-GD-12` に `forceFullScan: true` 時の既存未編集・未ロック巻＆衝突シリーズの再パース・再名寄せ仕様（および 0 巻旧シリーズ自動除外）を追記                                                                      |
-| **更新** | [metadata-api.md](../providers/metadata-api.md)                                    | §1・§3.1〜3.2 NDL 最小間隔 `2_500ms`・NDL タイムアウト `15_000ms`・429 バックオフ基準 `3_000ms`、§6.3 手動検索副題フォールバック、§7.2 自動補完プロバイダ別副題フォールバック（ASCII 1 文字抑止付き）、`AC-MD-05`/`11`/`12` |
-| **更新** | [requirements.md](../requirements.md)                                              | `NFR-04` NDL レート/タイムアウト同期、`v0.5` ロードマップへ `#151` 成人向けパーサー/強制フルスキャン再解析と `#227`（`[4/4]` シークレット館）を反映、`v1.1+` バックログへ `#228`（タグ体系刷新）を追記                      |
-| **更新** | [bug-and-handover-log.md](../../quality/bug-and-handover-log.md)                   | `HO-23` の Issue 連番を `[2/4]` へ同期し、`HO-24`（`#151` 区分 A Android 実機検証）および PR #229 Round 1 レビュー不備記録を登録                                                                                            |
+| **更新** | [filename-parser.md](../../providers/filename-parser.md)                           | Step 1 `_` 正規化、Step 2 一般/成人向けノイズ＆版付記拡張、Step 3 `[サークル (著者)]` 維持明文化、Step 4 巻副題（半角 `+` / 全角 `＋`）除去、Step 5 親フォルダ前方一致名寄せ＆非空不変条件ガード、`AC-FP-05`/`07`/`08`      |
+| **更新** | [db-schema.md](../../db-schema.md)                                                 | §3.5 `SeriesRepository.findOrCreateByParsedTitle` に `refreshParsedTitleIfUnedited`（未編集・未ロック衝突シリーズの `title`/`titleReading`/`sourceTitleKeys`/`not_found`→`pending` の LWW 非汚染更新）契約を追記            |
+| **更新** | [google-drive.md](../../providers/google-drive.md)                                 | §5.3 6. ＆ `AC-GD-12` に `forceFullScan: true` 時の既存未編集・未ロック巻＆衝突シリーズの再パース・再名寄せ仕様（および 0 巻旧シリーズ自動除外）を追記                                                                      |
+| **更新** | [metadata-api.md](../../providers/metadata-api.md)                                 | §1・§3.1〜3.2 NDL 最小間隔 `2_500ms`・NDL タイムアウト `15_000ms`・429 バックオフ基準 `3_000ms`、§6.3 手動検索副題フォールバック、§7.2 自動補完プロバイダ別副題フォールバック（ASCII 1 文字抑止付き）、`AC-MD-05`/`11`/`12` |
+| **更新** | [requirements.md](../../requirements.md)                                           | `NFR-04` NDL レート/タイムアウト同期、`v0.5` ロードマップへ `#151` 成人向けパーサー/強制フルスキャン再解析と `#227`（`[4/4]` シークレット館）を反映、`v1.1+` バックログへ `#228`（タグ体系刷新）を追記                      |
+| **更新** | [bug-and-handover-log.md](../../../quality/bug-and-handover-log.md)                | `HO-23` の Issue 連番を `[2/4]` へ同期し、`HO-24`（`#151` 区分 A Android 実機検証）および PR #229 Round 1 レビュー不備記録を登録                                                                                            |
 
 ---
 
@@ -162,7 +162,7 @@ related_tests:
 
 ### 5.1 Android 実機検証の実施判断（区分 A：親 Issue `#151` 完了前に実施 / `HO-24`）
 
-- [workflow.md §2.2](../../guidelines/workflow.md#22-android-実機検証の実施判断基準と試験項目表フォーマット) に基づき、実 Google Drive 蔵書（一般コミック＋成人向け書籍）のファイル名再解析および実 NDL OpenSearch API のレート・タイムアウト挙動を早期確認するため、**区分 A（親 Issue `#151` 完了前 / `HO-24`）** とする。
+- [workflow.md §2.2](../../../guidelines/workflow.md#22-android-実機検証の実施判断基準と試験項目表フォーマット) に基づき、実 Google Drive 蔵書（一般コミック＋成人向け書籍）のファイル名再解析および実 NDL OpenSearch API のレート・タイムアウト挙動を早期確認するため、**区分 A（親 Issue `#151` 完了前 / `HO-24`）** とする。
 - Step 4 最終 IT PR（`Closes #151`）が Gate 1〜6 を通過した直後に `build-android.yml`（`debug`）を起動・展開して Google Drive `app-debug.apk` へ自動配置し、以下を実機確認する：
   1. **設定画面「強制フルスキャン（`forceFullScan: true`）」による既存一般コミック再名寄せ**: `(完)`・`_`・巻副題付き作品が正しく同一シリーズへ名寄せ・タイトル正規化され、手動ロック済みシリーズが上書きされないこと。
   2. **成人向け書籍ルートのファイル名解析**: `(同人CG集)`・`(成年コミック)`・`(C100)`・`[サークル (著者)]`・末尾タグ（`[DL版]`/`[無修正]`/`【DLsite限定特典付き】`/`(オリジナル)` 等）が適切に処理され、書誌連携 OFF 設定で不要な外部照会が走らないこと。
