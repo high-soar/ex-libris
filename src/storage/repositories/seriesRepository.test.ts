@@ -1154,6 +1154,35 @@ describe("DexieSeriesRepository", () => {
       updatedAt: 2_000,
     });
 
+    // metadataStatus === "pending" の未編集シリーズも title / titleReading / sourceTitleKeys を更新し pending を維持（updatedAt 非汚染）
+    await db.series.put(
+      createValidSeries({
+        id: "s-unedited-pending",
+        title: "未解決_作品",
+        titleReading: "未解決_作品",
+        authors: ["著者P"],
+        metadataStatus: "pending",
+        sourceTitleKeys: ["未解決_作品"],
+        metadataLocked: false,
+        addedAt: 2_500,
+        updatedAt: 2_500,
+      }),
+    );
+    const refreshedPending = await repo.findOrCreateByParsedTitle({
+      title: "未解決 作品",
+      titleReading: "みかいけつ さくひん",
+      authors: ["著者P"],
+      refreshParsedTitleIfUnedited: true,
+    });
+    expect(refreshedPending).toMatchObject({
+      id: "s-unedited-pending",
+      title: "未解決 作品",
+      titleReading: "みかいけつ さくひん",
+      metadataStatus: "pending",
+      sourceTitleKeys: ["未解決_作品", "未解決 作品"],
+      updatedAt: 2_500,
+    });
+
     // 手動編集済み（updatedAt !== addedAt）は title / metadataStatus を変更しない
     const keptManual = await repo.findOrCreateByParsedTitle({
       title: "手動 作品",

@@ -779,6 +779,28 @@ describe("parseMangaFilename", () => {
         isParentSyncRoot: false,
       });
       expect(tildeSep.title).toBe("異世界物語");
+
+      expect(
+        parseMangaFilename({
+          fileName: "銀河戦記+外伝 第01巻.cbz",
+          parentFolderName: "銀河戦記",
+          isParentSyncRoot: false,
+        }).title,
+      ).toBe("銀河戦記");
+      expect(
+        parseMangaFilename({
+          fileName: "銀河戦記-黎明編 第02巻.cbz",
+          parentFolderName: "銀河戦記",
+          isParentSyncRoot: false,
+        }).title,
+      ).toBe("銀河戦記");
+      expect(
+        parseMangaFilename({
+          fileName: "銀河戦記『決戦』 第03巻.cbz",
+          parentFolderName: "銀河戦記",
+          isParentSyncRoot: false,
+        }).title,
+      ).toBe("銀河戦記");
     });
 
     it("カテゴリフォルダ・語幹偶然一致・ルートフォルダ直下では親フォルダ前方一致を発火させない (AC-FP-07)", () => {

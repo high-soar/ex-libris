@@ -497,6 +497,48 @@ function extractVolume(
   return buildOneshotResult(text, editionNote);
 }
 
+function applyParentFolderFallback(
+  title: string,
+  authors: readonly string[],
+  input: ParseMangaFilenameInput,
+): { readonly title: string; readonly authors: readonly string[] } {
+  const parentFolderName = input.parentFolderName?.trim() ?? "";
+  if (input.isParentSyncRoot === true || parentFolderName.length === 0) {
+    return { title, authors };
+  }
+
+  const parentPreprocessed =
+    replaceUnderscoresAndCollapseSpaces(parentFolderName);
+  const parentStripped = stripNoiseAndEditionNotes(parentPreprocessed);
+  const parentAuthorExtracted = extractLeadingAuthors(parentStripped.text);
+  const parentTitle = cleanRemainingTitle(parentAuthorExtracted.text);
+  const parentTitleKey = normalizeSeriesTitleKey(parentTitle);
+
+  let nextTitle = title;
+  if (parentTitleKey.length > 0) {
+    if (nextTitle.length === 0) {
+      nextTitle = parentTitle;
+    } else {
+      const titleKey = normalizeSeriesTitleKey(nextTitle);
+      const nextChar = titleKey[parentTitleKey.length];
+      if (
+        titleKey.startsWith(parentTitleKey) &&
+        nextChar !== undefined &&
+        PARENT_PREFIX_SEPARATOR_SET.has(nextChar)
+      ) {
+        nextTitle = parentTitle;
+      }
+    }
+  }
+
+  const nextAuthors =
+    authors.length === 0 && parentAuthorExtracted.authors.length > 0
+      ? parentAuthorExtracted.authors
+      : authors;
+
+  return { title: nextTitle, authors: nextAuthors };
+}
+
 export function parseMangaFilename(
   input: ParseMangaFilenameInput,
 ): ParsedMangaFilename {
@@ -512,7 +554,6 @@ export function parseMangaFilename(
 
   // Step 3: 先頭著者タグ抽出
   const authorExtracted = extractLeadingAuthors(stripped.text);
-  let authors = authorExtracted.authors;
 
   // Step 4: 巻副題分離 ＆ 巻数・合本・上下巻解析
   const withoutVolumeSubtitle = stripExplicitVolumeSubtitles(
@@ -522,38 +563,14 @@ export function parseMangaFilename(
     withoutVolumeSubtitle,
     stripped.editionNote,
   );
-  let title = volumeExtracted.title;
 
   // Step 5: 親サブフォルダ名補完・前方一致名寄せ ＆ 非空不変条件フォールバック
-  const parentFolderName = input.parentFolderName?.trim() ?? "";
-  if (input.isParentSyncRoot !== true && parentFolderName.length > 0) {
-    const parentPreprocessed =
-      replaceUnderscoresAndCollapseSpaces(parentFolderName);
-    const parentStripped = stripNoiseAndEditionNotes(parentPreprocessed);
-    const parentAuthorExtracted = extractLeadingAuthors(parentStripped.text);
-    const parentTitle = cleanRemainingTitle(parentAuthorExtracted.text);
-    const parentTitleKey = normalizeSeriesTitleKey(parentTitle);
-
-    if (parentTitleKey.length > 0) {
-      if (title.length === 0) {
-        title = parentTitle;
-      } else {
-        const titleKey = normalizeSeriesTitleKey(title);
-        const nextChar = titleKey[parentTitleKey.length];
-        if (
-          titleKey.startsWith(parentTitleKey) &&
-          nextChar !== undefined &&
-          PARENT_PREFIX_SEPARATOR_SET.has(nextChar)
-        ) {
-          title = parentTitle;
-        }
-      }
-    }
-    if (authors.length === 0 && parentAuthorExtracted.authors.length > 0) {
-      authors = parentAuthorExtracted.authors;
-    }
-  }
-
+  const resolved = applyParentFolderFallback(
+    volumeExtracted.title,
+    authorExtracted.authors,
+    input,
+  );
+  let title = resolved.title;
   let normalizedTitleKey = normalizeSeriesTitleKey(title);
   if (normalizedTitleKey.length === 0) {
     title =
@@ -565,7 +582,7 @@ export function parseMangaFilename(
     title,
     normalizedTitleKey,
     titleReading: generateInitialTitleReading(title),
-    authors,
+    authors: resolved.authors,
     volumeNumber: volumeExtracted.volumeNumber,
     volumeLabel: volumeExtracted.volumeLabel,
     isOmnibus: volumeExtracted.isOmnibus,
