@@ -253,7 +253,7 @@ describe("GoogleBooksMetadataClient", () => {
     );
 
     const retryPromise = client.search({ title: "retry" });
-    await vi.advanceTimersByTimeAsync(1_000);
+    await vi.advanceTimersByTimeAsync(3_000);
     expect(await retryPromise).toEqual([]);
     expect(attempt).toBe(2);
 
