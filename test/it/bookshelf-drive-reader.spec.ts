@@ -774,7 +774,9 @@ test.describe("SCN-05: 仮想本棚・シリーズ詳細・Drive巻リーダー�
       .poll(() => page.evaluate(() => Math.round(window.scrollY)))
       .toBe(50);
 
-    await page.getByTestId("header-settings-button").click();
+    // 1行コンパクトヘッダー（高さ約48px）は scrollY=50 で画面外になるため、
+    // Playwright .click() の自動 scrollIntoView による scrollY=0 リセットを避けてクリック発火する
+    await page.getByTestId("header-settings-button").dispatchEvent("click");
     await expect(page).toHaveURL(/\/settings$/);
     await expect
       .poll(() => page.evaluate(() => Math.round(window.scrollY)))
