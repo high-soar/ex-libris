@@ -1299,4 +1299,257 @@ describe("DefaultDriveSyncEngine", () => {
       (await ctx.volumesRepo.getByDriveFileId("inc-file"))?.isTrashed,
     ).toBe(1);
   });
+
+  it("forceFullScan: true 時のみ未編集・未ロックの既存巻と衝突未編集シリーズを最新パーサーで再解析し、手動編集済み・ロック済み・通常増分/自動フルスキャンは再解析しないこと (AC-GD-12)", async () => {
+    const mockClient = new MockDriveSyncClient();
+    let clock = 10_000;
+    const ctx = createTestContext({ client: mockClient, now: () => clock });
+
+    await ctx.driveSyncRootsRepo.upsertRoot({
+      folderId: "mock-folder-comics",
+      folderName: "Comics",
+    });
+
+    // 旧パーサー時代に分裂・未正規化のまま取り込まれた状態を再現するファイル群を配置
+    mockClient.upsertItem(
+      {
+        id: "reparse-completed",
+        name: "[作者A] 再解析作品 第01巻 (完).cbz",
+        mimeType: "application/zip",
+        parents: ["mock-folder-comics"],
+        size: 1000,
+        md5Checksum: "md5-rc",
+        modifiedTime: 1000,
+        trashed: false,
+      },
+      false,
+    );
+    mockClient.upsertItem(
+      {
+        id: "reparse-underscore",
+        name: "3x3_Eyes_01.cbz",
+        mimeType: "application/zip",
+        parents: ["mock-folder-comics"],
+        size: 1000,
+        md5Checksum: "md5-ru",
+        modifiedTime: 1000,
+        trashed: false,
+      },
+      false,
+    );
+    mockClient.upsertItem(
+      {
+        id: "reparse-locked",
+        name: "[作者L] ロック作品 第01巻 (完).cbz",
+        mimeType: "application/zip",
+        parents: ["mock-folder-comics"],
+        size: 1000,
+        md5Checksum: "md5-rl",
+        modifiedTime: 1000,
+        trashed: false,
+      },
+      false,
+    );
+    mockClient.upsertItem(
+      {
+        id: "reparse-manual-vol",
+        name: "[作者M] 手動巻作品 第01巻 (完).cbz",
+        mimeType: "application/zip",
+        parents: ["mock-folder-comics"],
+        size: 1000,
+        md5Checksum: "md5-rm",
+        modifiedTime: 1000,
+        trashed: false,
+      },
+      false,
+    );
+
+    // 初回同期で全件を取り込んだ後、旧パーサー結果を模した DB 状態へ書き戻す
+    await ctx.engine.sync();
+
+    const completedVol =
+      (await ctx.volumesRepo.getByDriveFileId("reparse-completed"))!;
+    const oldSplitSeriesId = "series-old-completed";
+    await db.series.put({
+      id: oldSplitSeriesId,
+      title: "再解析作品 (完)",
+      titleReading: "再解析作品 (完)",
+      authors: ["作者A"],
+      publisher: "",
+      label: "",
+      tags: [],
+      synopsis: "",
+      publicationStatus: "unknown",
+      knownTotalVolumes: null,
+      externalIds: {},
+      metadataStatus: "not_found",
+      sourceTitleKeys: ["再解析作品 (完)"],
+      metadataLocked: false,
+      representativeVolumeId: null,
+      readerPresetJson: null,
+      lastReadAt: null,
+      addedAt: 5_000,
+      updatedAt: 5_000,
+      deletedAt: null,
+    });
+    await db.volumes.put({
+      ...completedVol,
+      seriesId: oldSplitSeriesId,
+      volumeNumber: null,
+      volumeLabel: "単巻",
+      addedAt: 5_000,
+      updatedAt: 5_000,
+    });
+
+    const underscoreVol =
+      (await ctx.volumesRepo.getByDriveFileId("reparse-underscore"))!;
+    await db.series.put({
+      ...(await ctx.seriesRepo.getById(underscoreVol.seriesId))!,
+      title: "3x3_Eyes",
+      titleReading: "3x3_eyes",
+      metadataStatus: "not_found",
+      sourceTitleKeys: ["3x3_eyes"],
+      addedAt: 5_000,
+      updatedAt: 5_000,
+    });
+    await db.volumes.put({
+      ...underscoreVol,
+      addedAt: 5_000,
+      updatedAt: 5_000,
+    });
+
+    const lockedVol =
+      (await ctx.volumesRepo.getByDriveFileId("reparse-locked"))!;
+    const lockedSeriesId = "series-locked-old";
+    await db.series.put({
+      id: lockedSeriesId,
+      title: "ロック作品 (完)",
+      titleReading: "ロック作品 (完)",
+      authors: ["作者L"],
+      publisher: "",
+      label: "",
+      tags: [],
+      synopsis: "",
+      publicationStatus: "unknown",
+      knownTotalVolumes: null,
+      externalIds: {},
+      metadataStatus: "resolved",
+      sourceTitleKeys: ["ロック作品 (完)"],
+      metadataLocked: true,
+      representativeVolumeId: null,
+      readerPresetJson: null,
+      lastReadAt: null,
+      addedAt: 5_000,
+      updatedAt: 6_000,
+      deletedAt: null,
+    });
+    await db.volumes.put({
+      ...lockedVol,
+      seriesId: lockedSeriesId,
+      volumeNumber: 99,
+      volumeLabel: "第99巻",
+      addedAt: 5_000,
+      updatedAt: 5_000,
+    });
+
+    const manualVol =
+      (await ctx.volumesRepo.getByDriveFileId("reparse-manual-vol"))!;
+    const manualSeriesId = "series-manual-old";
+    await db.series.put({
+      id: manualSeriesId,
+      title: "手動巻作品 (完)",
+      titleReading: "手動巻作品 (完)",
+      authors: ["作者M"],
+      publisher: "",
+      label: "",
+      tags: [],
+      synopsis: "",
+      publicationStatus: "unknown",
+      knownTotalVolumes: null,
+      externalIds: {},
+      metadataStatus: "pending",
+      sourceTitleKeys: ["手動巻作品 (完)"],
+      metadataLocked: false,
+      representativeVolumeId: null,
+      readerPresetJson: null,
+      lastReadAt: null,
+      addedAt: 5_000,
+      updatedAt: 5_000,
+      deletedAt: null,
+    });
+    await db.volumes.put({
+      ...manualVol,
+      seriesId: manualSeriesId,
+      volumeNumber: 77,
+      volumeLabel: "第77巻",
+      addedAt: 5_000,
+      updatedAt: 7_000,
+    });
+
+    // 1. 通常増分同期（forceFullScan なし）では既存巻・シリーズを再解析しない
+    clock = 20_000;
+    const incSync = await ctx.engine.sync();
+    expect(incSync.mode).toBe("incremental");
+    expect(
+      (await ctx.volumesRepo.getByDriveFileId("reparse-completed"))?.seriesId,
+    ).toBe(oldSplitSeriesId);
+
+    // 2. syncedFolderIds 欠落による自動フルスキャン（forceFullScan なし）でも再解析しない
+    const currentMeta = await ctx.driveSyncMetaRepo.getSyncState();
+    await ctx.driveSyncMetaRepo.saveSyncState({
+      ...currentMeta,
+      syncedFolderIds: null,
+    });
+    clock = 25_000;
+    const autoFullSync = await ctx.engine.sync();
+    expect(autoFullSync.mode).toBe("full");
+    expect(
+      (await ctx.volumesRepo.getByDriveFileId("reparse-completed"))?.seriesId,
+    ).toBe(oldSplitSeriesId);
+    expect((await ctx.seriesRepo.getById(underscoreVol.seriesId))?.title).toBe(
+      "3x3_Eyes",
+    );
+
+    // 3. forceFullScan: true で未編集・未ロックの既存巻と衝突未編集シリーズが再解析される
+    clock = 30_000;
+    const forcedSync = await ctx.engine.sync({ forceFullScan: true });
+    expect(forcedSync.mode).toBe("full");
+
+    // (完) が除去された新シリーズへ移動し巻数も更新、updatedAt は非汚染
+    const reparsedCompletedVol =
+      (await ctx.volumesRepo.getByDriveFileId("reparse-completed"))!;
+    expect(reparsedCompletedVol.seriesId).not.toBe(oldSplitSeriesId);
+    expect(reparsedCompletedVol.volumeNumber).toBe(1);
+    expect(reparsedCompletedVol.volumeLabel).toBe("第01巻");
+    expect(reparsedCompletedVol.updatedAt).toBe(5_000);
+    const newCompletedSeries = await ctx.seriesRepo.getById(
+      reparsedCompletedVol.seriesId,
+    );
+    expect(newCompletedSeries?.title).toBe("再解析作品");
+
+    // 同一キー衝突の未編集シリーズ "3x3_Eyes" が "3x3 Eyes" / pending へ更新（updatedAt 非汚染）
+    const refreshedUnderscoreSeries = await ctx.seriesRepo.getById(
+      underscoreVol.seriesId,
+    );
+    expect(refreshedUnderscoreSeries).toMatchObject({
+      title: "3x3 Eyes",
+      metadataStatus: "pending",
+      updatedAt: 5_000,
+    });
+
+    // metadataLocked === true のシリーズ配下巻は再解析されず保護される
+    const keptLockedVol =
+      (await ctx.volumesRepo.getByDriveFileId("reparse-locked"))!;
+    expect(keptLockedVol.seriesId).toBe(lockedSeriesId);
+    expect(keptLockedVol.volumeNumber).toBe(99);
+    expect(keptLockedVol.volumeLabel).toBe("第99巻");
+
+    // 手動編集済み巻（volume.updatedAt !== volume.addedAt）は再解析されず保護される
+    const keptManualVol =
+      (await ctx.volumesRepo.getByDriveFileId("reparse-manual-vol"))!;
+    expect(keptManualVol.seriesId).toBe(manualSeriesId);
+    expect(keptManualVol.volumeNumber).toBe(77);
+    expect(keptManualVol.volumeLabel).toBe("第77巻");
+    expect(keptManualVol.updatedAt).toBe(7_000);
+  });
 });

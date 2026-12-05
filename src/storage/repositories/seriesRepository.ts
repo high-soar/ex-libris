@@ -15,6 +15,7 @@ export interface FindOrCreateSeriesInput {
   readonly title: string;
   readonly titleReading: string;
   readonly authors: readonly string[];
+  readonly refreshParsedTitleIfUnedited?: boolean;
 }
 
 export interface ApplyAutoEnrichedMetadataInput {

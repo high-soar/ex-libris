@@ -30,6 +30,13 @@ describe("textNormalization", () => {
       );
     });
 
+    it("連続アンダースコア（全角含む）を半角スペースへ正規化して同一キーへ名寄せする (AC-FP-07)", () => {
+      expect(normalizeSeriesTitleKey("3x3_Eyes")).toBe("3x3 eyes");
+      expect(normalizeSeriesTitleKey("__3x3___Eyes__")).toBe("3x3 eyes");
+      expect(normalizeSeriesTitleKey("作品＿タイトル")).toBe("作品 タイトル");
+      expect(normalizeSeriesTitleKey("___")).toBe("");
+    });
+
     it("空文字や空白のみの入力では空文字を返す (AC-FP-05)", () => {
       expect(normalizeSeriesTitleKey("")).toBe("");
       expect(normalizeSeriesTitleKey(" 　\t ")).toBe("");
