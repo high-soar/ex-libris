@@ -1372,7 +1372,7 @@ describe("MetadataEnrichmentSchedulerCore", () => {
     expect((await repo2.getById("s-fb-err"))?.metadataStatus).toBe("resolved");
     s2.dispose();
 
-    // 3. 再照会時に ABORTED が発生した場合は DB 未更新で即時中断（pending 維持）
+    // 3. 再照会時に pause("reader") で ABORTED が発生した場合は DB 未更新で即時中断（pending 維持）
     await resetTestDb();
     await db.driveSyncRoots.put(makeRoot());
     await db.series.put(
@@ -1387,9 +1387,15 @@ describe("MetadataEnrichmentSchedulerCore", () => {
       makeVolume({ id: "v-fb-abort", seriesId: "s-fb-abort" }),
     );
 
+    const fbStarted = createDeferred<void>();
     const fbAbortNdl = makeClient("ndl", async (q) => {
       if (q.title === "キングダム") {
-        throw new MetadataHttpError("ABORTED", "aborted on fallback");
+        fbStarted.resolve();
+        return new Promise((_, reject) => {
+          q.signal?.addEventListener("abort", () => {
+            reject(new MetadataHttpError("ABORTED", "aborted on fallback"));
+          });
+        });
       }
       return [];
     });
@@ -1397,9 +1403,41 @@ describe("MetadataEnrichmentSchedulerCore", () => {
       ndlClient: fbAbortNdl,
     });
     await s3.syncQueue();
-    await waitForSnapshot(s3);
+    await fbStarted.promise;
+    s3.pause("reader");
+    await waitForSnapshot(s3, (snap) => snap.phase === "paused");
     expect((await repo3.getById("s-fb-abort"))?.metadataStatus).toBe("pending");
     s3.dispose();
+
+    // 3b. スケジューラ未停止状態でプロバイダ単独 ABORTED が再照会で返った場合は requeueFront して次回解決できること
+    let fbAbortedOnce = false;
+    const singleAbortNdl = makeClient("ndl", async (q) => {
+      if (q.title === "キングダム") {
+        if (!fbAbortedOnce) {
+          fbAbortedOnce = true;
+          throw new MetadataHttpError("ABORTED", "controller paused first");
+        }
+        return [
+          makeCandidate({
+            provider: "ndl",
+            externalId: "ndl-requeued-ok",
+            title: "キングダム",
+            authors: ["原泰久"],
+          }),
+        ];
+      }
+      return [];
+    });
+    const { scheduler: s3b, seriesRepo: repo3b } = createScheduler({
+      ndlClient: singleAbortNdl,
+    });
+    await s3b.syncQueue();
+    await waitForSnapshot(s3b);
+    expect(fbAbortedOnce).toBe(true);
+    expect((await repo3b.getById("s-fb-abort"))?.metadataStatus).toBe(
+      "resolved",
+    );
+    s3b.dispose();
 
     // 4. ASCII 1 文字縮退タイトル（X-MEN）は副題フォールバックを行わない
     await resetTestDb();

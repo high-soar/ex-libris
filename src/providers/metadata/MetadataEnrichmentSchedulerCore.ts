@@ -8,6 +8,7 @@ import type { VolumesRepository } from "../../storage/repositories/volumesReposi
 import type { SeriesRecord, VolumeRecord } from "../../storage/types";
 import {
   mergeAutoEnrichmentPatch,
+  resolveSubtitleFallbackTitle,
   selectBestAutoCandidate,
 } from "./metadataMatcher";
 import type {
@@ -439,20 +440,75 @@ export class MetadataEnrichmentSchedulerCore implements MetadataEnrichmentSchedu
         return null;
       };
 
-      const ndlBest = pickBest(ndlOutcome);
-      const anilistBest = pickBest(anilistOutcome);
-      const googleBooksBest = pickBest(googleBooksOutcome);
+      const providers: readonly {
+        readonly id: "ndl" | "anilist" | "google-books";
+        readonly client: MetadataProviderClient;
+        readonly outcome: PromiseSettledResult<readonly MetadataCandidate[]>;
+      }[] = [
+        { id: "ndl", client: this.deps.ndlClient, outcome: ndlOutcome },
+        {
+          id: "anilist",
+          client: this.deps.anilistClient,
+          outcome: anilistOutcome,
+        },
+        {
+          id: "google-books",
+          client: this.deps.googleBooksClient,
+          outcome: googleBooksOutcome,
+        },
+      ];
+
+      const bestByProvider: Record<
+        "ndl" | "anilist" | "google-books",
+        MetadataCandidate | null
+      > = {
+        ndl: pickBest(ndlOutcome),
+        anilist: pickBest(anilistOutcome),
+        "google-books": pickBest(googleBooksOutcome),
+      };
+
+      const fallbackTitle = resolveSubtitleFallbackTitle(latest.title);
+      if (fallbackTitle !== null) {
+        const fallbackTargets = providers.filter(
+          (entry) =>
+            entry.outcome.status === "fulfilled" &&
+            bestByProvider[entry.id] === null,
+        );
+
+        if (fallbackTargets.length > 0) {
+          const fallbackQuery: MetadataSearchQuery = {
+            ...searchQuery,
+            title: fallbackTitle,
+          };
+          const fallbackOutcomes = await Promise.allSettled(
+            fallbackTargets.map((entry) => entry.client.search(fallbackQuery)),
+          );
+          this.assertEpochActive(epoch, signal);
+
+          for (const outcome of fallbackOutcomes) {
+            if (
+              outcome.status === "rejected" &&
+              isAbortedReason(outcome.reason)
+            ) {
+              this.requeueFront(seriesId);
+              return { backoffMs: null, aborted: true };
+            }
+          }
+
+          for (let i = 0; i < fallbackTargets.length; i += 1) {
+            bestByProvider[fallbackTargets[i].id] = pickBest(
+              fallbackOutcomes[i],
+            );
+          }
+        }
+      }
 
       if (
-        ndlBest !== null ||
-        anilistBest !== null ||
-        googleBooksBest !== null
+        bestByProvider.ndl !== null ||
+        bestByProvider.anilist !== null ||
+        bestByProvider["google-books"] !== null
       ) {
-        const patch = mergeAutoEnrichmentPatch(latest, {
-          ndl: ndlBest,
-          anilist: anilistBest,
-          "google-books": googleBooksBest,
-        });
+        const patch = mergeAutoEnrichmentPatch(latest, bestByProvider);
         return this.persistAutoEnrichmentOutcome(latest.id, "resolved", {
           ...patch,
           metadataStatus: "resolved",

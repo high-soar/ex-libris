@@ -14,7 +14,7 @@ import type {
 export const METADATA_RATE_LIMITS: Readonly<
   Record<MetadataProviderId, number>
 > = {
-  ndl: 1_000,
+  ndl: 2_500,
   anilist: 2_000,
   "google-books": 1_000,
 };
@@ -22,7 +22,7 @@ export const METADATA_RATE_LIMITS: Readonly<
 export const METADATA_REQUEST_TIMEOUTS: Readonly<
   Record<MetadataProviderId, number>
 > = {
-  ndl: 10_000,
+  ndl: 15_000,
   anilist: 10_000,
   "google-books": 10_000,
 };
@@ -30,7 +30,7 @@ export const METADATA_REQUEST_TIMEOUTS: Readonly<
 export const DEFAULT_METADATA_REQUEST_TIMEOUT_MS = 10_000;
 export const MAX_METADATA_RETRIES = 2;
 export const BASE_METADATA_BACKOFF_MS = 1_000;
-export const RATE_LIMITED_METADATA_BACKOFF_MS = 1_000;
+export const RATE_LIMITED_METADATA_BACKOFF_MS = 3_000;
 export const DEFAULT_METADATA_MAX_RESULTS = 5;
 
 export function clampMetadataMaxResults(maxResults?: number): number {
@@ -209,7 +209,7 @@ export class MetadataRequestController implements MetadataRequestGate {
     const timeoutMs =
       request.timeoutMs ??
       options?.timeoutMs ??
-      DEFAULT_METADATA_REQUEST_TIMEOUT_MS;
+      METADATA_REQUEST_TIMEOUTS[providerId];
 
     const executeAttempt = async (
       attempt: number,
@@ -243,7 +243,10 @@ export class MetadataRequestController implements MetadataRequestGate {
         }
 
         const backoffMs =
-          error.retryAfterMs ?? BASE_METADATA_BACKOFF_MS * 2 ** attempt;
+          error.retryAfterMs ??
+          (error.code === "RATE_LIMITED"
+            ? Math.min(30_000, RATE_LIMITED_METADATA_BACKOFF_MS * 2 ** attempt)
+            : BASE_METADATA_BACKOFF_MS * 2 ** attempt);
         const waitMs = Math.max(
           backoffMs,
           this.getRemainingIntervalMs(providerId, minIntervalMs),
