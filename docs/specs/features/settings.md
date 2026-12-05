@@ -38,6 +38,7 @@ related_tests:
   - src/App.test.tsx
   - src/app/ServiceProvider.test.tsx
   - src/diagnostics/diagnosticLogger.test.ts
+  - src/features/settings/AppInfoSection.test.tsx
   - src/features/settings/CoverExtractionSection.test.tsx
   - src/features/settings/DiagnosticsSection.test.tsx
   - src/features/settings/DriveFolderPickerModal.test.tsx

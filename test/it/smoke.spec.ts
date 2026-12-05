@@ -23,7 +23,7 @@ test.describe("SCN-01: 初期シェル起動・WebGL2環境・診断ログ・ロ
       "data-app-ready",
       "true",
     );
-    await expect(page.getByTestId("app-version")).toHaveText(`v${APP_VERSION}`);
+    await expect(page.getByTestId("app-version")).toHaveCount(0);
     await expect(page.getByTestId("bookshelf-empty")).toBeVisible();
     await expect(page.getByTestId("bookshelf-empty")).toHaveAttribute(
       "data-drag-active",
@@ -76,6 +76,9 @@ test.describe("SCN-01: 初期シェル起動・WebGL2環境・診断ログ・ロ
 
     await page.getByTestId("header-settings-button").click();
     await expect(page).toHaveURL(/\/settings$/);
+    await expect(page.getByTestId("settings-app-version")).toHaveText(
+      `v${APP_VERSION}`,
+    );
     await page.getByTestId("settings-copy-diagnostics-button").click();
     await expect
       .poll(async () => page.evaluate(() => navigator.clipboard.readText()))
