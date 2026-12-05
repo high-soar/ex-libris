@@ -171,7 +171,8 @@ related_tests:
 - **`test/it/settings-oauth.spec.ts`（`SCN-03`）**:
   - `SCR-04` の `SettingsHeader` にバージョン要素がなく、最下部 `app-info-section` 内の `settings-app-version` に `v${APP_VERSION}` が表示されること、および `375×667` で `SettingsHeader` が 1 行に収まることを検証。
 - **`test/it/library-kinetic-bookcase.spec.ts`（`SCN-11`）**:
-  - スマホ横向き（`844×390` および `667×375`）で館内 3D 書架を表示し、以下を検証：
+  - 館内 3D 書架表示中（`header-entrance-button` を含む **4 ボタン全表示状態**）において、まず **スマホ縦（`375×667`）で `BookshelfHeader` が 1 行非折り返し（`boundingBox().height <= 64` かつ左側タイトルと右側 `header-settings-button` の縦中央差分 `<= 12px`、および `header-entrance-button` の標準ラベル表示）であること** を検証する。
+  - 続けてスマホ横向き（`844×390` および `667×375`）で館内 3D 書架を表示し、以下を検証：
     1. `BookshelfHeader` が 1 行非折り返し（`height <= 56`）、`LibraryNeighborNavBar` が非表示（`isHidden()`）、`ActiveStackHeader` サブタイトルが非表示。
     2. `library-active-shelf-scroll` の実効高さがビューポート高さの `50%` 以上（例: `844×390` で `>= 200px`、`667×375` で `>= 190px`）確保されていること。
     3. 横向き状態で側面プレートタップ・横スワイプ・下部クイックレールによる書架切替が正常動作すること。
@@ -190,7 +191,7 @@ related_tests:
 | **Layer 4 UI & Math UT (MK-1)**             | `AppInfoSection.test.tsx`（`ExLibris`・`v${APP_VERSION}`・`settings-app-version`）、`SettingsHeader.test.tsx`（バージョン非表示・`0.625rem` セーフエリア）、`SettingsPage.test.tsx`（`AppInfoSection` 親子分離 `vi.spyOn`）、`SeriesDetailHeader.test.tsx`（バージョン非表示・`0.625rem` セーフエリア）、`BookshelfHeader.test.tsx`（バージョン非表示・`--bookshelf-header-py` セーフエリア・4 ボタン `aria-label`/`title`・`hidden sm:inline`・角インジケータ・同期中スピナー）    |
 | **Layer 4 UI & Math UT (MK-2)**             | `virtualShelfMath.test.ts`（`resolveBookShelfColumns` の `isCompactLandscape` `false`/`true` 境界値 `519px`→4 列・`520px`→5 列・`479px`→3 列・`720px`→5 列）、`LibraryKineticStage.test.tsx`（`isCompactLandscape` prop 注入・`matchMedia` 動的 `change` 追従・5 列仮想窓・ワープスクロール 5 列再計算・`.active-stack-header`/`.active-stack-subtitle` クラス付与）、`LibraryBreadcrumbBar`/`LibraryNeighborNavBar`/`BookshelfWingStatusStrip`/`LibraryQuickRail` のクラス契約検証 |
 | **Storybook VRT (2 パターン維持)**          | `test/vrt/vrt.spec.ts`（`768×1024` / `375×667` の 2 パターン規則を維持）。`AppInfoSection` 新規追加＋`BookshelfHeader`/`SeriesDetailHeader`/`SettingsHeader`/`BookshelfPage`/`SeriesDetailPage`/`SettingsPage` 等のスナップショット更新＆孤児 0 件 100% PASS                                                                                                                                                                                                                        |
-| **Playwright IT (`SCN-01`/`03`/`11`/`12`)** | `smoke.spec.ts`（`SCR-01` バージョン不在・375px 1 行・`SCR-04` バージョン確認）、`settings-oauth.spec.ts`（`AppInfoSection` バージョン・375px ヘッダー 1 行）、`library-kinetic-bookcase.spec.ts`（`844×390`/`667×375` クローム圧縮・`LibraryNeighborNavBar` 非表示・棚高さ確保・操作・縦復帰・`1280×600` 非干渉）、`library-virtual-shelf-warp.spec.ts`（横向き 5 列↔縦 3 列切替）＋全 12 シナリオ 100% 回帰 PASS                                                                  |
+| **Playwright IT (`SCN-01`/`03`/`11`/`12`)** | `smoke.spec.ts`（`SCR-01` バージョン不在・375px 1 行・`SCR-04` バージョン確認）、`settings-oauth.spec.ts`（`AppInfoSection` バージョン・375px ヘッダー 1 行）、`library-kinetic-bookcase.spec.ts`（`375×667` 館内 4 ボタン全表示時のヘッダー 1 行非折り返し＋`844×390`/`667×375` クローム圧縮・`LibraryNeighborNavBar` 非表示・棚高さ確保・操作・縦復帰・`1280×600` 非干渉）、`library-virtual-shelf-warp.spec.ts`（横向き 5 列↔縦 3 列切替）＋全 12 シナリオ 100% 回帰 PASS        |
 
 ---
 
@@ -206,6 +207,6 @@ related_tests:
 
 ### 5.2 実装 Sub-issue 分割計画（Step 2 マージ後に起票）
 
-1. **MK-1**: バージョン表示の `SCR-04` 最下部「アプリ情報」カード（`AppInfoSection`）集約 ＋ 3 画面ヘッダー（`BookshelfHeader`・`SeriesDetailHeader`・`SettingsHeader`）のバージョン撤去・縦余白 `0.625rem` 統一・`SCR-01` 狭幅 1 行アイコン主体コンパクト化（TDD・1 対 1 Story/UT・C0/C1 100%・2 パターン VRT 更新）
+1. **MK-1**: バージョン表示の `SCR-04` 最下部「アプリ情報」カード（`AppInfoSection`）集約 ＋ 3 画面ヘッダー（`BookshelfHeader`・`SeriesDetailHeader`・`SettingsHeader`）のバージョン撤去・縦余白 `0.625rem` 統一・`SCR-01` 狭幅 1 行アイコン主体コンパクト化（TDD・1 対 1 Story/UT・C0/C1 100%・2 パターン VRT 更新。※`BookshelfHeader` からの `app-version` 撤去に伴い、既存 `test/it/smoke.spec.ts` の旧 `app-version` アサートを `SCR-01` 不在＋`SCR-04` `settings-app-version` 確認へ最小先行更新して CI `quality-gate` 回帰 PASS を維持する）
 2. **MK-2**: スマホ横向きランドスケープ時の館内 3D 書架高さ配分最適化（`HO-23`：`src/index.css` `@media (orientation: landscape) and (max-height: 500px)` 縦クローム圧縮・`LibraryNeighborNavBar` 非表示・`ActiveStackHeader` サブタイトル非表示）＆ `virtualShelfMath.ts` / `LibraryKineticStage.tsx` 横向き狭高 5 列化（TDD・1 対 1 Story/UT・C0/C1 100%・2 パターン VRT 更新）
 3. **Step 4 IT**: Playwright `SCN-01`・`SCN-03`・`SCN-11`・`SCN-12` 拡張・全 12 シナリオ回帰 PASS・`HO-23` Android 実機検証（区分 A）・差分仕様 `docs/specs/changes/archive/` 移動（`Closes #223`）
