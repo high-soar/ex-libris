@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   BOOK_SHELF_COLUMN_GAP_PX,
+  BOOK_SHELF_COMPACT_LANDSCAPE_FIVE_COL_WIDTH_PX,
   BOOK_SHELF_COVER_ASPECT_HEIGHT_RATIO,
   BOOK_SHELF_FOOTER_HEIGHT_PX,
   BOOK_SHELF_HORIZONTAL_PADDING_PX,
@@ -8,6 +9,7 @@ import {
   BOOK_SHELF_TABLET_WIDTH_PX,
   BOOK_SHELF_TIER_CHROME_PX,
   BOOK_SHELF_WIDE_WIDTH_PX,
+  COMPACT_LANDSCAPE_MEDIA_QUERY,
   DIRECTORY_SHELF_FOOTER_HEIGHT_PX,
   DIRECTORY_SHELF_TIER_HEIGHT_PX,
   DIRECTORY_SHELF_TWO_COL_WIDTH_PX,
@@ -22,10 +24,14 @@ import {
 
 describe("virtualShelfMath", () => {
   describe("定数およびフォールバック寸法", () => {
-    it("仕様通りの棚段仮想化・列数ブレイクポイント定数を公開していること (AC-BS-32)", () => {
+    it("仕様通りの棚段仮想化・列数ブレイクポイント定数を公開していること (AC-BS-32, AC-BS-37)", () => {
       expect(VIRTUAL_SHELF_OVERSCAN_TIERS).toBe(2);
       expect(BOOK_SHELF_TABLET_WIDTH_PX).toBe(480);
+      expect(BOOK_SHELF_COMPACT_LANDSCAPE_FIVE_COL_WIDTH_PX).toBe(520);
       expect(BOOK_SHELF_WIDE_WIDTH_PX).toBe(720);
+      expect(COMPACT_LANDSCAPE_MEDIA_QUERY).toBe(
+        "(orientation: landscape) and (max-height: 500px)",
+      );
       expect(BOOK_SHELF_HORIZONTAL_PADDING_PX).toBe(16);
       expect(BOOK_SHELF_COLUMN_GAP_PX).toBe(10);
       expect(BOOK_SHELF_MIN_TILE_WIDTH_PX).toBe(64);
@@ -63,6 +69,27 @@ describe("virtualShelfMath", () => {
       expect(resolveBookShelfColumns(719)).toBe(4);
       expect(resolveBookShelfColumns(720)).toBe(5);
       expect(resolveBookShelfColumns(1024)).toBe(5);
+    });
+
+    it("横向き狭高フラグ（isCompactLandscape）の有無と境界幅（479/480/519/520/719/720）に応じて5列化を判定すること (AC-BS-37)", () => {
+      // isCompactLandscape = false
+      expect(resolveBookShelfColumns(479, false)).toBe(3);
+      expect(resolveBookShelfColumns(480, false)).toBe(4);
+      expect(resolveBookShelfColumns(519, false)).toBe(4);
+      expect(resolveBookShelfColumns(520, false)).toBe(4);
+      expect(resolveBookShelfColumns(719, false)).toBe(4);
+      expect(resolveBookShelfColumns(720, false)).toBe(5);
+
+      // isCompactLandscape = true
+      expect(resolveBookShelfColumns(Number.NaN, true)).toBe(3);
+      expect(resolveBookShelfColumns(0, true)).toBe(3);
+      expect(resolveBookShelfColumns(-10, true)).toBe(3);
+      expect(resolveBookShelfColumns(479, true)).toBe(3);
+      expect(resolveBookShelfColumns(480, true)).toBe(4);
+      expect(resolveBookShelfColumns(519, true)).toBe(4);
+      expect(resolveBookShelfColumns(520, true)).toBe(5);
+      expect(resolveBookShelfColumns(719, true)).toBe(5);
+      expect(resolveBookShelfColumns(720, true)).toBe(5);
     });
 
     it("ディレクトリ書架のコンテナ幅に応じて1列・2列を判定し非有限・0以下は安全に1列へフォールバックすること (AC-BS-32)", () => {

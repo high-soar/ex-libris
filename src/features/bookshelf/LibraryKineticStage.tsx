@@ -51,6 +51,7 @@ export interface LibraryKineticStageProps {
   readonly savedScrollTop?: number;
   readonly prefersReducedMotion?: boolean;
   readonly isTabletOrWider?: boolean;
+  readonly isCompactLandscape?: boolean;
   readonly warpHighlightSeriesId?: string | null;
   readonly pendingWarpScroll?: PendingWarpScrollRequest | null;
   readonly manageButtonRef?: RefObject<HTMLButtonElement | null>;

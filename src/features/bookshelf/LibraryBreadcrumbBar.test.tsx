@@ -34,6 +34,7 @@ describe("LibraryBreadcrumbBar", () => {
     const { unmount: unmountWing } = render(<WingMode />);
     const nav = screen.getByTestId("library-breadcrumb-bar");
     expect(nav.tagName).toBe("NAV");
+    expect(nav).toHaveClass("library-breadcrumb-bar");
     expect(nav).toHaveAttribute("aria-label", "書庫ナビゲーション");
     expect(screen.getByTestId("breadcrumb-entrance-button")).toHaveTextContent(
       "エントランス",
