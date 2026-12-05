@@ -63,9 +63,13 @@ test.describe("SCN-03: Google OAuth連携・Driveフォルダ設定・診断ロ�
     // 未連携バナー CTA から /settings へ遷移 (TR-03)
     await page.getByTestId("drive-setup-banner-cta").click();
     await expect(page).toHaveURL(/\/settings$/);
-    await expect(page.getByTestId("settings-app-version")).toHaveText(
-      `v${APP_VERSION}`,
-    );
+    await expect(
+      page.locator("header").getByTestId("settings-app-version"),
+    ).toHaveCount(0);
+    await expect(page.locator("header")).not.toContainText(`v${APP_VERSION}`);
+    await expect(
+      page.getByTestId("app-info-section").getByTestId("settings-app-version"),
+    ).toHaveText(`v${APP_VERSION}`);
     await expect(page.getByTestId("google-auth-status-badge")).toHaveText(
       "未連携",
     );
@@ -919,6 +923,62 @@ test.describe("SCN-03: Google OAuth連携・Driveフォルダ設定・診断ロ�
     });
     expect(keylessRequestUrls).toHaveLength(1);
     expect(keylessRequestUrls[0]).not.toContain("key=");
+
+    expect(pageErrors).toEqual([]);
+  });
+
+  test(`(8) 375×667でSettingsHeaderが1行非折り返し・バージョン要素不在であり、最下部app-info-section内にv${APP_VERSION}が表示されること (AC-ST-13)`, async ({
+    page,
+  }) => {
+    const pageErrors = trackPageErrors(page);
+    await page.setViewportSize({ width: 375, height: 667 });
+    await page.goto("/");
+    await waitForServicesReady(page);
+    await resetTestDatabase(page);
+
+    await page.getByTestId("header-settings-button").click();
+    await expect(page).toHaveURL(/\/settings$/);
+
+    const header = page.locator("header");
+    const backButton = page.getByTestId("settings-back-button");
+    const headerTitle = header.locator("h1");
+    await expect(header).toBeVisible();
+    await expect(backButton).toBeVisible();
+    await expect(headerTitle).toBeVisible();
+
+    // SettingsHeader 内にバージョン要素がないこと
+    await expect(header.getByTestId("settings-app-version")).toHaveCount(0);
+    await expect(header).not.toContainText(`v${APP_VERSION}`);
+
+    // 375×667 で SettingsHeader が 1 行に収まること
+    const headerBox = await header.boundingBox();
+    const backBox = await backButton.boundingBox();
+    const titleBox = await headerTitle.boundingBox();
+    expect(headerBox).not.toBeNull();
+    expect(backBox).not.toBeNull();
+    expect(titleBox).not.toBeNull();
+    if (headerBox && backBox && titleBox) {
+      expect(headerBox.height).toBeLessThanOrEqual(64);
+      const backCenterY = backBox.y + backBox.height / 2;
+      const titleCenterY = titleBox.y + titleBox.height / 2;
+      expect(Math.abs(backCenterY - titleCenterY)).toBeLessThanOrEqual(12);
+    }
+
+    // 最下部 app-info-section 内の settings-app-version に v${APP_VERSION} が表示され、diagnostics-section の下に配置されること
+    const diagnosticsSection = page.getByTestId("diagnostics-section");
+    const appInfoSection = page.getByTestId("app-info-section");
+    await expect(appInfoSection).toBeVisible();
+    await expect(appInfoSection.getByTestId("settings-app-version")).toHaveText(
+      `v${APP_VERSION}`,
+    );
+
+    const diagnosticsBox = await diagnosticsSection.boundingBox();
+    const appInfoBox = await appInfoSection.boundingBox();
+    expect(diagnosticsBox).not.toBeNull();
+    expect(appInfoBox).not.toBeNull();
+    if (diagnosticsBox && appInfoBox) {
+      expect(appInfoBox.y).toBeGreaterThan(diagnosticsBox.y);
+    }
 
     expect(pageErrors).toEqual([]);
   });
