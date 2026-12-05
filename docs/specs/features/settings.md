@@ -2,8 +2,8 @@
 type: spec-feature
 title: "ストレージ連携・設定画面仕様書（SCR-04: Settings）"
 description: "SCR-04（/settings）のGoogleアカウント連携、マンガ保管ルートフォルダ管理（ルート別書誌連携ON/OFF・館メタ設定インライン編集対応）、手動Drive差分同期・強制フルスキャン実行UI、表紙WebP抽出キュー進捗・エラー再試行UI、公開書誌API設定・書誌自動補完進捗/再照会UI、診断ログ閲覧/コピー/クリア、およびTR-03/TR-09・戻る優先度1/2/4仕様の正本"
-status: "Approved"
-updated: "2026-12-04"
+status: "Review (#223)"
+updated: "2026-12-05"
 tags:
   [
     feature,
@@ -83,10 +83,10 @@ related_tests:
 
 1. **テーマ・シェル・セーフエリア保護**:
    - スレート系ダークテーマ統一（背景 `bg-slate-950`、セクションカード `bg-slate-900`、境界 `border-slate-800`）。
-   - `<header>` には `paddingTop: "calc(1rem + env(safe-area-inset-top, 0px))"`、ページ下部には `paddingBottom: "calc(2rem + env(safe-area-inset-bottom, 0px))"` を設定し、Android Edge-to-Edge 環境でのシステムバー重複を防止する。
-2. **上部ヘッダー領域（`SettingsHeader`）**:
-   - 左側: **「本棚へ戻る」ボタン**（`data-testid="settings-back-button"`, `TR-09`、優先度 1 ブロック条件 `isBackBlocked === true`［OAuth `signIn`/`signOut` 実行中・フォルダ登録確定保存中・館メタ設定保存中・書誌 API 設定保存中］の間は `disabled`）＋ 画面タイトル「ストレージ連携・設定」。
-   - 右側: アプリバージョンバッジ（`v${APP_VERSION}`）。
+   - `<header>` には `paddingTop: "calc(0.625rem + env(safe-area-inset-top, 0px))"`（`py-2.5` 統一）、ページ下部には `paddingBottom: "calc(2rem + env(safe-area-inset-bottom, 0px))"` を設定し、Android Edge-to-Edge 環境でのシステムバー重複を防止する。
+2. **上部ヘッダー領域（`SettingsHeader` / `v0.5 [2/4]` `#223` 1 行省スペース化）**:
+   - **「本棚へ戻る」ボタン**（`data-testid="settings-back-button"`, `TR-09`、優先度 1 ブロック条件 `isBackBlocked === true`［OAuth `signIn`/`signOut` 実行中・フォルダ登録確定保存中・館メタ設定保存中・書誌 API 設定保存中］の間は `disabled`）＋ 画面タイトル「ストレージ連携・設定」（`min-w-0 truncate` で `375px` でも 1 行に収める）。
+   - バージョン表示（`v${APP_VERSION}`）はヘッダーから撤去し、本画面最下部のセクション⑦「アプリ情報（`AppInfoSection`）」へ集約する。
 3. **セクション①：Google アカウント連携（`GoogleAccountSection`）**:
    - **未連携状態**: 接続ステータスバッジ「未連携」、説明文（`drive.readonly` 読み取り専用スコープで ZIP を直接ストリーミングする旨）、および **「Google でログイン」ボタン**（`data-testid="google-signin-button"`）を表示する。
    - **処理中状態（`signing-in` / `signing-out`）**: スピナー・処理中ラベルを表示し、ログイン／ログアウトボタンおよび画面戻る操作を非活性化する（優先度 1 ブロック）。
@@ -149,6 +149,9 @@ related_tests:
 8. **セクション⑥：アプリ内診断ログ確認・コピー（`DiagnosticsSection`）**:
    - **アプリ全体の診断ログコピー導線の唯一の正本 UI（`v0.4 [1/3]`〜 `SCR-01` ヘッダーから一本化）** として、注入された `logger`（デフォルトはシングルトン `diagnosticLogger`）の保持件数バッジと、最新エントリが確認しやすい順序で並んだオンメモリログビューア（`data-testid="diagnostics-log-list"`、0 件時は空状態メッセージ `data-testid="diagnostics-empty"`）を表示する。
    - **「診断ログをコピー」ボタン**（`data-testid="settings-copy-diagnostics-button"`、`logger.formatReport()` をクリップボードへ出力し結果ステータス `data-testid="settings-copy-diagnostics-status"` を表示）および **「ログをクリア」ボタン**（`data-testid="settings-clear-diagnostics-button"`、`logger.clear()` を実行して表示を即時更新）を備える。
+9. **セクション⑦：アプリ情報（`AppInfoSection` / `data-testid="app-info-section"` / `v0.5 [2/4]` `#223` 新設）**:
+   - `SettingsPage` の最下部（`DiagnosticsSection` 直下）に配置するコンパクトなセクションカードであり、**アプリ全体の UI バージョン表示の唯一の正本** とする（`SCR-01`/`SCR-02`/`SCR-04` ヘッダーからはバージョンバッジを撤去）。
+   - 見出し「アプリ情報」、アプリ名（`ExLibris`）、および `package.json` 動的連動バージョン（`data-testid="settings-app-version"`, `v${APP_VERSION}`）を表示する。
 
 ---
 
@@ -169,7 +172,7 @@ related_tests:
 | コンポーネント              | ファイルパス                                          | 責務（テスト分離方針）                                                                                                                                                                               |
 | :-------------------------- | :---------------------------------------------------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `SettingsPage`              | `src/features/settings/SettingsPage.tsx`              | `GoogleAuthBridge`・`DriveSyncRootsRepository`・`MetadataSettingsRepository`・`DriveFolderClient`・`driveSyncStateStore`・`coverExtractionScheduler`・`metadataEnrichmentScheduler`・`logger` 統合   |
-| `SettingsHeader`            | `src/features/settings/SettingsHeader.tsx`            | セーフエリア対応上部ヘッダー、戻るボタン（`isBackBlocked` 連動 `disabled`）、タイトル、バージョン表示（Pure Presentational）                                                                         |
+| `SettingsHeader`            | `src/features/settings/SettingsHeader.tsx`            | セーフエリア対応 1 行上部ヘッダー（`0.625rem` 統一）、戻るボタン（`isBackBlocked` 連動 `disabled`）、1 行省略タイトル（バージョン非表示、Pure Presentational）                                       |
 | `GoogleAccountSection`      | `src/features/settings/GoogleAccountSection.tsx`      | 未連携／処理中／連携済み（メール表示）UI、ログイン・ログアウト CTA、エラーアラート（Pure Presentational）                                                                                            |
 | `DriveSyncRootsSection`     | `src/features/settings/DriveSyncRootsSection.tsx`     | ルートフォルダ一覧、館プレビュー＆「館設定」インライン展開編集（表示名・アイコン・照明カラー）、同期有効/無効切替、書誌連携 ON/OFF 切替、削除、追加フォーム、ピッカー起動導線（Pure Presentational） |
 | `DriveSyncExecutionSection` | `src/features/settings/DriveSyncExecutionSection.tsx` | 手動「今すぐ同期（差分）」「強制フルスキャン」ボタン、最終同期日時、同期結果サマリ、エラーアラート（Pure Presentational）                                                                            |
@@ -177,8 +180,9 @@ related_tests:
 | `MetadataProviderSection`   | `src/features/settings/MetadataProviderSection.tsx`   | 公開書誌 API 3 種案内、書誌自動補完進捗バッジ・内訳・「該当なし作品を再照会」ボタン、Google Books 任意 API キー保存状態バッジ（マスク保護）・入力・保存・削除 UI                                     |
 | `DriveFolderPickerModal`    | `src/features/settings/DriveFolderPickerModal.tsx`    | アプリ内 Drive フォルダ階層移動、パンくず、ページネーション、フォルダ選択確定モーダル（Pure Presentational）                                                                                         |
 | `DiagnosticsSection`        | `src/features/settings/DiagnosticsSection.tsx`        | リングバッファ診断ログ一覧表示、1タップコピー、ログクリア UI（Pure Presentational）                                                                                                                  |
+| `AppInfoSection`            | `src/features/settings/AppInfoSection.tsx`            | 設定画面最下部のコンパクトな「アプリ情報」カード（アプリ名 `ExLibris` ＋ `v${APP_VERSION}` `data-testid="settings-app-version"`、Pure Presentational）                                               |
 
-- **親子分離 UT**: 親 `SettingsPage` の単体テストでは直下の子コンポーネント（`SettingsHeader`, `GoogleAccountSection`, `DriveSyncRootsSection`, `DriveSyncExecutionSection`, `CoverExtractionSection`, `MetadataProviderSection`, `DriveFolderPickerModal`, `DiagnosticsSection`）をすべて `vi.spyOn(...).mockImplementation(() => null)` で完全分離する。
+- **親子分離 UT**: 親 `SettingsPage` の単体テストでは直下の子コンポーネント（`SettingsHeader`, `GoogleAccountSection`, `DriveSyncRootsSection`, `DriveSyncExecutionSection`, `CoverExtractionSection`, `MetadataProviderSection`, `DriveFolderPickerModal`, `DiagnosticsSection`, `AppInfoSection`）をすべて `vi.spyOn(...).mockImplementation(() => null)` で完全分離する。
 - **Storybook / VRT 決定論性保証**: シングルトン `diagnosticLogger`・同期ストア・表紙抽出スケジューラ・書誌補完スケジューラによる VRT フレークを防ぐため、`SettingsPageProps` の `initialSnapshot?: SettingsPageInitialSnapshot`（固定タイムスタンプ付き `diagnosticEntries`・`authState`・`syncRoots`・オプショナル `syncState`・`coverExtractionState`・`metadataEnrichmentState`・`metadataSettingsState` を同期注入し初期非同期フェッチ・スケジューラ購読をスキップする Prop）および注入可能 `logger?: DiagnosticLogger` を維持・拡張し、タブレット縦 `768px` / スマホ縦 `375px` VRT を 100% 決定論的に描画する。
 
 ---
@@ -199,3 +203,4 @@ related_tests:
 | `AC-ST-10` | `/settings` で登録済みルートフォルダごとに「書誌連携: ON/OFF」（`metadataFetchEnabled: 1 \| 0`）を独立して切り替え・永続化でき（未連携時も操作可・Drive 同期中は `disabled`・切替時に書誌自動補完キュー再同期）、かつ `MetadataProviderSection` で Google Books 任意 API キーの保存・マスク状態表示・削除ができる。                                                                                                                                                                                                                                                                                                                                                   |
 | `AC-ST-11` | `/settings` の `MetadataProviderSection` でバックグラウンド書誌自動補完の状態バッジ・内訳件数（取得済み／待機／該当なし／ロック）を確認でき、該当なし作品が 1 件以上あるとき「該当なし作品を再照会」ボタンから対象シリーズを `pending` へ戻して再照会できる。                                                                                                                                                                                                                                                                                                                                                                                                         |
 | `AC-ST-12` | `/settings` の各登録済みルートフォルダ行から「館設定」をインライン展開し、館表示名（0〜30 文字・空欄時は `folderName` へ自動フォールバック）・アイコンプリセット（6 種）・照明カラープリセット（5 色）を編集・永続化（LWW `updatedAt` 更新・未連携時も操作可・同期中は `disabled`・Tombstone 再登録時も維持）でき、`SCR-01` 書庫エントランス・館内照明・パンくず・検索スコープチップへ連動する。                                                                                                                                                                                                                                                                      |
+| `AC-ST-13` | `SCR-01`・`SCR-02`・`SCR-04` の上部ヘッダーからバージョンバッジが撤去され（375px でも 1 行収まり）、`SCR-04` 最下部「アプリ情報」カード（`AppInfoSection` / `data-testid="app-info-section"`）に `package.json` 動的連動バージョン（`data-testid="settings-app-version"`, `v${APP_VERSION}`）が集約表示される。                                                                                                                                                                                                                                                                                                                                                       |

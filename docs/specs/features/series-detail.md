@@ -2,8 +2,8 @@
 type: spec-feature
 title: "シリーズ詳細・巻一覧画面仕様書（SCR-02: Series Detail）"
 description: "SCR-02（/series/:seriesId）の作品サマリ、続きを読むクイック起動、書誌メタデータ表示・候補再検索・手動編集・ロック制御、所属カスタムコレクションチップ＆コレクション設定モーダル、単巻＋合本混在の所属有効巻一覧・進捗バー、ビューポート優先表紙抽出連携・エラー再試行導線、未存在/0件エンプティ案内、およびTR-01/TR-04/TR-05/TR-07・スクロール復元・優先度1/2/4戻る制御の正本"
-status: "Review (#225)"
-updated: "2026-12-04"
+status: "Review (#223)"
+updated: "2026-12-05"
 tags:
   [
     feature,
@@ -86,10 +86,10 @@ related_tests:
 
 1. **テーマ・シェル・セーフエリア保護**:
    - スレート系ダークテーマ統一（背景 `bg-slate-950`、カード `bg-slate-900`、境界 `border-slate-800`）。
-   - `<header>` には `paddingTop: "calc(1rem + env(safe-area-inset-top, 0px))"`、ページ下部には `paddingBottom: "calc(2rem + env(safe-area-inset-bottom, 0px))"` を設定し、Android Edge-to-Edge 環境でのシステムバー重複を防止する。すべてのインタラクティブボタンに `touch-manipulation` を付与する。
-2. **上部ヘッダー領域（`SeriesDetailHeader`）**:
+   - `<header>` には `paddingTop: "calc(0.625rem + env(safe-area-inset-top, 0px))"`（`py-2.5` 統一）、ページ下部には `paddingBottom: "calc(2rem + env(safe-area-inset-bottom, 0px))"` を設定し、Android Edge-to-Edge 環境でのシステムバー重複を防止する。すべてのインタラクティブボタンに `touch-manipulation` を付与する。
+2. **上部ヘッダー領域（`SeriesDetailHeader` / `v0.5 [2/4]` `#223` 省スペース化）**:
    - 左側: **「本棚へ戻る」ボタン**（`data-testid="series-detail-back-button"`, `TR-05` 実行、書誌またはコレクション保存中 `isBackBlocked === true` の間は `disabled`）＋ ヘッダータイトル（作品取得済み時は `series.title` の 1 行省略表示、読込中・未存在時は「シリーズ詳細」）。
-   - 右側: アプリバージョンバッジ（`v${APP_VERSION}`）。
+   - バージョン表示（`v${APP_VERSION}`）は `SCR-04` 最下部「アプリ情報」カード（`AppInfoSection`）へ集約し、本ヘッダーには配置しない（長文シリーズタイトルの表示幅を最大化）。
 3. **データ解決条件・初回ローディング境界・表紙＆書誌インプレース更新（`NFR-03` / `NFR-04`）**:
    - 初回非同期 IndexedDB 取得が完了するまでの間（`!isSettled`、`initialSnapshot?.kind === "loading"` を含む）はエンプティ案内を誤表示せず、控えめなローディング表示（`data-testid="series-detail-loading"`）のみを描画する。
    - マウント時および共有同期ストア（`driveSyncStateStore.completedSyncCount`）の更新時に、ネットワーク通信を一切行わず以下の手順で表示データを解決する：
@@ -177,7 +177,7 @@ related_tests:
 | コンポーネント              | ファイルパス                                             | 責務（テスト分離方針）                                                                                                                                                    |
 | :-------------------------- | :------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `SeriesDetailPage`          | `src/features/series-detail/SeriesDetailPage.tsx`        | `Series`/`Volumes`/`ReadingProgress`/`DriveSyncRoots`/`Collections` 取得、表紙＆書誌インプレース更新、書誌再検索・手動編集・ロック保存・コレクション所属・優先度 1/2 統合 |
-| `SeriesDetailHeader`        | `src/features/series-detail/SeriesDetailHeader.tsx`      | セーフエリア対応上部ヘッダー、「本棚へ戻る」ボタン（`isBackBlocked` 連動 `disabled`）、タイトル、バージョン表示（Pure Presentational）                                    |
+| `SeriesDetailHeader`        | `src/features/series-detail/SeriesDetailHeader.tsx`      | セーフエリア対応上部ヘッダー（`0.625rem` 統一）、「本棚へ戻る」ボタン（`isBackBlocked` 連動 `disabled`）、1 行省略タイトル（バージョン非表示、Pure Presentational）       |
 | `SeriesSummaryCard`         | `src/features/series-detail/SeriesSummaryCard.tsx`       | 代表表紙、作品タイトル・読み、著者、出版社/レーベル、巻数/読了/連載状況/既刊数/ロックバッジ、タグ、所属コレクションチップ、開閉式あらすじ、ソースバッジ、CTA＆管理ボタン  |
 | `MetadataSearchModal`       | `src/features/series-detail/MetadataSearchModal.tsx`     | 3 API 書誌候補再検索フォーム、統合候補カード一覧、部分失敗警告、適用 CTA、`useModalFocusTrap` モーダル（Pure Presentational）                                             |
 | `SeriesMetadataEditModal`   | `src/features/series-detail/SeriesMetadataEditModal.tsx` | 書誌手動編集フォーム（タイトル・読み・著者・出版社・レーベル・連載状況・既刊巻数・タグ・あらすじ・ロック）、バリデーション、`useModalFocusTrap`                           |
