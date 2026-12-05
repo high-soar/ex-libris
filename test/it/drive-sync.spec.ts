@@ -820,4 +820,564 @@ test.describe("SCN-04: 指定フォルダDriveスキャン・changes.list差分�
 
     expect(pageErrors).toEqual([]);
   });
+
+  test("(5) (完)・先頭/区切り_・巻副題(+/＋/親サブフォルダ前方一致)・成人向け命名の正確な名寄せと著者/タイトル抽出 (#151)", async ({
+    page,
+  }) => {
+    const pageErrors = trackPageErrors(page);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto("/");
+    await waitForServicesReady(page);
+    await resetTestDatabase(page);
+
+    await signInAndRegisterRoots(page, ["mock-folder-comics"]);
+
+    const snapshot = await page.evaluate(async () => {
+      const services = window.__exLibrisServices!;
+      const client = services.mockDriveSyncClient!;
+      const baseTime = Date.parse("2026-12-04T09:00:00.000Z");
+
+      client.setItems([
+        {
+          id: "mock-folder-comics",
+          name: "Comics",
+          mimeType: "application/vnd.google-apps.folder",
+          parents: ["root"],
+          size: null,
+          md5Checksum: null,
+          modifiedTime: baseTime,
+          trashed: false,
+        },
+        {
+          id: "mock-folder-sangokushi",
+          name: "[横山光輝] 三国志",
+          mimeType: "application/vnd.google-apps.folder",
+          parents: ["mock-folder-comics"],
+          size: null,
+          md5Checksum: null,
+          modifiedTime: baseTime,
+          trashed: false,
+        },
+        {
+          id: "mock-folder-doujin-cg",
+          name: "同人CG集",
+          mimeType: "application/vnd.google-apps.folder",
+          parents: ["mock-folder-comics"],
+          size: null,
+          md5Checksum: null,
+          modifiedTime: baseTime,
+          trashed: false,
+        },
+        // 1) 先頭/区切り _ + (完) の名寄せ
+        {
+          id: "p151-sora-01",
+          name: "_[水無月すう]そらのおとしもの_01.cbz",
+          mimeType: "application/zip",
+          parents: ["mock-folder-comics"],
+          size: 10_000_000,
+          md5Checksum: "md5-sora-01",
+          modifiedTime: baseTime + 1_000,
+          trashed: false,
+        },
+        {
+          id: "p151-sora-20",
+          name: "[水無月すう] そらのおとしもの 20 (完).cbz",
+          mimeType: "application/zip",
+          parents: ["mock-folder-comics"],
+          size: 10_200_000,
+          md5Checksum: "md5-sora-20",
+          modifiedTime: baseTime + 2_000,
+          trashed: false,
+        },
+        // 2) 単語区切り _ の名寄せ
+        {
+          id: "p151-3x3-01",
+          name: "3x3_Eyes_01.cbz",
+          mimeType: "application/zip",
+          parents: ["mock-folder-comics"],
+          size: 11_000_000,
+          md5Checksum: "md5-3x3-01",
+          modifiedTime: baseTime + 3_000,
+          trashed: false,
+        },
+        {
+          id: "p151-3x3-02",
+          name: "3x3 Eyes 02.cbz",
+          mimeType: "application/zip",
+          parents: ["mock-folder-comics"],
+          size: 11_200_000,
+          md5Checksum: "md5-3x3-02",
+          modifiedTime: baseTime + 4_000,
+          trashed: false,
+        },
+        // 3) 巻副題（半角 + / 全角 ＋ / 親サブフォルダ前方一致）の同一シリーズ名寄せ
+        {
+          id: "p151-san-01",
+          name: "三国志 01 + 「進攻玄徳軍」.cbz",
+          mimeType: "application/zip",
+          parents: ["mock-folder-sangokushi"],
+          size: 12_000_000,
+          md5Checksum: "md5-san-01",
+          modifiedTime: baseTime + 5_000,
+          trashed: false,
+        },
+        {
+          id: "p151-san-02",
+          name: "三国志 02 ＋ 「桃園の誓い」.cbz",
+          mimeType: "application/zip",
+          parents: ["mock-folder-sangokushi"],
+          size: 12_100_000,
+          md5Checksum: "md5-san-02",
+          modifiedTime: baseTime + 6_000,
+          trashed: false,
+        },
+        {
+          id: "p151-san-03",
+          name: "三国志 赤壁の戦い 03.cbz",
+          mimeType: "application/zip",
+          parents: ["mock-folder-sangokushi"],
+          size: 12_200_000,
+          md5Checksum: "md5-san-03",
+          modifiedTime: baseTime + 7_000,
+          trashed: false,
+        },
+        // 4) 成人向け命名（カテゴリフォルダ誤集約防止・[サークル (著者)] 維持・(原作名) 保持・イベント/無修正/特典タグ除去）
+        {
+          id: "p151-adult-01",
+          name: "(同人CG集) [サークルA (著者A)] 作品名X (原作名Y) [DL版].cbz",
+          mimeType: "application/zip",
+          parents: ["mock-folder-doujin-cg"],
+          size: 20_000_000,
+          md5Checksum: "md5-adult-01",
+          modifiedTime: baseTime + 8_000,
+          trashed: false,
+        },
+        {
+          id: "p151-adult-02",
+          name: "(C100) [サークルB (著者B)] 作品名Z (オリジナル) [無修正] 【DLsite限定特典付き】.cbz",
+          mimeType: "application/zip",
+          parents: ["mock-folder-doujin-cg"],
+          size: 21_000_000,
+          md5Checksum: "md5-adult-02",
+          modifiedTime: baseTime + 9_000,
+          trashed: false,
+        },
+      ]);
+
+      const syncResult = await services.driveSyncEngine!.sync();
+      const seriesList = await services.seriesRepo!.listActive();
+      const detailed = await Promise.all(
+        seriesList.map(async (series) => ({
+          title: series.title,
+          authors: series.authors,
+          volumes: (await services.volumesRepo!.listBySeriesId(series.id)).map(
+            (v) => ({
+              driveFileId: v.driveFileId,
+              volumeNumber: v.volumeNumber,
+              volumeLabel: v.volumeLabel,
+            }),
+          ),
+        })),
+      );
+      return { syncResult, detailed };
+    });
+
+    expect(snapshot.syncResult.mode).toBe("full");
+    expect(snapshot.syncResult.upsertedVolumes).toBe(9);
+    expect(snapshot.detailed).toHaveLength(5);
+
+    const sora = snapshot.detailed.find((s) => s.title === "そらのおとしもの");
+    expect(sora).toBeDefined();
+    expect(sora?.authors).toEqual(["水無月すう"]);
+    expect(sora?.volumes).toEqual([
+      { driveFileId: "p151-sora-01", volumeNumber: 1, volumeLabel: "第01巻" },
+      { driveFileId: "p151-sora-20", volumeNumber: 20, volumeLabel: "第20巻" },
+    ]);
+
+    const eyes = snapshot.detailed.find((s) => s.title === "3x3 Eyes");
+    expect(eyes).toBeDefined();
+    expect(eyes?.volumes).toEqual([
+      { driveFileId: "p151-3x3-01", volumeNumber: 1, volumeLabel: "第01巻" },
+      { driveFileId: "p151-3x3-02", volumeNumber: 2, volumeLabel: "第02巻" },
+    ]);
+
+    const sangokushi = snapshot.detailed.find((s) => s.title === "三国志");
+    expect(sangokushi).toBeDefined();
+    expect(sangokushi?.authors).toEqual(["横山光輝"]);
+    expect(sangokushi?.volumes).toEqual([
+      { driveFileId: "p151-san-01", volumeNumber: 1, volumeLabel: "第01巻" },
+      { driveFileId: "p151-san-02", volumeNumber: 2, volumeLabel: "第02巻" },
+      { driveFileId: "p151-san-03", volumeNumber: 3, volumeLabel: "第03巻" },
+    ]);
+
+    const adultX = snapshot.detailed.find(
+      (s) => s.title === "作品名X (原作名Y)",
+    );
+    expect(adultX).toBeDefined();
+    expect(adultX?.authors).toEqual(["サークルA (著者A)"]);
+    expect(adultX?.volumes).toEqual([
+      { driveFileId: "p151-adult-01", volumeNumber: null, volumeLabel: "単巻" },
+    ]);
+
+    const adultZ = snapshot.detailed.find((s) => s.title === "作品名Z");
+    expect(adultZ).toBeDefined();
+    expect(adultZ?.authors).toEqual(["サークルB (著者B)"]);
+    expect(adultZ?.volumes).toEqual([
+      { driveFileId: "p151-adult-02", volumeNumber: null, volumeLabel: "単巻" },
+    ]);
+
+    expect(pageErrors).toEqual([]);
+  });
+
+  test("(6) SCR-04強制フルスキャン実行時に未編集・未ロック既存巻と衝突未編集シリーズがupdatedAt非汚染で再解析・再名寄せされ、metadataLocked・手動編集済み巻が保護される (#151)", async ({
+    page,
+  }) => {
+    const pageErrors = trackPageErrors(page);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto("/");
+    await waitForServicesReady(page);
+    await resetTestDatabase(page);
+
+    await signInAndRegisterRoots(page, ["mock-folder-comics"]);
+
+    // 旧パーサーで取り込み済みの IndexedDB 状態（同一キー衝突未編集シリーズ・旧分離シリーズ・ロック済みシリーズ・手動編集済み巻）を投入
+    const seeded = await page.evaluate(async () => {
+      const services = window.__exLibrisServices!;
+      const client = services.mockDriveSyncClient!;
+      const baseTime = Date.parse("2026-12-04T09:00:00.000Z");
+
+      client.setItems([
+        {
+          id: "mock-folder-comics",
+          name: "Comics",
+          mimeType: "application/vnd.google-apps.folder",
+          parents: ["root"],
+          size: null,
+          md5Checksum: null,
+          modifiedTime: baseTime,
+          trashed: false,
+        },
+        {
+          id: "reparse-3x3-01",
+          name: "3x3_Eyes_01.cbz",
+          mimeType: "application/zip",
+          parents: ["mock-folder-comics"],
+          size: 10_000_000,
+          md5Checksum: "md5-reparse-3x3-01",
+          modifiedTime: baseTime + 1_000,
+          trashed: false,
+        },
+        {
+          id: "reparse-sora-01",
+          name: "_[水無月すう]そらのおとしもの_01 (完).cbz",
+          mimeType: "application/zip",
+          parents: ["mock-folder-comics"],
+          size: 11_000_000,
+          md5Checksum: "md5-reparse-sora-01",
+          modifiedTime: baseTime + 2_000,
+          trashed: false,
+        },
+        {
+          id: "locked-vol-01",
+          name: "ロック対象_旧表記_01.cbz",
+          mimeType: "application/zip",
+          parents: ["mock-folder-comics"],
+          size: 12_000_000,
+          md5Checksum: "md5-locked-01",
+          modifiedTime: baseTime + 3_000,
+          trashed: false,
+        },
+        {
+          id: "manual-vol-01",
+          name: "手動編集対象_旧表記_01.cbz",
+          mimeType: "application/zip",
+          parents: ["mock-folder-comics"],
+          size: 13_000_000,
+          md5Checksum: "md5-manual-01",
+          modifiedTime: baseTime + 4_000,
+          trashed: false,
+        },
+      ]);
+
+      await new Promise<void>((resolve, reject) => {
+        const req = indexedDB.open("ExLibrisDB");
+        req.onerror = () => reject(req.error);
+        req.onsuccess = () => {
+          const idb = req.result;
+          const tx = idb.transaction(["series", "volumes"], "readwrite");
+          tx.oncomplete = () => {
+            idb.close();
+            resolve();
+          };
+          tx.onerror = () => {
+            idb.close();
+            reject(tx.error);
+          };
+
+          const seriesStore = tx.objectStore("series");
+          const volumesStore = tx.objectStore("volumes");
+
+          // A) 同一キー衝突する未編集・未ロックシリーズ (3x3_Eyes, not_found -> 3x3 Eyes, pending)
+          seriesStore.put({
+            id: "series-legacy-3x3",
+            title: "3x3_Eyes",
+            titleReading: "3x3_eyes",
+            authors: [],
+            publisher: "",
+            label: "",
+            tags: [],
+            synopsis: "",
+            publicationStatus: "unknown",
+            knownTotalVolumes: null,
+            externalIds: {},
+            metadataStatus: "not_found",
+            sourceTitleKeys: ["3x3 eyes"],
+            metadataLocked: false,
+            representativeVolumeId: null,
+            readerPresetJson: null,
+            lastReadAt: null,
+            addedAt: baseTime,
+            updatedAt: baseTime,
+            deletedAt: null,
+          });
+          volumesStore.put({
+            id: "vol-legacy-3x3-01",
+            seriesId: "series-legacy-3x3",
+            volumeNumber: null,
+            volumeLabel: "旧ラベル",
+            rawFileName: "3x3_Eyes_01.cbz",
+            driveFileId: "reparse-3x3-01",
+            parentFolderId: "mock-folder-comics",
+            rootFolderId: "mock-folder-comics",
+            fileSize: 10_000_000,
+            md5Checksum: "md5-reparse-3x3-01",
+            driveModifiedTime: baseTime + 1_000,
+            coverBlob: null,
+            coverStatus: "pending",
+            coverCropMode: "auto",
+            coverPageIndex: 0,
+            coverUpdatedAt: null,
+            isTrashed: 0,
+            addedAt: baseTime + 100,
+            updatedAt: baseTime + 100,
+          });
+
+          // B) 旧表記で別シリーズになっていた未編集・未ロック巻 -> 新シリーズ "そらのおとしもの" へ再名寄せ
+          seriesStore.put({
+            id: "series-legacy-sora",
+            title: "_[水無月すう]そらのおとしもの (完)",
+            titleReading: "_[水無月すう]そらのおとしもの (完)",
+            authors: [],
+            publisher: "",
+            label: "",
+            tags: [],
+            synopsis: "",
+            publicationStatus: "unknown",
+            knownTotalVolumes: null,
+            externalIds: {},
+            metadataStatus: "not_found",
+            sourceTitleKeys: ["_[水無月すう]そらのおとしもの (完)"],
+            metadataLocked: false,
+            representativeVolumeId: null,
+            readerPresetJson: null,
+            lastReadAt: null,
+            addedAt: baseTime,
+            updatedAt: baseTime,
+            deletedAt: null,
+          });
+          volumesStore.put({
+            id: "vol-legacy-sora-01",
+            seriesId: "series-legacy-sora",
+            volumeNumber: null,
+            volumeLabel: "単巻",
+            rawFileName: "_[水無月すう]そらのおとしもの_01 (完).cbz",
+            driveFileId: "reparse-sora-01",
+            parentFolderId: "mock-folder-comics",
+            rootFolderId: "mock-folder-comics",
+            fileSize: 11_000_000,
+            md5Checksum: "md5-reparse-sora-01",
+            driveModifiedTime: baseTime + 2_000,
+            coverBlob: null,
+            coverStatus: "pending",
+            coverCropMode: "auto",
+            coverPageIndex: 0,
+            coverUpdatedAt: null,
+            isTrashed: 0,
+            addedAt: baseTime + 200,
+            updatedAt: baseTime + 200,
+          });
+
+          // C) metadataLocked: true のシリーズ（再解析・上書きから保護）
+          seriesStore.put({
+            id: "series-locked",
+            title: "ロック対象_旧表記",
+            titleReading: "ろっくたいしょう",
+            authors: ["手動ロック著者"],
+            publisher: "",
+            label: "",
+            tags: [],
+            synopsis: "",
+            publicationStatus: "unknown",
+            knownTotalVolumes: null,
+            externalIds: {},
+            metadataStatus: "not_found",
+            sourceTitleKeys: ["ロック対象 旧表記"],
+            metadataLocked: true,
+            representativeVolumeId: null,
+            readerPresetJson: null,
+            lastReadAt: null,
+            addedAt: baseTime,
+            updatedAt: baseTime,
+            deletedAt: null,
+          });
+          volumesStore.put({
+            id: "vol-locked-01",
+            seriesId: "series-locked",
+            volumeNumber: null,
+            volumeLabel: "ロック保護ラベル",
+            rawFileName: "ロック対象_旧表記_01.cbz",
+            driveFileId: "locked-vol-01",
+            parentFolderId: "mock-folder-comics",
+            rootFolderId: "mock-folder-comics",
+            fileSize: 12_000_000,
+            md5Checksum: "md5-locked-01",
+            driveModifiedTime: baseTime + 3_000,
+            coverBlob: null,
+            coverStatus: "pending",
+            coverCropMode: "auto",
+            coverPageIndex: 0,
+            coverUpdatedAt: null,
+            isTrashed: 0,
+            addedAt: baseTime + 300,
+            updatedAt: baseTime + 300,
+          });
+
+          // D) 手動編集済み巻 (updatedAt > addedAt)（再解析から保護）
+          seriesStore.put({
+            id: "series-manual",
+            title: "手動編集対象_旧表記",
+            titleReading: "しゅどうへんしゅう",
+            authors: [],
+            publisher: "",
+            label: "",
+            tags: [],
+            synopsis: "",
+            publicationStatus: "unknown",
+            knownTotalVolumes: null,
+            externalIds: {},
+            metadataStatus: "not_found",
+            sourceTitleKeys: ["手動編集対象_別キー"],
+            metadataLocked: false,
+            representativeVolumeId: null,
+            readerPresetJson: null,
+            lastReadAt: null,
+            addedAt: baseTime,
+            updatedAt: baseTime,
+            deletedAt: null,
+          });
+          volumesStore.put({
+            id: "vol-manual-01",
+            seriesId: "series-manual",
+            volumeNumber: 99,
+            volumeLabel: "手動カスタム巻ラベル",
+            rawFileName: "手動編集対象_旧表記_01.cbz",
+            driveFileId: "manual-vol-01",
+            parentFolderId: "mock-folder-comics",
+            rootFolderId: "mock-folder-comics",
+            fileSize: 13_000_000,
+            md5Checksum: "md5-manual-01",
+            driveModifiedTime: baseTime + 4_000,
+            coverBlob: null,
+            coverStatus: "pending",
+            coverCropMode: "auto",
+            coverPageIndex: 0,
+            coverUpdatedAt: null,
+            isTrashed: 0,
+            addedAt: baseTime + 400,
+            updatedAt: baseTime + 999,
+          });
+        };
+      });
+
+      return { baseTime };
+    });
+
+    // SCR-04「強制フルスキャン」ボタンを押下して forceFullScan: true を実行
+    await page.getByTestId("settings-sync-full-button").click();
+    await expect(page.getByTestId("settings-sync-status-badge")).toHaveText(
+      "同期完了",
+      { timeout: 15_000 },
+    );
+
+    const afterForceScan = await page.evaluate(async () => {
+      const services = window.__exLibrisServices!;
+      const series3x3 = await services.seriesRepo!.getById("series-legacy-3x3");
+      const vol3x3 =
+        await services.volumesRepo!.getByDriveFileId("reparse-3x3-01");
+
+      const volSora =
+        await services.volumesRepo!.getByDriveFileId("reparse-sora-01");
+      const seriesSoraNew = volSora
+        ? await services.seriesRepo!.getById(volSora.seriesId)
+        : null;
+      const legacySoraVolumes =
+        await services.volumesRepo!.listBySeriesId("series-legacy-sora");
+
+      const seriesLocked = await services.seriesRepo!.getById("series-locked");
+      const volLocked =
+        await services.volumesRepo!.getByDriveFileId("locked-vol-01");
+
+      const seriesManual = await services.seriesRepo!.getById("series-manual");
+      const volManual =
+        await services.volumesRepo!.getByDriveFileId("manual-vol-01");
+
+      return {
+        series3x3,
+        vol3x3,
+        volSora,
+        seriesSoraNew,
+        legacySoraVolumes,
+        seriesLocked,
+        volLocked,
+        seriesManual,
+        volManual,
+      };
+    });
+
+    // A) 同一キー衝突未編集シリーズ: 3x3_Eyes -> 3x3 Eyes、not_found -> pending、updatedAt 非汚染
+    expect(afterForceScan.series3x3?.title).toBe("3x3 Eyes");
+    expect(afterForceScan.series3x3?.titleReading).toBe("3x3 eyes");
+    expect(afterForceScan.series3x3?.metadataStatus).toBe("pending");
+    expect(afterForceScan.series3x3?.updatedAt).toBe(seeded.baseTime);
+    expect(afterForceScan.vol3x3?.seriesId).toBe("series-legacy-3x3");
+    expect(afterForceScan.vol3x3?.volumeNumber).toBe(1);
+    expect(afterForceScan.vol3x3?.volumeLabel).toBe("第01巻");
+    expect(afterForceScan.vol3x3?.updatedAt).toBe(seeded.baseTime + 100);
+
+    // B) 未編集・未ロック既存巻の再名寄せ: 新シリーズ "そらのおとしもの" へ移動・updatedAt 非汚染・旧シリーズ 0 巻化
+    expect(afterForceScan.seriesSoraNew?.id).not.toBe("series-legacy-sora");
+    expect(afterForceScan.seriesSoraNew?.title).toBe("そらのおとしもの");
+    expect(afterForceScan.seriesSoraNew?.authors).toEqual(["水無月すう"]);
+    expect(afterForceScan.volSora?.volumeNumber).toBe(1);
+    expect(afterForceScan.volSora?.volumeLabel).toBe("第01巻");
+    expect(afterForceScan.volSora?.updatedAt).toBe(seeded.baseTime + 200);
+    expect(afterForceScan.legacySoraVolumes).toHaveLength(0);
+
+    // C) metadataLocked: true のシリーズと所属巻は保護される
+    expect(afterForceScan.seriesLocked?.title).toBe("ロック対象_旧表記");
+    expect(afterForceScan.seriesLocked?.metadataStatus).toBe("not_found");
+    expect(afterForceScan.seriesLocked?.updatedAt).toBe(seeded.baseTime);
+    expect(afterForceScan.volLocked?.seriesId).toBe("series-locked");
+    expect(afterForceScan.volLocked?.volumeLabel).toBe("ロック保護ラベル");
+    expect(afterForceScan.volLocked?.updatedAt).toBe(seeded.baseTime + 300);
+
+    // D) 手動編集済み巻 (updatedAt > addedAt) は再解析されず保護される
+    expect(afterForceScan.seriesManual?.title).toBe("手動編集対象_旧表記");
+    expect(afterForceScan.volManual?.seriesId).toBe("series-manual");
+    expect(afterForceScan.volManual?.volumeNumber).toBe(99);
+    expect(afterForceScan.volManual?.volumeLabel).toBe("手動カスタム巻ラベル");
+    expect(afterForceScan.volManual?.updatedAt).toBe(seeded.baseTime + 999);
+
+    expect(pageErrors).toEqual([]);
+  });
 });

@@ -1876,4 +1876,167 @@ test.describe("SCN-07: 書誌自動名寄せ・SCR-02候補再検索/手動編�
 
     expect(pageErrors).toEqual([]);
   });
+
+  test("(7) 副題付きタイトル自動補完の副題除去フォールバック（ASCII 1文字縮退抑止含む）および SCR-02 手動検索の副題除去自動再検索 (#151)", async ({
+    page,
+  }) => {
+    test.setTimeout(60_000);
+    const pageErrors = trackPageErrors(page);
+    const baseTime = Date.parse("2026-12-04T09:00:00.000Z");
+
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto("/");
+    await waitForServicesReady(page);
+    await resetTestDatabase(page);
+
+    await signInAndRegisterRoots(page, ["mock-folder-comics"]);
+    await seedCleanDriveFiles(page, [
+      {
+        id: "subfb-kingdom-vol1",
+        name: "[原泰久] キングダム -KINGDOM- 第01巻.cbz",
+        parents: ["mock-folder-comics"],
+        size: 10_000,
+        md5Checksum: "md5-subfb-kingdom-1",
+        modifiedTime: baseTime + 1_000,
+      },
+      {
+        id: "subfb-xmen-vol1",
+        name: "[Stan Lee] X-MEN 第01巻.cbz",
+        parents: ["mock-folder-comics"],
+        size: 11_000,
+        md5Checksum: "md5-subfb-xmen-1",
+        modifiedTime: baseTime + 2_000,
+      },
+    ]);
+
+    // まず autoRun OFF のまま Drive 同期し、初期 updatedAt を記録
+    await page.getByTestId("settings-sync-incremental-button").click();
+    await expect(page.getByTestId("settings-sync-status-badge")).toHaveText(
+      "同期完了",
+    );
+
+    const preSeriesList = await readAllActiveSeries(page);
+    expect(preSeriesList).toHaveLength(2);
+    const preKingdom = preSeriesList.find(
+      (s) => s.title === "キングダム -KINGDOM-",
+    )!;
+    const preXmen = preSeriesList.find((s) => s.title === "X-MEN")!;
+    expect(preKingdom).toBeDefined();
+    expect(preXmen).toBeDefined();
+
+    // 初回副題付きクエリは 0 件、副題除去クエリ「キングダム」のみ NDL 応答を返すカタログを登録
+    await installMockMetadataCatalog(page, {
+      "キングダム -KINGDOM-": {},
+      キングダム: {
+        ndlXml: buildNdlXml({
+          bibId: "ndl-kingdom-001",
+          title: "キングダム",
+          titleTranscription: "キングダム",
+          creators: ["原, 泰久 著"],
+          publisher: "集英社",
+          seriesTitle: "ヤングジャンプ・コミックス",
+        }),
+      },
+      "X-MEN": {},
+    });
+
+    await setMetadataEnrichmentAutoRun(page, true);
+
+    // キングダムは副題除去フォールバックで resolved、X-MEN は ASCII 1 文字縮退抑止でフォールバックせず not_found へ収束
+    await expect(
+      page.getByTestId("settings-metadata-enrichment-status-badge"),
+    ).toHaveText("該当なしあり", { timeout: 25_000 });
+    await expect(
+      page.getByTestId("settings-metadata-enrichment-counts"),
+    ).toContainText("取得済み 1 / 2 作品");
+    await expect(
+      page.getByTestId("settings-metadata-enrichment-counts"),
+    ).toContainText("該当なし 1 作品");
+
+    const postAutoSeriesList = await readAllActiveSeries(page);
+    const postKingdom = postAutoSeriesList.find((s) => s.id === preKingdom.id)!;
+    const postXmen = postAutoSeriesList.find((s) => s.id === preXmen.id)!;
+
+    expect(postKingdom.metadataStatus).toBe("resolved");
+    expect(postKingdom.title).toBe("キングダム -KINGDOM-");
+    expect(postKingdom.updatedAt).toBe(preKingdom.updatedAt);
+    expect(postKingdom.titleReading).toBe("きんぐだむ");
+    expect(postKingdom.publisher).toBe("集英社");
+    expect(postKingdom.label).toBe("ヤングジャンプ・コミックス");
+    expect(postKingdom.externalIds).toEqual({ ndlId: "ndl-kingdom-001" });
+
+    expect(postXmen.metadataStatus).toBe("not_found");
+    expect(postXmen.updatedAt).toBe(preXmen.updatedAt);
+
+    // NDL リクエスト履歴: キングダムは初回+副題除去の2回、X-MEN は初回1回のみで "X" への縮退フォールバックが発生していないこと
+    const autoNdlTitles = await page.evaluate(() =>
+      (window.__exLibrisServices?.mockMetadataHttpClient?.getRequests() ?? [])
+        .filter((r) => r.url.includes("ndlsearch.ndl.go.jp/api/opensearch"))
+        .map((r) => new URL(r.url).searchParams.get("title") ?? ""),
+    );
+    expect(autoNdlTitles).toContain("キングダム -KINGDOM-");
+    expect(autoNdlTitles).toContain("キングダム");
+    expect(autoNdlTitles).toContain("X-MEN");
+    expect(autoNdlTitles).not.toContain("X");
+
+    // B) SCR-02 手動「書誌を再検索」モーダルでの副題除去自動再検索
+    await page.getByTestId("settings-back-button").click();
+    await expect(page).toHaveURL(/\/$/);
+    await enterWingFromEntrance(page);
+    await openDetailFromShelfTile(
+      page,
+      page
+        .getByTestId("shelf-book-tile")
+        .filter({ hasText: "キングダム -KINGDOM-" }),
+    );
+    await expect(page).toHaveURL(new RegExp(`/series/${preKingdom.id}$`));
+
+    await installMockMetadataCatalog(page, {
+      "進撃の巨人 -Attack on Titan-": {},
+      進撃の巨人: {
+        ndlXml: buildNdlXml({
+          bibId: "ndl-aot-001",
+          title: "進撃の巨人",
+          titleTranscription: "シンゲキ ノ キョジン",
+          creators: ["諫山, 創 著"],
+          publisher: "講談社",
+          seriesTitle: "講談社コミックス",
+        }),
+        googleBooksJson: buildGoogleBooksJson({
+          id: "gb-aot-001",
+          title: "進撃の巨人",
+          authors: ["諫山創"],
+          publisher: "講談社",
+          descriptionHtml: "<p>巨人が支配する世界を描く物語。</p>",
+        }),
+      },
+    });
+
+    await page.getByTestId("series-open-metadata-search-button").click();
+    await expect(page.getByTestId("metadata-search-modal")).toBeVisible();
+
+    await page
+      .getByTestId("metadata-search-title-input")
+      .fill("進撃の巨人 -Attack on Titan-");
+    await page.getByTestId("metadata-search-author-input").fill("諫山創");
+    await page.getByTestId("metadata-search-submit-button").click();
+
+    const candidateItem = page.getByTestId("metadata-search-candidate-item");
+    await expect(candidateItem).toHaveCount(1, { timeout: 25_000 });
+    await expect(candidateItem).toContainText("進撃の巨人");
+    await expect(candidateItem).toContainText("NDL");
+    await expect(candidateItem).toContainText("Google Books");
+    await expect(candidateItem).toContainText("講談社");
+
+    // 手動検索でも初回副題付きクエリ 0 件の後に副題除去クエリ「進撃の巨人」が発行されたことを検証
+    const manualNdlTitles = await page.evaluate(() =>
+      (window.__exLibrisServices?.mockMetadataHttpClient?.getRequests() ?? [])
+        .filter((r) => r.url.includes("ndlsearch.ndl.go.jp/api/opensearch"))
+        .map((r) => new URL(r.url).searchParams.get("title") ?? ""),
+    );
+    expect(manualNdlTitles).toContain("進撃の巨人 -Attack on Titan-");
+    expect(manualNdlTitles).toContain("進撃の巨人");
+
+    expect(pageErrors).toEqual([]);
+  });
 });
