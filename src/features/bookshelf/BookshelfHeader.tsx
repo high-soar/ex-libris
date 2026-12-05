@@ -1,5 +1,5 @@
 import type { ReactNode, RefObject } from "react";
-import { APP_NAME, APP_VERSION } from "../../shared/constants/app";
+import { APP_NAME } from "../../shared/constants/app";
 
 export interface BookshelfHeaderProps {
   readonly showEntranceButton?: boolean;
@@ -74,13 +74,17 @@ export function BookshelfHeader({
 
   return (
     <header
-      style={{ paddingTop: "calc(1rem + env(safe-area-inset-top, 0px))" }}
-      className="flex flex-wrap items-center justify-between gap-2.5 border-b border-slate-800/80 bg-slate-950/90 px-4 py-4 backdrop-blur-sm sm:gap-4 sm:px-6"
+      style={{
+        paddingTop:
+          "calc(var(--bookshelf-header-py, 0.625rem) + env(safe-area-inset-top, 0px))",
+        paddingBottom: "var(--bookshelf-header-py, 0.625rem)",
+      }}
+      className="bookshelf-header flex flex-nowrap items-center justify-between gap-2 border-b border-slate-800/80 bg-slate-950/90 px-3 backdrop-blur-sm sm:gap-4 sm:px-6"
     >
-      <div className="flex items-center gap-2.5">
+      <div className="flex min-w-0 items-center gap-2 sm:gap-2.5">
         <span
           aria-hidden="true"
-          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-[#f6d59e]/75 text-xs font-extrabold tracking-tight text-[#161007] shadow-sm"
+          className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg border border-[#f6d59e]/75 text-xs font-extrabold tracking-tight text-[#161007] shadow-sm sm:h-7 sm:w-7"
           style={{
             background:
               "linear-gradient(135deg, #e7bc7c 0%, #b67d39 48%, #8f5e24 100%)",
@@ -88,23 +92,19 @@ export function BookshelfHeader({
         >
           Ex
         </span>
-        <h1 className="text-lg font-bold tracking-tight text-slate-100 sm:text-xl">
+        <h1 className="whitespace-nowrap text-base font-bold tracking-tight text-slate-100 sm:text-xl">
           {APP_NAME}
         </h1>
-        <span
-          data-testid="app-version"
-          className="rounded-full border border-[#d9a05b]/35 bg-[#d9a05b]/15 px-2 py-0.5 font-mono text-[11px] font-medium text-amber-200"
-        >
-          v{APP_VERSION}
-        </span>
       </div>
-      <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+      <div className="flex shrink-0 items-center gap-1 sm:gap-2">
         {showEntranceButton && (
           <button
             type="button"
             data-testid="header-entrance-button"
+            aria-label="エントランスへ戻る"
+            title="エントランス"
             onClick={onReturnToEntrance}
-            className="inline-flex items-center gap-1 touch-manipulation rounded-lg border border-[#d9a05b]/45 bg-[#d9a05b]/15 px-2.5 py-1.5 text-xs font-semibold text-amber-200 transition-colors hover:border-[#d9a05b]/80 hover:bg-[#d9a05b]/25"
+            className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap touch-manipulation rounded-lg border border-[#d9a05b]/45 bg-[#d9a05b]/15 px-2 py-1.5 text-[11px] font-semibold text-amber-200 transition-colors hover:border-[#d9a05b]/80 hover:bg-[#d9a05b]/25 sm:px-2.5 sm:text-xs"
           >
             <span aria-hidden="true">⌂</span>
             <span>エントランス</span>
@@ -115,42 +115,49 @@ export function BookshelfHeader({
           type="button"
           data-testid="header-search-button"
           aria-label="蔵書を検索"
+          title="検索"
           disabled={!canSearch}
           onClick={onOpenSearch}
-          className={`inline-flex items-center gap-1.5 touch-manipulation rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-40 sm:px-3 ${
+          className={`relative inline-flex shrink-0 items-center gap-1.5 touch-manipulation rounded-lg border px-2 py-1.5 text-xs font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-40 sm:px-3 ${
             hasActiveFilter
               ? "border-amber-400/70 bg-amber-500/20 text-amber-200 hover:bg-amber-500/30"
               : "border-slate-700 bg-slate-900/90 text-slate-200 hover:bg-slate-800"
           }`}
         >
           <SearchIcon />
-          <span>検索</span>
+          <span className="hidden sm:inline">検索</span>
           {hasActiveFilter && (
             <span
               data-testid="header-search-active-indicator"
               aria-hidden="true"
-              className="h-2 w-2 rounded-full bg-amber-400"
+              className="absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full bg-amber-400 sm:static"
             />
           )}
         </button>
         <button
           type="button"
           data-testid="header-sync-drive-button"
+          aria-label={isSyncing ? "同期中..." : "Google Drive と同期"}
+          title={isSyncing ? "同期中..." : "同期"}
           disabled={isSyncDisabled}
           onClick={onSyncDrive}
-          className="inline-flex items-center gap-1.5 touch-manipulation rounded-lg border border-indigo-400/50 bg-indigo-500/20 px-2.5 py-1.5 text-xs font-semibold text-indigo-200 transition-colors hover:bg-indigo-500/30 disabled:cursor-not-allowed disabled:opacity-40 sm:px-3"
+          className="inline-flex shrink-0 items-center gap-1.5 touch-manipulation rounded-lg border border-indigo-400/50 bg-indigo-500/20 px-2 py-1.5 text-xs font-semibold text-indigo-200 transition-colors hover:bg-indigo-500/30 disabled:cursor-not-allowed disabled:opacity-40 sm:px-3"
         >
           {isSyncing ? <SyncSpinner /> : <span aria-hidden="true">↻</span>}
-          <span>{isSyncing ? "同期中..." : "同期"}</span>
+          <span className="hidden sm:inline">
+            {isSyncing ? "同期中..." : "同期"}
+          </span>
         </button>
         <button
           type="button"
           data-testid="header-settings-button"
+          aria-label="設定を開く"
+          title="設定"
           onClick={onOpenSettings}
-          className="inline-flex items-center gap-1 touch-manipulation rounded-lg border border-slate-700 bg-slate-900/90 px-2.5 py-1.5 text-xs font-medium text-slate-200 transition-colors hover:bg-slate-800 sm:px-3"
+          className="inline-flex shrink-0 items-center gap-1 touch-manipulation rounded-lg border border-slate-700 bg-slate-900/90 px-2 py-1.5 text-xs font-medium text-slate-200 transition-colors hover:bg-slate-800 sm:px-3"
         >
           <span aria-hidden="true">⚙</span>
-          <span>設定</span>
+          <span className="hidden sm:inline">設定</span>
         </button>
       </div>
     </header>

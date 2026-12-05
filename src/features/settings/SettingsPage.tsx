@@ -38,6 +38,7 @@ import type {
   DriveSyncRootRecord,
   UpdateWingSettingsInput,
 } from "../../storage/types";
+import { AppInfoSection } from "./AppInfoSection";
 import { CoverExtractionSection } from "./CoverExtractionSection";
 import { DiagnosticsSection } from "./DiagnosticsSection";
 import { DriveFolderPickerModal } from "./DriveFolderPickerModal";
@@ -1415,6 +1416,7 @@ export function SettingsPage({
             onCopyDiagnostics={handleCopyDiagnostics}
             onClearDiagnostics={handleClearDiagnostics}
           />
+          <AppInfoSection />
         </main>
       </div>
 
