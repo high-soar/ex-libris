@@ -1482,4 +1482,91 @@ test.describe("SCN-12: 木製棚板平置き＆レスポンシブ列数・本引
     expect(pageErrors).toEqual([]);
     expect(consoleErrors).toEqual([]);
   });
+
+  test("(4) スマホ横向き狭高(844×390/667×375)で1段目に5タイル(5列)描画され、縦画面(375×667)へ戻すと3タイル(3列)へ追従復帰すること (AC-BS-32, AC-BS-37 / HO-23)", async ({
+    page,
+  }) => {
+    const pageErrors = trackPageErrors(page);
+    const consoleErrors = trackConsoleErrors(page);
+    await page.setViewportSize({ width: 375, height: 667 });
+    await page.emulateMedia({ reducedMotion: "reduce" });
+
+    await page.goto("/");
+    await waitForServicesReady(page);
+    await resetTestDatabase(page);
+
+    const now = 1_760_000_000_000;
+    const seriesList: SeriesRecord[] = [];
+    const volumeList: VolumeRecord[] = [];
+    for (let i = 1; i <= 7; i += 1) {
+      const padded = String(i).padStart(2, "0");
+      const seriesId = `s-land5-${padded}`;
+      seriesList.push(
+        makeSeries(seriesId, `横向き5列作品 ${padded}`, {
+          titleReading: `よこむきごれつさくひん ${padded}`,
+          tags: ["ファンタジー"],
+          lastReadAt: now + (20 - i) * 1_000,
+        }),
+      );
+      volumeList.push(
+        makeVolume(`v-land5-${padded}`, seriesId, "root-land5", 1),
+      );
+    }
+
+    await seedIndexedDbCatalog(page, {
+      roots: [
+        makeRoot("root-land5", "Land5Wing", {
+          displayName: "横向き5列書庫",
+          iconPreset: "manga",
+          themePreset: "amber",
+        }),
+      ],
+      series: seriesList,
+      volumes: volumeList,
+    });
+
+    await page.reload();
+    await waitForServicesReady(page);
+    await enterWingFromEntrance(page, "root-land5");
+
+    const readTierZeroInfo = async (): Promise<{
+      readonly columns: number;
+      readonly tileCount: number;
+    }> =>
+      page.evaluate(() => {
+        const tier0 = document.querySelector<HTMLElement>(
+          '[data-testid="shelf-tier"][data-tier-index="0"]',
+        );
+        if (!tier0) {
+          return { columns: 0, tileCount: 0 };
+        }
+        const grid = tier0.firstElementChild as HTMLElement | null;
+        const rawCols = grid ? getComputedStyle(grid).gridTemplateColumns : "";
+        const columns =
+          rawCols.trim().length > 0 ? rawCols.trim().split(/\s+/).length : 0;
+        const tileCount = tier0.querySelectorAll(
+          '[data-testid="shelf-book-tile"]',
+        ).length;
+        return { columns, tileCount };
+      });
+
+    // 初期縦画面 (375×667): 1段目に 3 タイル（3 列）
+    await expect(page.getByTestId("virtual-book-shelf")).toBeVisible();
+    await expect.poll(readTierZeroInfo).toEqual({ columns: 3, tileCount: 3 });
+
+    // スマホ横向き (844×390): 1段目に 5 タイル（5 列）
+    await page.setViewportSize({ width: 844, height: 390 });
+    await expect.poll(readTierZeroInfo).toEqual({ columns: 5, tileCount: 5 });
+
+    // スマホ横向き (667×375): 1段目に 5 タイル（5 列）
+    await page.setViewportSize({ width: 667, height: 375 });
+    await expect.poll(readTierZeroInfo).toEqual({ columns: 5, tileCount: 5 });
+
+    // 縦画面 (375×667) へ復帰: 1段目に 3 タイル（3 列）
+    await page.setViewportSize({ width: 375, height: 667 });
+    await expect.poll(readTierZeroInfo).toEqual({ columns: 3, tileCount: 3 });
+
+    expect(pageErrors).toEqual([]);
+    expect(consoleErrors).toEqual([]);
+  });
 });

@@ -2,7 +2,7 @@
 type: spec-delta
 title: "Issue #223 差分仕様: トップヘッダー1行省スペース化（バージョン設定集約）＆ スマホ横向き3D書架最適化（HO-23）"
 description: "全画面ヘッダーからのバージョンバッジ撤去とSCR-04最下部「アプリ情報」カード（AppInfoSection）への集約、3画面ヘッダー上下余白統一（0.625rem）、SCR-01ヘッダーの360〜375px 1行コンパクト化、およびスマホ横向き狭高時（@media (orientation: landscape) and (max-height: 500px)）の館内3D書架縦クローム圧縮・LibraryNeighborNavBar非表示・作品5列化（HO-23解消）を定義する差分仕様"
-status: "Review (#223)"
+status: "Completed (Archived)"
 updated: "2026-12-05"
 issue: "#223"
 tags:
@@ -39,6 +39,7 @@ related_tests:
   - src/features/bookshelf/LibraryQuickRail.test.tsx
   - src/shared/bookshelf/virtualShelfMath.test.ts
   - src/features/series-detail/SeriesDetailHeader.test.tsx
+  - src/features/settings/AppInfoSection.test.tsx
   - src/features/settings/SettingsHeader.test.tsx
   - src/features/settings/SettingsPage.test.tsx
   - test/vrt/vrt.spec.ts
@@ -86,12 +87,12 @@ related_tests:
 |   種別   | 正本ファイル                                                                                 | 変更概要                                                                                                                                                                                                                      |
 | :------: | :------------------------------------------------------------------------------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **新規** | [issue-223-header-compact-and-landscape-3d.md](issue-223-header-compact-and-landscape-3d.md) | 本差分仕様（Step 1 合意事項・差分設計・テスト計画・Sub-issue 分割・`HO-23` 区分 A 実機検証計画）                                                                                                                              |
-| **更新** | [bookshelf.md](../features/bookshelf.md)                                                     | §1.2 `BookshelfHeader`（バージョン撤去・`0.625rem` 縦余白・`--bookshelf-header-py`・`< sm` アイコン主体 1 行化）、§1.4.2 スマホ横向きコンパクトモード（`HO-23`）＆ 5 列化、§3 責務更新、`AC-BS-05`/`32` 更新・`AC-BS-37` 新設 |
-| **更新** | [series-detail.md](../features/series-detail.md)                                             | §1.1〜1.2 `SeriesDetailHeader` バージョンバッジ撤去・上下パディング `0.625rem` 統一、§3 責務更新                                                                                                                              |
-| **更新** | [settings.md](../features/settings.md)                                                       | §1.1〜1.2 `SettingsHeader` バージョンバッジ撤去・上下パディング `0.625rem` 統一、§1.9 `AppInfoSection`（セクション⑦「アプリ情報」）新設、§3 責務・親子分離更新、`AC-ST-13` 新設                                               |
-| **更新** | [screen-transitions.md](../screen-transitions.md)                                            | §2 `SCR-01`/`SCR-02`/`SCR-04` の `#223` 記述を確定仕様へ同期、§5 `SCN-01`/`SCN-03`/`SCN-11`/`SCN-12` の検証内容・対応 `AC` を更新                                                                                             |
-| **更新** | [requirements.md](../requirements.md)                                                        | §4 機能カタログ・§5 `v0.5` ロードマップの `#223` 記述を「全画面ヘッダー撤去・`SCR-04` 最下部アプリ情報カード集約・横向き 3D 書架最適化＆5 列化」へ最新化                                                                      |
-| **更新** | [bug-and-handover-log.md](../../quality/bug-and-handover-log.md)                             | `HO-23` の完了ゲートを `v0.5 Milestone 完了前` → **`親 Issue #223 完了前`**（区分 A）へ同期し、実機検証 3 観点を明記                                                                                                          |
+| **更新** | [bookshelf.md](../../features/bookshelf.md)                                                  | §1.2 `BookshelfHeader`（バージョン撤去・`0.625rem` 縦余白・`--bookshelf-header-py`・`< sm` アイコン主体 1 行化）、§1.4.2 スマホ横向きコンパクトモード（`HO-23`）＆ 5 列化、§3 責務更新、`AC-BS-05`/`32` 更新・`AC-BS-37` 新設 |
+| **更新** | [series-detail.md](../../features/series-detail.md)                                          | §1.1〜1.2 `SeriesDetailHeader` バージョンバッジ撤去・上下パディング `0.625rem` 統一、§3 責務更新                                                                                                                              |
+| **更新** | [settings.md](../../features/settings.md)                                                    | §1.1〜1.2 `SettingsHeader` バージョンバッジ撤去・上下パディング `0.625rem` 統一、§1.9 `AppInfoSection`（セクション⑦「アプリ情報」）新設、§3 責務・親子分離更新、`AC-ST-13` 新設                                               |
+| **更新** | [screen-transitions.md](../../screen-transitions.md)                                         | §2 `SCR-01`/`SCR-02`/`SCR-04` の `#223` 記述を確定仕様へ同期、§5 `SCN-01`/`SCN-03`/`SCN-11`/`SCN-12` の検証内容・対応 `AC` を更新                                                                                             |
+| **更新** | [requirements.md](../../requirements.md)                                                     | §4 機能カタログ・§5 `v0.5` ロードマップの `#223` 記述を「全画面ヘッダー撤去・`SCR-04` 最下部アプリ情報カード集約・横向き 3D 書架最適化＆5 列化」へ最新化                                                                      |
+| **更新** | [bug-and-handover-log.md](../../../quality/bug-and-handover-log.md)                          | `HO-23` の完了ゲートを `v0.5 Milestone 完了前` → **`親 Issue #223 完了前`**（区分 A）へ同期し、実機検証 3 観点を明記                                                                                                          |
 
 ---
 
@@ -199,7 +200,7 @@ related_tests:
 
 ### 5.1 Android 実機検証の実施判断（区分 A：親 Issue `#223` 完了前に実施 / `HO-23`）
 
-- [workflow.md §2.2](../../guidelines/workflow.md#22-android-実機検証の実施判断基準と試験項目表フォーマット) の基準（実機確認観点 3 項目以上、かつ `v0.4` Android 実機フィードバック由来の縦横画面レイアウト最適化）に基づき、**区分 A（親 Issue `#223` 完了前 / `HO-23`）** とする。
+- [workflow.md §2.2](../../../guidelines/workflow.md#22-android-実機検証の実施判断基準と試験項目表フォーマット) の基準（実機確認観点 3 項目以上、かつ `v0.4` Android 実機フィードバック由来の縦横画面レイアウト最適化）に基づき、**区分 A（親 Issue `#223` 完了前 / `HO-23`）** とする。
 - Step 4 最終 IT PR（`Closes #223`）が Gate 1〜6 を通過した直後に `build-android.yml`（`debug`）を起動・展開して Google Drive `app-debug.apk`（`app-release.apk` とは分離）へ自動配置し、以下 3 観点を実機確認する：
   1. **縦画面 Edge-to-Edge セーフエリア ＆ 1 行ヘッダー・設定最下部バージョン**: `SCR-01` ヘッダーが 1 行でステータスバー非重複・`⌂ エントランス`＋アイコン 3 ボタン（同期中スピナー・フィルタ適用角バッジ含む）が崩れず操作でき、`SCR-02`・`SCR-04` ヘッダーも 1 行コンパクト化され、`SCR-04` 最下部「アプリ情報」カードで `vX.Y.Z` を確認できること。
   2. **スマホ横向きランドスケープ時の館内 3D 書架高さ配分・5 列表示・操作性（`HO-23`）**: 横向き回転時に `LibraryNeighborNavBar` が非表示・上下クロームが極薄化され、木製棚板 5 列表示で 1 段丸ごと＋次段が見渡せ、横スワイプ・側面タップ・下部クイックレールが快適に動作すること。
