@@ -2,8 +2,8 @@
 type: spec-db-schema
 title: "Dexie.js（IndexedDB）ローカルDBスキーマ・インデックス定義"
 description: "仮想本棚、指定ルートフォルダ同期、ZIP目次キャッシュ、ローカル一時ZIP共用レジューム、および appDataFolder LWW 端末間同期を支える全9テーブル定義の正本"
-status: "Review (#224)"
-updated: "2026-12-05"
+status: "Approved"
+updated: "2026-12-06"
 tags:
   [database, dexie, indexeddb, schema, bookshelf, lww-sync, reading-progress]
 related_specs:
@@ -167,26 +167,28 @@ erDiagram
   - レコード妥当性条件：`totalPageCount` が 1 以上の `Number.isSafeInteger`、`currentPageIndex` が `0 <= currentPageIndex < totalPageCount` の `Number.isSafeInteger`、`lastReadAt` / `updatedAt` が有限数（`Number.isFinite`）、`readStatus` が `'unread' | 'reading' | 'completed'`、`spreadPageOffset` が `0 | 1`、かつ `targetKey` が `local:*` の場合は `parseLocalProgressTargetKey(targetKey) !== null && volumeId === null`、`vol:${id}` の場合は `id.length > 0 && volumeId === id` を満たすこと。`get(targetKey)` 時に不整合レコードを検出した場合は即時削除して `null` を返す。
   - リーダー閲覧中の保存時は、見開き第 2 スロット（`currentPageIndex + 1`）は `currentPageIndex` と `currentPageIndex + 1` の双方が `knownDimensions` 上で非横長（`width <= height`）と寸法確定している場合のみ表示済みとみなし（寸法未確定の `moveToPage` 直後やデコード完了前離脱時は `currentPageIndex` 単独基準）、確定表示最大ページ `confirmedMaxDisplayedPageIndex >= totalPageCount - 1` であれば `'completed'`、それより手前であれば `'reading'` として記録する。再オープン時はステータスにかかわらず保存済み `currentPageIndex`（実ページ数でクランプ）と `spreadPageOffset`（1 ページ本 `pageCount <= 1` 時は `0` へ正規化）から忠実にレジュームする。
 
-### 3.4 `driveSyncRoots`（Google Drive 同期対象ルートフォルダ・館メタ設定 / `v0.2`〜`v0.4`）
+### 3.4 `driveSyncRoots`（Google Drive 同期対象ルートフォルダ・館メタ設定 / `v0.2`〜`v0.5`）
 
-| カラム名               | 型                                                             | Indexed | 説明                                                                                                             |
-| :--------------------- | :------------------------------------------------------------- | :-----: | :--------------------------------------------------------------------------------------------------------------- |
-| `folderId`             | `string`                                                       | **PK**  | Google Drive フォルダの不変 `fileId`                                                                             |
-| `folderName`           | `string`                                                       |    -    | Drive 上の実フォルダ名（例: `"Comics"`, `"自炊マンガ"`）                                                         |
-| `displayName`          | `string \| null`                                               |    -    | 館カスタム表示名（`v0.4 [1/3]`〜：前後トリム後 1〜30 文字、`null` 未設定時は `folderName` へ自動フォールバック） |
-| `iconPreset`           | `'manga' \| 'novel' \| 'art' \| 'archive' \| 'hall' \| 'star'` |    -    | 館アイコンプリセット（`v0.4 [1/3]`〜：既定 `'manga'`［`📚`］）                                                   |
-| `themePreset`          | `'amber' \| 'emerald' \| 'sapphire' \| 'rose' \| 'violet'`     |    -    | 館照明カラープリセット（`v0.4 [1/3]`〜：既定 `'amber'`［`#d9a05b`］）                                            |
-| `enabled`              | `0 \| 1`                                                       |   Yes   | 同期有効フラグ（IndexedDB 複合検索互換のため数値 `0 \| 1` に厳密統一）                                           |
-| `metadataFetchEnabled` | `0 \| 1`                                                       |   Yes   | 公開書誌 API 自動連携フラグ（`v0.3 [1/4]`〜：`1` = ON［既定］、`0` = OFF［CG・画集等除外］）                     |
-| `addedAt`              | `number`                                                       |    -    | 登録日時（UNIX ms）                                                                                              |
-| `updatedAt`            | `number`                                                       |   Yes   | ユーザー設定更新日時（UNIX ms、LWW 同期用）                                                                      |
-| `deletedAt`            | `number \| null`                                               |   Yes   | 登録解除時の論理削除日時（UNIX ms、Tombstone）                                                                   |
+| カラム名               | 型                                                             | Indexed | 説明                                                                                                                   |
+| :--------------------- | :------------------------------------------------------------- | :-----: | :--------------------------------------------------------------------------------------------------------------------- |
+| `folderId`             | `string`                                                       | **PK**  | Google Drive フォルダの不変 `fileId`                                                                                   |
+| `folderName`           | `string`                                                       |    -    | Drive 上の実フォルダ名（例: `"Comics"`, `"自炊マンガ"`）                                                               |
+| `displayName`          | `string \| null`                                               |    -    | 館カスタム表示名（`v0.4 [1/3]`〜：前後トリム後 1〜30 文字、`null` 未設定時は `folderName` へ自動フォールバック）       |
+| `iconPreset`           | `'manga' \| 'novel' \| 'art' \| 'archive' \| 'hall' \| 'star'` |    -    | 館アイコンプリセット（`v0.4 [1/3]`〜：既定 `'manga'`［`📚`］）                                                         |
+| `themePreset`          | `'amber' \| 'emerald' \| 'sapphire' \| 'rose' \| 'violet'`     |    -    | 館照明カラープリセット（`v0.4 [1/3]`〜：既定 `'amber'`［`#d9a05b`］）                                                  |
+| `enabled`              | `0 \| 1`                                                       |   Yes   | 同期有効フラグ（IndexedDB 複合検索互換のため数値 `0 \| 1` に厳密統一）                                                 |
+| `metadataFetchEnabled` | `0 \| 1`                                                       |   Yes   | 公開書誌 API 自動連携フラグ（`v0.3 [1/4]`〜：`1` = ON［既定］、`0` = OFF［CG・画集等除外］）                           |
+| `isSecret`             | `0 \| 1`                                                       |    -    | シークレット館フラグ（`v0.5 [4/4]` `#227`〜：`0` = 通常館［既定］、`1` = シークレット館。`version(4)` 非インデックス） |
+| `addedAt`              | `number`                                                       |    -    | 登録日時（UNIX ms）                                                                                                    |
+| `updatedAt`            | `number`                                                       |   Yes   | ユーザー設定更新日時（UNIX ms、LWW 同期用）                                                                            |
+| `deletedAt`            | `number \| null`                                               |   Yes   | 登録解除時の論理削除日時（UNIX ms、Tombstone）                                                                         |
 
-- **`DriveSyncRootsRepository` 操作直列化・書誌連携切替・館メタ設定・Tombstone ライフサイクル契約（`src/storage/repositories/driveSyncRootsRepository.ts` / `v0.2`〜`v0.4`）**:
-  - **非同期操作の FIFO 直列化**: 連続した有効/無効切替・書誌連携 ON/OFF 切替・館メタ設定更新・削除・再登録・`SCR-01` マウント時の有効件数参照が競合しないよう、内部 Promise キューで全メソッド（`listActive`, `countEnabled`, `upsertRoot`, `setEnabled`, `setMetadataFetchEnabled`, `updateWingSettings`, `removeRoot`）を FIFO 直列実行する。
-  - **後方互換透過正規化とレコード検証**: `version(4)` 既存レコードで `displayName` / `iconPreset` / `themePreset` が `undefined` の場合は、読み取り時にレコードを破損削除せず `{ displayName: null, iconPreset: "manga", themePreset: "amber" }` へ透過正規化する（`updatedAt` は変更しない）。正規化後、`folderId` および `folderName` が前後空白トリム後の非空文字列、`displayName` が `null` または前後トリム後 1〜30 文字の文字列、`iconPreset` が有効な 6 種プリセット値、`themePreset` が有効な 5 色プリセット値、`enabled` および `metadataFetchEnabled` が `0 | 1`、`addedAt` / `updatedAt` が有限数（`Number.isFinite`）、`deletedAt` が `null` または有限数であることを検証する（不正レコードは読み取り対象から除外し自動削除する）。
-  - **登録・再登録（`upsertRoot`）**: 未登録の `folderId` は `{ folderId, folderName, displayName: null, iconPreset: "manga", themePreset: "amber", enabled: 1, metadataFetchEnabled: 1, addedAt: now, updatedAt: now, deletedAt: null }` として保存する。既に同一 `folderId` が存在する場合（過去に論理削除され `deletedAt !== null` となっている Tombstone レコードを含む）は、元の `addedAt`・有効な `metadataFetchEnabled`（`0 | 1`、不正・欠落時は `1`）・および既存の館メタ設定（`displayName` / `iconPreset` / `themePreset`）を維持したまま `{ folderName, enabled: 1, updatedAt: now, deletedAt: null }` へ更新・復活させる。
+- **`DriveSyncRootsRepository` 操作直列化・書誌連携切替・シークレット館切替・館メタ設定・Tombstone ライフサイクル契約（`src/storage/repositories/driveSyncRootsRepository.ts` / `v0.2`〜`v0.5`）**:
+  - **非同期操作の FIFO 直列化**: 連続した有効/無効切替・書誌連携 ON/OFF 切替・シークレット館 ON/OFF 切替・館メタ設定更新・削除・再登録・`SCR-01` マウント時の有効件数参照が競合しないよう、内部 Promise キューで全メソッド（`listActive`, `countEnabled`, `upsertRoot`, `setEnabled`, `setMetadataFetchEnabled`, `setSecret`, `updateWingSettings`, `removeRoot`）を FIFO 直列実行する。
+  - **後方互換透過正規化とレコード検証**: `version(4)` 既存レコードで `displayName` / `iconPreset` / `themePreset` / `isSecret` が `undefined` の場合は、読み取り時にレコードを破損削除せず `{ displayName: null, iconPreset: "manga", themePreset: "amber", isSecret: 0 }` へ透過正規化する（`updatedAt` は変更しない）。正規化後、`folderId` および `folderName` が前後空白トリム後の非空文字列、`displayName` が `null` または前後トリム後 1〜30 文字の文字列、`iconPreset` が有効な 6 種プリセット値、`themePreset` が有効な 5 色プリセット値、`enabled`・`metadataFetchEnabled`・`isSecret` が `0 | 1`、`addedAt` / `updatedAt` が有限数（`Number.isFinite`）、`deletedAt` が `null` または有限数であることを検証する（不正レコードは読み取り対象から除外し自動削除する）。
+  - **登録・再登録（`upsertRoot`）**: 未登録の `folderId` は `{ folderId, folderName, displayName: null, iconPreset: "manga", themePreset: "amber", enabled: 1, metadataFetchEnabled: 1, isSecret: 0, addedAt: now, updatedAt: now, deletedAt: null }` として保存する。既に同一 `folderId` が存在する場合（過去に論理削除され `deletedAt !== null` となっている Tombstone レコードを含む）は、元の `addedAt`・有効な `metadataFetchEnabled`（`0 | 1`、不正・欠落時は `1`）・既存の `isSecret`（`0 | 1`、不正・欠落時は `0`）・および既存の館メタ設定（`displayName` / `iconPreset` / `themePreset`）を維持したまま `{ folderName, enabled: 1, updatedAt: now, deletedAt: null }` へ更新・復活させる。
   - **書誌連携 ON/OFF 切替（`setMetadataFetchEnabled`）**: 有効（`deletedAt === null`）な対象行の `metadataFetchEnabled` を `enabled ? 1 : 0`、かつユーザー明示設定変更として `updatedAt = now` へ更新する（未存在・削除済み行は `null` を返す）。
+  - **シークレット館 ON/OFF 切替（`setSecret` / `v0.5 [4/4]` `#227`〜）**: 有効（`deletedAt === null`）な対象行の `isSecret` を `isSecret ? 1 : 0`、かつユーザー明示設定変更として `updatedAt = now` へ更新する。**`isSecret === true`（OFF → ON）へ切り替える際は、成人向け作品タイトルの公開書誌 API 誤送信・誤マッチを防ぐため `metadataFetchEnabled` も自動で `0`（書誌連携: OFF）へ連動更新する**（ON 化後にユーザーが手動で `setMetadataFetchEnabled(folderId, true)` により書誌連携を ON へ戻すことは妨げない。`isSecret === false` へ戻す際は `metadataFetchEnabled` を変更しない。未存在・削除済み行は `null` を返す）。
   - **館メタ設定の更新（`updateWingSettings` / `v0.4 [1/3]`〜）**: 有効（`deletedAt === null`）な対象行に対し、`displayName`（NFKC・制御文字除去・前後トリム後に空文字なら `null`、1〜30 文字なら正規化文字列、31 文字超過は例外送出）・`iconPreset`・`themePreset`（不正プリセットは例外送出）を更新し、ユーザー明示設定変更として **`updatedAt = now`** を設定して更新後レコードを返す（未存在・削除済み行は `null` を返す）。
   - **論理削除（`removeRoot`）とログアウト時の保持**: `v1.0` の `appDataFolder` LWW 端末間同期で削除を伝播できるよう、登録解除時は物理削除ではなく `{ enabled: 0, deletedAt: now, updatedAt: now }` の Tombstone 更新を行う（`listActive()` は `deletedAt === null` のアクティブ行のみを対象として `addedAt` 昇順・同値時 `folderId` 昇順で決定論的に返し、`countEnabled()` は **`deletedAt === null && enabled === 1`** を満たす有効行の件数 `number` を返す）。また Google アカウントの一時ログアウト（`GoogleAuthBridge.signOut()`）では `driveSyncRoots` を削除せずそのまま保持する。
 

@@ -3,7 +3,7 @@ type: spec-feature
 title: "WebGL2 ストリーミングリーダー画面仕様書（SCR-03: Reader）"
 description: "SCR-03（/read/local および /read/volume/:volumeId）のDrive/ローカル共通ストリーミング、閲覧最優先の表紙抽出・書誌リクエスト／自動補完プリエンプション連携、インテリジェント見開き、1ページずらし、右開き/左開き、シークバー、1パス画質補正シート、readingProgress＆series.lastReadAt自動更新、およびTR-07/TR-08/TR-10仕様の正本"
 status: "Approved"
-updated: "2026-12-03"
+updated: "2026-12-06"
 tags:
   [
     feature,
@@ -90,9 +90,9 @@ related_tests:
    - **Google Drive 巻ルート（`/read/volume/:volumeId` / `route.name === "reader-volume"`：`v0.2 [3/4]`〜）**:
      - マウント時（`initialSnapshot === undefined` 時）に以下の事前検証を順番に実行し、いずれも通過した場合のみ Coordinator セッションを起動する（検証失敗時は Worker を起動せず §4.1 の理由別エラー画面を表示する）：
        1. `VolumesRepository.getById(volumeId)` を参照する。`null`（未存在または破損除外）の場合は致命的エラー **`VOLUME_NOT_FOUND`** とする。
-       2. `DriveSyncRootsRepository.listActive()` から有効ルート（`enabled === 1`）を照合し、`volume.isTrashed === 1` または対象 `volume.rootFolderId` が有効ルートに含まれない場合は致命的エラー **`VOLUME_UNAVAILABLE`** とする（なお `volume.seriesId` は戻り先フォールバック用に保持する）。
+       2. `DriveSyncRootsRepository.listActive()` から有効かつ現在表示許可されているルート（`root.enabled === 1 && (isSecretVisible || root.isSecret !== 1)`）を照合し、`volume.isTrashed === 1` または対象 `volume.rootFolderId` が表示許可ルートに含まれない場合は致命的エラー **`VOLUME_UNAVAILABLE`** とする（シークレット館所属かつ `isSecretVisible === false` の場合は存在推測防止のため `fallbackSeriesId` を設定せず `/` 固定戻りとする。通常館の無効ルート・ゴミ箱巻は従来通り `volume.seriesId` を戻り先フォールバック用に保持する）。
        3. `GoogleAuthBridge.getCachedSession() ?? (await GoogleAuthBridge.getSession())` で認証セッションを確認する。`null`（未連携）の場合は致命的エラー **`AUTH_REQUIRED`** とする。
-       4. `SeriesRepository.getById(volume.seriesId)` を参照する（既存契約により Tombstone も返却されるため `const activeSeries = rawSeries !== null && rawSeries.deletedAt === null ? rawSeries : null` と判定し、取得失敗・`null`・論理削除済み時はフォールバック）。上部 HUD 表示タイトルを **`activeSeries !== null && volume.volumeLabel.trim().length > 0 ? "${activeSeries.title} ${volume.volumeLabel}" : (activeSeries?.title ?? volume.rawFileName)`** と決定する。
+       4. `SeriesRepository.getById(volume.seriesId)` を参照する（既存契約により Tombstone も返却されるため `const activeSeries = rawSeries !== null && rawSeries.deletedAt === null ? rawSeries : null` と判定し、取得失敗・`null`・論理削除済み時はフォールバック）。上部 HUD 表示タイトルを **`activeSeries !== null && volume.volumeLabel.trim().length > 0 ? "${activeSeries.title} ${volume.volumeLabel}" : (activeSeries?.title ?? volume.rawFileName)`** と決定する（シークレット館所属巻の閲覧中は診断ログ詳細に作品タイトル・ファイル名を出さず `volumeId` 等の非機密識別子のみ記録する。また閲覧中にバックグラウンド遷移等で `isSecretVisible` が `true → false` へ切り替わった場合は、進捗フラッシュ保存＋Coordinator 停止・L1 `ImageBitmap.close()`・WebGL2 全テクスチャ解放を即時実行した上で `router.replace("/")` で L0 エントランスへ安全退避する）。
      - 構築する `ArchiveSourceDescriptor` は `{ kind: "gdrive", volumeId: volume.id, driveFileId: volume.driveFileId, fileSize: volume.fileSize, md5Checksum: volume.md5Checksum, indexCacheKey: "gdrive:${volume.driveFileId}:${volume.md5Checksum ?? volume.fileSize}", progressTargetKey: "vol:${volume.id}" }` とする（事前に表紙 WebP 抽出が完了している巻では `indexCacheKey` が既に `zipIndexCache` に格納済みであるため、初回閲覧時から Central Directory 通信ゼロの `fromIndexCache: true` 0 RTT オープンとなる）。
 2. **優先度 2（画質補正シート閉鎖）と起点別リーダー終了・完全リソース解放（優先度 3: `TR-07` / `TR-08`）**:
    - **優先度 2 戻る制御**: 致命的エラーが発生しておらず画質補正ボトムシート（`ReaderShaderSheet`）が開いている状態（`activeFatalError === null && isShaderSheetOpen`）で Android ハードウェア戻るボタン（`AppBridge` `backButton`）、キーボード `Escape` キー、またはシート外バックドロップタップが発生した場合は、**終了遷移を発火せず `isShaderSheetOpen = false` のみを実行してフルスクリーン閲覧状態へ戻る**。
@@ -289,3 +289,4 @@ related_tests:
 | `AC-RD-18` | `TR-02b`（`bookshelf` 起点）からは `TR-08`（`/`）、`TR-04`（`series-detail` 起点）からは `TR-07`（`/series/:seriesId`）へ終了遷移し、直接 URL アクセス等で起点不在時は実在巻なら `/series/:seriesId`・未存在巻なら `/` へ安全にフォールバックする。                                                                                                                                                                                                                                                                         |
 | `AC-RD-19` | `/read/volume/:volumeId` で未存在 `volumeId`（`VOLUME_NOT_FOUND`）・ゴミ箱または無効ルート配下（`VOLUME_UNAVAILABLE`）・Google 未連携（`AUTH_REQUIRED`）を検知した場合は Worker を起動せず理由別エラー画面と戻りボタンを表示する。                                                                                                                                                                                                                                                                                          |
 | `AC-RD-20` | `SCR-03`（`/read/local` および `/read/volume/:volumeId`）への進入瞬間（直接 URL・`popstate` 含む）に `coverExtractionScheduler.pause("reader")`・`metadataRequestController.pause("reader")`・`metadataEnrichmentScheduler.pause("reader")` が `openArchive` より前に同期実行されて表紙・書誌通信を即時遮断し、退場時（`TR-07` / `TR-08` / `TR-10`）に各 `resume("reader")` で再開する（`src/App.test.tsx` `AC-MD-14` 参照。また表紙抽出完了済みの Drive 巻は初回閲覧時から `fromIndexCache: true` 0 RTT オープンとなる）。 |
+| `AC-RD-21` | シークレット館表示 OFF 時にシークレット館所属巻の `/read/volume/:volumeId` へ直接アクセスされた場合は Worker を起動せず `VOLUME_UNAVAILABLE`（戻り先 `/` 固定）を表示し、シークレット巻閲覧中にバックグラウンド遷移等で自動 OFF となった場合は進捗フラッシュ保存＋L1 `ImageBitmap.close()`・WebGL2 全解放の上で即時 `/` へ `replace` 退避し、診断ログへシークレット作品タイトル／ファイル名を露出しない（`#227`）。                                                                                                         |
