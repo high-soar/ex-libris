@@ -36,6 +36,8 @@ related_tests:
   - src/shared/bookshelf/bookshelfSearchEngine.test.ts
   - src/shared/bookshelf/collectionFilterCodec.test.ts
   - src/shared/bookshelf/collectionEvaluation.test.ts
+  - src/shared/bookshelf/secretIsolation.test.ts
+  - src/shared/bookshelf/secretModeStore.test.ts
   - src/shared/bookshelf/wingTheme.test.ts
   - src/providers/metadata/metadataMatcher.test.ts
   - src/providers/metadata/MetadataEnrichmentSchedulerCore.test.ts
