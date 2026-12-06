@@ -1,3 +1,4 @@
+import type { CoverCropMode } from "../../storage/types";
 import { ENGINE_BUDGETS } from "../constants";
 import type { ZipCompressionMethod } from "../types";
 import {
@@ -12,11 +13,49 @@ import type {
   EncodeCoverWebpResult,
 } from "./types";
 
+export interface CoverCropRect {
+  readonly sx: number;
+  readonly sy: number;
+  readonly sw: number;
+  readonly sh: number;
+}
+
+export function resolveCoverCropRect(
+  sourceWidth: number,
+  sourceHeight: number,
+  cropMode: CoverCropMode = "auto",
+): CoverCropRect {
+  const effectiveMode =
+    cropMode === "auto"
+      ? sourceWidth / sourceHeight >=
+        ENGINE_BUDGETS.COVER_AUTO_SPREAD_ASPECT_RATIO
+        ? "left-half"
+        : "full"
+      : cropMode;
+  if (effectiveMode === "full" || sourceWidth <= 1) {
+    return { sx: 0, sy: 0, sw: sourceWidth, sh: sourceHeight };
+  }
+  const halfWidth = Math.floor(sourceWidth / 2);
+  if (effectiveMode === "left-half") {
+    return { sx: 0, sy: 0, sw: halfWidth, sh: sourceHeight };
+  }
+  return {
+    sx: halfWidth,
+    sy: 0,
+    sw: sourceWidth - halfWidth,
+    sh: sourceHeight,
+  };
+}
+
 export interface CoverCanvas2DContextLike {
   imageSmoothingEnabled: boolean;
   imageSmoothingQuality: ImageSmoothingQuality;
   drawImage(
     image: ImageBitmap,
+    sx: number,
+    sy: number,
+    sw: number,
+    sh: number,
     dx: number,
     dy: number,
     dw: number,
@@ -88,12 +127,17 @@ export class CoverResizeWorkerCore implements CoverResizeWorkerApi {
           );
         }
 
+        const cropRect = resolveCoverCropRect(
+          bitmap.width,
+          bitmap.height,
+          options?.cropMode,
+        );
         const maxLongEdge =
           options?.maxLongEdgePx ?? ENGINE_BUDGETS.COVER_MAX_LONG_EDGE_PX;
-        const longEdge = Math.max(bitmap.width, bitmap.height);
+        const longEdge = Math.max(cropRect.sw, cropRect.sh);
         const scale = longEdge > maxLongEdge ? maxLongEdge / longEdge : 1;
-        const targetWidth = Math.max(1, Math.round(bitmap.width * scale));
-        const targetHeight = Math.max(1, Math.round(bitmap.height * scale));
+        const targetWidth = Math.max(1, Math.round(cropRect.sw * scale));
+        const targetHeight = Math.max(1, Math.round(cropRect.sh * scale));
 
         const canvas = this.createOffscreenCanvas(targetWidth, targetHeight);
         const ctx = canvas.getContext("2d");
@@ -106,7 +150,17 @@ export class CoverResizeWorkerCore implements CoverResizeWorkerApi {
 
         ctx.imageSmoothingEnabled = true;
         ctx.imageSmoothingQuality = "high";
-        ctx.drawImage(bitmap, 0, 0, targetWidth, targetHeight);
+        ctx.drawImage(
+          bitmap,
+          cropRect.sx,
+          cropRect.sy,
+          cropRect.sw,
+          cropRect.sh,
+          0,
+          0,
+          targetWidth,
+          targetHeight,
+        );
 
         const webpQuality =
           options?.webpQuality ?? ENGINE_BUDGETS.COVER_WEBP_QUALITY;

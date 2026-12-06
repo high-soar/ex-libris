@@ -40,6 +40,7 @@ export interface CoverExtractionSchedulerDeps {
     | "saveCoverReady"
     | "saveCoverError"
     | "resetErrorCoversToPending"
+    | "resetSeriesCoversToPending"
   >;
   readonly zipIndexCacheRepo: ZipIndexCacheRepository;
   readonly googleAuthBridge: Pick<GoogleAuthBridge, "getCachedSession">;
@@ -298,10 +299,11 @@ export class CoverExtractionSchedulerCore implements CoverExtractionScheduler {
 
   private handlePersistenceFailure(
     volumeId: string,
+    epoch: number,
     message: string,
     saveError: unknown,
   ): null {
-    if (this.disposed) {
+    if (this.disposed || epoch !== this.schedulerEpoch) {
       return null;
     }
     this.logger.error("cover", message, formatErrorDetail(saveError));
@@ -563,7 +565,10 @@ export class CoverExtractionSchedulerCore implements CoverExtractionScheduler {
     const encoded = await workerClient.api.encodeCoverWebp(
       compressedSlice,
       targetEntry.compressionMethod,
-      { expectedUncompressedSize: targetEntry.uncompressedSize },
+      {
+        expectedUncompressedSize: targetEntry.uncompressedSize,
+        cropMode: volume.coverCropMode,
+      },
     );
     this.assertEpochActive(epoch, signal);
 
@@ -694,16 +699,19 @@ export class CoverExtractionSchedulerCore implements CoverExtractionScheduler {
           volumeId: latest.id,
           expectedMd5Checksum: latest.md5Checksum,
           expectedFileSize: latest.fileSize,
+          expectedCoverCropMode: latest.coverCropMode,
+          expectedCoverPageIndex: latest.coverPageIndex,
           coverBlob: encoded.blob,
         });
       } catch (saveError) {
         return this.handlePersistenceFailure(
           volumeId,
+          epoch,
           `表紙WebPの保存に失敗したため当該セッションではスキップします: volumeId=${volumeId}`,
           saveError,
         );
       }
-      if (this.disposed) {
+      if (this.disposed || epoch !== this.schedulerEpoch) {
         return null;
       }
       this.rateLimitAttempts.delete(volumeId);
@@ -792,15 +800,18 @@ export class CoverExtractionSchedulerCore implements CoverExtractionScheduler {
             volumeId: latest.id,
             expectedMd5Checksum: latest.md5Checksum,
             expectedFileSize: latest.fileSize,
+            expectedCoverCropMode: latest.coverCropMode,
+            expectedCoverPageIndex: latest.coverPageIndex,
           });
         } catch (saveError) {
           return this.handlePersistenceFailure(
             volumeId,
+            epoch,
             `表紙抽出エラー状態の保存に失敗しました: volumeId=${volumeId}`,
             saveError,
           );
         }
-        if (this.disposed) {
+        if (this.disposed || epoch !== this.schedulerEpoch) {
           return null;
         }
         const wasPending = this.pendingVolumesById.delete(volumeId);
@@ -828,6 +839,28 @@ export class CoverExtractionSchedulerCore implements CoverExtractionScheduler {
     }
   }
 
+  private async loadEnabledRootIds(): Promise<Set<string>> {
+    const activeRoots = await this.deps.driveSyncRootsRepo.listActive();
+    return new Set(
+      activeRoots
+        .filter((root) => root.enabled === 1)
+        .map((root) => root.folderId),
+    );
+  }
+
+  private emitPendingReset(volumes: readonly VolumeRecord[]): void {
+    for (const volume of volumes) {
+      this.rateLimitAttempts.delete(volume.id);
+      this.emitVolumeUpdated({
+        volumeId: volume.id,
+        seriesId: volume.seriesId,
+        coverStatus: "pending",
+        coverBlob: null,
+        coverUpdatedAt: null,
+      });
+    }
+  }
+
   private async runSyncPass(): Promise<void> {
     if (this.deps.googleAuthBridge.getCachedSession() !== null) {
       this.pauseReasons.delete("unauthenticated");
@@ -837,12 +870,7 @@ export class CoverExtractionSchedulerCore implements CoverExtractionScheduler {
     let visibleVolumes: readonly VolumeRecord[];
     let activeSeries: readonly SeriesRecord[];
     try {
-      const activeRoots = await this.deps.driveSyncRootsRepo.listActive();
-      enabledRootIds = new Set(
-        activeRoots
-          .filter((root) => root.enabled === 1)
-          .map((root) => root.folderId),
-      );
+      enabledRootIds = await this.loadEnabledRootIds();
       [visibleVolumes, activeSeries] = await Promise.all([
         this.deps.volumesRepo.listVisibleByEnabledRoots(enabledRootIds),
         this.deps.seriesRepo.listActive(),
@@ -986,12 +1014,7 @@ export class CoverExtractionSchedulerCore implements CoverExtractionScheduler {
     }
     let resetVolumes: readonly VolumeRecord[];
     try {
-      const activeRoots = await this.deps.driveSyncRootsRepo.listActive();
-      const enabledRootIds = new Set(
-        activeRoots
-          .filter((root) => root.enabled === 1)
-          .map((root) => root.folderId),
-      );
+      const enabledRootIds = await this.loadEnabledRootIds();
       resetVolumes = await this.deps.volumesRepo.resetErrorCoversToPending({
         enabledRootIds,
         seriesId: options?.seriesId,
@@ -1005,19 +1028,48 @@ export class CoverExtractionSchedulerCore implements CoverExtractionScheduler {
       return 0;
     }
 
-    for (const volume of resetVolumes) {
-      this.rateLimitAttempts.delete(volume.id);
-      this.emitVolumeUpdated({
-        volumeId: volume.id,
-        seriesId: volume.seriesId,
-        coverStatus: "pending",
-        coverBlob: null,
-        coverUpdatedAt: null,
-      });
-    }
-
+    this.emitPendingReset(resetVolumes);
     await this.syncQueue();
     return resetVolumes.length;
+  }
+
+  async reextractSeriesCovers(seriesId: string): Promise<number> {
+    if (this.disposed) {
+      return 0;
+    }
+    let resetVolumes: readonly VolumeRecord[];
+    try {
+      const enabledRootIds = await this.loadEnabledRootIds();
+      resetVolumes = await this.deps.volumesRepo.resetSeriesCoversToPending({
+        seriesId,
+        enabledRootIds,
+      });
+    } catch (error) {
+      this.logger.error(
+        "cover",
+        "作品の表紙一括再抽出リセットに失敗しました",
+        formatErrorDetail(error),
+      );
+      return 0;
+    }
+
+    await this.notifyVolumesPending(resetVolumes);
+    return resetVolumes.length;
+  }
+
+  async notifyVolumesPending(volumes: readonly VolumeRecord[]): Promise<void> {
+    if (this.disposed || volumes.length === 0) {
+      return;
+    }
+    const targetIds = new Set(volumes.map((volume) => volume.id));
+    if (this.activeVolumeId !== null && targetIds.has(this.activeVolumeId)) {
+      this.schedulerEpoch += 1;
+      this.abortActiveOperation();
+      this.activeVolumeId = null;
+    }
+
+    this.emitPendingReset(volumes);
+    await this.syncQueue();
   }
 
   getSnapshot(): CoverExtractionProgressSnapshot {
@@ -1116,6 +1168,16 @@ export class NoopCoverExtractionScheduler implements CoverExtractionScheduler {
   }): Promise<number> {
     void _options;
     return 0;
+  }
+
+  async reextractSeriesCovers(_seriesId: string): Promise<number> {
+    void _seriesId;
+    return 0;
+  }
+
+  async notifyVolumesPending(_volumes: readonly VolumeRecord[]): Promise<void> {
+    void _volumes;
+    return undefined;
   }
 
   getSnapshot(): CoverExtractionProgressSnapshot {

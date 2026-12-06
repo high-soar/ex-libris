@@ -286,6 +286,7 @@ function createMockSeriesRepo(
     applyMetadataCandidate: vi.fn(async () => null),
     updateManualMetadata: vi.fn(async () => null),
     setMetadataLocked: vi.fn(async () => null),
+    setRepresentativeVolumeId: vi.fn(async () => null),
     resetNotFoundMetadataToPending: vi.fn(async () => 0),
     ...overrides,
   };
@@ -305,6 +306,8 @@ function createMockVolumesRepo(
     saveCoverReady: vi.fn(async () => null),
     saveCoverError: vi.fn(async () => null),
     resetErrorCoversToPending: vi.fn(async () => []),
+    updateCoverSettings: vi.fn(async () => []),
+    resetSeriesCoversToPending: vi.fn(async () => []),
     ...overrides,
   };
 }
@@ -355,6 +358,8 @@ function createMockCoverExtractionScheduler(
     pause: vi.fn(),
     resume: vi.fn(),
     retryFailedCovers: vi.fn(async () => 0),
+    reextractSeriesCovers: vi.fn(async () => 0),
+    notifyVolumesPending: vi.fn(async () => undefined),
     getSnapshot: vi.fn(() => INITIAL_COVER_EXTRACTION_SNAPSHOT),
     subscribeProgress: vi.fn(() => () => undefined),
     subscribeVolumeUpdated: vi.fn((listener) => {

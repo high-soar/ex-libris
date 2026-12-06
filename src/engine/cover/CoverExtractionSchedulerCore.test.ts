@@ -960,6 +960,8 @@ describe("CoverExtractionSchedulerCore", () => {
       },
       resetErrorCoversToPending: (input) =>
         baseVolumesRepo.resetErrorCoversToPending(input),
+      resetSeriesCoversToPending: (input) =>
+        baseVolumesRepo.resetSeriesCoversToPending(input),
     };
 
     const scheduler1 = new CoverExtractionSchedulerCore(
@@ -1102,6 +1104,8 @@ describe("CoverExtractionSchedulerCore", () => {
           saveCoverError: (input) => baseRepo2.saveCoverError(input),
           resetErrorCoversToPending: (input) =>
             baseRepo2.resetErrorCoversToPending(input),
+          resetSeriesCoversToPending: (input) =>
+            baseRepo2.resetSeriesCoversToPending(input),
         },
         createWorkerClient: () =>
           createMockWorkerClient(async () => {
@@ -1175,6 +1179,8 @@ describe("CoverExtractionSchedulerCore", () => {
           saveCoverError: (input) => baseVolumesRepo.saveCoverError(input),
           resetErrorCoversToPending: (input) =>
             baseVolumesRepo.resetErrorCoversToPending(input),
+          resetSeriesCoversToPending: (input) =>
+            baseVolumesRepo.resetSeriesCoversToPending(input),
         },
         sleep: (_ms, signal) => {
           throttleStarted.resolve(signal);
@@ -1248,6 +1254,8 @@ describe("CoverExtractionSchedulerCore", () => {
           saveCoverError: (input) => baseRepo1.saveCoverError(input),
           resetErrorCoversToPending: (input) =>
             baseRepo1.resetErrorCoversToPending(input),
+          resetSeriesCoversToPending: (input) =>
+            baseRepo1.resetSeriesCoversToPending(input),
         },
       }),
     );
@@ -1298,6 +1306,8 @@ describe("CoverExtractionSchedulerCore", () => {
           },
           resetErrorCoversToPending: (input) =>
             baseRepo2.resetErrorCoversToPending(input),
+          resetSeriesCoversToPending: (input) =>
+            baseRepo2.resetSeriesCoversToPending(input),
         },
         createRangeReader: (volume) => ({
           sourceId: `gdrive:${volume.driveFileId}`,
@@ -1355,6 +1365,8 @@ describe("CoverExtractionSchedulerCore", () => {
           saveCoverError: (input) => baseRepo3.saveCoverError(input),
           resetErrorCoversToPending: (input) =>
             baseRepo3.resetErrorCoversToPending(input),
+          resetSeriesCoversToPending: (input) =>
+            baseRepo3.resetSeriesCoversToPending(input),
         },
       }),
     );
@@ -1396,6 +1408,8 @@ describe("CoverExtractionSchedulerCore", () => {
           },
           resetErrorCoversToPending: (input) =>
             baseRepo4.resetErrorCoversToPending(input),
+          resetSeriesCoversToPending: (input) =>
+            baseRepo4.resetSeriesCoversToPending(input),
         },
         createRangeReader: (volume) => ({
           sourceId: `gdrive:${volume.driveFileId}`,
@@ -1464,6 +1478,8 @@ describe("CoverExtractionSchedulerCore", () => {
           },
           resetErrorCoversToPending: (input) =>
             baseRepo.resetErrorCoversToPending(input),
+          resetSeriesCoversToPending: (input) =>
+            baseRepo.resetSeriesCoversToPending(input),
         },
         createRangeReader: (volume) => ({
           sourceId: `gdrive:${volume.driveFileId}`,
@@ -1538,6 +1554,8 @@ describe("CoverExtractionSchedulerCore", () => {
           saveCoverError: (input) => baseRepo.saveCoverError(input),
           resetErrorCoversToPending: (input) =>
             baseRepo.resetErrorCoversToPending(input),
+          resetSeriesCoversToPending: (input) =>
+            baseRepo.resetSeriesCoversToPending(input),
         },
       }),
     );
@@ -1727,6 +1745,8 @@ describe("CoverExtractionSchedulerCore", () => {
           saveCoverError: (input) => baseRepo.saveCoverError(input),
           resetErrorCoversToPending: (input) =>
             baseRepo.resetErrorCoversToPending(input),
+          resetSeriesCoversToPending: (input) =>
+            baseRepo.resetSeriesCoversToPending(input),
         },
       }),
     );
@@ -1849,5 +1869,587 @@ describe("CoverExtractionSchedulerCore", () => {
       pendingCount: 0,
     });
     emptyScheduler.dispose();
+  });
+
+  it("extractAndEncodeがvolume.coverCropModeをencodeCoverWebpへ渡し、saveCoverReady/saveCoverErrorへexpectedCoverCropMode/expectedCoverPageIndexを渡すこと (AC-COV-09, AC-COV-10)", async () => {
+    await seedEnabledRoot("root-1");
+    await db.series.put(makeSeries({ id: "s-1" }));
+    const zipBytes = makeZipBytes();
+    await db.volumes.bulkPut([
+      makeVolume(zipBytes.byteLength, {
+        id: "v-crop-ok",
+        driveFileId: "df-crop-ok",
+        volumeNumber: 1,
+        coverCropMode: "right-half",
+        coverPageIndex: 0,
+      }),
+      makeVolume(zipBytes.byteLength, {
+        id: "v-crop-err",
+        driveFileId: "df-crop-err",
+        volumeNumber: 2,
+        coverCropMode: "left-half",
+        coverPageIndex: 9,
+      }),
+      makeVolume(zipBytes.byteLength, {
+        id: "v-crop-stale",
+        driveFileId: "df-crop-stale",
+        volumeNumber: 3,
+        coverCropMode: "auto",
+        coverPageIndex: 0,
+      }),
+    ]);
+
+    const baseVolumesRepo = new DexieVolumesRepository(db);
+    const saveCoverReadySpy = vi.fn(
+      baseVolumesRepo.saveCoverReady.bind(baseVolumesRepo),
+    );
+    const saveCoverErrorSpy = vi.fn(
+      baseVolumesRepo.saveCoverError.bind(baseVolumesRepo),
+    );
+
+    const staleEncodeStarted = createDeferred<void>();
+    const staleEncodeRelease = createDeferred<void>();
+    let encodeCallIndex = 0;
+
+    const worker = createMockWorkerClient(async (_data, _method, options) => {
+      encodeCallIndex += 1;
+      if (encodeCallIndex === 2) {
+        staleEncodeStarted.resolve();
+        await staleEncodeRelease.promise;
+      }
+      return {
+        blob: new Blob([new Uint8Array([1, 2, 3])], { type: "image/webp" }),
+        width: options?.cropMode === "right-half" ? 180 : 200,
+        height: 300,
+      };
+    });
+
+    const scheduler = new CoverExtractionSchedulerCore(
+      createBaseDeps(zipBytes, {
+        volumesRepo: {
+          getById: (id) => baseVolumesRepo.getById(id),
+          listVisibleByEnabledRoots: (ids) =>
+            baseVolumesRepo.listVisibleByEnabledRoots(ids),
+          saveCoverReady: saveCoverReadySpy,
+          saveCoverError: saveCoverErrorSpy,
+          resetErrorCoversToPending: (input) =>
+            baseVolumesRepo.resetErrorCoversToPending(input),
+          resetSeriesCoversToPending: (input) =>
+            baseVolumesRepo.resetSeriesCoversToPending(input),
+        },
+        createWorkerClient: () => worker.handle,
+      }),
+    );
+
+    await scheduler.syncQueue();
+    await staleEncodeStarted.promise;
+
+    // 抽出進行中に v-crop-stale の設定を DB 側で変更 -> 整合ガードで旧結果が破棄されること
+    await db.volumes.update("v-crop-stale", { coverCropMode: "full" });
+    staleEncodeRelease.resolve();
+
+    await waitForIdle(scheduler);
+
+    expect(worker.encodeCoverWebp).toHaveBeenNthCalledWith(
+      1,
+      expect.any(Uint8Array),
+      0,
+      expect.objectContaining({ cropMode: "right-half" }),
+    );
+    expect(saveCoverReadySpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        volumeId: "v-crop-ok",
+        expectedCoverCropMode: "right-half",
+        expectedCoverPageIndex: 0,
+      }),
+    );
+    expect(saveCoverErrorSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        volumeId: "v-crop-err",
+        expectedCoverCropMode: "left-half",
+        expectedCoverPageIndex: 9,
+      }),
+    );
+    expect((await db.volumes.get("v-crop-ok"))?.coverStatus).toBe("ready");
+    expect((await db.volumes.get("v-crop-err"))?.coverStatus).toBe("error");
+    // 旧結果が上書きされず pending のまま保護されること
+    expect((await db.volumes.get("v-crop-stale"))?.coverStatus).toBe("pending");
+
+    scheduler.dispose();
+  });
+
+  it("reextractSeriesCoversが対象シリーズ有効巻をupdatedAt非汚染でpending戻し・進行中ジョブ即時abort・pendingイベント配信・再抽出を行い、Dexie障害時は0返却すること (AC-COV-10)", async () => {
+    await seedEnabledRoot("root-1");
+    await db.series.put(makeSeries({ id: "s-1" }));
+    const zipBytes = makeZipBytes();
+    const existingBlob = new Blob([new Uint8Array([9])], {
+      type: "image/webp",
+    });
+    await db.volumes.bulkPut([
+      makeVolume(zipBytes.byteLength, {
+        id: "v-re-1",
+        driveFileId: "df-re-1",
+        volumeNumber: 1,
+        coverStatus: "ready",
+        coverBlob: existingBlob,
+        coverUpdatedAt: 2_000,
+        updatedAt: 1_500,
+      }),
+      makeVolume(zipBytes.byteLength, {
+        id: "v-re-2",
+        driveFileId: "df-re-2",
+        volumeNumber: 2,
+        coverStatus: "ready",
+        coverBlob: existingBlob,
+        coverUpdatedAt: 2_000,
+        updatedAt: 1_600,
+      }),
+    ]);
+
+    const events: CoverExtractionVolumeUpdateEvent[] = [];
+    const scheduler = new CoverExtractionSchedulerCore(
+      createBaseDeps(zipBytes),
+    );
+    scheduler.subscribeVolumeUpdated((event) => events.push(event));
+
+    const resetCount = await scheduler.reextractSeriesCovers("s-1");
+    expect(resetCount).toBe(2);
+    expect(
+      events.filter((e) => e.coverStatus === "pending").map((e) => e.volumeId),
+    ).toEqual(["v-re-1", "v-re-2"]);
+
+    await waitForIdle(scheduler);
+    expect((await db.volumes.get("v-re-1"))?.coverStatus).toBe("ready");
+    expect((await db.volumes.get("v-re-1"))?.updatedAt).toBe(1_500);
+    expect((await db.volumes.get("v-re-2"))?.coverStatus).toBe("ready");
+    expect((await db.volumes.get("v-re-2"))?.updatedAt).toBe(1_600);
+
+    scheduler.dispose();
+    expect(await scheduler.reextractSeriesCovers("s-1")).toBe(0);
+
+    // 進行中ジョブが含まれる場合に即時 abort されること
+    await db.volumes.update("v-re-1", {
+      coverStatus: "pending",
+      coverBlob: null,
+      coverUpdatedAt: null,
+    });
+    const firstReadStarted = createDeferred<void>();
+    let firstSignal: AbortSignal | undefined;
+    let attempt = 0;
+
+    const abortScheduler = new CoverExtractionSchedulerCore(
+      createBaseDeps(zipBytes, {
+        createRangeReader: (volume) => {
+          const base = createMemoryReader(
+            zipBytes,
+            `gdrive:${volume.driveFileId}`,
+          );
+          return {
+            sourceId: base.sourceId,
+            totalSize: base.totalSize,
+            async readRange(offset, length, signal) {
+              attempt += 1;
+              if (attempt === 1) {
+                firstSignal = signal;
+                firstReadStarted.resolve();
+                return new Promise<Uint8Array>((_resolve, reject) => {
+                  signal?.addEventListener(
+                    "abort",
+                    () => reject(new DOMException("Aborted", "AbortError")),
+                    { once: true },
+                  );
+                });
+              }
+              return base.readRange(offset, length, signal);
+            },
+          };
+        },
+      }),
+    );
+
+    await abortScheduler.syncQueue();
+    await firstReadStarted.promise;
+
+    const reextractedDuringActive =
+      await abortScheduler.reextractSeriesCovers("s-1");
+    expect(reextractedDuringActive).toBe(2);
+    expect(firstSignal?.aborted).toBe(true);
+    await waitForIdle(abortScheduler);
+    expect((await db.volumes.get("v-re-1"))?.coverStatus).toBe("ready");
+    abortScheduler.dispose();
+
+    // Dexie 失敗時は logger.error 記録の上 0 を返すこと
+    const logger = createDiagnosticLogger();
+    const failScheduler = new CoverExtractionSchedulerCore(
+      createBaseDeps(zipBytes, {
+        logger,
+        driveSyncRootsRepo: {
+          listActive: vi.fn(async () => {
+            throw new Error("DB failed on reextract");
+          }),
+        },
+      }),
+    );
+    await expect(failScheduler.reextractSeriesCovers("s-1")).resolves.toBe(0);
+    expect(
+      logger
+        .getEntries()
+        .some(
+          (entry) =>
+            entry.level === "error" &&
+            entry.scope === "cover" &&
+            entry.detail?.includes("DB failed on reextract"),
+        ),
+    ).toBe(true);
+    failScheduler.dispose();
+
+    const noop = new NoopCoverExtractionScheduler();
+    expect(await noop.reextractSeriesCovers("s-1")).toBe(0);
+  });
+
+  it("notifyVolumesPendingが進行中旧設定ジョブを即時abortしpendingイベント配信・再キュー投入を行い、空配列/disposed/Noopでも安全動作すること (AC-COV-10)", async () => {
+    await seedEnabledRoot("root-1");
+    await db.series.put(makeSeries({ id: "s-1" }));
+    const zipBytes = makeZipBytes();
+    const vol1 = makeVolume(zipBytes.byteLength, {
+      id: "v-np-1",
+      driveFileId: "df-np-1",
+      volumeNumber: 1,
+      coverCropMode: "auto",
+    });
+    await db.volumes.put(vol1);
+
+    const firstReadStarted = createDeferred<void>();
+    let firstSignal: AbortSignal | undefined;
+    let readAttempt = 0;
+    const observedCropModes: (string | undefined)[] = [];
+    const worker = createMockWorkerClient(async (_data, _method, options) => {
+      observedCropModes.push(options?.cropMode);
+      return {
+        blob: new Blob([new Uint8Array([4, 5])], { type: "image/webp" }),
+        width: 200,
+        height: 300,
+      };
+    });
+
+    const events: CoverExtractionVolumeUpdateEvent[] = [];
+    const scheduler = new CoverExtractionSchedulerCore(
+      createBaseDeps(zipBytes, {
+        createWorkerClient: () => worker.handle,
+        createRangeReader: (volume) => {
+          const base = createMemoryReader(
+            zipBytes,
+            `gdrive:${volume.driveFileId}`,
+          );
+          return {
+            sourceId: base.sourceId,
+            totalSize: base.totalSize,
+            async readRange(offset, length, signal) {
+              readAttempt += 1;
+              if (readAttempt === 1) {
+                firstSignal = signal;
+                firstReadStarted.resolve();
+                return new Promise<Uint8Array>((_resolve, reject) => {
+                  signal?.addEventListener(
+                    "abort",
+                    () => reject(new DOMException("Aborted", "AbortError")),
+                    { once: true },
+                  );
+                });
+              }
+              return base.readRange(offset, length, signal);
+            },
+          };
+        },
+      }),
+    );
+    scheduler.subscribeVolumeUpdated((event) => events.push(event));
+
+    // 空配列は no-op
+    await scheduler.notifyVolumesPending([]);
+    expect(events).toHaveLength(0);
+
+    await scheduler.syncQueue();
+    await firstReadStarted.promise;
+
+    const volumesRepo = new DexieVolumesRepository(db);
+    const updated = await volumesRepo.updateCoverSettings({
+      volumeId: "v-np-1",
+      coverCropMode: "left-half",
+      coverPageIndex: 0,
+    });
+    await scheduler.notifyVolumesPending(updated);
+
+    expect(firstSignal?.aborted).toBe(true);
+    expect(
+      events.some(
+        (e) => e.volumeId === "v-np-1" && e.coverStatus === "pending",
+      ),
+    ).toBe(true);
+
+    await waitForIdle(scheduler);
+    expect(observedCropModes).toEqual(["left-half"]);
+    expect((await db.volumes.get("v-np-1"))?.coverStatus).toBe("ready");
+
+    // 非進行中の巻に対する notifyVolumesPending も正常に再抽出されること
+    const updatedAgain = await volumesRepo.updateCoverSettings({
+      volumeId: "v-np-1",
+      coverCropMode: "full",
+      coverPageIndex: 0,
+    });
+    await scheduler.notifyVolumesPending(updatedAgain);
+    await waitForIdle(scheduler);
+    expect(observedCropModes).toEqual(["left-half", "full"]);
+
+    scheduler.dispose();
+    await expect(
+      scheduler.notifyVolumesPending(updatedAgain),
+    ).resolves.toBeUndefined();
+
+    const noop = new NoopCoverExtractionScheduler();
+    await expect(
+      noop.notifyVolumesPending(updatedAgain),
+    ).resolves.toBeUndefined();
+  });
+
+  it("saveCoverReady/saveCoverError/handlePersistenceFailure待機中に世代更新と再キュー投入が並走しても旧エポック復帰でpending誤削除・旧イベント上書きせず再抽出を完了すること (AC-COV-10)", async () => {
+    const zipBytes = makeZipBytes();
+
+    // 1. saveCoverReady 待機中に updateCoverSettings + notifyVolumesPending が並走するケース
+    await seedEnabledRoot("root-1");
+    await db.series.put(makeSeries({ id: "s-1" }));
+    await db.volumes.put(
+      makeVolume(zipBytes.byteLength, {
+        id: "v-race-ready",
+        driveFileId: "df-race-ready",
+        volumeNumber: 1,
+        coverCropMode: "auto",
+        coverPageIndex: 0,
+      }),
+    );
+
+    const baseRepo1 = new DexieVolumesRepository(db);
+    const saveReadyStarted = createDeferred<void>();
+    const saveReadyRelease = createDeferred<void>();
+    let saveReadyAttempt = 0;
+    const observedCropModes1: (string | undefined)[] = [];
+    const worker1 = createMockWorkerClient(async (_data, _method, options) => {
+      observedCropModes1.push(options?.cropMode);
+      return {
+        blob: new Blob([new Uint8Array([1, 2])], { type: "image/webp" }),
+        width: options?.cropMode === "left-half" ? 150 : 200,
+        height: 300,
+      };
+    });
+
+    const events1: CoverExtractionVolumeUpdateEvent[] = [];
+    const scheduler1 = new CoverExtractionSchedulerCore(
+      createBaseDeps(zipBytes, {
+        createWorkerClient: () => worker1.handle,
+        volumesRepo: {
+          getById: (id) => baseRepo1.getById(id),
+          listVisibleByEnabledRoots: (ids) =>
+            baseRepo1.listVisibleByEnabledRoots(ids),
+          saveCoverReady: async (input) => {
+            saveReadyAttempt += 1;
+            if (saveReadyAttempt === 1) {
+              saveReadyStarted.resolve();
+              await saveReadyRelease.promise;
+              // 仮に整合ガード通過済みの旧結果が返っても旧エポックならイベント・削除をスキップすること
+              const current = await baseRepo1.getById(input.volumeId);
+              return current
+                ? {
+                    ...current,
+                    coverStatus: "ready",
+                    coverBlob: input.coverBlob,
+                    coverUpdatedAt: 9_999,
+                  }
+                : null;
+            }
+            return baseRepo1.saveCoverReady(input);
+          },
+          saveCoverError: (input) => baseRepo1.saveCoverError(input),
+          resetErrorCoversToPending: (input) =>
+            baseRepo1.resetErrorCoversToPending(input),
+          resetSeriesCoversToPending: (input) =>
+            baseRepo1.resetSeriesCoversToPending(input),
+        },
+      }),
+    );
+    scheduler1.subscribeVolumeUpdated((ev) => events1.push(ev));
+
+    await scheduler1.syncQueue();
+    await saveReadyStarted.promise;
+
+    const updated1 = await baseRepo1.updateCoverSettings({
+      volumeId: "v-race-ready",
+      coverCropMode: "left-half",
+      coverPageIndex: 0,
+    });
+    await scheduler1.notifyVolumesPending(updated1);
+    // 旧エポックの saveCoverReady を解放
+    saveReadyRelease.resolve();
+
+    const snap1 = await waitForIdle(scheduler1);
+    expect(observedCropModes1).toEqual(["auto", "left-half"]);
+    expect(snap1).toMatchObject({
+      phase: "idle",
+      totalCount: 1,
+      readyCount: 1,
+      pendingCount: 0,
+      errorCount: 0,
+    });
+    // 旧エポックの ready(coverUpdatedAt: 9999) が配信されていないこと
+    expect(events1.some((e) => e.coverUpdatedAt === 9_999)).toBe(false);
+    expect(events1.filter((e) => e.coverStatus === "ready")).toHaveLength(1);
+    expect((await db.volumes.get("v-race-ready"))?.coverStatus).toBe("ready");
+    scheduler1.dispose();
+
+    // 2. saveCoverError 待機中に updateCoverSettings(coverPageIndex 修正) + notifyVolumesPending が並走するケース
+    await resetTestDb();
+    await seedEnabledRoot("root-1");
+    await db.series.put(makeSeries({ id: "s-1" }));
+    await db.volumes.put(
+      makeVolume(zipBytes.byteLength, {
+        id: "v-race-error",
+        driveFileId: "df-race-error",
+        volumeNumber: 1,
+        coverCropMode: "auto",
+        coverPageIndex: 99,
+      }),
+    );
+
+    const baseRepo2 = new DexieVolumesRepository(db);
+    const saveErrorStarted = createDeferred<void>();
+    const saveErrorRelease = createDeferred<void>();
+    let saveErrorAttempt = 0;
+
+    const events2: CoverExtractionVolumeUpdateEvent[] = [];
+    const scheduler2 = new CoverExtractionSchedulerCore(
+      createBaseDeps(zipBytes, {
+        volumesRepo: {
+          getById: (id) => baseRepo2.getById(id),
+          listVisibleByEnabledRoots: (ids) =>
+            baseRepo2.listVisibleByEnabledRoots(ids),
+          saveCoverReady: (input) => baseRepo2.saveCoverReady(input),
+          saveCoverError: async (input) => {
+            saveErrorAttempt += 1;
+            if (saveErrorAttempt === 1) {
+              saveErrorStarted.resolve();
+              await saveErrorRelease.promise;
+              const current = await baseRepo2.getById(input.volumeId);
+              return current
+                ? {
+                    ...current,
+                    coverStatus: "error",
+                    coverBlob: null,
+                    coverUpdatedAt: 8_888,
+                  }
+                : null;
+            }
+            return baseRepo2.saveCoverError(input);
+          },
+          resetErrorCoversToPending: (input) =>
+            baseRepo2.resetErrorCoversToPending(input),
+          resetSeriesCoversToPending: (input) =>
+            baseRepo2.resetSeriesCoversToPending(input),
+        },
+      }),
+    );
+    scheduler2.subscribeVolumeUpdated((ev) => events2.push(ev));
+
+    await scheduler2.syncQueue();
+    await saveErrorStarted.promise;
+
+    const updated2 = await baseRepo2.updateCoverSettings({
+      volumeId: "v-race-error",
+      coverCropMode: "auto",
+      coverPageIndex: 0,
+    });
+    await scheduler2.notifyVolumesPending(updated2);
+    saveErrorRelease.resolve();
+
+    const snap2 = await waitForIdle(scheduler2);
+    expect(snap2).toMatchObject({
+      phase: "idle",
+      totalCount: 1,
+      readyCount: 1,
+      pendingCount: 0,
+      errorCount: 0,
+    });
+    // 旧エポックの error イベントが配信されていないこと
+    expect(events2.some((e) => e.coverStatus === "error")).toBe(false);
+    expect(events2.filter((e) => e.coverStatus === "ready")).toHaveLength(1);
+    expect((await db.volumes.get("v-race-error"))?.coverStatus).toBe("ready");
+    scheduler2.dispose();
+
+    // 3. handlePersistenceFailure（saveCoverReady 失敗）待機中に reextractSeriesCovers が並走するケース
+    await resetTestDb();
+    await seedEnabledRoot("root-1");
+    await db.series.put(makeSeries({ id: "s-1" }));
+    await db.volumes.put(
+      makeVolume(zipBytes.byteLength, {
+        id: "v-race-persist-fail",
+        driveFileId: "df-race-persist-fail",
+        volumeNumber: 1,
+        coverCropMode: "auto",
+        coverPageIndex: 0,
+      }),
+    );
+
+    const baseRepo3 = new DexieVolumesRepository(db);
+    const persistFailStarted = createDeferred<void>();
+    const persistFailRelease = createDeferred<void>();
+    let persistAttempt = 0;
+    const logger3 = createDiagnosticLogger();
+
+    const scheduler3 = new CoverExtractionSchedulerCore(
+      createBaseDeps(zipBytes, {
+        logger: logger3,
+        volumesRepo: {
+          getById: (id) => baseRepo3.getById(id),
+          listVisibleByEnabledRoots: (ids) =>
+            baseRepo3.listVisibleByEnabledRoots(ids),
+          saveCoverReady: async (input) => {
+            persistAttempt += 1;
+            if (persistAttempt === 1) {
+              persistFailStarted.resolve();
+              await persistFailRelease.promise;
+              throw new Error("stale persistence error");
+            }
+            return baseRepo3.saveCoverReady(input);
+          },
+          saveCoverError: (input) => baseRepo3.saveCoverError(input),
+          resetErrorCoversToPending: (input) =>
+            baseRepo3.resetErrorCoversToPending(input),
+          resetSeriesCoversToPending: (input) =>
+            baseRepo3.resetSeriesCoversToPending(input),
+        },
+      }),
+    );
+
+    await scheduler3.syncQueue();
+    await persistFailStarted.promise;
+
+    await scheduler3.reextractSeriesCovers("s-1");
+    persistFailRelease.resolve();
+
+    const snap3 = await waitForIdle(scheduler3);
+    expect(snap3).toMatchObject({
+      phase: "idle",
+      totalCount: 1,
+      readyCount: 1,
+      pendingCount: 0,
+      errorCount: 0,
+    });
+    expect(
+      logger3
+        .getEntries()
+        .some((entry) => entry.detail?.includes("stale persistence error")),
+    ).toBe(false);
+    expect((await db.volumes.get("v-race-persist-fail"))?.coverStatus).toBe(
+      "ready",
+    );
+    scheduler3.dispose();
   });
 });

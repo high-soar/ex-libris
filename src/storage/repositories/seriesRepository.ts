@@ -74,6 +74,10 @@ export interface SeriesRepository {
     seriesId: string,
     locked: boolean,
   ): Promise<SeriesRecord | null>;
+  setRepresentativeVolumeId(
+    seriesId: string,
+    representativeVolumeId: string | null,
+  ): Promise<SeriesRecord | null>;
   resetNotFoundMetadataToPending(
     eligibleSeriesIds: ReadonlySet<string>,
   ): Promise<number>;
@@ -687,6 +691,39 @@ export class DexieSeriesRepository implements SeriesRepository {
         const updated: SeriesRecord = {
           ...existing,
           metadataLocked: locked,
+          updatedAt: this.now(),
+        };
+        await this.database.series.put(updated);
+        return updated;
+      });
+    });
+  }
+
+  setRepresentativeVolumeId(
+    seriesId: string,
+    representativeVolumeId: string | null,
+  ): Promise<SeriesRecord | null> {
+    return this.enqueue(async () => {
+      const normalizedId = seriesId.trim();
+      if (normalizedId.length === 0) {
+        return null;
+      }
+      const normalizedRepId =
+        representativeVolumeId === null
+          ? null
+          : representativeVolumeId.trim() || null;
+
+      return this.database.transaction("rw", this.database.series, async () => {
+        const existing = await this.findActiveMutableSeries(normalizedId);
+        if (existing === null) {
+          return null;
+        }
+        if (existing.representativeVolumeId === normalizedRepId) {
+          return existing;
+        }
+        const updated: SeriesRecord = {
+          ...existing,
+          representativeVolumeId: normalizedRepId,
           updatedAt: this.now(),
         };
         await this.database.series.put(updated);

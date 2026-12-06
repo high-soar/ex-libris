@@ -992,4 +992,422 @@ describe("DexieVolumesRepository", () => {
       "error",
     );
   });
+
+  it("saveCoverReady/saveCoverErrorはexpectedCoverCropMode/expectedCoverPageIndex不一致時に上書きせずnullを返すこと (AC-COV-10)", async () => {
+    const repo = new DexieVolumesRepository(db, { now: () => 50_000 });
+    const blob = new Blob([new Uint8Array([1, 2, 3])], { type: "image/webp" });
+
+    await db.volumes.put(
+      createValidVolume({
+        id: "vol-guard",
+        driveFileId: "df-guard",
+        md5Checksum: "md5-guard",
+        fileSize: 4096,
+        coverCropMode: "left-half",
+        coverPageIndex: 2,
+        coverStatus: "pending",
+        updatedAt: 3_000,
+      }),
+    );
+
+    // cropMode 不一致 -> null（上書きしない）
+    expect(
+      await repo.saveCoverReady({
+        volumeId: "vol-guard",
+        expectedMd5Checksum: "md5-guard",
+        expectedFileSize: 4096,
+        expectedCoverCropMode: "auto",
+        expectedCoverPageIndex: 2,
+        coverBlob: blob,
+      }),
+    ).toBeNull();
+
+    // pageIndex 不一致 -> null（上書きしない）
+    expect(
+      await repo.saveCoverError({
+        volumeId: "vol-guard",
+        expectedMd5Checksum: "md5-guard",
+        expectedFileSize: 4096,
+        expectedCoverCropMode: "left-half",
+        expectedCoverPageIndex: 0,
+      }),
+    ).toBeNull();
+    expect((await db.volumes.get("vol-guard"))?.coverStatus).toBe("pending");
+
+    // 一致 -> 正常保存（updatedAt 非変更）
+    const savedReady = await repo.saveCoverReady({
+      volumeId: "vol-guard",
+      expectedMd5Checksum: "md5-guard",
+      expectedFileSize: 4096,
+      expectedCoverCropMode: "left-half",
+      expectedCoverPageIndex: 2,
+      coverBlob: blob,
+    });
+    expect(savedReady).toMatchObject({
+      coverStatus: "ready",
+      coverUpdatedAt: 50_000,
+      updatedAt: 3_000,
+    });
+
+    const savedError = await repo.saveCoverError({
+      volumeId: "vol-guard",
+      expectedMd5Checksum: "md5-guard",
+      expectedFileSize: 4096,
+      expectedCoverCropMode: "left-half",
+      expectedCoverPageIndex: 2,
+    });
+    expect(savedError).toMatchObject({
+      coverStatus: "error",
+      coverBlob: null,
+      coverUpdatedAt: 50_000,
+      updatedAt: 3_000,
+    });
+  });
+
+  it("updateCoverSettingsは入力検証・単巻/シリーズ一括適用・設定変更時のみupdatedAt更新・pendingリセット・表示順返却を満たすこと (AC-COV-10)", async () => {
+    let clock = 60_000;
+    const repo = new DexieVolumesRepository(db, { now: () => clock });
+    const dummyBlob = new Blob([new Uint8Array([7])], { type: "image/webp" });
+
+    // バリデーションエラー
+    await expect(
+      repo.updateCoverSettings({
+        volumeId: "v-1",
+        coverCropMode: "invalid" as "auto",
+        coverPageIndex: 0,
+      }),
+    ).rejects.toThrow();
+    await expect(
+      repo.updateCoverSettings({
+        volumeId: "v-1",
+        coverCropMode: "auto",
+        coverPageIndex: -1,
+      }),
+    ).rejects.toThrow();
+    await expect(
+      repo.updateCoverSettings({
+        volumeId: "v-1",
+        coverCropMode: "auto",
+        coverPageIndex: 1.5,
+      }),
+    ).rejects.toThrow();
+
+    await db.volumes.bulkPut([
+      createValidVolume({
+        id: "v-s1-2",
+        seriesId: "s-1",
+        volumeNumber: 2,
+        volumeLabel: "第02巻",
+        driveFileId: "df-s1-2",
+        rootFolderId: "root-1",
+        coverCropMode: "right-half",
+        coverPageIndex: 1,
+        coverStatus: "ready",
+        coverBlob: dummyBlob,
+        coverUpdatedAt: 9_000,
+        updatedAt: 2_000,
+      }),
+      createValidVolume({
+        id: "v-s1-1",
+        seriesId: "s-1",
+        volumeNumber: 1,
+        volumeLabel: "第01巻",
+        driveFileId: "df-s1-1",
+        rootFolderId: "root-1",
+        coverCropMode: "auto",
+        coverPageIndex: 0,
+        coverStatus: "ready",
+        coverBlob: dummyBlob,
+        coverUpdatedAt: 9_000,
+        updatedAt: 1_000,
+      }),
+      createValidVolume({
+        id: "v-s1-disabled",
+        seriesId: "s-1",
+        volumeNumber: 3,
+        volumeLabel: "第03巻",
+        driveFileId: "df-s1-disabled",
+        rootFolderId: "root-2",
+        coverCropMode: "auto",
+        coverPageIndex: 0,
+        coverStatus: "ready",
+        coverBlob: dummyBlob,
+        coverUpdatedAt: 9_000,
+        updatedAt: 3_000,
+      }),
+      createValidVolume({
+        id: "v-s1-trashed",
+        seriesId: "s-1",
+        volumeNumber: 4,
+        volumeLabel: "第04巻",
+        driveFileId: "df-s1-trashed",
+        rootFolderId: "root-1",
+        isTrashed: 1,
+        coverStatus: "ready",
+        updatedAt: 4_000,
+      }),
+      createValidVolume({
+        id: "v-s2-1",
+        seriesId: "s-2",
+        volumeNumber: 1,
+        volumeLabel: "第01巻",
+        driveFileId: "df-s2-1",
+        rootFolderId: "root-1",
+        coverStatus: "ready",
+        updatedAt: 5_000,
+      }),
+      createValidVolume({
+        id: "v-corrupt",
+        seriesId: "s-1",
+        volumeNumber: 5,
+        driveFileId: "df-corrupt",
+        fileSize: -1,
+      }),
+    ]);
+
+    // 空 ID・未存在・ゴミ箱・破損は []（破損は削除）
+    expect(
+      await repo.updateCoverSettings({
+        volumeId: "   ",
+        coverCropMode: "full",
+        coverPageIndex: 0,
+      }),
+    ).toEqual([]);
+    expect(
+      await repo.updateCoverSettings({
+        volumeId: "missing",
+        coverCropMode: "full",
+        coverPageIndex: 0,
+      }),
+    ).toEqual([]);
+    expect(
+      await repo.updateCoverSettings({
+        volumeId: "v-s1-trashed",
+        coverCropMode: "full",
+        coverPageIndex: 0,
+      }),
+    ).toEqual([]);
+    expect(
+      await repo.updateCoverSettings({
+        volumeId: "v-corrupt",
+        coverCropMode: "full",
+        coverPageIndex: 0,
+      }),
+    ).toEqual([]);
+    expect(await db.volumes.get("v-corrupt")).toBeUndefined();
+
+    // 単巻更新（設定変更なし: auto, 0 -> updatedAt 維持しつつ pending リセット）
+    const sameSingle = await repo.updateCoverSettings({
+      volumeId: " v-s1-1 ",
+      coverCropMode: "auto",
+      coverPageIndex: 0,
+    });
+    expect(sameSingle.map((v) => v.id)).toEqual(["v-s1-1"]);
+    expect(sameSingle[0]).toMatchObject({
+      coverCropMode: "auto",
+      coverPageIndex: 0,
+      coverStatus: "pending",
+      coverBlob: null,
+      coverUpdatedAt: null,
+      updatedAt: 1_000,
+    });
+
+    // 単巻更新（設定変更あり: full, 2 -> updatedAt 更新）
+    clock = 61_000;
+    const changedSingle = await repo.updateCoverSettings({
+      volumeId: "v-s1-1",
+      coverCropMode: "full",
+      coverPageIndex: 2,
+    });
+    expect(changedSingle[0]).toMatchObject({
+      coverCropMode: "full",
+      coverPageIndex: 2,
+      coverStatus: "pending",
+      coverBlob: null,
+      coverUpdatedAt: null,
+      updatedAt: 61_000,
+    });
+
+    // シリーズ一括適用（enabledRootIds 指定: root-1 のみ対象。v-s1-2 は既に right-half, 1 なので updatedAt 維持、v-s1-1 のみ updatedAt 更新）
+    clock = 62_000;
+    const seriesUpdated = await repo.updateCoverSettings({
+      volumeId: "v-s1-1",
+      coverCropMode: "right-half",
+      coverPageIndex: 1,
+      applyToSeries: true,
+      enabledRootIds: new Set(["root-1"]),
+    });
+    expect(seriesUpdated.map((v) => v.id)).toEqual(["v-s1-1", "v-s1-2"]);
+    expect(seriesUpdated[0]).toMatchObject({
+      id: "v-s1-1",
+      coverCropMode: "right-half",
+      coverPageIndex: 1,
+      coverStatus: "pending",
+      coverBlob: null,
+      coverUpdatedAt: null,
+      updatedAt: 62_000,
+    });
+    expect(seriesUpdated[1]).toMatchObject({
+      id: "v-s1-2",
+      coverCropMode: "right-half",
+      coverPageIndex: 1,
+      coverStatus: "pending",
+      coverBlob: null,
+      coverUpdatedAt: null,
+      updatedAt: 2_000,
+    });
+    // 無効ルート・ゴミ箱・他シリーズは非変更
+    expect((await db.volumes.get("v-s1-disabled"))?.coverCropMode).toBe("auto");
+    expect((await db.volumes.get("v-s1-trashed"))?.coverCropMode).toBe("auto");
+    expect((await db.volumes.get("v-s2-1"))?.coverCropMode).toBe("auto");
+
+    // シリーズ一括適用（enabledRootIds に該当ルートが 0 件の場合は []）
+    expect(
+      await repo.updateCoverSettings({
+        volumeId: "v-s1-1",
+        coverCropMode: "left-half",
+        coverPageIndex: 0,
+        applyToSeries: true,
+        enabledRootIds: new Set(["root-none"]),
+      }),
+    ).toEqual([]);
+
+    // シリーズ一括適用（enabledRootIds 省略時は同一シリーズの全非ゴミ箱巻を対象）
+    clock = 63_000;
+    const seriesAllRoots = await repo.updateCoverSettings({
+      volumeId: "v-s1-1",
+      coverCropMode: "left-half",
+      coverPageIndex: 0,
+      applyToSeries: true,
+    });
+    expect(seriesAllRoots.map((v) => v.id)).toEqual([
+      "v-s1-1",
+      "v-s1-2",
+      "v-s1-disabled",
+    ]);
+    expect(seriesAllRoots.every((v) => v.updatedAt === 63_000)).toBe(true);
+  });
+
+  it("resetSeriesCoversToPendingは指定シリーズ・有効ルート・非ゴミ箱の全巻をupdatedAt非汚染でpendingへ一括リセットし表示順返却すること (AC-COV-10)", async () => {
+    const repo = new DexieVolumesRepository(db);
+    const dummyBlob = new Blob([new Uint8Array([5])], { type: "image/webp" });
+
+    await db.volumes.bulkPut([
+      createValidVolume({
+        id: "v-2",
+        seriesId: "s-1",
+        volumeNumber: 2,
+        volumeLabel: "第02巻",
+        driveFileId: "df-2",
+        rootFolderId: "root-1",
+        coverStatus: "ready",
+        coverBlob: dummyBlob,
+        coverUpdatedAt: 10_000,
+        updatedAt: 2_200,
+      }),
+      createValidVolume({
+        id: "v-1",
+        seriesId: "s-1",
+        volumeNumber: 1,
+        volumeLabel: "第01巻",
+        driveFileId: "df-1",
+        rootFolderId: "root-1",
+        coverStatus: "error",
+        coverBlob: null,
+        coverUpdatedAt: 10_000,
+        updatedAt: 1_100,
+      }),
+      createValidVolume({
+        id: "v-3-pending",
+        seriesId: "s-1",
+        volumeNumber: 3,
+        volumeLabel: "第03巻",
+        driveFileId: "df-3",
+        rootFolderId: "root-1",
+        coverStatus: "pending",
+        coverBlob: null,
+        coverUpdatedAt: null,
+        updatedAt: 3_300,
+      }),
+      createValidVolume({
+        id: "v-4-disabled",
+        seriesId: "s-1",
+        volumeNumber: 4,
+        driveFileId: "df-4",
+        rootFolderId: "root-2",
+        coverStatus: "ready",
+        coverBlob: dummyBlob,
+        updatedAt: 4_400,
+      }),
+      createValidVolume({
+        id: "v-5-trashed",
+        seriesId: "s-1",
+        volumeNumber: 5,
+        driveFileId: "df-5",
+        rootFolderId: "root-1",
+        isTrashed: 1,
+        coverStatus: "ready",
+        updatedAt: 5_500,
+      }),
+      createValidVolume({
+        id: "v-other-series",
+        seriesId: "s-2",
+        volumeNumber: 1,
+        driveFileId: "df-other",
+        rootFolderId: "root-1",
+        coverStatus: "ready",
+        coverBlob: dummyBlob,
+        updatedAt: 6_600,
+      }),
+    ]);
+
+    // 空入力は []
+    expect(
+      await repo.resetSeriesCoversToPending({
+        seriesId: "   ",
+        enabledRootIds: new Set(["root-1"]),
+      }),
+    ).toEqual([]);
+    expect(
+      await repo.resetSeriesCoversToPending({
+        seriesId: "s-1",
+        enabledRootIds: new Set(),
+      }),
+    ).toEqual([]);
+    expect(
+      await repo.resetSeriesCoversToPending({
+        seriesId: "missing-series",
+        enabledRootIds: new Set(["root-1"]),
+      }),
+    ).toEqual([]);
+
+    const reset = await repo.resetSeriesCoversToPending({
+      seriesId: " s-1 ",
+      enabledRootIds: new Set(["root-1"]),
+    });
+    expect(reset.map((v) => v.id)).toEqual(["v-1", "v-2", "v-3-pending"]);
+    expect(reset[0]).toMatchObject({
+      coverStatus: "pending",
+      coverBlob: null,
+      coverUpdatedAt: null,
+      updatedAt: 1_100,
+    });
+    expect(reset[1]).toMatchObject({
+      coverStatus: "pending",
+      coverBlob: null,
+      coverUpdatedAt: null,
+      updatedAt: 2_200,
+    });
+    expect(reset[2]).toMatchObject({
+      coverStatus: "pending",
+      coverBlob: null,
+      coverUpdatedAt: null,
+      updatedAt: 3_300,
+    });
+
+    // 対象外は非変更
+    expect((await db.volumes.get("v-4-disabled"))?.coverStatus).toBe("ready");
+    expect((await db.volumes.get("v-5-trashed"))?.coverStatus).toBe("ready");
+    expect((await db.volumes.get("v-other-series"))?.coverStatus).toBe("ready");
+  });
 });

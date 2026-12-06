@@ -515,6 +515,7 @@ describe("ServiceProvider", () => {
       applyMetadataCandidate: vi.fn(async () => null),
       updateManualMetadata: vi.fn(async () => null),
       setMetadataLocked: vi.fn(async () => null),
+      setRepresentativeVolumeId: vi.fn(async () => null),
       resetNotFoundMetadataToPending: vi.fn(async () => 0),
     };
     const customSeriesRepo2: SeriesRepository = {
@@ -532,6 +533,8 @@ describe("ServiceProvider", () => {
       saveCoverReady: vi.fn(async () => null),
       saveCoverError: vi.fn(async () => null),
       resetErrorCoversToPending: vi.fn(async () => []),
+      updateCoverSettings: vi.fn(async () => []),
+      resetSeriesCoversToPending: vi.fn(async () => []),
     };
     const customVolumesRepo2: VolumesRepository = {
       ...customVolumesRepo1,
@@ -607,6 +610,8 @@ describe("ServiceProvider", () => {
       pause: vi.fn(),
       resume: vi.fn(),
       retryFailedCovers: vi.fn(async () => 0),
+      reextractSeriesCovers: vi.fn(async () => 0),
+      notifyVolumesPending: vi.fn(async () => {}),
       getSnapshot: vi.fn(() => ({
         phase: "idle" as const,
         totalCount: 0,
@@ -1414,6 +1419,8 @@ describe("ServiceProvider", () => {
       pause: vi.fn(),
       resume: vi.fn(),
       retryFailedCovers: vi.fn(async () => 0),
+      reextractSeriesCovers: vi.fn(async () => 0),
+      notifyVolumesPending: vi.fn(async () => {}),
       getSnapshot: vi.fn(() => initialSnapshot),
       subscribeProgress: vi.fn((listener) => {
         progressListener = listener;
@@ -1637,6 +1644,8 @@ describe("ServiceProvider", () => {
       pause: vi.fn(),
       resume: vi.fn(),
       retryFailedCovers: vi.fn(async () => 0),
+      reextractSeriesCovers: vi.fn(async () => 0),
+      notifyVolumesPending: vi.fn(async () => {}),
       getSnapshot: vi.fn(() => ({
         phase: "idle" as const,
         totalCount: 1,
@@ -1688,6 +1697,8 @@ describe("ServiceProvider", () => {
       pause: vi.fn(),
       resume: vi.fn(),
       retryFailedCovers: vi.fn(async () => 0),
+      reextractSeriesCovers: vi.fn(async () => 0),
+      notifyVolumesPending: vi.fn(async () => {}),
       getSnapshot: vi.fn(() => snapshot),
       subscribeProgress: vi.fn(() => () => {}),
       subscribeVolumeUpdated: vi.fn(() => () => {}),

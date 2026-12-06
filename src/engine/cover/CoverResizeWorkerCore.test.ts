@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ZipArchiveError } from "../zip/errors";
 import {
   CoverResizeWorkerCore,
+  resolveCoverCropRect,
   type CoverCanvas2DContextLike,
   type CoverOffscreenCanvasLike,
 } from "./CoverResizeWorkerCore";
@@ -34,17 +35,70 @@ function createFakeCanvas(
   return { canvas, ctx, drawImage, convertToBlob };
 }
 
+describe("resolveCoverCropRect", () => {
+  it("autoモードでアスペクト比1.20以上は左半分、1.20未満は全体とし、手動3モード・奇数幅・1px幅境界を正確に算出すること (AC-COV-09)", () => {
+    // 1.19 (< 1.2) -> full
+    expect(resolveCoverCropRect(1190, 1000)).toEqual({
+      sx: 0,
+      sy: 0,
+      sw: 1190,
+      sh: 1000,
+    });
+    // 1.20 (>= 1.2) -> left-half
+    expect(resolveCoverCropRect(1200, 1000, "auto")).toEqual({
+      sx: 0,
+      sy: 0,
+      sw: 600,
+      sh: 1000,
+    });
+    // full (明示指定は横長でも全体維持)
+    expect(resolveCoverCropRect(2000, 1000, "full")).toEqual({
+      sx: 0,
+      sy: 0,
+      sw: 2000,
+      sh: 1000,
+    });
+    // left-half (奇数幅は floor)
+    expect(resolveCoverCropRect(1001, 700, "left-half")).toEqual({
+      sx: 0,
+      sy: 0,
+      sw: 500,
+      sh: 700,
+    });
+    // right-half (奇数幅は sx = floor, sw = width - sx)
+    expect(resolveCoverCropRect(1001, 700, "right-half")).toEqual({
+      sx: 500,
+      sy: 0,
+      sw: 501,
+      sh: 700,
+    });
+    // sourceWidth <= 1 ガード（left-half / right-half / auto いずれも 1px 全体維持）
+    expect(resolveCoverCropRect(1, 1, "left-half")).toEqual({
+      sx: 0,
+      sy: 0,
+      sw: 1,
+      sh: 1,
+    });
+    expect(resolveCoverCropRect(1, 1, "right-half")).toEqual({
+      sx: 0,
+      sy: 0,
+      sw: 1,
+      sh: 1,
+    });
+  });
+});
+
 describe("CoverResizeWorkerCore", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
 
-  it("高解像度画像(縦長・横長)を長辺上限350pxへ縮小してWebP(quality:0.8)に変換し即座にbitmap.close()すること (AC-COV-01)", async () => {
+  it("高解像度画像(縦長・横長full)を長辺上限350pxへ縮小してWebP(quality:0.8)に変換し即座にbitmap.close()すること (AC-COV-01)", async () => {
     const rawImage = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3, 4]);
     const deflated = deflateSync(rawImage);
 
-    // 1. 縦長 1400x2100 -> 233x350 (Deflate)
+    // 1. 縦長 1400x2100 -> 233x350 (Deflate, auto -> full)
     const portrait = createFakeBitmap(1400, 2100);
     const portraitWebp = new Blob([new Uint8Array([10, 20, 30])], {
       type: "image/webp",
@@ -74,6 +128,10 @@ describe("CoverResizeWorkerCore", () => {
       portrait.bitmap,
       0,
       0,
+      1400,
+      2100,
+      0,
+      0,
       233,
       350,
     );
@@ -83,7 +141,7 @@ describe("CoverResizeWorkerCore", () => {
     });
     expect(portrait.close).toHaveBeenCalledTimes(1);
 
-    // 2. 横長 1000x500 -> 350x175 (Store + 明示オプション)
+    // 2. 横長 1000x500 (cropMode: "full") -> 200x100 (Store + 明示オプション)
     const landscape = createFakeBitmap(1000, 500);
     const landscapeCanvas = createFakeCanvas();
     const core2 = new CoverResizeWorkerCore({
@@ -94,14 +152,107 @@ describe("CoverResizeWorkerCore", () => {
     const result2 = await core2.encodeCoverWebp(rawImage, 0, {
       maxLongEdgePx: 200,
       webpQuality: 0.75,
+      cropMode: "full",
     });
     expect(result2.width).toBe(200);
     expect(result2.height).toBe(100);
+    expect(landscapeCanvas.drawImage).toHaveBeenCalledWith(
+      landscape.bitmap,
+      0,
+      0,
+      1000,
+      500,
+      0,
+      0,
+      200,
+      100,
+    );
     expect(landscapeCanvas.convertToBlob).toHaveBeenCalledWith({
       type: "image/webp",
       quality: 0.75,
     });
     expect(landscape.close).toHaveBeenCalledTimes(1);
+  });
+
+  it("見開き横長画像をcropMode(auto/left-half/right-half)に応じてクロップ後寸法基準で縮小描画しbitmap.close()すること (AC-COV-09)", async () => {
+    // 1. auto: 2000x1400 (比率 1.43 >= 1.2) -> left-half (1000x1400) -> 250x350
+    const spreadAuto = createFakeBitmap(2000, 1400);
+    const autoCanvas = createFakeCanvas();
+    const autoCanvasSpy = vi.fn(() => autoCanvas.canvas);
+    const coreAuto = new CoverResizeWorkerCore({
+      createImageBitmap: vi.fn(async () => spreadAuto.bitmap),
+      createOffscreenCanvas: autoCanvasSpy,
+    });
+    const autoResult = await coreAuto.encodeCoverWebp(new Uint8Array([1]), 0);
+    expect(autoResult.width).toBe(250);
+    expect(autoResult.height).toBe(350);
+    expect(autoCanvasSpy).toHaveBeenCalledWith(250, 350);
+    expect(autoCanvas.drawImage).toHaveBeenCalledWith(
+      spreadAuto.bitmap,
+      0,
+      0,
+      1000,
+      1400,
+      0,
+      0,
+      250,
+      350,
+    );
+    expect(spreadAuto.close).toHaveBeenCalledTimes(1);
+
+    // 2. right-half: 2001x1400 -> sx=1000, sw=1001, sh=1400 -> 250x350
+    const spreadRight = createFakeBitmap(2001, 1400);
+    const rightCanvas = createFakeCanvas();
+    const coreRight = new CoverResizeWorkerCore({
+      createImageBitmap: vi.fn(async () => spreadRight.bitmap),
+      createOffscreenCanvas: vi.fn(() => rightCanvas.canvas),
+    });
+    const rightResult = await coreRight.encodeCoverWebp(
+      new Uint8Array([1]),
+      0,
+      { cropMode: "right-half" },
+    );
+    expect(rightResult.width).toBe(250);
+    expect(rightResult.height).toBe(350);
+    expect(rightCanvas.drawImage).toHaveBeenCalledWith(
+      spreadRight.bitmap,
+      1000,
+      0,
+      1001,
+      1400,
+      0,
+      0,
+      250,
+      350,
+    );
+    expect(spreadRight.close).toHaveBeenCalledTimes(1);
+
+    // 3. left-half 短小画像 400x300 -> sw=200, sh=300 (拡大せず等倍維持)
+    const smallSpread = createFakeBitmap(400, 300);
+    const smallSpreadCanvas = createFakeCanvas();
+    const coreSmall = new CoverResizeWorkerCore({
+      createImageBitmap: vi.fn(async () => smallSpread.bitmap),
+      createOffscreenCanvas: vi.fn(() => smallSpreadCanvas.canvas),
+    });
+    const smallResult = await coreSmall.encodeCoverWebp(
+      new Uint8Array([1]),
+      0,
+      { cropMode: "left-half" },
+    );
+    expect(smallResult.width).toBe(200);
+    expect(smallResult.height).toBe(300);
+    expect(smallSpreadCanvas.drawImage).toHaveBeenCalledWith(
+      smallSpread.bitmap,
+      0,
+      0,
+      200,
+      300,
+      0,
+      0,
+      200,
+      300,
+    );
+    expect(smallSpread.close).toHaveBeenCalledTimes(1);
   });
 
   it("長辺が350px以下の短小画像は拡大せず等倍寸法を維持すること (AC-COV-01)", async () => {

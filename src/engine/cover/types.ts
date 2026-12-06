@@ -1,9 +1,11 @@
+import type { CoverCropMode, VolumeRecord } from "../../storage/types";
 import type { ZipCompressionMethod } from "../types";
 
 export interface EncodeCoverWebpOptions {
   readonly maxLongEdgePx?: number;
   readonly webpQuality?: number;
   readonly expectedUncompressedSize?: number;
+  readonly cropMode?: CoverCropMode;
 }
 
 export interface EncodeCoverWebpResult {
@@ -66,6 +68,10 @@ export interface CoverExtractionScheduler {
   resume(reason: CoverExtractionPauseReason): void;
   /** 有効ルート配下の error 巻（seriesId 指定時は当該シリーズのみ）を pending に戻して再キュー投入する */
   retryFailedCovers(options?: { readonly seriesId?: string }): Promise<number>;
+  /** 指定シリーズの有効巻を全件 pending に戻し（updatedAt 非変更）、進行中旧ジョブを中断して再キュー投入する（#224） */
+  reextractSeriesCovers(seriesId: string): Promise<number>;
+  /** 表紙設定変更後に pending 化された巻群の進行中旧設定ジョブを中断し、pending イベント配信＋再キュー投入する（#224） */
+  notifyVolumesPending(volumes: readonly VolumeRecord[]): Promise<void>;
   getSnapshot(): CoverExtractionProgressSnapshot;
   subscribeProgress(
     listener: (snapshot: CoverExtractionProgressSnapshot) => void,
