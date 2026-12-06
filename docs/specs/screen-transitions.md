@@ -66,6 +66,7 @@ related_tests:
   - src/features/series-detail/SeriesMetadataEditModal.test.tsx
   - src/features/series-detail/SeriesSummaryCard.test.tsx
   - src/features/series-detail/SeriesVolumeListSection.test.tsx
+  - src/features/series-detail/VolumeCoverSettingsModal.test.tsx
   - src/features/series-detail/metadataDisplay.test.ts
   - src/features/settings/CoverExtractionSection.test.tsx
   - src/features/settings/DiagnosticsSection.test.tsx

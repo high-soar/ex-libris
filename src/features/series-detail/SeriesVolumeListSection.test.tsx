@@ -369,8 +369,17 @@ describe("SeriesVolumeListSection", () => {
     expect(onSelectVolume).toHaveBeenCalledTimes(1);
   });
 
-  it("リスト表示モードで表紙設定保存中は各巻の表紙設定ボタンを無効化する", () => {
-    render(<ListView isSavingCoverSettings={true} />);
+  it("リスト表示モードで表紙設定保存中は各巻の表紙設定ボタンを無効化し、非pending巻にはdata-cover-volume-idを付与しない", () => {
+    render(
+      <ListView
+        volumes={MixedVolumes.args.volumes!}
+        isSavingCoverSettings={true}
+      />,
+    );
+
+    const items = screen.getAllByTestId("series-volume-item");
+    expect(items[0]).toHaveAttribute("data-cover-volume-id", "vol-1");
+    expect(items[3]).not.toHaveAttribute("data-cover-volume-id");
 
     for (const btn of screen.getAllByTestId(
       "open-volume-cover-settings-button",
@@ -459,17 +468,10 @@ describe("SeriesVolumeListSection", () => {
     // compactLandscape true + 540px >= 520px → 5 列 (1段)
     expect(screen.getAllByTestId("series-shelf-tier")).toHaveLength(1);
 
-    // ResizeObserver が width 0 を通知した場合はフォールバック維持（tablet=false → 310px → 3 列 → 2 段）
+    // ResizeObserver が空配列や width 0 を通知した場合はフォールバック維持（tablet=false → 310px → 3 列 → 2 段）
     act(() => {
       lists.get("(min-width: 768px)")?.triggerChange(false);
-      observerCallback?.(
-        [
-          {
-            contentRect: { width: 0 } as DOMRectReadOnly,
-          } as ResizeObserverEntry,
-        ],
-        {} as ResizeObserver,
-      );
+      observerCallback?.([], {} as ResizeObserver);
     });
     expect(screen.getAllByTestId("series-shelf-tier")).toHaveLength(2);
 

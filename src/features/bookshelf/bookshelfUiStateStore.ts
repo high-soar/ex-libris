@@ -149,7 +149,7 @@ export const useBookshelfUiStateStore = create<BookshelfUiState>((set) => ({
   sortOrder: "lastReadDesc",
   selectedCollectionId: null,
   seriesDetailScroll: null,
-  seriesVolumeDisplayMode: "list",
+  seriesVolumeDisplayMode: "shelf",
   appliedFilter: EMPTY_BOOKSHELF_FILTER_CRITERIA,
   searchDraftFilter: EMPTY_BOOKSHELF_FILTER_CRITERIA,
   hasSearchDraftEdits: false,
@@ -431,7 +431,9 @@ export const useBookshelfUiStateStore = create<BookshelfUiState>((set) => ({
   clearSeriesDetailScroll: () => {
     set({ seriesDetailScroll: null });
   },
-  setSeriesVolumeDisplayMode: () => {},
+  setSeriesVolumeDisplayMode: (mode: SeriesVolumeDisplayMode) => {
+    set({ seriesVolumeDisplayMode: mode });
+  },
   setAppliedFilter: (filter: BookshelfFilterCriteria) => {
     set({ appliedFilter: cloneFilterCriteria(filter) });
   },
@@ -467,6 +469,7 @@ export function resetBookshelfUiState(): void {
     sortOrder: "lastReadDesc",
     selectedCollectionId: null,
     seriesDetailScroll: null,
+    seriesVolumeDisplayMode: "shelf",
     appliedFilter: EMPTY_BOOKSHELF_FILTER_CRITERIA,
     searchDraftFilter: EMPTY_BOOKSHELF_FILTER_CRITERIA,
     hasSearchDraftEdits: false,
