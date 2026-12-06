@@ -21,6 +21,7 @@ const {
   Syncing,
   Submitting,
   ErrorState,
+  WithSecretWingVisible,
 } = composeStories(stories);
 
 describe("DriveSyncRootsSection", () => {
@@ -803,6 +804,114 @@ describe("DriveSyncRootsSection", () => {
     ).not.toBeInTheDocument();
     expect(screen.getByTestId("sync-roots-error")).toHaveTextContent(
       "館設定の保存に失敗しました（DB エラー）。",
+    );
+  });
+
+  it("シークレット館0件時は表示切替トグル・鍵バッジを非表示とし、1件以上あるWithSecretWingVisibleで表示切替・シークレット館ON/OFF・排他保護が動作すること (AC-ST-14)", async () => {
+    const user = userEvent.setup();
+
+    // 1. シークレット館 0 件時は上部表示切替トグル・鍵バッジ非表示
+    const { unmount } = render(<ConnectedWithMixedRoots />);
+    expect(
+      screen.queryByTestId("toggle-secret-mode-button"),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByTestId("sync-root-secret-badge"),
+    ).not.toBeInTheDocument();
+    unmount();
+
+    // 2. WithSecretWingVisible（表示 ON・通常館＋シークレット館）
+    const onToggleSecretVisible = vi.fn();
+    const onToggleRootSecret = vi.fn();
+    const { rerender } = render(
+      <WithSecretWingVisible
+        onToggleSecretVisible={onToggleSecretVisible}
+        onToggleRootSecret={onToggleRootSecret}
+      />,
+    );
+
+    const modeButton = screen.getByTestId("toggle-secret-mode-button");
+    expect(modeButton).toHaveAttribute("aria-pressed", "true");
+    expect(modeButton).toHaveTextContent("シークレット館の表示: ON");
+    expect(modeButton).toBeEnabled();
+    expect(
+      screen.getByText(/アプリ再起動・バックグラウンド遷移/),
+    ).toBeVisible();
+
+    await user.click(modeButton);
+    expect(onToggleSecretVisible).toHaveBeenCalledTimes(1);
+
+    const rows = screen.getAllByTestId("sync-root-item");
+    expect(rows).toHaveLength(2);
+    expect(
+      within(rows[0]).queryByTestId("sync-root-secret-badge"),
+    ).not.toBeInTheDocument();
+    expect(
+      within(rows[1]).getByTestId("sync-root-secret-badge"),
+    ).toHaveTextContent("🔒 シークレット");
+
+    const secretBtn0 = within(rows[0]).getByTestId("toggle-secret-root-button");
+    const secretBtn1 = within(rows[1]).getByTestId("toggle-secret-root-button");
+    expect(secretBtn0).toHaveAttribute("aria-pressed", "false");
+    expect(secretBtn0).toHaveTextContent("シークレット: OFF");
+    expect(secretBtn0).toHaveAttribute(
+      "aria-label",
+      "自炊マンガ（完結） のシークレット館設定をONにする",
+    );
+    expect(secretBtn1).toHaveAttribute("aria-pressed", "true");
+    expect(secretBtn1).toHaveTextContent("シークレット: ON");
+    expect(secretBtn1).toHaveAttribute(
+      "aria-label",
+      "秘密の書庫フォルダ のシークレット館設定をOFFにする",
+    );
+
+    await user.click(secretBtn0);
+    expect(onToggleRootSecret).toHaveBeenNthCalledWith(
+      1,
+      "1AbCdEfGhIjKlMnOpQrStUvWxYz",
+      true,
+    );
+    await user.click(secretBtn1);
+    expect(onToggleRootSecret).toHaveBeenNthCalledWith(
+      2,
+      "3SecretWingFolderId999",
+      false,
+    );
+
+    // 3. 表示 OFF かつ同期中・未連携でも上部表示切替トグルは活性、行のシークレット切替は disabled
+    rerender(
+      <WithSecretWingVisible
+        isConnected={false}
+        isSyncing={true}
+        isSecretVisible={false}
+        onToggleSecretVisible={undefined}
+        onToggleRootSecret={undefined}
+      />,
+    );
+    const modeBtnOff = screen.getByTestId("toggle-secret-mode-button");
+    expect(modeBtnOff).toHaveAttribute("aria-pressed", "false");
+    expect(modeBtnOff).toHaveTextContent("シークレット館の表示: OFF");
+    expect(modeBtnOff).toBeEnabled();
+    await user.click(modeBtnOff);
+
+    for (const row of screen.getAllByTestId("sync-root-item")) {
+      expect(
+        within(row).getByTestId("toggle-secret-root-button"),
+      ).toBeDisabled();
+    }
+
+    // 4. オプショナル onToggleRootSecret 未指定時も安全にクリック可能
+    rerender(
+      <WithSecretWingVisible
+        isSyncing={false}
+        onToggleSecretVisible={undefined}
+        onToggleRootSecret={undefined}
+      />,
+    );
+    await user.click(
+      within(screen.getAllByTestId("sync-root-item")[0]).getByTestId(
+        "toggle-secret-root-button",
+      ),
     );
   });
 });

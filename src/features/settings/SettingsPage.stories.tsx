@@ -338,3 +338,36 @@ export const WingSettingsEditing: Story = {
     },
   },
 };
+
+/** シークレット館設定済みかつシークレット館の表示が ON の状態 */
+export const WithSecretWingVisible: Story = {
+  name: "シークレット館設定済み（表示ON）",
+  args: {
+    logger: createDeterministicStoryLogger(FIXED_DIAGNOSTIC_ENTRIES),
+    initialSnapshot: {
+      authState: {
+        status: "connected",
+        email: "reader@example.com",
+      },
+      syncRoots: [
+        SAMPLE_SYNC_ROOTS[0],
+        {
+          folderId: "3SecretWingFolderId999",
+          folderName: "秘密の書庫フォルダ",
+          displayName: "プライベート館",
+          iconPreset: "archive",
+          themePreset: "violet",
+          enabled: 1,
+          metadataFetchEnabled: 0,
+          isSecret: 1,
+          addedAt: 1_730_000_300_000,
+          updatedAt: 1_730_000_400_000,
+          deletedAt: null,
+        },
+      ],
+      isSecretVisible: true,
+      diagnosticEntries: FIXED_DIAGNOSTIC_ENTRIES,
+      copyStatus: "idle",
+    },
+  },
+};

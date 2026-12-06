@@ -68,5 +68,6 @@ export interface SettingsPageInitialSnapshot {
   readonly isSavingWingSettings?: boolean;
   readonly editingWingFolderId?: string | null;
   readonly syncRootsErrorMessage?: string | null;
+  readonly isSecretVisible?: boolean;
   readonly pickerState?: SettingsPickerSnapshotState;
 }

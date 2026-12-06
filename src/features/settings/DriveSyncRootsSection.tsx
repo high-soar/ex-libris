@@ -29,6 +29,7 @@ export interface DriveSyncRootsSectionProps {
   readonly isSubmitting: boolean;
   readonly isSyncing?: boolean;
   readonly isSavingSyncRoot?: boolean;
+  readonly isSecretVisible?: boolean;
   readonly editingWingFolderId?: string | null;
   readonly errorMessage: string | null;
   readonly openFolderPickerButtonRef?: RefObject<HTMLButtonElement | null>;
@@ -43,6 +44,8 @@ export interface DriveSyncRootsSectionProps {
     folderId: string,
     nextEnabled: boolean,
   ) => void;
+  readonly onToggleRootSecret?: (folderId: string, nextSecret: boolean) => void;
+  readonly onToggleSecretVisible?: () => void;
   readonly onToggleWingEditor?: (folderId: string | null) => void;
   readonly onSaveWingSettings?: (
     folderId: string,
