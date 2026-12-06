@@ -36,6 +36,7 @@ related_tests:
   - src/storage/repositories/seriesRepository.test.ts
   - src/features/bookshelf/bookshelfUiStateStore.test.ts
   - src/features/series-detail/SeriesVolumeListSection.test.tsx
+  - src/features/series-detail/VolumeCoverSettingsModal.test.tsx
   - src/features/series-detail/SeriesDetailPage.test.tsx
   - test/vrt/vrt.spec.ts
   - test/it/bookshelf-drive-reader.spec.ts

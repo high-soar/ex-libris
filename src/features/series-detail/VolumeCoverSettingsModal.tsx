@@ -184,6 +184,9 @@ export function VolumeCoverSettingsModal({
     event: FormEvent<HTMLFormElement>,
   ): Promise<void> => {
     event.preventDefault();
+    if (isSaving) {
+      return;
+    }
     if (parsedPageNumber === null) {
       setLocalError("表紙ページ番号は 1 以上の整数で入力してください。");
       return;

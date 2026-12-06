@@ -232,8 +232,15 @@ describe("VolumeCoverSettingsModal", () => {
     fireEvent.click(screen.getByTestId("volume-cover-settings-close-button"));
     expect(onClose).toHaveBeenCalledTimes(4);
 
-    // 保存中状態: 全ボタン・入力無効、Escape・バックドロップ抑止
-    rerender(<SavingState onClose={onClose} onClearError={onClearError} />);
+    // 保存中状態: 全ボタン・入力無効、Escape・バックドロップ・フォーム再送信を抑止
+    const onSubmitDuringSaving = vi.fn();
+    rerender(
+      <SavingState
+        onClose={onClose}
+        onClearError={onClearError}
+        onSubmit={onSubmitDuringSaving}
+      />,
+    );
     expect(
       screen.getByTestId("volume-cover-settings-save-button"),
     ).toBeDisabled();
@@ -246,6 +253,13 @@ describe("VolumeCoverSettingsModal", () => {
     expect(
       screen.getByTestId("volume-cover-settings-close-button"),
     ).toBeDisabled();
+
+    const savingForm = screen
+      .getByTestId("volume-cover-settings-modal")
+      .querySelector("form");
+    expect(savingForm).not.toBeNull();
+    fireEvent.submit(savingForm!);
+    expect(onSubmitDuringSaving).not.toHaveBeenCalled();
 
     fireEvent.keyDown(window, { key: "Escape" });
     fireEvent.click(screen.getByTestId("volume-cover-settings-backdrop"));
