@@ -890,4 +890,30 @@ describe("bookshelfUiStateStore", () => {
     expect(result.current.warpHighlightSeriesId).toBeNull();
     expect(result.current.pendingWarpScroll).toBeNull();
   });
+
+  it("seriesVolumeDisplayModeの初期値が'shelf'であり、setSeriesVolumeDisplayModeで切替できresetBookshelfUiStateで'shelf'へ初期化されること (AC-SD-15)", () => {
+    const { result } = renderHook(() => useBookshelfUiStateStore());
+
+    expect(result.current.seriesVolumeDisplayMode).toBe("shelf");
+
+    act(() => {
+      result.current.setSeriesVolumeDisplayMode("list");
+    });
+    expect(result.current.seriesVolumeDisplayMode).toBe("list");
+
+    act(() => {
+      result.current.setSeriesVolumeDisplayMode("shelf");
+    });
+    expect(result.current.seriesVolumeDisplayMode).toBe("shelf");
+
+    act(() => {
+      result.current.setSeriesVolumeDisplayMode("list");
+    });
+    expect(result.current.seriesVolumeDisplayMode).toBe("list");
+
+    act(() => {
+      resetBookshelfUiState();
+    });
+    expect(result.current.seriesVolumeDisplayMode).toBe("shelf");
+  });
 });

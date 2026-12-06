@@ -1,12 +1,28 @@
 import type { ReactNode } from "react";
+import type { WingThemePreset } from "../../shared/bookshelf/wingTheme";
 import { CoverThumbnail } from "../../shared/ui/CoverThumbnail";
 import type { ReadStatus } from "../../storage/types";
+import type { SeriesVolumeDisplayMode } from "../bookshelf/bookshelfUiStateStore";
 import type { SeriesDetailVolumeItem } from "../bookshelf/bookshelfViewModel";
 
 export interface SeriesVolumeListSectionProps {
   readonly volumes: readonly SeriesDetailVolumeItem[];
+  readonly displayMode?: SeriesVolumeDisplayMode;
+  readonly isCoverEditMode?: boolean;
+  readonly representativeVolumeId?: string | null;
+  readonly wingThemePreset?: WingThemePreset;
+  readonly isSavingCoverSettings?: boolean;
+  readonly shelfWidthPx?: number;
+  readonly isCompactLandscape?: boolean;
   readonly canRetryCovers?: boolean;
   readonly onRetryFailedCovers?: () => void;
+  readonly onChangeDisplayMode?: (mode: SeriesVolumeDisplayMode) => void;
+  readonly onToggleCoverEditMode?: () => void;
+  readonly onOpenVolumeCoverSettings?: (
+    volumeId: string,
+    triggerElement?: HTMLElement | null,
+  ) => void;
+  readonly onReextractAllCovers?: () => void;
   readonly onSelectVolume: (volumeId: string) => void;
 }
 
