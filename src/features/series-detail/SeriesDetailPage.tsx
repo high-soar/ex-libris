@@ -15,6 +15,14 @@ import type {
   MergedMetadataCandidate,
   MetadataProviderSearchError,
 } from "../../providers/metadata/types";
+import { buildMembershipSeriesMap } from "../../shared/bookshelf/collectionEvaluation";
+import {
+  filterCollectionsForVisibility,
+  hasEnabledSecretRoot,
+  isSeriesSecretOnly,
+  resolveVisibleRootIds,
+} from "../../shared/bookshelf/secretIsolation";
+import { useSecretModeStore } from "../../shared/bookshelf/secretModeStore";
 import { resolveRepresentativeVolumeNonEmpty } from "../../shared/bookshelf/seriesOrdering";
 import {
   DEFAULT_WING_THEME_PRESET,
@@ -103,7 +111,8 @@ export function SeriesDetailPage({
     googleBooksMetadataClient,
     metadataEnrichmentScheduler,
   } = useServices();
-  const { navigate, back, setBackBlocked } = useRouter();
+  const { navigate, replace, back, setBackBlocked } = useRouter();
+  const isSecretVisible = useSecretModeStore((state) => state.isSecretVisible);
   const saveSeriesDetailScroll = useBookshelfUiStateStore(
     (state) => state.saveSeriesDetailScroll,
   );
@@ -135,6 +144,8 @@ export function SeriesDetailPage({
   const searchEpochRef = useRef<number>(0);
   const coverTotalPagesEpochRef = useRef<number>(0);
   const enabledRootIdsRef = useRef<ReadonlySet<string> | null>(null);
+  const isSecretOnlyRef = useRef<boolean>(false);
+  const prevSecretVisibleRef = useRef<boolean>(isSecretVisible);
 
   const [isSettled, setIsSettled] = useState<boolean>(
     hasSnapshot ? initialSnapshot.kind !== "loading" : false,
@@ -463,6 +474,29 @@ export function SeriesDetailPage({
     if (hasSnapshot) {
       return;
     }
+    const wasVisible = prevSecretVisibleRef.current;
+    prevSecretVisibleRef.current = isSecretVisible;
+    if (!wasVisible || isSecretVisible || !isSecretOnlyRef.current) {
+      return;
+    }
+    searchEpochRef.current += 1;
+    searchAbortRef.current?.abort();
+    searchAbortRef.current = null;
+    isSearchingRef.current = false;
+    setIsSearching(false);
+    setIsSearchModalOpen(false);
+    setIsEditModalOpen(false);
+    setIsCollectionsModalOpen(false);
+    coverTotalPagesEpochRef.current += 1;
+    setEditingCoverVolumeId(null);
+    useBookshelfUiStateStore.getState().returnToEntrance();
+    replace("/");
+  }, [hasSnapshot, isSecretVisible, replace]);
+
+  useEffect(() => {
+    if (hasSnapshot) {
+      return;
+    }
 
     let isCancelled = false;
 
@@ -479,18 +513,15 @@ export function SeriesDetailPage({
 
         const activeSeries =
           rawSeries !== null && rawSeries.deletedAt === null ? rawSeries : null;
-        const enabledRootIds = new Set(
-          roots
-            .filter((root) => root.enabled === 1)
-            .map((root) => root.folderId),
-        );
+        const visibleRootIds = resolveVisibleRootIds(roots, isSecretVisible);
+        isSecretOnlyRef.current = isSeriesSecretOnly(rawVolumes, roots);
         const visibleVolumeIds = new Set(
           rawVolumes
             .filter(
               (volume) =>
                 volume.seriesId === seriesId &&
                 volume.isTrashed === 0 &&
-                enabledRootIds.has(volume.rootFolderId),
+                visibleRootIds.has(volume.rootFolderId),
             )
             .map((volume) => volume.id),
         );
@@ -500,29 +531,61 @@ export function SeriesDetailPage({
         let nextManualCollections: readonly CollectionRecord[] = [];
         let nextAssignedCollectionIds: readonly string[] = [];
         if (activeSeries !== null && visibleVolumeIds.size > 0) {
-          const [progressMap, activeCollections, assignedIds] =
-            await Promise.all([
-              readingProgressRepo.listByVolumeIds(visibleVolumeIds),
-              collectionsRepo.listActiveCollections(),
-              collectionsRepo.listCollectionIdsBySeriesId(seriesId),
-            ]);
+          const shouldFilterSecretManualCollections =
+            !isSecretVisible && hasEnabledSecretRoot(roots);
+          const [
+            progressMap,
+            activeCollections,
+            assignedIds,
+            allVisibleVolumes,
+            activeMemberships,
+          ] = await Promise.all([
+            readingProgressRepo.listByVolumeIds(visibleVolumeIds),
+            collectionsRepo.listActiveCollections(),
+            collectionsRepo.listCollectionIdsBySeriesId(seriesId),
+            shouldFilterSecretManualCollections
+              ? volumesRepo.listVisibleByEnabledRoots(visibleRootIds)
+              : Promise.resolve([]),
+            shouldFilterSecretManualCollections
+              ? collectionsRepo.listActiveMemberships()
+              : Promise.resolve([]),
+          ]);
           if (isCancelled) {
             return;
           }
           progressByVolumeId = progressMap;
-          nextManualCollections = activeCollections.filter(
+          const rawManualCollections = activeCollections.filter(
             (collection) => collection.kind === "manual",
           );
+          if (shouldFilterSecretManualCollections) {
+            const secretRootIds = new Set(
+              roots
+                .filter((root) => root.enabled === 1 && root.isSecret === 1)
+                .map((root) => root.folderId),
+            );
+            const visibleSeriesIds = new Set(
+              allVisibleVolumes.map((volume) => volume.seriesId),
+            );
+            nextManualCollections = filterCollectionsForVisibility({
+              collections: rawManualCollections,
+              membershipMap: buildMembershipSeriesMap(activeMemberships),
+              secretRootIds,
+              visibleSeriesIds,
+              isSecretVisible: false,
+            });
+          } else {
+            nextManualCollections = rawManualCollections;
+          }
           nextAssignedCollectionIds = assignedIds;
         }
 
         const nextViewModel = buildSeriesDetailViewModel({
           series: activeSeries,
           volumes: rawVolumes,
-          enabledRootIds,
+          enabledRootIds: visibleRootIds,
           progressByVolumeId,
         });
-        enabledRootIdsRef.current = enabledRootIds;
+        enabledRootIdsRef.current = visibleRootIds;
         setWingThemePreset(
           resolveWingThemePreset(
             roots,
@@ -558,6 +621,7 @@ export function SeriesDetailPage({
     hasSnapshot,
     seriesId,
     completedSyncCount,
+    isSecretVisible,
     seriesRepo,
     volumesRepo,
     collectionsRepo,

@@ -3437,11 +3437,14 @@ describe("SeriesDetailPage", () => {
 
     await waitFor(() => expect(summarySpy).toHaveBeenCalled());
 
-    // モーダルを開いた状態で自動 OFF
+    // モーダルを開き検索実行中の状態で自動 OFF
     act(() => {
       summarySpy.mock.calls.at(-1)![0].onOpenMetadataSearch?.();
     });
     expect(searchModalSpy.mock.calls.at(-1)![0].isOpen).toBe(true);
+    act(() => {
+      searchModalSpy.mock.calls.at(-1)![0].onSearch();
+    });
 
     act(() => {
       useSecretModeStore.getState().hideSecretMode();
