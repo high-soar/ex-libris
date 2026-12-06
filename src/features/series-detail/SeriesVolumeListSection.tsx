@@ -42,6 +42,8 @@ export interface SeriesVolumeListSectionProps {
   readonly onSelectVolume: (volumeId: string) => void;
 }
 
+const TABLET_MEDIA_QUERY = "(min-width: 768px)";
+
 const READ_STATUS_BADGE: Record<
   ReadStatus,
   { readonly label: string; readonly className: string }
@@ -92,10 +94,303 @@ function resolveShelfTileProgressPercent(
   return null;
 }
 
-function readMediaQueryMatch(query: string): boolean {
-  return typeof window.matchMedia === "function"
-    ? window.matchMedia(query).matches
-    : false;
+function useMediaQueryMatch(query: string, disabled: boolean): boolean {
+  const [matches, setMatches] = useState<boolean>(() =>
+    typeof window.matchMedia === "function"
+      ? window.matchMedia(query).matches
+      : false,
+  );
+
+  useEffect(() => {
+    if (disabled || typeof window.matchMedia !== "function") {
+      return;
+    }
+    const queryList = window.matchMedia(query);
+    const handleChange = () => {
+      setMatches(queryList.matches);
+    };
+    queryList.addEventListener("change", handleChange);
+    return () => {
+      queryList.removeEventListener("change", handleChange);
+    };
+  }, [disabled, query]);
+
+  return matches;
+}
+
+interface ShelfVolumeTileProps {
+  readonly item: SeriesDetailVolumeItem;
+  readonly isCoverEditMode: boolean;
+  readonly isRepresentative: boolean;
+  readonly isSavingCoverSettings: boolean;
+  readonly onSelectVolume: (volumeId: string) => void;
+  readonly onOpenVolumeCoverSettings?: (
+    volumeId: string,
+    triggerElement?: HTMLElement | null,
+  ) => void;
+}
+
+function ShelfVolumeTile({
+  item,
+  isCoverEditMode,
+  isRepresentative,
+  isSavingCoverSettings,
+  onSelectVolume,
+  onOpenVolumeCoverSettings,
+}: ShelfVolumeTileProps): ReactNode {
+  const customBadge = formatCoverCustomBadge(
+    item.volume.coverCropMode,
+    item.volume.coverPageIndex,
+  );
+  const tileProgressPercent = resolveShelfTileProgressPercent(item);
+
+  return (
+    <div
+      data-testid="series-volume-item"
+      data-volume-id={item.volume.id}
+      data-cover-volume-id={
+        item.volume.coverStatus === "pending" ? item.volume.id : undefined
+      }
+    >
+      {isCoverEditMode ? (
+        <button
+          type="button"
+          data-testid="edit-volume-cover-button"
+          disabled={isSavingCoverSettings}
+          onClick={(event) =>
+            onOpenVolumeCoverSettings?.(item.volume.id, event.currentTarget)
+          }
+          className="book-cover-frame group block aspect-[5/7] w-full touch-manipulation text-left ring-2 ring-amber-400/80 transition-transform duration-150 hover:-translate-y-1 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-300 disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          <CoverThumbnail
+            coverBlob={item.volume.coverBlob}
+            coverStatus={item.volume.coverStatus}
+            title={item.volume.volumeLabel}
+            variant="shelf-tile"
+          />
+          {isRepresentative && (
+            <span
+              data-testid="volume-representative-badge"
+              className="pointer-events-none absolute left-1 top-1 rounded bg-amber-400/95 px-1.5 py-0.5 text-[10px] font-bold leading-none text-slate-950 shadow-sm"
+            >
+              代表
+            </span>
+          )}
+          {customBadge !== null && (
+            <span
+              data-testid="volume-cover-custom-badge"
+              className="pointer-events-none absolute right-1 top-1 rounded bg-slate-950/90 px-1.5 py-0.5 font-mono text-[10px] font-semibold leading-none text-amber-200 ring-1 ring-amber-400/50 shadow-sm"
+            >
+              {customBadge}
+            </span>
+          )}
+          <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-slate-950/95 via-slate-950/80 to-transparent px-1.5 pb-2 pt-5">
+            <p
+              data-testid="volume-label"
+              className="line-clamp-2 break-words text-[11px] font-semibold leading-tight text-slate-100 drop-shadow"
+            >
+              {item.volume.volumeLabel}
+            </p>
+          </div>
+        </button>
+      ) : (
+        <button
+          type="button"
+          data-testid="open-volume-reader-button"
+          onClick={() => onSelectVolume(item.volume.id)}
+          className="book-cover-frame group block aspect-[5/7] w-full touch-manipulation text-left transition-transform duration-150 hover:-translate-y-1 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#f6d59e] active:scale-[0.98]"
+        >
+          <CoverThumbnail
+            coverBlob={item.volume.coverBlob}
+            coverStatus={item.volume.coverStatus}
+            title={item.volume.volumeLabel}
+            variant="shelf-tile"
+          />
+          {item.isOmnibus && (
+            <span
+              data-testid="volume-omnibus-badge"
+              className="pointer-events-none absolute left-1 top-1 rounded bg-amber-500/90 px-1.5 py-0.5 text-[10px] font-bold leading-none text-slate-950 shadow-sm"
+            >
+              合本
+            </span>
+          )}
+          {item.readStatus === "completed" && (
+            <span
+              data-testid="volume-completed-badge"
+              className="pointer-events-none absolute right-1 top-1 rounded bg-emerald-500/90 px-1.5 py-0.5 text-[10px] font-bold leading-none text-slate-950 shadow-sm"
+            >
+              済
+            </span>
+          )}
+          <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-slate-950/95 via-slate-950/80 to-transparent px-1.5 pb-2 pt-5">
+            <p
+              data-testid="volume-label"
+              className="line-clamp-2 break-words text-[11px] font-semibold leading-tight text-slate-100 drop-shadow"
+            >
+              {item.volume.volumeLabel}
+            </p>
+          </div>
+          {tileProgressPercent !== null && (
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-x-0 bottom-0 h-1 bg-slate-950/75"
+            >
+              <div
+                data-testid="volume-progress-bar"
+                style={{ width: `${tileProgressPercent}%` }}
+                className={`h-full ${
+                  item.readStatus === "completed"
+                    ? "bg-emerald-400"
+                    : "bg-amber-400"
+                }`}
+              />
+            </div>
+          )}
+        </button>
+      )}
+    </div>
+  );
+}
+
+interface ListVolumeRowProps {
+  readonly item: SeriesDetailVolumeItem;
+  readonly isRepresentative: boolean;
+  readonly isSavingCoverSettings: boolean;
+  readonly onSelectVolume: (volumeId: string) => void;
+  readonly onOpenVolumeCoverSettings?: (
+    volumeId: string,
+    triggerElement?: HTMLElement | null,
+  ) => void;
+}
+
+function ListVolumeRow({
+  item,
+  isRepresentative,
+  isSavingCoverSettings,
+  onSelectVolume,
+  onOpenVolumeCoverSettings,
+}: ListVolumeRowProps): ReactNode {
+  const statusMeta = READ_STATUS_BADGE[item.readStatus];
+
+  return (
+    <li
+      data-testid="series-volume-item"
+      data-volume-id={item.volume.id}
+      data-cover-volume-id={
+        item.volume.coverStatus === "pending" ? item.volume.id : undefined
+      }
+      className="flex items-stretch gap-2 rounded-xl border border-slate-800 bg-slate-900 transition-colors hover:border-indigo-400/50"
+    >
+      <button
+        type="button"
+        data-testid="open-volume-reader-button"
+        onClick={() => onSelectVolume(item.volume.id)}
+        className="flex min-w-0 flex-1 touch-manipulation items-center gap-3 rounded-l-xl p-3 text-left transition-colors hover:bg-slate-900/80 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 sm:gap-4 sm:p-4"
+      >
+        <div className="w-14 shrink-0 sm:w-16">
+          <CoverThumbnail
+            coverBlob={item.volume.coverBlob}
+            coverStatus={item.volume.coverStatus}
+            title={item.volume.volumeLabel}
+          />
+        </div>
+
+        <div className="min-w-0 flex-1 space-y-1.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+              <span
+                data-testid="volume-label"
+                className="text-sm font-semibold text-white sm:text-base"
+              >
+                {item.volume.volumeLabel}
+              </span>
+              {item.isOmnibus && (
+                <span
+                  data-testid="volume-omnibus-badge"
+                  className="rounded-md border border-amber-400/40 bg-amber-500/15 px-1.5 py-0.5 text-[11px] font-semibold text-amber-200"
+                >
+                  合本
+                </span>
+              )}
+              {isRepresentative && (
+                <span
+                  data-testid="volume-representative-badge"
+                  className="rounded-md border border-amber-400/50 bg-amber-500/20 px-1.5 py-0.5 text-[11px] font-semibold text-amber-100"
+                >
+                  代表
+                </span>
+              )}
+            </div>
+            <span
+              data-testid="volume-read-status"
+              className={`shrink-0 rounded-full border px-2 py-0.5 text-[11px] font-medium ${statusMeta.className}`}
+            >
+              {statusMeta.label}
+            </span>
+          </div>
+
+          <div className="flex items-center justify-between gap-2 text-xs text-slate-400">
+            <span
+              data-testid="volume-raw-filename"
+              className="min-w-0 truncate"
+            >
+              {item.volume.rawFileName}
+            </span>
+            <span
+              data-testid="volume-file-size"
+              className="shrink-0 font-mono text-[11px] text-slate-400"
+            >
+              {item.fileSizeLabel}
+            </span>
+          </div>
+
+          {item.progress !== null && item.progressPercent !== null && (
+            <div data-testid="volume-progress" className="space-y-1 pt-0.5">
+              <div className="flex items-center justify-between text-[11px] text-slate-300">
+                <span data-testid="volume-progress-text">
+                  {item.progress.currentPageIndex + 1} /{" "}
+                  {item.progress.totalPageCount} ページ
+                </span>
+                <span>{item.progressPercent}%</span>
+              </div>
+              <div
+                className="h-1.5 w-full overflow-hidden rounded-full bg-slate-800"
+                role="progressbar"
+                aria-valuenow={item.progressPercent}
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-label={`${item.volume.volumeLabel} の読書進捗`}
+              >
+                <div
+                  data-testid="volume-progress-bar"
+                  className={
+                    item.readStatus === "completed"
+                      ? "h-full rounded-full bg-emerald-400"
+                      : "h-full rounded-full bg-indigo-400"
+                  }
+                  style={{ width: `${item.progressPercent}%` }}
+                />
+              </div>
+            </div>
+          )}
+        </div>
+      </button>
+
+      <div className="flex shrink-0 items-center border-l border-slate-800/80 pl-2 pr-2.5">
+        <button
+          type="button"
+          data-testid="open-volume-cover-settings-button"
+          disabled={isSavingCoverSettings}
+          onClick={(event) =>
+            onOpenVolumeCoverSettings?.(item.volume.id, event.currentTarget)
+          }
+          className="touch-manipulation rounded-lg border border-slate-700 bg-slate-800/80 px-2.5 py-2 text-xs font-medium text-slate-200 transition-colors hover:border-amber-400/50 hover:bg-slate-700 hover:text-amber-100 disabled:cursor-not-allowed disabled:opacity-40"
+        >
+          表紙設定
+        </button>
+      </div>
+    </li>
+  );
 }
 
 export function SeriesVolumeListSection({
@@ -119,42 +414,14 @@ export function SeriesVolumeListSection({
   const [measuredShelfWidthPx, setMeasuredShelfWidthPx] = useState<
     number | null
   >(null);
-  const [viewportIsTablet, setViewportIsTablet] = useState<boolean>(() =>
-    readMediaQueryMatch("(min-width: 768px)"),
+  const viewportIsTablet = useMediaQueryMatch(
+    TABLET_MEDIA_QUERY,
+    shelfWidthPx !== undefined,
   );
-  const [viewportIsCompactLandscape, setViewportIsCompactLandscape] =
-    useState<boolean>(() => readMediaQueryMatch(COMPACT_LANDSCAPE_MEDIA_QUERY));
-
-  useEffect(() => {
-    if (shelfWidthPx !== undefined || typeof window.matchMedia !== "function") {
-      return;
-    }
-    const queryList = window.matchMedia("(min-width: 768px)");
-    const handleChange = () => {
-      setViewportIsTablet(queryList.matches);
-    };
-    queryList.addEventListener("change", handleChange);
-    return () => {
-      queryList.removeEventListener("change", handleChange);
-    };
-  }, [shelfWidthPx]);
-
-  useEffect(() => {
-    if (
-      isCompactLandscape !== undefined ||
-      typeof window.matchMedia !== "function"
-    ) {
-      return;
-    }
-    const queryList = window.matchMedia(COMPACT_LANDSCAPE_MEDIA_QUERY);
-    const handleChange = () => {
-      setViewportIsCompactLandscape(queryList.matches);
-    };
-    queryList.addEventListener("change", handleChange);
-    return () => {
-      queryList.removeEventListener("change", handleChange);
-    };
-  }, [isCompactLandscape]);
+  const viewportIsCompactLandscape = useMediaQueryMatch(
+    COMPACT_LANDSCAPE_MEDIA_QUERY,
+    isCompactLandscape !== undefined,
+  );
 
   useLayoutEffect(() => {
     const container = shelfContainerRef.current;
@@ -326,129 +593,17 @@ export function SeriesVolumeListSection({
                   gap: `${BOOK_SHELF_COLUMN_GAP_PX}px`,
                 }}
               >
-                {tierItems.map((item) => {
-                  const isRepresentative =
-                    representativeVolumeId === item.volume.id;
-                  const customBadge = formatCoverCustomBadge(
-                    item.volume.coverCropMode,
-                    item.volume.coverPageIndex,
-                  );
-                  const tileProgressPercent =
-                    resolveShelfTileProgressPercent(item);
-
-                  return (
-                    <div
-                      key={item.volume.id}
-                      data-testid="series-volume-item"
-                      data-volume-id={item.volume.id}
-                      data-cover-volume-id={
-                        item.volume.coverStatus === "pending"
-                          ? item.volume.id
-                          : undefined
-                      }
-                    >
-                      {isCoverEditMode ? (
-                        <button
-                          type="button"
-                          data-testid="edit-volume-cover-button"
-                          disabled={isSavingCoverSettings}
-                          onClick={(event) =>
-                            onOpenVolumeCoverSettings?.(
-                              item.volume.id,
-                              event.currentTarget,
-                            )
-                          }
-                          className="book-cover-frame group block aspect-[5/7] w-full touch-manipulation text-left ring-2 ring-amber-400/80 transition-transform duration-150 hover:-translate-y-1 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-300 disabled:cursor-not-allowed disabled:opacity-50"
-                        >
-                          <CoverThumbnail
-                            coverBlob={item.volume.coverBlob}
-                            coverStatus={item.volume.coverStatus}
-                            title={item.volume.volumeLabel}
-                            variant="shelf-tile"
-                          />
-                          {isRepresentative && (
-                            <span
-                              data-testid="volume-representative-badge"
-                              className="pointer-events-none absolute left-1 top-1 rounded bg-amber-400/95 px-1.5 py-0.5 text-[10px] font-bold leading-none text-slate-950 shadow-sm"
-                            >
-                              代表
-                            </span>
-                          )}
-                          {customBadge !== null && (
-                            <span
-                              data-testid="volume-cover-custom-badge"
-                              className="pointer-events-none absolute right-1 top-1 rounded bg-slate-950/90 px-1.5 py-0.5 font-mono text-[10px] font-semibold leading-none text-amber-200 ring-1 ring-amber-400/50 shadow-sm"
-                            >
-                              {customBadge}
-                            </span>
-                          )}
-                          <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-slate-950/95 via-slate-950/80 to-transparent px-1.5 pb-2 pt-5">
-                            <p
-                              data-testid="volume-label"
-                              className="line-clamp-2 break-words text-[11px] font-semibold leading-tight text-slate-100 drop-shadow"
-                            >
-                              {item.volume.volumeLabel}
-                            </p>
-                          </div>
-                        </button>
-                      ) : (
-                        <button
-                          type="button"
-                          data-testid="open-volume-reader-button"
-                          onClick={() => onSelectVolume(item.volume.id)}
-                          className="book-cover-frame group block aspect-[5/7] w-full touch-manipulation text-left transition-transform duration-150 hover:-translate-y-1 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#f6d59e] active:scale-[0.98]"
-                        >
-                          <CoverThumbnail
-                            coverBlob={item.volume.coverBlob}
-                            coverStatus={item.volume.coverStatus}
-                            title={item.volume.volumeLabel}
-                            variant="shelf-tile"
-                          />
-                          {item.isOmnibus && (
-                            <span
-                              data-testid="volume-omnibus-badge"
-                              className="pointer-events-none absolute left-1 top-1 rounded bg-amber-500/90 px-1.5 py-0.5 text-[10px] font-bold leading-none text-slate-950 shadow-sm"
-                            >
-                              合本
-                            </span>
-                          )}
-                          {item.readStatus === "completed" && (
-                            <span
-                              data-testid="volume-completed-badge"
-                              className="pointer-events-none absolute right-1 top-1 rounded bg-emerald-500/90 px-1.5 py-0.5 text-[10px] font-bold leading-none text-slate-950 shadow-sm"
-                            >
-                              済
-                            </span>
-                          )}
-                          <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-slate-950/95 via-slate-950/80 to-transparent px-1.5 pb-2 pt-5">
-                            <p
-                              data-testid="volume-label"
-                              className="line-clamp-2 break-words text-[11px] font-semibold leading-tight text-slate-100 drop-shadow"
-                            >
-                              {item.volume.volumeLabel}
-                            </p>
-                          </div>
-                          {tileProgressPercent !== null && (
-                            <div
-                              aria-hidden="true"
-                              className="pointer-events-none absolute inset-x-0 bottom-0 h-1 bg-slate-950/75"
-                            >
-                              <div
-                                data-testid="volume-progress-bar"
-                                style={{ width: `${tileProgressPercent}%` }}
-                                className={`h-full ${
-                                  item.readStatus === "completed"
-                                    ? "bg-emerald-400"
-                                    : "bg-amber-400"
-                                }`}
-                              />
-                            </div>
-                          )}
-                        </button>
-                      )}
-                    </div>
-                  );
-                })}
+                {tierItems.map((item) => (
+                  <ShelfVolumeTile
+                    key={item.volume.id}
+                    item={item}
+                    isCoverEditMode={isCoverEditMode}
+                    isRepresentative={representativeVolumeId === item.volume.id}
+                    isSavingCoverSettings={isSavingCoverSettings}
+                    onSelectVolume={onSelectVolume}
+                    onOpenVolumeCoverSettings={onOpenVolumeCoverSettings}
+                  />
+                ))}
               </div>
               <div aria-hidden="true" className="shelf-plank" />
             </div>
@@ -464,139 +619,16 @@ export function SeriesVolumeListSection({
         </div>
       ) : (
         <ul className="space-y-2.5">
-          {volumes.map((item) => {
-            const statusMeta = READ_STATUS_BADGE[item.readStatus];
-            const isRepresentative = representativeVolumeId === item.volume.id;
-            return (
-              <li
-                key={item.volume.id}
-                data-testid="series-volume-item"
-                data-volume-id={item.volume.id}
-                data-cover-volume-id={
-                  item.volume.coverStatus === "pending"
-                    ? item.volume.id
-                    : undefined
-                }
-                className="flex items-stretch gap-2 rounded-xl border border-slate-800 bg-slate-900 transition-colors hover:border-indigo-400/50"
-              >
-                <button
-                  type="button"
-                  data-testid="open-volume-reader-button"
-                  onClick={() => onSelectVolume(item.volume.id)}
-                  className="flex min-w-0 flex-1 touch-manipulation items-center gap-3 rounded-l-xl p-3 text-left transition-colors hover:bg-slate-900/80 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 sm:gap-4 sm:p-4"
-                >
-                  <div className="w-14 shrink-0 sm:w-16">
-                    <CoverThumbnail
-                      coverBlob={item.volume.coverBlob}
-                      coverStatus={item.volume.coverStatus}
-                      title={item.volume.volumeLabel}
-                    />
-                  </div>
-
-                  <div className="min-w-0 flex-1 space-y-1.5">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-                        <span
-                          data-testid="volume-label"
-                          className="text-sm font-semibold text-white sm:text-base"
-                        >
-                          {item.volume.volumeLabel}
-                        </span>
-                        {item.isOmnibus && (
-                          <span
-                            data-testid="volume-omnibus-badge"
-                            className="rounded-md border border-amber-400/40 bg-amber-500/15 px-1.5 py-0.5 text-[11px] font-semibold text-amber-200"
-                          >
-                            合本
-                          </span>
-                        )}
-                        {isRepresentative && (
-                          <span
-                            data-testid="volume-representative-badge"
-                            className="rounded-md border border-amber-400/50 bg-amber-500/20 px-1.5 py-0.5 text-[11px] font-semibold text-amber-100"
-                          >
-                            代表
-                          </span>
-                        )}
-                      </div>
-                      <span
-                        data-testid="volume-read-status"
-                        className={`shrink-0 rounded-full border px-2 py-0.5 text-[11px] font-medium ${statusMeta.className}`}
-                      >
-                        {statusMeta.label}
-                      </span>
-                    </div>
-
-                    <div className="flex items-center justify-between gap-2 text-xs text-slate-400">
-                      <span
-                        data-testid="volume-raw-filename"
-                        className="min-w-0 truncate"
-                      >
-                        {item.volume.rawFileName}
-                      </span>
-                      <span
-                        data-testid="volume-file-size"
-                        className="shrink-0 font-mono text-[11px] text-slate-400"
-                      >
-                        {item.fileSizeLabel}
-                      </span>
-                    </div>
-
-                    {item.progress !== null &&
-                      item.progressPercent !== null && (
-                        <div
-                          data-testid="volume-progress"
-                          className="space-y-1 pt-0.5"
-                        >
-                          <div className="flex items-center justify-between text-[11px] text-slate-300">
-                            <span data-testid="volume-progress-text">
-                              {item.progress.currentPageIndex + 1} /{" "}
-                              {item.progress.totalPageCount} ページ
-                            </span>
-                            <span>{item.progressPercent}%</span>
-                          </div>
-                          <div
-                            className="h-1.5 w-full overflow-hidden rounded-full bg-slate-800"
-                            role="progressbar"
-                            aria-valuenow={item.progressPercent}
-                            aria-valuemin={0}
-                            aria-valuemax={100}
-                            aria-label={`${item.volume.volumeLabel} の読書進捗`}
-                          >
-                            <div
-                              data-testid="volume-progress-bar"
-                              className={
-                                item.readStatus === "completed"
-                                  ? "h-full rounded-full bg-emerald-400"
-                                  : "h-full rounded-full bg-indigo-400"
-                              }
-                              style={{ width: `${item.progressPercent}%` }}
-                            />
-                          </div>
-                        </div>
-                      )}
-                  </div>
-                </button>
-
-                <div className="flex shrink-0 items-center border-l border-slate-800/80 pr-2.5 pl-2">
-                  <button
-                    type="button"
-                    data-testid="open-volume-cover-settings-button"
-                    disabled={isSavingCoverSettings}
-                    onClick={(event) =>
-                      onOpenVolumeCoverSettings?.(
-                        item.volume.id,
-                        event.currentTarget,
-                      )
-                    }
-                    className="touch-manipulation rounded-lg border border-slate-700 bg-slate-800/80 px-2.5 py-2 text-xs font-medium text-slate-200 transition-colors hover:border-amber-400/50 hover:bg-slate-700 hover:text-amber-100 disabled:cursor-not-allowed disabled:opacity-40"
-                  >
-                    表紙設定
-                  </button>
-                </div>
-              </li>
-            );
-          })}
+          {volumes.map((item) => (
+            <ListVolumeRow
+              key={item.volume.id}
+              item={item}
+              isRepresentative={representativeVolumeId === item.volume.id}
+              isSavingCoverSettings={isSavingCoverSettings}
+              onSelectVolume={onSelectVolume}
+              onOpenVolumeCoverSettings={onOpenVolumeCoverSettings}
+            />
+          ))}
         </ul>
       )}
     </section>
