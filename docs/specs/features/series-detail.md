@@ -82,13 +82,13 @@ related_tests:
 
 ---
 
-## 1. 画面責務とレイアウト構成（`v0.2 [3/4]` 〜 `v0.3 [4/4]`）
+## 1. 画面責務とレイアウト構成（`v0.2 [3/4]` 〜 `v0.5 [3/4]`）
 
 1. **テーマ・シェル・セーフエリア保護**:
    - スレート系ダークテーマ統一（背景 `bg-slate-950`、カード `bg-slate-900`、境界 `border-slate-800`）。
    - `<header>` には `paddingTop: "calc(0.625rem + env(safe-area-inset-top, 0px))"`（`py-2.5` 統一）、ページ下部には `paddingBottom: "calc(2rem + env(safe-area-inset-bottom, 0px))"` を設定し、Android Edge-to-Edge 環境でのシステムバー重複を防止する。すべてのインタラクティブボタンに `touch-manipulation` を付与する。
 2. **上部ヘッダー領域（`SeriesDetailHeader` / `v0.5 [2/4]` `#223` 省スペース化）**:
-   - 左側: **「本棚へ戻る」ボタン**（`data-testid="series-detail-back-button"`, `TR-05` 実行、書誌またはコレクション保存中 `isBackBlocked === true` の間は `disabled`）＋ ヘッダータイトル（作品取得済み時は `series.title` の 1 行省略表示、読込中・未存在時は「シリーズ詳細」）。
+   - 左側: **「本棚へ戻る」ボタン**（`data-testid="series-detail-back-button"`, `TR-05` 実行、書誌・コレクション・表紙設定/代表表紙保存中 `isBackBlocked === true` の間は `disabled`）＋ ヘッダータイトル（作品取得済み時は `series.title` の 1 行省略表示、読込中・未存在時は「シリーズ詳細」）。
    - バージョン表示（`v${APP_VERSION}`）は `SCR-04` 最下部「アプリ情報」カード（`AppInfoSection`）へ集約し、本ヘッダーには配置しない（長文シリーズタイトルの表示幅を最大化）。
 3. **データ解決条件・初回ローディング境界・表紙＆書誌インプレース更新（`NFR-03` / `NFR-04`）**:
    - 初回非同期 IndexedDB 取得が完了するまでの間（`!isSettled`、`initialSnapshot?.kind === "loading"` を含む）はエンプティ案内を誤表示せず、控えめなローディング表示（`data-testid="series-detail-loading"`）のみを描画する。
@@ -99,7 +99,7 @@ related_tests:
    - **表紙 WebP 自動抽出・書誌自動補完とのリアルタイム連携（`initialSnapshot === undefined` 時）**:
      - `CoverExtractionScheduler.subscribeVolumeUpdated` を購読し、`event.seriesId === seriesId` の表紙更新イベントを受信した際は IndexedDB 全件再クエリを行わず、該当 `volumeId` の `coverBlob` / `coverStatus` / `coverUpdatedAt` のみをインプレースで差分更新する。
      - `MetadataEnrichmentScheduler.subscribeSeriesUpdated` を購読し、`event.series.id === seriesId` の書誌更新イベントを受信した際は、保持中の `viewModel.series` のみをインプレースで最新化する（巻配列の `Blob` 参照同一性とスクロール位置を保護）。
-     - `useViewportVolumeObserver`（`IntersectionObserver` `rootMargin: "200px 0px"`）により、可視領域内の `coverStatus === "pending"` 巻を `CoverExtractionScheduler.setViewportVolumeIds("series-detail", visibleIds)` へ登録する。
+     - `useViewportVolumeObserver`（`IntersectionObserver` `rootMargin: "200px 0px"`、`scanKey: `${seriesId}:${seriesVolumeDisplayMode}`` で本棚↔リスト表示切替・作品切替時の DOM 差し替えを再走査）により、可視領域内の `coverStatus === "pending"` 巻を `CoverExtractionScheduler.setViewportVolumeIds("series-detail", visibleIds)` へ登録する。
    - IndexedDB 読み取りで例外が発生した場合は `diagnosticLogger.warn("series-detail", ...)` へ記録し、`isSettled = true` として安全な案内状態へフォールバックする。
 4. **作品サマリカード（`SeriesSummaryCard`：`isSettled && activeSeries !== null && visibleVolumes.length > 0` 時）**:
    - **代表表紙サムネイル（`CoverThumbnail`）**:
@@ -157,9 +157,9 @@ related_tests:
      - `SCR-01` と同系統の木製棚板（`.shelf-tier` / `.shelf-plank`）＋ `aspect-[5/7]` `.book-cover-frame` 表紙タイルで構成し、所属館（代表巻／先頭巻の `rootFolderId` に対応する有効 `driveSyncRoots.themePreset`、未解決時は `"amber"`）の照明トーン（`data-wing-theme` / `--wing-accent` / `--wing-light`）を棚コンテナ（`data-testid="series-volume-shelf"`）へ連動させる。
      - コンテナ実幅（`ResizeObserver`＋初回 `useLayoutEffect` 計測、テスト決定論注入 `shelfWidthPx` 対応）および `isCompactLandscape` に対し、`resolveBookShelfColumns(widthPx, isCompactLandscape)` で **スマホ縦 3 列 / タブレット縦 4 列 / ワイド（横向き狭高 `>= 520px` 含む）5 列** の棚段（`data-testid="series-shelf-tier"`）へ分割描画し、最下段に `— 棚の最下段 —`（`data-testid="series-shelf-bottom-marker"`）を表示する（ページ通常縦スクロールを維持し、`TR-04`/`TR-07` の `window.scrollY` 復元と `useViewportVolumeObserver` をそのまま機能させる）。
      - **通常時（`!isCoverEditMode`）**: タイル上へ常設設定アイコン等を重ねず美観最優先とし、タップ（`data-testid="open-volume-reader-button"`）で即座にリーダー（`/read/volume/:volumeId`, `TR-04`）を起動する。`CoverThumbnail`（`variant="shelf-tile"`）・左上 `合本` バッジ（`isOmnibus` 時：`volume-omnibus-badge`）・右上 `済` バッジ（`completed` 時：`volume-completed-badge`）・下端暗グラデ帯上の巻ラベル（`volume-label`）・最下端極細進捗バー（読了 100% 緑 / 読書中 % 琥珀 / 未読非表示：`volume-progress-bar`）を表示する。
-     - **表紙調整モード時（`isCoverEditMode`）**: 各巻タイル（`data-testid="edit-volume-cover-button"`）に琥珀ハイライト枠を付与し、タップで `VolumeCoverSettingsModal` を開く。代表表紙巻には `代表` バッジ（`data-testid="volume-representative-badge"`）、カスタム設定（`coverCropMode !== "auto" || coverPageIndex > 0`）を持つ巻には設定要約バッジ（`data-testid="volume-cover-custom-badge"`、例: `2P`・`左半`・`右半`・`全体`）を表示する。
+     - **表紙調整モード時（`isCoverEditMode`）**: 各巻タイル（`data-testid="edit-volume-cover-button"`）に琥珀ハイライト枠を付与し、タップで `VolumeCoverSettingsModal` を開く。解決済み代表表紙巻（`viewModel.representativeVolume.id`）には `代表` バッジ（`data-testid="volume-representative-badge"`）、カスタム設定（`coverCropMode !== "auto" || coverPageIndex > 0`）を持つ巻には設定要約バッジ（`data-testid="volume-cover-custom-badge"`、例: `2P`・`左半`・`右半`・`全体`）を表示する。
    - **リストモード（`displayMode === "list"`）**:
-     - 従来の横長カード縦リスト（巻ラベル・`合本` バッジ・`代表` バッジ・読書ステータス・ファイル名・ファイルサイズ・詳細ページ進捗バー、本体タップ `open-volume-reader-button` で `TR-04` 起動）を維持し、各巻行右側に独立した常設 **「表紙設定」ボタン**（`data-testid="open-volume-cover-settings-button"`、`disabled={isSavingCoverSettings}`）を兄弟要素で配置する（`<button>` 入れ子禁止）。
+     - 従来の横長カード縦リスト（巻ラベル・`合本` バッジ・解決済み代表表紙巻 `viewModel.representativeVolume.id` の `代表` バッジ・読書ステータス・ファイル名・ファイルサイズ・詳細ページ進捗バー、本体タップ `open-volume-reader-button` で `TR-04` 起動）を維持し、各巻行右側に独立した常設 **「表紙設定」ボタン**（`data-testid="open-volume-cover-settings-button"`、`disabled={isSavingCoverSettings}`）を兄弟要素で配置する（`<button>` 入れ子禁止）。
 9. **モーダル④：巻の表紙設定モーダル（`VolumeCoverSettingsModal` / `v0.5 [3/4]` `#224` 新設）**:
    - `isOpen === false || volumeItem === null` 時は `null` を返す（閉鎖 Story のみ `tags: ["skip-vrt"]` 許可）。
    - `isOpen === true` 時は背面メインコンテンツを `inert` 化し、`role="dialog"`, `aria-modal="true"`, `aria-label="表紙設定"`, `data-testid="volume-cover-settings-modal"` で表示し、`useModalFocusTrap`（`useLayoutEffect` フォーカス捕捉＋トリガー要素への `fallbackFocusRef` 復帰）を適用する。

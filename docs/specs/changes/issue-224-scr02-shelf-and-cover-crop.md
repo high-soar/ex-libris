@@ -87,7 +87,7 @@ related_tests:
 | **新規** | [issue-224-scr02-shelf-and-cover-crop.md](issue-224-scr02-shelf-and-cover-crop.md) | 本差分仕様（Step 1 合意事項・差分設計・テスト計画・Sub-issue 分割・`HO-26` 区分 A 実機検証計画）                                                                                                                                                          |
 | **更新** | [cover-extraction.md](../engine/cover-extraction.md)                               | `COVER_AUTO_SPREAD_ASPECT_RATIO = 1.2`・`resolveCoverCropRect`・`CoverResizeWorkerCore` の 4 モード半裁クロップ＆9 引数 `drawImage`、`CoverExtractionScheduler` の `reextractSeriesCovers`/`notifyVolumesPending`、整合ガード拡張、`AC-COV-09`〜`10` 新設 |
 | **更新** | [db-schema.md](../db-schema.md)                                                    | `VolumesRepository` の `updateCoverSettings` / `resetSeriesCoversToPending` / `saveCoverReady`・`saveCoverError` の `expectedCoverCropMode`・`expectedCoverPageIndex` 整合ガード、`SeriesRepository` の `setRepresentativeVolumeId` 契約追記              |
-| **更新** | [series-detail.md](../features/series-detail.md)                                   | §1.4 館テーマ連動、§1.8 `SeriesVolumeListSection` 木製本棚コレクション化＆表示切替＆表紙調整モード、§1.9 `VolumeCoverSettingsModal` 新設、§2 優先度 1/2 制御拡張、§3 責務・親子分離更新、`AC-SD-15`〜`19` 新設                                            |
+| **更新** | [series-detail.md](../features/series-detail.md)                                   | §1.1〜1.3 見出し・戻る条件・`scanKey` 再走査、§1.8 `SeriesVolumeListSection` 木製本棚コレクション化＆館テーマ連動＆表示切替＆表紙調整モード、§1.9 `VolumeCoverSettingsModal` 新設、§2 優先度 1/2 制御拡張、§3 責務・親子分離更新、`AC-SD-15`〜`19` 新設   |
 | **更新** | [screen-transitions.md](../screen-transitions.md)                                  | §2 `SCR-02` 説明最新化、§4 優先度 1（表紙/代表表紙保存中）・優先度 2（`VolumeCoverSettingsModal`）追記、§5 `SCN-05`・`SCN-06` 検証範囲更新                                                                                                                |
 | **更新** | [requirements.md](../requirements.md)                                              | §4 機能カタログ・§5 `v0.5` ロードマップの `#224` 記述を「木製本棚化・本棚/リスト切替・表紙調整モード・見開き半裁クロップ・表紙ページ変更・代表表紙選択」へ最新化                                                                                          |
 | **更新** | [bug-and-handover-log.md](../../quality/bug-and-handover-log.md)                   | `HO-26`（区分 A：`親 Issue #224 完了前`）を新規登録し、実機検証 3 観点を明記                                                                                                                                                                              |
@@ -152,7 +152,7 @@ related_tests:
      - `readonly representativeVolumeId?: string | null`（現在解決済みの代表表紙巻 ID。`representativeVolume.id` を渡す）
      - `readonly wingThemePreset?: WingThemePreset`（既定 `"amber"`）
      - `readonly isSavingCoverSettings?: boolean`（既定 `false`）
-     - `readonly shelfWidthPx?: number`（Storybook / UT 決定論注入用。未指定時は `ResizeObserver` ＋ `useLayoutEffect` 実測、未定義/0 時は `isTabletOrWider ? 720 : 343` フォールバック）
+     - `readonly shelfWidthPx?: number`（Storybook / UT 決定論注入用。未指定時は `ResizeObserver` の `entry.contentRect.width` ＋ 初回 `useLayoutEffect` の `element.clientWidth`［border 除外］で実測し、未定義/0 時は既存の `getFallbackShelfViewportSize(isTabletOrWider).widthPx`［`560` / `310`］へフォールバック）
      - `readonly isCompactLandscape?: boolean`（テスト決定論注入用。未指定時は `matchMedia(COMPACT_LANDSCAPE_MEDIA_QUERY)` 監視）
      - `readonly onChangeDisplayMode?: (mode: SeriesVolumeDisplayMode) => void`
      - `readonly onToggleCoverEditMode?: () => void`
@@ -188,8 +188,9 @@ related_tests:
 
 1. **所属館の照明テーマ解決**:
    - マウント時の `driveSyncRootsRepo.listActive()` 結果から、代表巻（または先頭巻）の `rootFolderId` に一致する有効ルートの `themePreset` を `wingThemePreset`（未解決時は `"amber"`）として保持し、`SeriesVolumeListSection` へ渡す。
-2. **表示モード・表紙調整モード・モーダル状態**:
+2. **表示モード・表紙調整モード・モーダル状態 ＆ `scanKey` 表紙監視再走査**:
    - `seriesVolumeDisplayMode` / `setSeriesVolumeDisplayMode` を `useBookshelfUiStateStore` から購読する。
+   - `useViewportVolumeObserver` 呼び出しへ **`scanKey: `${seriesId}:${seriesVolumeDisplayMode}``** を渡し、本棚↔リスト切替や作品切替で `pendingVolumeIds` が同一のまま DOM 構造が差し替わる場合も `data-cover-volume-id` 要素を確実に再走査して `viewport-high` 優先抽出を維持する。
    - `isCoverEditMode` は `SeriesDetailPage` ローカル state（初期値 `false`、`seriesId` 変化時に `false` へ自動リセット）。
    - `editingCoverVolumeId`（`string | null`）、`editingCoverKnownTotalPages`（`number | null`）、`isSavingCoverSettings`（`boolean`）、`coverSettingsError`（`string | null`）およびフォーカス復帰用 `coverTriggerRef`（`useRef<HTMLElement | null>(null)`）を保持する。
    - モーダル起動時（`handleOpenVolumeCoverSettings(volumeId, triggerElement)`）：`coverTriggerRef.current = triggerElement ?? null` を記録し、当該巻の `item.progress?.totalPageCount ?? null` を初期値としつつ、`zipIndexCacheRepo.get("gdrive:" + driveFileId + ":" + (md5Checksum ?? fileSize))` からキャッシュ済み `entries.length` が得られれば `editingCoverKnownTotalPages` へ反映する（通信ゼロ・アンマウント／他巻切替時の世代ガード付き）。
