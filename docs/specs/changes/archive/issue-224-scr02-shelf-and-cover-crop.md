@@ -2,8 +2,8 @@
 type: spec-delta
 title: "Issue #224 差分仕様: 作品詳細ページ（SCR-02）木製本棚コレクション化 ＆ 見開きカバー半裁・表紙ページ変更・代表表紙選択"
 description: "SCR-02収録巻エリアのSCR-01同系統木製棚板コレクション表示化（館照明連動・本棚/リスト切替・表紙調整モード・タップ即リーダー起動）、見開きカバー自動左半分/手動半裁クロップ（coverCropMode）、表紙ページ番号変更（coverPageIndex）・シリーズ全巻一括適用・作品単位再抽出、および代表表紙巻（series.representativeVolumeId）選択連携を定義する差分仕様"
-status: "Review (#224)"
-updated: "2026-12-05"
+status: "Completed (Archived)"
+updated: "2026-12-06"
 issue: "#224"
 tags:
   [
@@ -86,12 +86,12 @@ related_tests:
 |   種別   | 正本ファイル                                                                       | 変更概要                                                                                                                                                                                                                                                  |
 | :------: | :--------------------------------------------------------------------------------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **新規** | [issue-224-scr02-shelf-and-cover-crop.md](issue-224-scr02-shelf-and-cover-crop.md) | 本差分仕様（Step 1 合意事項・差分設計・テスト計画・Sub-issue 分割・`HO-26` 区分 A 実機検証計画）                                                                                                                                                          |
-| **更新** | [cover-extraction.md](../engine/cover-extraction.md)                               | `COVER_AUTO_SPREAD_ASPECT_RATIO = 1.2`・`resolveCoverCropRect`・`CoverResizeWorkerCore` の 4 モード半裁クロップ＆9 引数 `drawImage`、`CoverExtractionScheduler` の `reextractSeriesCovers`/`notifyVolumesPending`、整合ガード拡張、`AC-COV-09`〜`10` 新設 |
-| **更新** | [db-schema.md](../db-schema.md)                                                    | `VolumesRepository` の `updateCoverSettings` / `resetSeriesCoversToPending` / `saveCoverReady`・`saveCoverError` の `expectedCoverCropMode`・`expectedCoverPageIndex` 整合ガード、`SeriesRepository` の `setRepresentativeVolumeId` 契約追記              |
-| **更新** | [series-detail.md](../features/series-detail.md)                                   | §1.1〜1.3 見出し・戻る条件・`scanKey` 再走査、§1.8 `SeriesVolumeListSection` 木製本棚コレクション化＆館テーマ連動＆表示切替＆表紙調整モード、§1.9 `VolumeCoverSettingsModal` 新設、§2 優先度 1/2 制御拡張、§3 責務・親子分離更新、`AC-SD-15`〜`19` 新設   |
-| **更新** | [screen-transitions.md](../screen-transitions.md)                                  | §2 `SCR-02` 説明最新化、§4 優先度 1（表紙/代表表紙保存中）・優先度 2（`VolumeCoverSettingsModal`）追記、§5 `SCN-05`・`SCN-06` 検証範囲更新                                                                                                                |
-| **更新** | [requirements.md](../requirements.md)                                              | §4 機能カタログ・§5 `v0.5` ロードマップの `#224` 記述を「木製本棚化・本棚/リスト切替・表紙調整モード・見開き半裁クロップ・表紙ページ変更・代表表紙選択」へ最新化                                                                                          |
-| **更新** | [bug-and-handover-log.md](../../quality/bug-and-handover-log.md)                   | `HO-26`（区分 A：`親 Issue #224 完了前`）を新規登録し、実機検証 3 観点を明記                                                                                                                                                                              |
+| **更新** | [cover-extraction.md](../../engine/cover-extraction.md)                            | `COVER_AUTO_SPREAD_ASPECT_RATIO = 1.2`・`resolveCoverCropRect`・`CoverResizeWorkerCore` の 4 モード半裁クロップ＆9 引数 `drawImage`、`CoverExtractionScheduler` の `reextractSeriesCovers`/`notifyVolumesPending`、整合ガード拡張、`AC-COV-09`〜`10` 新設 |
+| **更新** | [db-schema.md](../../db-schema.md)                                                 | `VolumesRepository` の `updateCoverSettings` / `resetSeriesCoversToPending` / `saveCoverReady`・`saveCoverError` の `expectedCoverCropMode`・`expectedCoverPageIndex` 整合ガード、`SeriesRepository` の `setRepresentativeVolumeId` 契約追記              |
+| **更新** | [series-detail.md](../../features/series-detail.md)                                | §1.1〜1.3 見出し・戻る条件・`scanKey` 再走査、§1.8 `SeriesVolumeListSection` 木製本棚コレクション化＆館テーマ連動＆表示切替＆表紙調整モード、§1.9 `VolumeCoverSettingsModal` 新設、§2 優先度 1/2 制御拡張、§3 責務・親子分離更新、`AC-SD-15`〜`19` 新設   |
+| **更新** | [screen-transitions.md](../../screen-transitions.md)                               | §2 `SCR-02` 説明最新化、§4 優先度 1（表紙/代表表紙保存中）・優先度 2（`VolumeCoverSettingsModal`）追記、§5 `SCN-05`・`SCN-06` 検証範囲更新                                                                                                                |
+| **更新** | [requirements.md](../../requirements.md)                                           | §4 機能カタログ・§5 `v0.5` ロードマップの `#224` 記述を「木製本棚化・本棚/リスト切替・表紙調整モード・見開き半裁クロップ・表紙ページ変更・代表表紙選択」へ最新化                                                                                          |
+| **更新** | [bug-and-handover-log.md](../../../quality/bug-and-handover-log.md)                | `HO-26`（区分 A：`親 Issue #224 完了前`）を新規登録し、実機検証 3 観点を明記                                                                                                                                                                              |
 
 ---
 
@@ -227,7 +227,7 @@ related_tests:
 
 ### 5.1 Android 実機検証の実施判断（区分 A：親 Issue `#224` 完了前に実施 / `HO-26`）
 
-- [workflow.md §2.2](../../guidelines/workflow.md#22-android-実機検証の実施判断基準と試験項目表フォーマット) の基準（実機確認観点 3 項目以上、かつ実機フィードバック由来の木製本棚 UI 刷新および実 Google Drive 自炊見開きカバー画像に対する半裁・ページ変更の目視確認が必要）に基づき、**区分 A（親 Issue `#224` 完了前 / `HO-26`）** とする。
+- [workflow.md §2.2](../../../guidelines/workflow.md#22-android-実機検証の実施判断基準と試験項目表フォーマット) の基準（実機確認観点 3 項目以上、かつ実機フィードバック由来の木製本棚 UI 刷新および実 Google Drive 自炊見開きカバー画像に対する半裁・ページ変更の目視確認が必要）に基づき、**区分 A（親 Issue `#224` 完了前 / `HO-26`）** とする。
 - Step 4 最終 IT PR（`Closes #224`）が Gate 1〜6 を通過した直後に `build-android.yml`（`debug`）を起動・展開して Google Drive `app-debug.apk`（`app-release.apk` とは分離）へ自動配置し、以下 3 観点を実機確認する：
   1. **`SCR-02` 木製本棚コレクション表示・館照明・タップ即リーダー起動・表示切替**: 縦 3 列／横向き 4〜5 列の木製棚板表示と所属館照明テーマ連動、タイルタップによる即リーダー起動（`TR-04`）と復帰時スクロール復元（`TR-07`）、本棚／リスト切替のセッション維持を確認する。
   2. **実自炊見開きカバーの自動半裁・手動クロップ・ページ番号変更・再抽出**: 実 Google Drive の見開きカバー蔵書に対して「表紙を調整」→「この作品の表紙をすべて再抽出」で左半分自動クロップが効くこと、個別巻での `全体`/`左半分`/`右半分`・`2P`/`3P` 指定およびシリーズ全巻一括適用が即座に本棚へ反映されることを確認する。

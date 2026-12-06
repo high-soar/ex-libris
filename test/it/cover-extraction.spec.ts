@@ -5,6 +5,7 @@ import {
   buildSyntheticThreePageArchive,
   copyDiagnosticsViaSettings,
   createFileDataTransfer,
+  createSplitColorPng,
   createSyntheticPng,
   enterWingFromEntrance,
   openDetailFromShelfTile,
@@ -1376,6 +1377,379 @@ test.describe("SCN-06: 2段優先度・表紙WebP自動抽出＆閲覧優先プ�
     await expect(page).toHaveURL(/\/$/);
     await expect(page.getByTestId("cover-thumbnail-image")).toHaveCount(5);
     await expect(page.getByTestId("bookshelf-cover-status")).toHaveCount(0);
+
+    expect(pageErrors).toEqual([]);
+  });
+
+  test("(5) 見開きカバー自動左半分クロップ・手動クロップ/ページ変更・シリーズ全巻一括適用(updatedAt更新)・作品単位すべて再抽出(updatedAt非変更)", async ({
+    context,
+    page,
+  }) => {
+    test.setTimeout(60_000);
+    const pageErrors = trackPageErrors(page);
+
+    // 1P: 400x200 横長見開き（アスペクト比 2.0 >= 1.2、左半分=赤 / 右半分=青）
+    // 2P: 120x180 縦長（緑）
+    // 3P: 140x200 縦長（黄）
+    const spreadCoverArchive = buildSyntheticZip({
+      entries: [
+        {
+          name: "001.png",
+          data: createSplitColorPng(
+            [255, 0, 0, 255],
+            [0, 0, 255, 255],
+            400,
+            200,
+          ),
+          compressionMethod: 8,
+        },
+        {
+          name: "002.png",
+          data: createSyntheticPng([0, 255, 0, 255], 120, 180),
+          compressionMethod: 0,
+        },
+        {
+          name: "003.png",
+          data: createSyntheticPng([255, 255, 0, 255], 140, 200),
+          compressionMethod: 8,
+        },
+      ],
+    });
+
+    const baseTime = Date.parse("2026-11-26T09:00:00.000Z");
+    const files: readonly SeedDriveFileSpec[] = [
+      {
+        id: "spread-vol-1",
+        name: "[見開き作者] 見開きカバー作品 第01巻.cbz",
+        parents: ["mock-folder-weekly"],
+        size: spreadCoverArchive.byteLength,
+        md5Checksum: "md5-spread-vol-1",
+        modifiedTime: baseTime + 1_000,
+      },
+      {
+        id: "spread-vol-2",
+        name: "[見開き作者] 見開きカバー作品 第02巻.cbz",
+        parents: ["mock-folder-weekly"],
+        size: spreadCoverArchive.byteLength,
+        md5Checksum: "md5-spread-vol-2",
+        modifiedTime: baseTime + 2_000,
+      },
+    ];
+
+    const routeController = await installCoverDriveMediaRoute(
+      context,
+      new Map<string, Uint8Array>([
+        ["spread-vol-1", spreadCoverArchive],
+        ["spread-vol-2", spreadCoverArchive],
+      ]),
+    );
+
+    interface DecodedCoverReport {
+      readonly coverStatus: string;
+      readonly coverCropMode: string;
+      readonly coverPageIndex: number;
+      readonly coverUpdatedAt: number | null;
+      readonly updatedAt: number;
+      readonly blobType: string | null;
+      readonly width: number;
+      readonly height: number;
+      readonly leftRgb: readonly [number, number, number];
+      readonly centerRgb: readonly [number, number, number];
+      readonly rightRgb: readonly [number, number, number];
+    }
+
+    const inspectVolumeCover = async (
+      driveFileId: string,
+    ): Promise<DecodedCoverReport | null> =>
+      page.evaluate(async (targetFileId) => {
+        const vol =
+          await window.__exLibrisServices?.volumesRepo?.getByDriveFileId(
+            targetFileId,
+          );
+        if (!vol) {
+          return null;
+        }
+        if (!vol.coverBlob) {
+          return {
+            coverStatus: vol.coverStatus,
+            coverCropMode: vol.coverCropMode,
+            coverPageIndex: vol.coverPageIndex,
+            coverUpdatedAt: vol.coverUpdatedAt,
+            updatedAt: vol.updatedAt,
+            blobType: null,
+            width: 0,
+            height: 0,
+            leftRgb: [0, 0, 0] as const,
+            centerRgb: [0, 0, 0] as const,
+            rightRgb: [0, 0, 0] as const,
+          };
+        }
+        const bitmap = await createImageBitmap(vol.coverBlob);
+        try {
+          const width = bitmap.width;
+          const height = bitmap.height;
+          const canvas = document.createElement("canvas");
+          canvas.width = width;
+          canvas.height = height;
+          const ctx = canvas.getContext("2d");
+          if (!ctx) {
+            throw new Error("2d context unavailable");
+          }
+          ctx.drawImage(bitmap, 0, 0);
+          const sample = (
+            x: number,
+            y: number,
+          ): readonly [number, number, number] => {
+            const d = ctx.getImageData(
+              Math.min(width - 1, Math.max(0, Math.floor(x))),
+              Math.min(height - 1, Math.max(0, Math.floor(y))),
+              1,
+              1,
+            ).data;
+            return [d[0], d[1], d[2]] as const;
+          };
+          return {
+            coverStatus: vol.coverStatus,
+            coverCropMode: vol.coverCropMode,
+            coverPageIndex: vol.coverPageIndex,
+            coverUpdatedAt: vol.coverUpdatedAt,
+            updatedAt: vol.updatedAt,
+            blobType: vol.coverBlob.type,
+            width,
+            height,
+            leftRgb: sample(width * 0.25, height * 0.5),
+            centerRgb: sample(width * 0.5, height * 0.5),
+            rightRgb: sample(width * 0.75, height * 0.5),
+          };
+        } finally {
+          bitmap.close();
+        }
+      }, driveFileId);
+
+    const waitVolumeReady = async (
+      driveFileId: string,
+      expectedCropMode: string,
+      expectedPageIndex: number,
+    ): Promise<DecodedCoverReport> => {
+      await expect
+        .poll(
+          async () => {
+            const report = await inspectVolumeCover(driveFileId);
+            return report !== null &&
+              report.coverStatus === "ready" &&
+              report.coverCropMode === expectedCropMode &&
+              report.coverPageIndex === expectedPageIndex &&
+              report.width > 0
+              ? true
+              : false;
+          },
+          { timeout: 15_000 },
+        )
+        .toBe(true);
+      const finalReport = await inspectVolumeCover(driveFileId);
+      expect(finalReport).not.toBeNull();
+      return finalReport!;
+    };
+
+    await page.setViewportSize({ width: 375, height: 667 });
+    await page.goto("/");
+    await waitForServicesReady(page);
+    await resetTestDatabase(page);
+
+    await signInAndRegisterRoot(page, "mock-folder-manga");
+    await seedCleanMangaRootFiles(page, files);
+
+    await setCoverExtractionAutoRun(page, true);
+    await page.getByTestId("settings-sync-incremental-button").click();
+    await expect(page.getByTestId("settings-sync-status-badge")).toHaveText(
+      "同期完了",
+    );
+    await page.getByTestId("settings-back-button").click();
+    await expect(page).toHaveURL(/\/$/);
+    await enterWingFromEntrance(page);
+
+    const seriesTile = page
+      .getByTestId("shelf-book-tile")
+      .filter({ hasText: "見開きカバー作品" });
+    await openDetailFromShelfTile(page, seriesTile);
+    await expect(page).toHaveURL(/\/series\/.+/);
+
+    // 1. 既定 coverCropMode="auto" で横長見開き（400x200, ratio=2.0 >= 1.2）の左半分（赤・200x200）が自動切り抜きされること
+    const autoVol1 = await waitVolumeReady("spread-vol-1", "auto", 0);
+    await waitVolumeReady("spread-vol-2", "auto", 0);
+    expect(autoVol1.blobType).toBe("image/webp");
+    expect(autoVol1.width).toBe(200);
+    expect(autoVol1.height).toBe(200);
+    expect(autoVol1.width / autoVol1.height).toBe(1);
+    expect(autoVol1.leftRgb[0]).toBeGreaterThan(200);
+    expect(autoVol1.leftRgb[2]).toBeLessThan(40);
+    expect(autoVol1.rightRgb[0]).toBeGreaterThan(200);
+    expect(autoVol1.rightRgb[2]).toBeLessThan(40);
+
+    // 表紙調整モードを ON
+    await page.getByTestId("series-cover-edit-mode-button").click();
+    await expect(page.getByTestId("series-cover-edit-banner")).toBeVisible();
+
+    const vol1Tile = page
+      .getByTestId("series-volume-item")
+      .filter({ hasText: "第01巻" });
+    const vol2Tile = page
+      .getByTestId("series-volume-item")
+      .filter({ hasText: "第02巻" });
+    const coverModal = page.getByRole("dialog", { name: "表紙設定" });
+
+    // 2. 手動クロップ "full" へ変更 -> 350x175 (ratio=2.0, 左=赤・右=青) へ即時再抽出
+    await vol1Tile.getByTestId("edit-volume-cover-button").click();
+    await expect(coverModal).toBeVisible();
+    // zipIndexCache から総ページ数 3P が解決され 4P/5P が無効化されることも検証
+    await expect(coverModal).toContainText("全 3 ページ");
+    await expect(page.getByTestId("cover-page-preset-4")).toBeDisabled();
+    await expect(page.getByTestId("cover-page-preset-5")).toBeDisabled();
+    await page.getByTestId("cover-crop-mode-full").click();
+    await page.getByTestId("volume-cover-settings-save-button").click();
+    await expect(coverModal).toHaveCount(0);
+
+    const fullVol1 = await waitVolumeReady("spread-vol-1", "full", 0);
+    expect(fullVol1.width).toBe(350);
+    expect(fullVol1.height).toBe(175);
+    expect(fullVol1.width / fullVol1.height).toBe(2);
+    expect(fullVol1.leftRgb[0]).toBeGreaterThan(200);
+    expect(fullVol1.leftRgb[2]).toBeLessThan(40);
+    expect(fullVol1.rightRgb[0]).toBeLessThan(40);
+    expect(fullVol1.rightRgb[2]).toBeGreaterThan(200);
+    await expect(vol1Tile.getByTestId("volume-cover-custom-badge")).toHaveText(
+      "全体",
+    );
+
+    // 3. 手動クロップ "right-half" へ変更 -> 200x200 (ratio=1.0, 青) へ即時再抽出
+    await vol1Tile.getByTestId("edit-volume-cover-button").click();
+    await expect(coverModal).toBeVisible();
+    await page.getByTestId("cover-crop-mode-right-half").click();
+    await page.getByTestId("volume-cover-settings-save-button").click();
+    await expect(coverModal).toHaveCount(0);
+
+    const rightHalfVol1 = await waitVolumeReady(
+      "spread-vol-1",
+      "right-half",
+      0,
+    );
+    expect(rightHalfVol1.width).toBe(200);
+    expect(rightHalfVol1.height).toBe(200);
+    expect(rightHalfVol1.width / rightHalfVol1.height).toBe(1);
+    expect(rightHalfVol1.leftRgb[2]).toBeGreaterThan(200);
+    expect(rightHalfVol1.leftRgb[0]).toBeLessThan(40);
+    expect(rightHalfVol1.rightRgb[2]).toBeGreaterThan(200);
+    expect(rightHalfVol1.rightRgb[0]).toBeLessThan(40);
+    await expect(vol1Tile.getByTestId("volume-cover-custom-badge")).toHaveText(
+      "右半",
+    );
+
+    // 4. 表紙ページ番号変更: 2P (120x180 緑) -> 3P (140x200 黄)
+    await vol1Tile.getByTestId("edit-volume-cover-button").click();
+    await expect(coverModal).toBeVisible();
+    await page.getByTestId("cover-crop-mode-auto").click();
+    await page.getByTestId("cover-page-preset-2").click();
+    await page.getByTestId("volume-cover-settings-save-button").click();
+    await expect(coverModal).toHaveCount(0);
+
+    const page2Vol1 = await waitVolumeReady("spread-vol-1", "auto", 1);
+    expect(page2Vol1.width).toBe(120);
+    expect(page2Vol1.height).toBe(180);
+    expect(page2Vol1.centerRgb[1]).toBeGreaterThan(200);
+    expect(page2Vol1.centerRgb[0]).toBeLessThan(40);
+    expect(page2Vol1.centerRgb[2]).toBeLessThan(40);
+    await expect(vol1Tile.getByTestId("volume-cover-custom-badge")).toHaveText(
+      "2P",
+    );
+
+    await vol1Tile.getByTestId("edit-volume-cover-button").click();
+    await expect(coverModal).toBeVisible();
+    await page.getByTestId("cover-page-preset-3").click();
+    await page.getByTestId("volume-cover-settings-save-button").click();
+    await expect(coverModal).toHaveCount(0);
+
+    const page3Vol1 = await waitVolumeReady("spread-vol-1", "auto", 2);
+    expect(page3Vol1.width).toBe(140);
+    expect(page3Vol1.height).toBe(200);
+    expect(page3Vol1.centerRgb[0]).toBeGreaterThan(200);
+    expect(page3Vol1.centerRgb[1]).toBeGreaterThan(200);
+    expect(page3Vol1.centerRgb[2]).toBeLessThan(40);
+    await expect(vol1Tile.getByTestId("volume-cover-custom-badge")).toHaveText(
+      "3P",
+    );
+
+    // 5. シリーズ全巻一括適用（right-half + 2P + applyToSeries ON）で全巻の設定と updatedAt が更新され再抽出されること
+    const preSeriesApplyVol1 = await inspectVolumeCover("spread-vol-1");
+    const preSeriesApplyVol2 = await inspectVolumeCover("spread-vol-2");
+    expect(preSeriesApplyVol1).not.toBeNull();
+    expect(preSeriesApplyVol2).not.toBeNull();
+
+    await vol1Tile.getByTestId("edit-volume-cover-button").click();
+    await expect(coverModal).toBeVisible();
+    await page.getByTestId("cover-crop-mode-right-half").click();
+    await page.getByTestId("cover-page-preset-2").click();
+    await page.getByTestId("cover-apply-to-series-checkbox").check();
+    await page.getByTestId("volume-cover-settings-save-button").click();
+    await expect(coverModal).toHaveCount(0);
+
+    const bulkVol1 = await waitVolumeReady("spread-vol-1", "right-half", 1);
+    const bulkVol2 = await waitVolumeReady("spread-vol-2", "right-half", 1);
+    expect(bulkVol1.updatedAt).toBeGreaterThan(preSeriesApplyVol1!.updatedAt);
+    expect(bulkVol2.updatedAt).toBeGreaterThan(preSeriesApplyVol2!.updatedAt);
+    // 2P (120x180 緑) の right-half -> 60x180 緑
+    expect(bulkVol1.width).toBe(60);
+    expect(bulkVol1.height).toBe(180);
+    expect(bulkVol1.centerRgb[1]).toBeGreaterThan(200);
+    expect(bulkVol2.width).toBe(60);
+    expect(bulkVol2.height).toBe(180);
+    expect(bulkVol2.centerRgb[1]).toBeGreaterThan(200);
+    await expect(vol1Tile.getByTestId("volume-cover-custom-badge")).toHaveText(
+      "2P・右半",
+    );
+    await expect(vol2Tile.getByTestId("volume-cover-custom-badge")).toHaveText(
+      "2P・右半",
+    );
+
+    // 6. 表紙調整モードバナー「この作品の表紙をすべて再抽出」で全巻再抽出され、かつ volumes.updatedAt が非更新であること
+    const preReextractVol1 = await inspectVolumeCover("spread-vol-1");
+    const preReextractVol2 = await inspectVolumeCover("spread-vol-2");
+    expect(preReextractVol1).not.toBeNull();
+    expect(preReextractVol2).not.toBeNull();
+    routeController.clearRequests();
+
+    await page.getByTestId("series-reextract-all-covers-button").click();
+
+    await expect
+      .poll(
+        () => {
+          const hit1 = routeController.requests.some(
+            (r) => r.fileId === "spread-vol-1" && r.status === 206,
+          );
+          const hit2 = routeController.requests.some(
+            (r) => r.fileId === "spread-vol-2" && r.status === 206,
+          );
+          return hit1 && hit2;
+        },
+        { timeout: 15_000 },
+      )
+      .toBe(true);
+
+    const postReextractVol1 = await waitVolumeReady(
+      "spread-vol-1",
+      "right-half",
+      1,
+    );
+    const postReextractVol2 = await waitVolumeReady(
+      "spread-vol-2",
+      "right-half",
+      1,
+    );
+    expect(postReextractVol1.updatedAt).toBe(preReextractVol1!.updatedAt);
+    expect(postReextractVol2.updatedAt).toBe(preReextractVol2!.updatedAt);
+    expect(postReextractVol1.width).toBe(60);
+    expect(postReextractVol1.height).toBe(180);
+    expect(postReextractVol2.width).toBe(60);
+    expect(postReextractVol2.height).toBe(180);
 
     expect(pageErrors).toEqual([]);
   });

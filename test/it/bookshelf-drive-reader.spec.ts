@@ -1493,4 +1493,439 @@ test.describe("SCN-05: 仮想本棚・シリーズ詳細・Drive巻リーダー�
 
     expect(pageErrors).toEqual([]);
   });
+
+  test("(6) SCR-02木製本棚コレクション表示・館照明連動・本棚↔リストTR-07保持・表紙調整モード自動OFF・代表表紙SCR-02/SCR-01連動・VolumeCoverSettingsModal優先度1/2", async ({
+    context,
+    page,
+  }) => {
+    const pageErrors = trackPageErrors(page);
+    const threePageZip = buildSyntheticThreePageArchive();
+    await installDriveMediaRangeRoute(
+      context,
+      new Map([
+        ["mock-file-vol1", threePageZip],
+        ["mock-file-vol2", threePageZip],
+        ["mock-file-omnibus", threePageZip],
+      ]),
+    );
+
+    const readImageElementCenterPixel = async (
+      imgLocator: ReturnType<Page["locator"]>,
+    ): Promise<{ r: number; g: number; b: number }> => {
+      await expect(imgLocator).toBeVisible({ timeout: 10_000 });
+      await expect(imgLocator).toHaveAttribute("src", /^blob:/);
+      return imgLocator.evaluate(async (node) => {
+        const img = node as HTMLImageElement;
+        if (!img.complete || img.naturalWidth === 0) {
+          await new Promise<void>((resolve, reject) => {
+            img.addEventListener("load", () => resolve(), { once: true });
+            img.addEventListener(
+              "error",
+              () => reject(new Error("Image failed to load")),
+              { once: true },
+            );
+          });
+        }
+        const canvas = document.createElement("canvas");
+        canvas.width = img.naturalWidth;
+        canvas.height = img.naturalHeight;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) {
+          throw new Error("2d context unavailable");
+        }
+        ctx.drawImage(img, 0, 0);
+        const data = ctx.getImageData(
+          Math.floor(canvas.width / 2),
+          Math.floor(canvas.height / 2),
+          1,
+          1,
+        ).data;
+        return { r: data[0], g: data[1], b: data[2] };
+      });
+    };
+
+    // スマホ縦 375x667 を明示指定（単ページ決定論 + 3列棚板）
+    await page.setViewportSize({ width: 375, height: 667 });
+    await page.goto("/");
+    await waitForServicesReady(page);
+    await resetTestDatabase(page);
+
+    await signInAndRegisterRoots(page, ["mock-folder-comics"]);
+    await seedMockArchiveSizes(page, threePageZip.byteLength);
+
+    // 所属館の照明テーマプリセットを emerald へ変更
+    const comicsRow = page
+      .getByTestId("sync-root-item")
+      .filter({ hasText: "mock-folder-comics" });
+    await comicsRow.getByTestId("edit-wing-settings-button").click();
+    const wingEditor = comicsRow.getByTestId("wing-settings-editor");
+    await expect(wingEditor).toBeVisible();
+    await wingEditor
+      .locator(
+        '[data-testid="wing-theme-preset-button"][data-theme-preset="emerald"]',
+      )
+      .click();
+    await wingEditor.getByTestId("save-wing-settings-button").click();
+    await expect(comicsRow.getByTestId("wing-settings-editor")).toHaveCount(0);
+
+    await page.getByTestId("settings-sync-incremental-button").click();
+    await expect(page.getByTestId("settings-sync-status-badge")).toHaveText(
+      "同期完了",
+    );
+
+    // ONE PIECE 第01巻=赤・第02巻=青の既抽出表紙 Blob を決定論的に投入（代表表紙切替の即時反映を RGB で厳密検証）
+    await page.evaluate(async () => {
+      const makeSolidWebp = async (color: string): Promise<Blob> => {
+        const canvas = new OffscreenCanvas(40, 56);
+        const ctx = canvas.getContext("2d");
+        if (!ctx) {
+          throw new Error("2d context unavailable");
+        }
+        ctx.fillStyle = color;
+        ctx.fillRect(0, 0, 40, 56);
+        return canvas.convertToBlob({ type: "image/webp", quality: 1 });
+      };
+      const redBlob = await makeSolidWebp("#ff0000");
+      const blueBlob = await makeSolidWebp("#0000ff");
+      const vol1 =
+        await window.__exLibrisServices?.volumesRepo?.getByDriveFileId(
+          "mock-file-vol1",
+        );
+      const vol2 =
+        await window.__exLibrisServices?.volumesRepo?.getByDriveFileId(
+          "mock-file-vol2",
+        );
+      if (!vol1 || !vol2) {
+        throw new Error("ONE PIECE volumes not found");
+      }
+      await window.__exLibrisServices?.volumesRepo?.saveCoverReady({
+        volumeId: vol1.id,
+        expectedMd5Checksum: vol1.md5Checksum,
+        expectedFileSize: vol1.fileSize,
+        coverBlob: redBlob,
+      });
+      await window.__exLibrisServices?.volumesRepo?.saveCoverReady({
+        volumeId: vol2.id,
+        expectedMd5Checksum: vol2.md5Checksum,
+        expectedFileSize: vol2.fileSize,
+        coverBlob: blueBlob,
+      });
+    });
+
+    await page.getByTestId("settings-back-button").click();
+    await expect(page).toHaveURL(/\/$/);
+    await enterWingFromEntrance(page);
+
+    const onePieceTile = page
+      .getByTestId("shelf-book-tile")
+      .filter({ hasText: "ONE PIECE" });
+    await openDetailFromShelfTile(page, onePieceTile);
+    await expect(page).toHaveURL(/\/series\/.+/);
+    const onePieceDetailUrl = page.url();
+
+    // 1. SCR-02 既定木製本棚コレクション表示（.shelf-tier / .shelf-plank）＆所属館 themePreset 照明連動
+    await expect(page.getByTestId("series-volume-mode-shelf")).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    await expect(page.getByTestId("series-volume-mode-list")).toHaveAttribute(
+      "aria-pressed",
+      "false",
+    );
+    const shelfContainer = page.getByTestId("series-volume-shelf");
+    await expect(shelfContainer).toBeVisible();
+    await expect(shelfContainer).toHaveAttribute("data-wing-theme", "emerald");
+    const wingCssVars = await shelfContainer.evaluate((el) => {
+      const style = getComputedStyle(el);
+      return {
+        accent: style.getPropertyValue("--wing-accent").trim(),
+        light: style.getPropertyValue("--wing-light").trim(),
+      };
+    });
+    expect(wingCssVars.accent).not.toBe("");
+    expect(wingCssVars.light).not.toBe("");
+    await expect(shelfContainer.locator(".shelf-tier")).toHaveCount(1);
+    await expect(shelfContainer.locator(".shelf-plank")).toHaveCount(1);
+    await expect(page.getByTestId("series-shelf-bottom-marker")).toHaveText(
+      "— 棚の最下段 —",
+    );
+    // 通常本棚モードでは代表バッジ非表示（美観最優先）
+    await expect(page.getByTestId("volume-representative-badge")).toHaveCount(
+      0,
+    );
+
+    // 2. リスト切替 → TR-04 起動 → TR-07 復帰でリスト表示が保持され、本棚へ戻して TR-04/TR-07 でも本棚が保持される
+    await page.getByTestId("series-volume-mode-list").click();
+    await expect(page.getByTestId("series-volume-mode-list")).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    await expect(page.getByTestId("series-volume-shelf")).toHaveCount(0);
+    await expect(
+      page.getByTestId("open-volume-cover-settings-button"),
+    ).toHaveCount(2);
+    // リストモードでは代表巻（自動＝先頭の第01巻）に代表バッジが表示される
+    const vol1Row = page
+      .getByTestId("series-volume-item")
+      .filter({ hasText: "第01巻" });
+    const vol2Row = page
+      .getByTestId("series-volume-item")
+      .filter({ hasText: "第02巻" });
+    await expect(vol1Row.getByTestId("volume-representative-badge")).toHaveText(
+      "代表",
+    );
+    await expect(
+      vol2Row.getByTestId("volume-representative-badge"),
+    ).toHaveCount(0);
+
+    await vol1Row.getByTestId("open-volume-reader-button").click();
+    await expect(page).toHaveURL(/\/read\/volume\/.+/);
+    await expect(page.getByTestId("reader-canvas")).toHaveAttribute(
+      "data-webgl-status",
+      "ready",
+      { timeout: 15_000 },
+    );
+    await page.keyboard.press("Escape");
+    await expect(page).toHaveURL(onePieceDetailUrl);
+    await expect(page.getByTestId("series-volume-mode-list")).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    await expect(page.getByTestId("series-volume-shelf")).toHaveCount(0);
+
+    // 本棚モードへ戻し、棚タイルタップで即リーダー起動 (TR-04) → TR-07 復帰で本棚保持
+    await page.getByTestId("series-volume-mode-shelf").click();
+    await expect(page.getByTestId("series-volume-shelf")).toBeVisible();
+    await vol1Row.getByTestId("open-volume-reader-button").click();
+    await expect(page).toHaveURL(/\/read\/volume\/.+/);
+    await expect(page.getByTestId("reader-canvas")).toHaveAttribute(
+      "data-webgl-status",
+      "ready",
+      { timeout: 15_000 },
+    );
+    await page.keyboard.press("Escape");
+    await expect(page).toHaveURL(onePieceDetailUrl);
+    await expect(page.getByTestId("series-volume-mode-shelf")).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    await expect(page.getByTestId("series-volume-shelf")).toBeVisible();
+
+    // 3. 表紙調整モード ON → 別作品切替／再入場で自動 OFF になること
+    await page.getByTestId("series-cover-edit-mode-button").click();
+    await expect(
+      page.getByTestId("series-cover-edit-mode-button"),
+    ).toHaveAttribute("aria-pressed", "true");
+    await expect(page.getByTestId("series-cover-edit-banner")).toBeVisible();
+
+    await page.getByTestId("series-detail-back-button").click();
+    await expect(page).toHaveURL(/\/$/);
+    const akiraTile = page
+      .getByTestId("shelf-book-tile")
+      .filter({ hasText: "AKIRA" });
+    await openDetailFromShelfTile(page, akiraTile);
+    await expect(page.getByTestId("series-detail-title")).toHaveText("AKIRA");
+    await expect(
+      page.getByTestId("series-cover-edit-mode-button"),
+    ).toHaveAttribute("aria-pressed", "false");
+    await expect(page.getByTestId("series-cover-edit-banner")).toHaveCount(0);
+
+    await page.getByTestId("series-detail-back-button").click();
+    await expect(page).toHaveURL(/\/$/);
+    await openDetailFromShelfTile(page, onePieceTile);
+    await expect(page).toHaveURL(onePieceDetailUrl);
+    await expect(
+      page.getByTestId("series-cover-edit-mode-button"),
+    ).toHaveAttribute("aria-pressed", "false");
+
+    // 4. 代表表紙巻の設定・解除が SCR-02（バッジ＋サマリー表紙）および SCR-01（本棚タイル表紙）双方へ即時反映されること
+    const summaryCoverImg = page
+      .getByTestId("series-summary-card")
+      .getByTestId("cover-thumbnail-image");
+    const initialSummaryRgb =
+      await readImageElementCenterPixel(summaryCoverImg);
+    expect(initialSummaryRgb.r).toBeGreaterThan(200);
+    expect(initialSummaryRgb.b).toBeLessThan(40);
+
+    await page.getByTestId("series-cover-edit-mode-button").click();
+    await expect(vol1Row.getByTestId("volume-representative-badge")).toHaveText(
+      "代表",
+    );
+    await expect(
+      vol2Row.getByTestId("volume-representative-badge"),
+    ).toHaveCount(0);
+
+    await vol2Row.getByTestId("edit-volume-cover-button").click();
+    const coverModal = page.getByRole("dialog", { name: "表紙設定" });
+    await expect(coverModal).toBeVisible();
+    const repCheckbox = page.getByTestId("cover-set-representative-checkbox");
+    await expect(repCheckbox).not.toBeChecked();
+    await repCheckbox.check();
+    await page.getByTestId("volume-cover-settings-save-button").click();
+    await expect(coverModal).toHaveCount(0);
+
+    // SCR-02 表紙調整モードの代表バッジおよびサマリー表紙が第02巻（青）へ即時切替
+    await expect(vol2Row.getByTestId("volume-representative-badge")).toHaveText(
+      "代表",
+    );
+    await expect(
+      vol1Row.getByTestId("volume-representative-badge"),
+    ).toHaveCount(0);
+    await expect
+      .poll(async () => {
+        const rgb = await readImageElementCenterPixel(summaryCoverImg);
+        return rgb.b > 200 && rgb.r < 40;
+      })
+      .toBe(true);
+
+    // リストモードでも代表バッジが第02巻へ反映されていること
+    await page.getByTestId("series-volume-mode-list").click();
+    await expect(vol2Row.getByTestId("volume-representative-badge")).toHaveText(
+      "代表",
+    );
+    await expect(
+      vol1Row.getByTestId("volume-representative-badge"),
+    ).toHaveCount(0);
+
+    // SCR-01 へ戻ると本棚カードの代表表紙も第02巻（青）へ反映されていること
+    await page.getByTestId("series-detail-back-button").click();
+    await expect(page).toHaveURL(/\/$/);
+    const shelfCoverBlue = await readImageElementCenterPixel(
+      onePieceTile.getByTestId("cover-thumbnail-image"),
+    );
+    expect(shelfCoverBlue.b).toBeGreaterThan(200);
+    expect(shelfCoverBlue.r).toBeLessThan(40);
+
+    // 再入場し、リストモードの「表紙設定」から代表巻指定を解除 → 第01巻（赤）へ復帰
+    await openDetailFromShelfTile(page, onePieceTile);
+    await expect(page).toHaveURL(onePieceDetailUrl);
+    await expect(page.getByTestId("series-volume-mode-list")).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    await vol2Row.getByTestId("open-volume-cover-settings-button").click();
+    await expect(coverModal).toBeVisible();
+    await expect(repCheckbox).toBeChecked();
+    await repCheckbox.uncheck();
+    await page.getByTestId("volume-cover-settings-save-button").click();
+    await expect(coverModal).toHaveCount(0);
+
+    await expect(vol1Row.getByTestId("volume-representative-badge")).toHaveText(
+      "代表",
+    );
+    await expect(
+      vol2Row.getByTestId("volume-representative-badge"),
+    ).toHaveCount(0);
+    await expect
+      .poll(async () => {
+        const rgb = await readImageElementCenterPixel(summaryCoverImg);
+        return rgb.r > 200 && rgb.b < 40;
+      })
+      .toBe(true);
+
+    await page.getByTestId("series-detail-back-button").click();
+    await expect(page).toHaveURL(/\/$/);
+    const shelfCoverRed = await readImageElementCenterPixel(
+      onePieceTile.getByTestId("cover-thumbnail-image"),
+    );
+    expect(shelfCoverRed.r).toBeGreaterThan(200);
+    expect(shelfCoverRed.b).toBeLessThan(40);
+
+    // 5. VolumeCoverSettingsModal の優先度 2（背景 inert・Escape/バックドロップ/HW戻る閉鎖・フォーカス復元）
+    //    および優先度 1（保存中 Escape/バックドロップ/HW戻る/ブラウザ popstate 抑止）
+    await openDetailFromShelfTile(page, onePieceTile);
+    await expect(page).toHaveURL(onePieceDetailUrl);
+    await page.getByTestId("series-volume-mode-shelf").click();
+    await page.getByTestId("series-cover-edit-mode-button").click();
+
+    const detailMain = page.getByTestId("series-detail-main-content");
+    const vol1EditBtn = vol1Row.getByTestId("edit-volume-cover-button");
+
+    // Escape で優先度 2 閉鎖＋inert解除＋フォーカス復元
+    await vol1EditBtn.click();
+    await expect(coverModal).toBeVisible();
+    await expect(detailMain).toHaveAttribute("inert", "");
+    await page.keyboard.press("Escape");
+    await expect(coverModal).toHaveCount(0);
+    await expect(detailMain).not.toHaveAttribute("inert", "");
+    await expect(vol1EditBtn).toBeFocused();
+
+    // バックドロップクリックで優先度 2 閉鎖＋フォーカス復元
+    await vol1EditBtn.click();
+    await expect(coverModal).toBeVisible();
+    await page
+      .getByTestId("volume-cover-settings-backdrop")
+      .click({ position: { x: 8, y: 8 } });
+    await expect(coverModal).toHaveCount(0);
+    await expect(vol1EditBtn).toBeFocused();
+
+    // Android ハードウェア戻るボタンで優先度 2 閉鎖（ページ遷移なし）＋フォーカス復元
+    await vol1EditBtn.click();
+    await expect(coverModal).toBeVisible();
+    await page.evaluate(async () => {
+      const bridge = window.__exLibrisServices?.appBridge as
+        MockAppBridge | undefined;
+      await bridge?.triggerBackButton();
+    });
+    await expect(coverModal).toHaveCount(0);
+    await expect(page).toHaveURL(onePieceDetailUrl);
+    await expect(vol1EditBtn).toBeFocused();
+
+    // 優先度 1: 保存中（setRepresentativeVolumeId 実行中）は Escape / バックドロップ / HW戻る / popstate をすべて抑止
+    await vol1EditBtn.click();
+    await expect(coverModal).toBeVisible();
+    await repCheckbox.check();
+
+    await page.evaluate(() => {
+      const repo = window.__exLibrisServices?.seriesRepo;
+      if (!repo) {
+        throw new Error("seriesRepo is not available");
+      }
+      const originalSet = repo.setRepresentativeVolumeId.bind(repo);
+      let releaseGate: (() => void) | null = null;
+      const gatePromise = new Promise<void>((resolve) => {
+        releaseGate = resolve;
+      });
+      (
+        window as unknown as { __releaseRepGate?: () => void }
+      ).__releaseRepGate = () => {
+        releaseGate?.();
+      };
+      repo.setRepresentativeVolumeId = async (seriesId, repVolumeId) => {
+        await gatePromise;
+        repo.setRepresentativeVolumeId = originalSet;
+        return originalSet(seriesId, repVolumeId);
+      };
+    });
+
+    await page.getByTestId("volume-cover-settings-save-button").click();
+    await expect(
+      page.getByTestId("volume-cover-settings-close-button"),
+    ).toBeDisabled();
+    await expect(page.getByTestId("series-detail-back-button")).toBeDisabled();
+
+    await page.keyboard.press("Escape");
+    await page
+      .getByTestId("volume-cover-settings-backdrop")
+      .click({ position: { x: 8, y: 8 }, force: true });
+    await page.evaluate(async () => {
+      const bridge = window.__exLibrisServices?.appBridge as
+        MockAppBridge | undefined;
+      await bridge?.triggerBackButton();
+    });
+    await page.goBack();
+    await expect(coverModal).toBeVisible();
+    await expect(page).toHaveURL(onePieceDetailUrl);
+
+    await page.evaluate(() => {
+      (
+        window as unknown as { __releaseRepGate?: () => void }
+      ).__releaseRepGate?.();
+    });
+    await expect(coverModal).toHaveCount(0);
+    await expect(page.getByTestId("series-detail-back-button")).toBeEnabled();
+    await expect(vol1EditBtn).toBeFocused();
+
+    expect(pageErrors).toEqual([]);
+  });
 });
