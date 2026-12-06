@@ -992,6 +992,7 @@ describe("bookshelfViewModel", () => {
       resolvedName: "マンガ館",
       iconPreset: "manga",
       themePreset: "amber",
+      isSecret: false,
       seriesCount: 4,
       volumeCount: 5,
       previewVolumes: [v2, v4a, v1a],
@@ -1005,6 +1006,7 @@ describe("bookshelfViewModel", () => {
       resolvedName: "画集館",
       iconPreset: "art",
       themePreset: "rose",
+      isSecret: false,
       seriesCount: 0,
       volumeCount: 0,
       previewVolumes: [],
@@ -1018,10 +1020,18 @@ describe("bookshelfViewModel", () => {
       resolvedName: "Novels",
       iconPreset: "novel",
       themePreset: "emerald",
+      isSecret: false,
       seriesCount: 1,
       volumeCount: 1,
       previewVolumes: [v1a],
     });
+
+    // 4. シークレット館フラグ isSecret: true の伝播
+    const secretGates = buildLibraryWingGateItems(
+      [{ ...activeRoots[0]!, isSecret: true }],
+      seriesItems,
+    );
+    expect(secretGates[0]?.isSecret).toBe(true);
 
     // volumeCountByRootFolderId に該当キーが欠落した合成アイテムでも 0 として安全集計されること
     const missingMapItem = {

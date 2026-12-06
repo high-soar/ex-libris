@@ -115,3 +115,29 @@ export const SingleWing: Story = {
     totalVolumeCount: 518,
   },
 };
+
+/** シークレット館表示 ON 時のゲート一覧（シークレット館カードに控えめな鍵バッジを表示） */
+export const WithSecretWing: Story = {
+  name: "シークレット館含む（表示ON）",
+  args: {
+    items: [
+      MULTIPLE_WING_ITEMS[0]!,
+      {
+        folderId: "root-secret",
+        folderName: "Private_Archive",
+        displayName: "書庫奥室",
+        resolvedName: "書庫奥室",
+        iconPreset: "archive",
+        themePreset: "violet",
+        isSecret: true,
+        seriesCount: 8,
+        volumeCount: 36,
+        previewVolumes: [
+          createPreviewVolume("v-s1", "s-s1", "root-secret", "第1巻", "ready"),
+        ],
+      },
+    ],
+    totalSeriesCount: 50,
+    totalVolumeCount: 554,
+  },
+};

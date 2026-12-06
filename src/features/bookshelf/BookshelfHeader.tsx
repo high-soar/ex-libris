@@ -1,6 +1,8 @@
 import type { ReactNode, RefObject } from "react";
 import { APP_NAME } from "../../shared/constants/app";
 
+export const SECRET_LONG_PRESS_MS = 800;
+
 export interface BookshelfHeaderProps {
   readonly showEntranceButton?: boolean;
   readonly onReturnToEntrance?: () => void;
@@ -12,6 +14,8 @@ export interface BookshelfHeaderProps {
   readonly hasActiveFilter?: boolean;
   readonly onOpenSearch?: () => void;
   readonly searchButtonRef?: RefObject<HTMLButtonElement | null>;
+  readonly canToggleSecretMode?: boolean;
+  readonly onToggleSecretMode?: () => void;
 }
 
 function SyncSpinner(): ReactNode {
