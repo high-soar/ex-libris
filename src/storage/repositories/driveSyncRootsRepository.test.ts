@@ -58,6 +58,7 @@ describe("DexieDriveSyncRootsRepository", () => {
       themePreset: "amber",
       enabled: 1,
       metadataFetchEnabled: 1,
+      isSecret: 0,
       addedAt: 2000,
       updatedAt: 2000,
       deletedAt: null,
@@ -100,6 +101,7 @@ describe("DexieDriveSyncRootsRepository", () => {
       themePreset: "amber",
       enabled: 1,
       metadataFetchEnabled: 1,
+      isSecret: 0,
       addedAt: 2000,
       updatedAt: 2500,
       deletedAt: null,
@@ -121,6 +123,7 @@ describe("DexieDriveSyncRootsRepository", () => {
       themePreset: "amber",
       enabled: 0,
       metadataFetchEnabled: 1,
+      isSecret: 0,
       addedAt: 2000,
       updatedAt: 3000,
       deletedAt: null,
@@ -152,6 +155,7 @@ describe("DexieDriveSyncRootsRepository", () => {
       themePreset: "amber",
       enabled: 0,
       metadataFetchEnabled: 1,
+      isSecret: 0,
       addedAt: 2000,
       updatedAt: 4000,
       deletedAt: 4000,
@@ -182,6 +186,7 @@ describe("DexieDriveSyncRootsRepository", () => {
       themePreset: "amber",
       enabled: 1,
       metadataFetchEnabled: 1,
+      isSecret: 0,
       addedAt: 2000,
       updatedAt: 5000,
       deletedAt: null,
@@ -229,6 +234,7 @@ describe("DexieDriveSyncRootsRepository", () => {
       themePreset: "amber",
       enabled: 1,
       metadataFetchEnabled: 0,
+      isSecret: 0,
       addedAt: 1000,
       updatedAt: 2000,
       deletedAt: null,
@@ -275,6 +281,7 @@ describe("DexieDriveSyncRootsRepository", () => {
       themePreset: "amber",
       enabled: 1,
       metadataFetchEnabled: 0,
+      isSecret: 0,
       addedAt: 1000,
       updatedAt: 4000,
       deletedAt: null,
@@ -316,6 +323,7 @@ describe("DexieDriveSyncRootsRepository", () => {
       themePreset: "sapphire",
       enabled: 1,
       metadataFetchEnabled: 1,
+      isSecret: 0,
       addedAt: 1000,
       updatedAt: 2000,
       deletedAt: null,
@@ -389,6 +397,7 @@ describe("DexieDriveSyncRootsRepository", () => {
       themePreset: "emerald",
       enabled: 1,
       metadataFetchEnabled: 1,
+      isSecret: 0,
       addedAt: 1000,
       updatedAt: 3000,
       deletedAt: null,
@@ -418,6 +427,7 @@ describe("DexieDriveSyncRootsRepository", () => {
       themePreset: "emerald",
       enabled: 1,
       metadataFetchEnabled: 1,
+      isSecret: 0,
       addedAt: 1000,
       updatedAt: 4000,
       deletedAt: null,
@@ -448,6 +458,7 @@ describe("DexieDriveSyncRootsRepository", () => {
       folderName: "旧マンガフォルダ",
       enabled: 1,
       metadataFetchEnabled: 1,
+      isSecret: 0,
       addedAt: 100,
       updatedAt: 250,
       deletedAt: null,
@@ -461,6 +472,7 @@ describe("DexieDriveSyncRootsRepository", () => {
       themePreset: "amber",
       enabled: 1,
       metadataFetchEnabled: 1,
+      isSecret: 0,
       addedAt: 100,
       updatedAt: 250,
       deletedAt: null,
@@ -479,6 +491,7 @@ describe("DexieDriveSyncRootsRepository", () => {
         themePreset: "amber",
         enabled: 1,
         metadataFetchEnabled: 1,
+        isSecret: 0,
         addedAt: 100,
         updatedAt: 250,
         deletedAt: null,
@@ -499,6 +512,7 @@ describe("DexieDriveSyncRootsRepository", () => {
       themePreset: "amber",
       enabled: 0,
       metadataFetchEnabled: 1,
+      isSecret: 0,
       addedAt: 100,
       updatedAt: 6000,
       deletedAt: null,
@@ -520,6 +534,7 @@ describe("DexieDriveSyncRootsRepository", () => {
         themePreset: "amber",
         enabled: 1,
         metadataFetchEnabled: 1,
+        isSecret: 0,
         addedAt: 100,
         updatedAt: 100,
         deletedAt: null,
@@ -532,6 +547,7 @@ describe("DexieDriveSyncRootsRepository", () => {
         themePreset: "amber",
         enabled: 1,
         metadataFetchEnabled: 1,
+        isSecret: 0,
         addedAt: 100,
         updatedAt: 100,
         deletedAt: null,
@@ -544,6 +560,7 @@ describe("DexieDriveSyncRootsRepository", () => {
         themePreset: "amber",
         enabled: 2 as 0 | 1,
         metadataFetchEnabled: 1,
+        isSecret: 0,
         addedAt: 100,
         updatedAt: 100,
         deletedAt: null,
@@ -556,6 +573,7 @@ describe("DexieDriveSyncRootsRepository", () => {
         themePreset: "amber",
         enabled: 1,
         metadataFetchEnabled: 2 as 0 | 1,
+        isSecret: 0,
         addedAt: 100,
         updatedAt: 100,
         deletedAt: null,
@@ -568,6 +586,7 @@ describe("DexieDriveSyncRootsRepository", () => {
         themePreset: "amber",
         enabled: 1,
         metadataFetchEnabled: 1,
+        isSecret: 0,
         addedAt: Number.NaN,
         updatedAt: 100,
         deletedAt: null,
@@ -580,6 +599,7 @@ describe("DexieDriveSyncRootsRepository", () => {
         themePreset: "amber",
         enabled: 1,
         metadataFetchEnabled: 1,
+        isSecret: 0,
         addedAt: 100,
         updatedAt: Number.POSITIVE_INFINITY,
         deletedAt: null,
@@ -592,6 +612,7 @@ describe("DexieDriveSyncRootsRepository", () => {
         themePreset: "amber",
         enabled: 1,
         metadataFetchEnabled: 1,
+        isSecret: 0,
         addedAt: 100,
         updatedAt: 100,
         deletedAt: Number.NaN,
@@ -604,6 +625,7 @@ describe("DexieDriveSyncRootsRepository", () => {
         themePreset: "amber",
         enabled: 1,
         metadataFetchEnabled: 1,
+        isSecret: 0,
         addedAt: 100,
         updatedAt: 100,
         deletedAt: null,
@@ -616,6 +638,7 @@ describe("DexieDriveSyncRootsRepository", () => {
         themePreset: "amber",
         enabled: 1,
         metadataFetchEnabled: 1,
+        isSecret: 0,
         addedAt: 100,
         updatedAt: 100,
         deletedAt: null,
@@ -628,6 +651,7 @@ describe("DexieDriveSyncRootsRepository", () => {
         themePreset: "amber",
         enabled: 1,
         metadataFetchEnabled: 1,
+        isSecret: 0,
         addedAt: 100,
         updatedAt: 100,
         deletedAt: null,
@@ -640,6 +664,7 @@ describe("DexieDriveSyncRootsRepository", () => {
         themePreset: "amber",
         enabled: 1,
         metadataFetchEnabled: 1,
+        isSecret: 0,
         addedAt: 100,
         updatedAt: 100,
         deletedAt: null,
@@ -652,6 +677,7 @@ describe("DexieDriveSyncRootsRepository", () => {
         themePreset: "amber",
         enabled: 1,
         metadataFetchEnabled: 1,
+        isSecret: 0,
         addedAt: 100,
         updatedAt: 100,
         deletedAt: null,
@@ -664,6 +690,7 @@ describe("DexieDriveSyncRootsRepository", () => {
         themePreset: "amber",
         enabled: 1,
         metadataFetchEnabled: 1,
+        isSecret: 0,
         addedAt: 100,
         updatedAt: 100,
         deletedAt: null,
@@ -676,6 +703,7 @@ describe("DexieDriveSyncRootsRepository", () => {
         themePreset: "neon" as unknown as "amber",
         enabled: 1,
         metadataFetchEnabled: 1,
+        isSecret: 0,
         addedAt: 100,
         updatedAt: 100,
         deletedAt: null,
@@ -692,6 +720,7 @@ describe("DexieDriveSyncRootsRepository", () => {
       themePreset: "amber",
       enabled: 1,
       metadataFetchEnabled: 1,
+      isSecret: 0,
       addedAt: 100,
       updatedAt: 200,
       deletedAt: 200,
@@ -704,6 +733,7 @@ describe("DexieDriveSyncRootsRepository", () => {
       themePreset: "amber",
       enabled: 1,
       metadataFetchEnabled: 1,
+      isSecret: 0,
       addedAt: 300,
       updatedAt: 300,
       deletedAt: null,
@@ -716,6 +746,7 @@ describe("DexieDriveSyncRootsRepository", () => {
       themePreset: "violet",
       enabled: 0,
       metadataFetchEnabled: 0,
+      isSecret: 0,
       addedAt: 400,
       updatedAt: 400,
       deletedAt: null,
@@ -777,6 +808,7 @@ describe("DexieDriveSyncRootsRepository", () => {
       themePreset: "amber",
       enabled: 1,
       metadataFetchEnabled: 1,
+      isSecret: 0,
       addedAt: 9500,
       updatedAt: 9500,
       deletedAt: null,
@@ -849,5 +881,131 @@ describe("DexieDriveSyncRootsRepository", () => {
     failGate.reject(new Error("transient indexeddb error"));
     await expect(failingCount).rejects.toThrow("transient indexeddb error");
     await expect(followingList).resolves.toHaveLength(1);
+  });
+
+  it("setSecretでシークレット館ON化時にmetadataFetchEnabled=0へ連動更新し、OFF復帰・Tombstone保持・透過正規化・破損検出が正しく動作すること (AC-ST-14)", async () => {
+    let clock = 1000;
+    const repo = new DexieDriveSyncRootsRepository(db, {
+      now: () => clock,
+    });
+
+    // 1. 新規登録時は既定 isSecret: 0、明示指定 isSecret: 1 / 0 も反映
+    const normalRoot = await repo.upsertRoot({
+      folderId: "root-normal",
+      folderName: "通常館",
+    });
+    expect(normalRoot.isSecret).toBe(0);
+    expect(normalRoot.metadataFetchEnabled).toBe(1);
+
+    clock = 1500;
+    const explicitSecretRoot = await repo.upsertRoot({
+      folderId: "root-secret-init",
+      folderName: "初期シークレット館",
+      isSecret: 1,
+    });
+    expect(explicitSecretRoot.isSecret).toBe(1);
+
+    // 2. setSecret(true) で isSecret=1 かつ metadataFetchEnabled=0 へ自動連動、updatedAt 更新
+    clock = 2000;
+    const turnedOn = await repo.setSecret(" root-normal ", true);
+    expect(turnedOn).toEqual({
+      folderId: "root-normal",
+      folderName: "通常館",
+      displayName: null,
+      iconPreset: "manga",
+      themePreset: "amber",
+      enabled: 1,
+      metadataFetchEnabled: 0,
+      isSecret: 1,
+      addedAt: 1000,
+      updatedAt: 2000,
+      deletedAt: null,
+    });
+
+    // 3. シークレット ON のまま手動で書誌連携を ON へ戻せること
+    clock = 2500;
+    const reEnabledMeta = await repo.setMetadataFetchEnabled(
+      "root-normal",
+      true,
+    );
+    expect(reEnabledMeta).toMatchObject({
+      isSecret: 1,
+      metadataFetchEnabled: 1,
+      updatedAt: 2500,
+    });
+
+    // 4. setSecret(false) へ戻す際は metadataFetchEnabled を変更しないこと
+    clock = 3000;
+    const turnedOff = await repo.setSecret("root-normal", false);
+    expect(turnedOff).toMatchObject({
+      isSecret: 0,
+      metadataFetchEnabled: 1,
+      updatedAt: 3000,
+    });
+
+    // metadataFetchEnabled=0 の状態で OFF に戻しても 0 のまま維持されること
+    clock = 3200;
+    await repo.setSecret("root-normal", true);
+    clock = 3400;
+    const turnedOffKeepZero = await repo.setSecret("root-normal", false);
+    expect(turnedOffKeepZero).toMatchObject({
+      isSecret: 0,
+      metadataFetchEnabled: 0,
+      updatedAt: 3400,
+    });
+
+    // 5. 未存在・空文字・論理削除済み（Tombstone）は null を返すこと
+    expect(await repo.setSecret("missing-folder", true)).toBeNull();
+    expect(await repo.setSecret("   ", true)).toBeNull();
+
+    clock = 4000;
+    await repo.removeRoot("root-secret-init");
+    expect(await repo.setSecret("root-secret-init", false)).toBeNull();
+
+    // 6. Tombstone 済みシークレット館を upsertRoot で再登録すると既存の isSecret: 1 が保持されること
+    clock = 4500;
+    const revivedSecret = await repo.upsertRoot({
+      folderId: "root-secret-init",
+      folderName: "再登録シークレット館",
+    });
+    expect(revivedSecret.isSecret).toBe(1);
+    expect(revivedSecret.deletedAt).toBeNull();
+
+    // 7. version(4) 既存レコード（isSecret: undefined）は読み取り時に透過正規化で 0 になること
+    const legacyRecord = {
+      folderId: "legacy-v4",
+      folderName: "旧バージョン館",
+      displayName: null,
+      iconPreset: "manga",
+      themePreset: "amber",
+      enabled: 1,
+      metadataFetchEnabled: 1,
+      addedAt: 500,
+      updatedAt: 500,
+      deletedAt: null,
+    } as unknown as DriveSyncRootRecord;
+    expect(normalizeDriveSyncRootRecordOnRead(legacyRecord)).toEqual({
+      ...legacyRecord,
+      isSecret: 0,
+    });
+
+    // 8. 不正な isSecret 値は破損レコードとして null 扱い＆削除されること
+    const corruptRecord: DriveSyncRootRecord = {
+      folderId: "bad-secret",
+      folderName: "破損館",
+      displayName: null,
+      iconPreset: "manga",
+      themePreset: "amber",
+      enabled: 1,
+      metadataFetchEnabled: 1,
+      isSecret: 2 as 0 | 1,
+      addedAt: 600,
+      updatedAt: 600,
+      deletedAt: null,
+    };
+    expect(normalizeDriveSyncRootRecordOnRead(corruptRecord)).toBeNull();
+    await db.driveSyncRoots.put(corruptRecord);
+    expect(await repo.setSecret("bad-secret", true)).toBeNull();
+    expect(await db.driveSyncRoots.get("bad-secret")).toBeUndefined();
   });
 });

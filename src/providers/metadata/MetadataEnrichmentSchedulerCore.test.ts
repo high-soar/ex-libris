@@ -45,6 +45,7 @@ function makeRoot(
     themePreset: "amber",
     enabled: 1,
     metadataFetchEnabled: 1,
+    isSecret: 0,
     addedAt: 1_000,
     updatedAt: 1_000,
     deletedAt: null,

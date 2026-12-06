@@ -15,6 +15,7 @@ export interface UpsertDriveSyncRootInput {
   readonly folderId: string;
   readonly folderName: string;
   readonly metadataFetchEnabled?: 0 | 1;
+  readonly isSecret?: 0 | 1;
 }
 
 export interface DriveSyncRootsRepository {
@@ -28,6 +29,10 @@ export interface DriveSyncRootsRepository {
   setMetadataFetchEnabled(
     folderId: string,
     enabled: boolean,
+  ): Promise<DriveSyncRootRecord | null>;
+  setSecret(
+    folderId: string,
+    isSecret: boolean,
   ): Promise<DriveSyncRootRecord | null>;
   updateWingSettings(
     folderId: string,
@@ -222,6 +227,7 @@ export class DexieDriveSyncRootsRepository implements DriveSyncRootsRepository {
                 : DEFAULT_WING_THEME_PRESET,
             enabled: 1,
             metadataFetchEnabled: resolvedMetadataFetchEnabled,
+            isSecret: 0,
             addedAt: validExisting !== null ? validExisting.addedAt : timestamp,
             updatedAt: timestamp,
             deletedAt: null,
@@ -291,6 +297,13 @@ export class DexieDriveSyncRootsRepository implements DriveSyncRootsRepository {
         },
       );
     });
+  }
+
+  setSecret(
+    _folderId: string,
+    _isSecret: boolean,
+  ): Promise<DriveSyncRootRecord | null> {
+    return Promise.resolve(null);
   }
 
   updateWingSettings(

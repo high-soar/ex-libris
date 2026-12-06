@@ -65,6 +65,7 @@ export const SettingsRoute: Story = {
           themePreset: "amber",
           enabled: 1,
           metadataFetchEnabled: 1,
+          isSecret: 0,
           addedAt: 1_730_000_000_000,
           updatedAt: 1_730_000_000_000,
           deletedAt: null,

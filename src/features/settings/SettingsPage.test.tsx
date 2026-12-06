@@ -111,6 +111,7 @@ function createSampleRoot(
     themePreset: "amber",
     enabled: 1,
     metadataFetchEnabled: 1,
+    isSecret: 0,
     addedAt: 1_730_000_000_000,
     updatedAt: 1_730_000_000_000,
     deletedAt: null,
@@ -166,6 +167,13 @@ function createMockSyncRootsRepo(
     ),
     setMetadataFetchEnabled: vi.fn(async (folderId, enabled) =>
       createSampleRoot({ folderId, metadataFetchEnabled: enabled ? 1 : 0 }),
+    ),
+    setSecret: vi.fn(async (folderId, isSecret) =>
+      createSampleRoot({
+        folderId,
+        isSecret: isSecret ? 1 : 0,
+        ...(isSecret ? { metadataFetchEnabled: 0 } : {}),
+      }),
     ),
     updateWingSettings: vi.fn(async (folderId, input) =>
       createSampleRoot({

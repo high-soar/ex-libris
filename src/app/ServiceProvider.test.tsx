@@ -419,10 +419,12 @@ describe("ServiceProvider", () => {
   it("DI props指定時は注入された各種Bridge・Repository・Clientを使用・更新しモック非該当時はグローバル公開しないこと", () => {
     const customBridge1: AppBridge = {
       addBackButtonListener: vi.fn(() => () => {}),
+      addAppStateChangeListener: vi.fn(() => () => {}),
       minimizeApp: vi.fn(async () => {}),
     };
     const customBridge2: AppBridge = {
       addBackButtonListener: vi.fn(() => () => {}),
+      addAppStateChangeListener: vi.fn(() => () => {}),
       minimizeApp: vi.fn(async () => {}),
     };
     const customFactory = vi.fn((): CoordinatorSessionHandle => ({
@@ -485,6 +487,7 @@ describe("ServiceProvider", () => {
       upsertRoot: vi.fn(),
       setEnabled: vi.fn(async () => null),
       setMetadataFetchEnabled: vi.fn(async () => null),
+      setSecret: vi.fn(async () => null),
       updateWingSettings: vi.fn(async () => null),
       removeRoot: vi.fn(async () => {}),
     };
@@ -494,6 +497,7 @@ describe("ServiceProvider", () => {
       upsertRoot: vi.fn(),
       setEnabled: vi.fn(async () => null),
       setMetadataFetchEnabled: vi.fn(async () => null),
+      setSecret: vi.fn(async () => null),
       updateWingSettings: vi.fn(async () => null),
       removeRoot: vi.fn(async () => {}),
     };
@@ -1181,6 +1185,7 @@ describe("ServiceProvider", () => {
         themePreset: "amber",
         enabled: 1,
         metadataFetchEnabled: 1,
+        isSecret: 0,
         addedAt: 1,
         updatedAt: 1,
         deletedAt: null,
@@ -1923,6 +1928,7 @@ describe("ServiceProvider", () => {
         themePreset: "amber",
         enabled: 1,
         metadataFetchEnabled: 1,
+        isSecret: 0,
         addedAt: 1,
         updatedAt: 1,
         deletedAt: null,

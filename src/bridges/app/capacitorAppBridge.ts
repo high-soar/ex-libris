@@ -1,5 +1,9 @@
 import { App } from "@capacitor/app";
-import type { AppBridge, BackButtonListener } from "./types";
+import type {
+  AppBridge,
+  AppStateChangeListener,
+  BackButtonListener,
+} from "./types";
 
 export class CapacitorAppBridge implements AppBridge {
   addBackButtonListener(listener: BackButtonListener): () => void {
@@ -22,6 +26,10 @@ export class CapacitorAppBridge implements AppBridge {
         })
         .catch(() => {});
     };
+  }
+
+  addAppStateChangeListener(_listener: AppStateChangeListener): () => void {
+    return () => {};
   }
 
   async minimizeApp(): Promise<void> {

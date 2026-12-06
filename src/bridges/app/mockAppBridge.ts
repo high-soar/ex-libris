@@ -1,4 +1,9 @@
-import type { AppBridge, BackButtonEvent, BackButtonListener } from "./types";
+import type {
+  AppBridge,
+  AppStateChangeListener,
+  BackButtonEvent,
+  BackButtonListener,
+} from "./types";
 
 export class MockAppBridge implements AppBridge {
   private readonly listeners = new Set<BackButtonListener>();
@@ -17,6 +22,10 @@ export class MockAppBridge implements AppBridge {
     };
   }
 
+  addAppStateChangeListener(_listener: AppStateChangeListener): () => void {
+    return () => {};
+  }
+
   async minimizeApp(): Promise<void> {
     this.minimizeAppCalled = true;
     this.minimizeAppCount += 1;
@@ -31,6 +40,10 @@ export class MockAppBridge implements AppBridge {
     for (const listener of Array.from(this.listeners)) {
       await listener(event);
     }
+  }
+
+  async emitAppStateChange(_isActive: boolean): Promise<void> {
+    // Red stub
   }
 
   reset(): void {
