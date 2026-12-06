@@ -70,6 +70,17 @@ flowchart LR
      - 設計 PR 単体での独立 AI レビュー（`pr-reviewer`）は **原則スキップ** とする（実装時の MK PR で仕様とコードの整合性を照合する）。
      - **§2.1.1 高リスク設計変更の判定基準** に該当する場合は **👤 人間の承認・マージ** を待つ。いずれにも該当しない通常設計変更は、CI PASS 後に **🤖 AI（Orchestrator）が自律マージ** して直ちに Step 3 へ進む。
 
+3. **Step 3: MK（TDD実装・単体テスト・VRT）【🤖 Gate 1〜6 完遂で AI 自律マージ】**:
+   - [docs/guidelines/testing.md](testing.md) に従い TDD（Red → Green → Refactor）で実装する。
+   - **PR 分割粒度**: 小〜中規模の要望は **1〜2 PR（実装＋UT＋VRT、小規模なら IT まで一括可）** に集約し、過度な細分化による CI / レビュー重複を避ける。大規模機能のみ層別（ロジック層 / UI・VRT 層 / Page 結合層）に分割する。
+   - 実装中に設計の不備・矛盾（原因分類 `D`）を発見した場合は、コードのみを修正せず、**同一 PR 内で `docs/specs/` の該当正本も同時修正** する。
+   - MK Sub-issue PR（`Closes #Sub-issue番号`）が §4 の Task Completion Gate 条件 1〜6 を満たし、**§4.1 の人間エスカレーション条件に該当しない場合、メインエージェント（Orchestrator）は `gh pr merge --squash --delete-branch` で自律マージ** し、直ちに次工程へ進む。
+4. **Step 4: IT（結合テスト・全体回帰保証）・実機検証（区分 A のみ）・親 Issue 完了**:
+   - Playwright 実ブラウザ結合テスト（`SCN-01`〜）を最新仕様に合わせて更新・追加し、過去機能を含め全シナリオ 100% PASS を確認する（小規模改修では MK PR に同梱可）。
+   - 任意で `docs/specs/changes/issue-XX-*.md` を作成した場合は、最終 PR 内で `status: "Completed (Archived)"` として `docs/specs/changes/archive/` へ `git mv` する。
+   - **区分 A（親 Issue 単位で実機検証あり）**: 最終 PR（`Closes #親Issue番号`）が Gate 1〜6 を通過した段階で、AI は `build-android.yml` (`debug`) を起動して Google Drive の `app-debug.apk` を更新し、**構造化された「Android 実機検証試験項目表」** を提示して **👤 人間の実機確認・マージを待つ**。
+   - **区分 B（実機検証なし / Milestone 一括）**: 最終 PR（`Closes #親Issue番号`）が Gate 1〜6 を通過し、かつ §4.1 のエスカレーション条件に該当しない場合、**🤖 AI（Orchestrator）が自律マージして親 Issue をクローズ** してよい。
+
 #### 2.1.1 高リスク設計変更の判定基準（Step 2 人間承認・マージ必須条件）
 
 以下の **いずれか 1 つ以上** に該当する設計変更は「高リスク」と判定し、Step 2 設計 PR を必ず人間の承認・マージ待ちとする：
@@ -79,17 +90,6 @@ flowchart LR
 3. **Android ネイティブ・権限・依存パッケージの変更**: `AndroidManifest.xml` の権限追加、Java/Capacitor プラグインの新設・変更、新規 npm/Gradle パッケージ導入。
 4. **主要 UX・既存仕様の大きな変更**: Step 1 の合意範囲を超える画面遷移（`SCR-xx`/`TR-xx`）の新設・削除、または既存機能の破壊的変更。
 5. **ワークフロー・ガバナンス・CI 定義の変更**: `AGENTS.md`, `.agents/**`, `docs/guidelines/**`, `.github/workflows/**` の変更。
-
-6. **Step 3: MK（TDD実装・単体テスト・VRT）【🤖 Gate 1〜6 完遂で AI 自律マージ】**:
-   - [docs/guidelines/testing.md](testing.md) に従い TDD（Red → Green → Refactor）で実装する。
-   - **PR 分割粒度**: 小〜中規模の要望は **1〜2 PR（実装＋UT＋VRT、小規模なら IT まで一括可）** に集約し、過度な細分化による CI / レビュー重複を避ける。大規模機能のみ層別（ロジック層 / UI・VRT 層 / Page 結合層）に分割する。
-   - 実装中に設計の不備・矛盾（原因分類 `D`）を発見した場合は、コードのみを修正せず、**同一 PR 内で `docs/specs/` の該当正本も同時修正** する。
-   - MK Sub-issue PR（`Closes #Sub-issue番号`）が §4 の Task Completion Gate 条件 1〜6 を満たし、**§4.1 の人間エスカレーション条件に該当しない場合、メインエージェント（Orchestrator）は `gh pr merge --squash --delete-branch` で自律マージ** し、直ちに次工程へ進む。
-7. **Step 4: IT（結合テスト・全体回帰保証）・実機検証（区分 A のみ）・親 Issue 完了**:
-   - Playwright 実ブラウザ結合テスト（`SCN-01`〜）を最新仕様に合わせて更新・追加し、過去機能を含め全シナリオ 100% PASS を確認する（小規模改修では MK PR に同梱可）。
-   - 任意で `docs/specs/changes/issue-XX-*.md` を作成した場合は、最終 PR 内で `status: "Completed (Archived)"` として `docs/specs/changes/archive/` へ `git mv` する。
-   - **区分 A（親 Issue 単位で実機検証あり）**: 最終 PR（`Closes #親Issue番号`）が Gate 1〜6 を通過した段階で、AI は `build-android.yml` (`debug`) を起動して Google Drive の `app-debug.apk` を更新し、**構造化された「Android 実機検証試験項目表」** を提示して **👤 人間の実機確認・マージを待つ**。
-   - **区分 B（実機検証なし / Milestone 一括）**: 最終 PR（`Closes #親Issue番号`）が Gate 1〜6 を通過し、かつ §4.1 のエスカレーション条件に該当しない場合、**🤖 AI（Orchestrator）が自律マージして親 Issue をクローズ** してよい。
 
 ### 2.2 Android 実機検証の実施判断基準と試験項目表フォーマット
 
