@@ -55,6 +55,8 @@ export interface WarpToShelfTarget {
   readonly seriesId: string;
 }
 
+export type SeriesVolumeDisplayMode = "shelf" | "list";
+
 export interface BookshelfUiState {
   readonly viewMode: BookshelfViewMode;
   readonly wingNavigation: WingLibraryNavigationState;
@@ -64,6 +66,7 @@ export interface BookshelfUiState {
   readonly sortOrder: BookshelfSortOrder;
   readonly selectedCollectionId: string | null;
   readonly seriesDetailScroll: SeriesDetailScrollState | null;
+  readonly seriesVolumeDisplayMode: SeriesVolumeDisplayMode;
   readonly appliedFilter: BookshelfFilterCriteria;
   readonly searchDraftFilter: BookshelfFilterCriteria;
   readonly hasSearchDraftEdits: boolean;
@@ -97,6 +100,7 @@ export interface BookshelfUiState {
   readonly setSelectedCollectionId: (collectionId: string | null) => void;
   readonly saveSeriesDetailScroll: (seriesId: string, scrollY: number) => void;
   readonly clearSeriesDetailScroll: () => void;
+  readonly setSeriesVolumeDisplayMode: (mode: SeriesVolumeDisplayMode) => void;
   readonly setAppliedFilter: (filter: BookshelfFilterCriteria) => void;
   readonly clearAppliedFilter: () => void;
   readonly setSearchDraftFilter: (
@@ -145,6 +149,7 @@ export const useBookshelfUiStateStore = create<BookshelfUiState>((set) => ({
   sortOrder: "lastReadDesc",
   selectedCollectionId: null,
   seriesDetailScroll: null,
+  seriesVolumeDisplayMode: "shelf",
   appliedFilter: EMPTY_BOOKSHELF_FILTER_CRITERIA,
   searchDraftFilter: EMPTY_BOOKSHELF_FILTER_CRITERIA,
   hasSearchDraftEdits: false,
@@ -426,6 +431,9 @@ export const useBookshelfUiStateStore = create<BookshelfUiState>((set) => ({
   clearSeriesDetailScroll: () => {
     set({ seriesDetailScroll: null });
   },
+  setSeriesVolumeDisplayMode: (mode: SeriesVolumeDisplayMode) => {
+    set({ seriesVolumeDisplayMode: mode });
+  },
   setAppliedFilter: (filter: BookshelfFilterCriteria) => {
     set({ appliedFilter: cloneFilterCriteria(filter) });
   },
@@ -461,6 +469,7 @@ export function resetBookshelfUiState(): void {
     sortOrder: "lastReadDesc",
     selectedCollectionId: null,
     seriesDetailScroll: null,
+    seriesVolumeDisplayMode: "shelf",
     appliedFilter: EMPTY_BOOKSHELF_FILTER_CRITERIA,
     searchDraftFilter: EMPTY_BOOKSHELF_FILTER_CRITERIA,
     hasSearchDraftEdits: false,

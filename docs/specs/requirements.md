@@ -78,6 +78,7 @@ related_tests:
   - src/features/series-detail/SeriesCollectionsModal.test.tsx
   - src/features/series-detail/SeriesDetailPage.test.tsx
   - src/features/series-detail/SeriesMetadataEditModal.test.tsx
+  - src/features/series-detail/VolumeCoverSettingsModal.test.tsx
   - src/features/series-detail/metadataDisplay.test.ts
   - src/features/settings/DriveSyncRootsSection.test.tsx
   - src/features/settings/MetadataProviderSection.test.tsx

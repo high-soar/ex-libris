@@ -1100,16 +1100,14 @@ test.describe("SCN-05: 仮想本棚・シリーズ詳細・Drive巻リーダー�
       .poll(async () => readZipIndexCacheRecord(page, cacheKey))
       .not.toBeNull();
 
-    // TR-07 復帰: SCR-02 に進捗バー (2 / 3 ページ・読書中) が反映されること
+    // TR-07 復帰: SCR-02 本棚タイルに進捗バー (67%: 2 / 3 ページ・読書中) が反映されること
     await page.keyboard.press("Escape");
     await expect(page).toHaveURL(/\/series\/.+/);
-    await expect(vol1Row.getByTestId("volume-read-status")).toHaveText(
-      "読書中",
-    );
-    await expect(vol1Row.getByTestId("volume-progress-text")).toHaveText(
-      "2 / 3 ページ",
-    );
     await expect(vol1Row.getByTestId("volume-progress-bar")).toBeVisible();
+    await expect(vol1Row.getByTestId("volume-progress-bar")).toHaveAttribute(
+      "style",
+      /width:\s*67%/,
+    );
 
     // SCR-02 をスクロールしてから 2 回目の TR-04 巻選択を実行（0RTT + TTFP 計測 + 自動レジューム + スクロール復元）
     await expect
@@ -1119,14 +1117,18 @@ test.describe("SCN-05: 仮想本棚・シリーズ詳細・Drive巻リーダー�
         ),
       )
       .toBeGreaterThan(160);
-    await page.evaluate(() => window.scrollTo(0, 140));
+    const vol1OpenButton = vol1Row.getByTestId("open-volume-reader-button");
+    await vol1OpenButton.scrollIntoViewIfNeeded();
     await expect
       .poll(() => page.evaluate(() => Math.round(window.scrollY)))
-      .toBe(140);
+      .toBeGreaterThan(0);
+    const expectedSeriesDetailScrollY = await page.evaluate(() =>
+      Math.round(window.scrollY),
+    );
 
     routeController.clearRequests();
     const secondOpenStartMs = performance.now();
-    await vol1Row.getByTestId("open-volume-reader-button").click();
+    await vol1OpenButton.click();
     await expect(page).toHaveURL(/\/read\/volume\/.+/);
 
     await expect(canvas).toHaveAttribute("data-webgl-status", "ready", {
@@ -1157,12 +1159,12 @@ test.describe("SCN-05: 仮想本棚・シリーズ詳細・Drive巻リーダー�
       secondOpenRequests.some((req) => req.end === threePageZip.byteLength - 1),
     ).toBe(false);
 
-    // TR-07 復帰で SCR-02 スクロール位置 140px が復元されること
+    // TR-07 復帰で SCR-02 スクロール位置が復元されること
     await page.keyboard.press("Escape");
     await expect(page).toHaveURL(/\/series\/.+/);
     await expect
       .poll(() => page.evaluate(() => Math.round(window.scrollY)))
-      .toBe(140);
+      .toBe(expectedSeriesDetailScrollY);
 
     // TR-05 で SCR-01 へ復帰: SCR-02 の 140px を引き継がず遷移前 SCR-01 スクロール位置へ復元されること (R1-21)
     await page.getByTestId("series-detail-back-button").click();

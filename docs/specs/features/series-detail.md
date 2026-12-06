@@ -49,6 +49,7 @@ related_tests:
   - src/features/series-detail/SeriesMetadataEditModal.test.tsx
   - src/features/series-detail/SeriesSummaryCard.test.tsx
   - src/features/series-detail/SeriesVolumeListSection.test.tsx
+  - src/features/series-detail/VolumeCoverSettingsModal.test.tsx
   - src/features/series-detail/metadataDisplay.test.ts
   - src/providers/metadata/metadataMatcher.test.ts
   - src/shared/router/RouterProvider.test.tsx

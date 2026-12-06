@@ -55,8 +55,8 @@ const SAMPLE_VOLUMES: readonly SeriesDetailVolumeItem[] = [
       driveModifiedTime: 1_730_000_000_000,
       coverBlob: null,
       coverStatus: "pending",
-      coverCropMode: "auto",
-      coverPageIndex: 0,
+      coverCropMode: "left-half",
+      coverPageIndex: 1,
       coverUpdatedAt: null,
       isTrashed: 0,
       addedAt: 1_730_000_000_000,
@@ -92,7 +92,7 @@ const SAMPLE_VOLUMES: readonly SeriesDetailVolumeItem[] = [
       driveModifiedTime: 1_730_000_000_000,
       coverBlob: null,
       coverStatus: "pending",
-      coverCropMode: "auto",
+      coverCropMode: "full",
       coverPageIndex: 0,
       coverUpdatedAt: null,
       isTrashed: 0,
@@ -101,6 +101,62 @@ const SAMPLE_VOLUMES: readonly SeriesDetailVolumeItem[] = [
     },
     isOmnibus: true,
     fileSizeLabel: "155.0 MB",
+    readStatus: "unread",
+    progress: null,
+    progressPercent: null,
+  },
+  {
+    volume: {
+      id: "vol-4",
+      seriesId: "series-1",
+      volumeNumber: 6,
+      volumeLabel: "第06巻",
+      rawFileName: "[九井諒子] ダンジョン飯 第06巻.zip",
+      driveFileId: "drive-file-4",
+      parentFolderId: "root-1",
+      rootFolderId: "root-1",
+      fileSize: 51_200_000,
+      md5Checksum: "md5-4",
+      driveModifiedTime: 1_730_000_000_000,
+      coverBlob: null,
+      coverStatus: "ready",
+      coverCropMode: "right-half",
+      coverPageIndex: 0,
+      coverUpdatedAt: 1_730_000_300_000,
+      isTrashed: 0,
+      addedAt: 1_730_000_000_000,
+      updatedAt: 1_730_000_000_000,
+    },
+    isOmnibus: false,
+    fileSizeLabel: "48.8 MB",
+    readStatus: "unread",
+    progress: null,
+    progressPercent: null,
+  },
+  {
+    volume: {
+      id: "vol-5",
+      seriesId: "series-1",
+      volumeNumber: 7,
+      volumeLabel: "第07巻",
+      rawFileName: "[九井諒子] ダンジョン飯 第07巻.zip",
+      driveFileId: "drive-file-5",
+      parentFolderId: "root-1",
+      rootFolderId: "root-1",
+      fileSize: 52_428_800,
+      md5Checksum: "md5-5",
+      driveModifiedTime: 1_730_000_000_000,
+      coverBlob: null,
+      coverStatus: "ready",
+      coverCropMode: "auto",
+      coverPageIndex: 2,
+      coverUpdatedAt: 1_730_000_400_000,
+      isTrashed: 0,
+      addedAt: 1_730_000_000_000,
+      updatedAt: 1_730_000_000_000,
+    },
+    isOmnibus: false,
+    fileSizeLabel: "50.0 MB",
     readStatus: "unread",
     progress: null,
     progressPercent: null,
@@ -115,17 +171,47 @@ const meta: Meta<typeof SeriesVolumeListSection> = {
   },
   args: {
     onSelectVolume: () => {},
+    onChangeDisplayMode: () => {},
+    onToggleCoverEditMode: () => {},
+    onOpenVolumeCoverSettings: () => {},
+    onReextractAllCovers: () => {},
   },
 };
 
 export default meta;
 type Story = StoryObj<typeof SeriesVolumeListSection>;
 
-/** 単巻・合本・読了/読書中/未読が混在する巻一覧表示 */
+/** 既定の木製本棚コレクション表示（単巻・合本・読了/読書中/未読混在） */
 export const MixedVolumes: Story = {
-  name: "単巻・合本・進捗混在リスト",
+  name: "木製本棚コレクション表示（通常）",
   args: {
     volumes: SAMPLE_VOLUMES,
+    displayMode: "shelf",
+    representativeVolumeId: "vol-1",
+    wingThemePreset: "amber",
+  },
+};
+
+/** 表紙調整モード ON（代表バッジ・カスタム設定バッジ・作品一括再抽出バナー表示） */
+export const CoverEditMode: Story = {
+  name: "木製本棚（表紙調整モード）",
+  args: {
+    volumes: SAMPLE_VOLUMES,
+    displayMode: "shelf",
+    isCoverEditMode: true,
+    representativeVolumeId: "vol-1",
+    wingThemePreset: "emerald",
+    canRetryCovers: true,
+  },
+};
+
+/** 詳細リスト表示モード（ファイル名・サイズ・詳細進捗・常設表紙設定ボタン付き） */
+export const ListView: Story = {
+  name: "詳細リスト表示モード",
+  args: {
+    volumes: SAMPLE_VOLUMES.slice(0, 3),
+    displayMode: "list",
+    representativeVolumeId: "vol-1",
   },
 };
 
@@ -158,6 +244,7 @@ export const WithCoverErrors: Story = {
   name: "表紙取得失敗あり（再試行可能）",
   args: {
     volumes: VOLUMES_WITH_ERRORS,
+    displayMode: "shelf",
     canRetryCovers: true,
     onRetryFailedCovers: () => {},
   },
@@ -168,6 +255,7 @@ export const WithCoverErrorsDisabled: Story = {
   name: "表紙取得失敗あり（再試行非活性）",
   args: {
     volumes: VOLUMES_WITH_ERRORS,
+    displayMode: "shelf",
     canRetryCovers: false,
     onRetryFailedCovers: () => {},
   },
