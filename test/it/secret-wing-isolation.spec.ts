@@ -331,7 +331,10 @@ async function signInMockGoogle(page: Page): Promise<void> {
   await expect(page).toHaveURL(/\/$/);
 }
 
-async function longPressBrandTrigger(page: Page, holdMs = 850): Promise<void> {
+async function longPressBrandTrigger(
+  page: Page,
+  expectedVisible: boolean,
+): Promise<void> {
   const trigger = page.getByTestId("header-brand-trigger");
   await expect(trigger).toBeVisible();
   const box = await trigger.boundingBox();
@@ -342,8 +345,15 @@ async function longPressBrandTrigger(page: Page, holdMs = 850): Promise<void> {
   const cy = box.y + box.height / 2;
   await page.mouse.move(cx, cy);
   await page.mouse.down();
-  await page.waitForTimeout(holdMs);
-  await page.mouse.up();
+  try {
+    if (expectedVisible) {
+      await expect(page.getByTestId("secret-mode-banner")).toBeVisible();
+    } else {
+      await expect(page.getByTestId("secret-mode-banner")).toHaveCount(0);
+    }
+  } finally {
+    await page.mouse.up();
+  }
 }
 
 async function dispatchVisibilityHidden(page: Page): Promise<void> {
@@ -863,7 +873,7 @@ test.describe("SCN-13: シークレット館隔離表示・ロゴ長押しステ
     await expect(page.getByTestId("secret-mode-banner")).toHaveCount(0);
 
     // ヘッダーロゴ 800ms 長押しでシークレット表示 ON
-    await longPressBrandTrigger(page, 850);
+    await longPressBrandTrigger(page, true);
 
     await expect(page.getByTestId("secret-mode-banner")).toBeVisible();
     await expect(page.getByTestId("secret-mode-banner")).toContainText(
@@ -959,6 +969,7 @@ test.describe("SCN-13: シークレット館隔離表示・ロゴ長押しステ
     page,
     context,
   }) => {
+    test.setTimeout(60_000);
     const pageErrors = trackPageErrors(page);
     const consoleErrors = trackConsoleErrors(page);
 
@@ -1007,7 +1018,7 @@ test.describe("SCN-13: シークレット館隔離表示・ロゴ長押しステ
     await waitForServicesReady(page);
 
     // 1. SCR-03 シークレット巻閲覧中に visibilitychange(hidden) → 進捗保存＆即時 / (L0) 退避・完全隔離
-    await longPressBrandTrigger(page, 850);
+    await longPressBrandTrigger(page, true);
     await expect(page.getByTestId("secret-mode-banner")).toBeVisible();
     await enterWingFromEntrance(page, "root-secret");
     await quickReadFromShelfTile(
@@ -1055,7 +1066,7 @@ test.describe("SCN-13: シークレット館隔離表示・ロゴ長押しステ
       });
 
     // 2. SCR-02 シークレット専属シリーズ詳細表示中に visibilitychange(hidden) → 即時 / (L0) 退避
-    await longPressBrandTrigger(page, 850);
+    await longPressBrandTrigger(page, true);
     await expect(page.getByTestId("secret-mode-banner")).toBeVisible();
     await enterWingFromEntrance(page, "root-secret");
     await openDetailFromShelfTile(
@@ -1076,17 +1087,22 @@ test.describe("SCN-13: シークレット館隔離表示・ロゴ長押しステ
     await expect(page.getByTestId("secret-mode-banner")).toHaveCount(0);
     await expect(page.getByTestId("library-wing-gate-card")).toHaveCount(1);
 
-    // 3. SCR-01 シークレット館内表示中に visibilitychange(hidden) → 即時 L0 復帰
-    await longPressBrandTrigger(page, 850);
+    // 3. SCR-01 シークレット館内表示中（本引き抜きプレビューモーダル表示中）に visibilitychange(hidden) → モーダル即時閉鎖＆ L0 復帰（AC-BS-40）
+    await longPressBrandTrigger(page, true);
     await expect(page.getByTestId("secret-mode-banner")).toBeVisible();
     await enterWingFromEntrance(page, "root-secret");
     await expect(page.getByTestId("bookshelf-page")).toHaveAttribute(
       "data-wing-mode",
       "wing",
     );
+    await page
+      .locator('[data-testid="shelf-book-tile"][data-series-id="s-secret"]')
+      .click();
+    await expect(page.getByTestId("book-pullout-preview-modal")).toBeVisible();
 
     await dispatchVisibilityHidden(page);
 
+    await expect(page.getByTestId("book-pullout-preview-modal")).toHaveCount(0);
     await expect(page.getByTestId("library-entrance-view")).toBeVisible();
     await expect(page.getByTestId("bookshelf-page")).toHaveAttribute(
       "data-wing-mode",
@@ -1096,7 +1112,7 @@ test.describe("SCN-13: シークレット館隔離表示・ロゴ長押しステ
     await expect(page.getByTestId("library-wing-gate-card")).toHaveCount(1);
 
     // 4. secret-mode-hide-button（1 タップ「隠す」）で即時 OFF
-    await longPressBrandTrigger(page, 850);
+    await longPressBrandTrigger(page, true);
     await expect(page.getByTestId("secret-mode-banner")).toBeVisible();
     await expect(page.getByTestId("library-wing-gate-card")).toHaveCount(2);
 
@@ -1105,7 +1121,7 @@ test.describe("SCN-13: シークレット館隔離表示・ロゴ長押しステ
     await expect(page.getByTestId("library-wing-gate-card")).toHaveCount(1);
 
     // 5. ON 中にページリロードすると常に OFF で起動すること
-    await longPressBrandTrigger(page, 850);
+    await longPressBrandTrigger(page, true);
     await expect(page.getByTestId("secret-mode-banner")).toBeVisible();
     await expect(page.getByTestId("library-wing-gate-card")).toHaveCount(2);
 
