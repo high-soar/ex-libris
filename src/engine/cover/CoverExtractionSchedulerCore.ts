@@ -299,10 +299,11 @@ export class CoverExtractionSchedulerCore implements CoverExtractionScheduler {
 
   private handlePersistenceFailure(
     volumeId: string,
+    epoch: number,
     message: string,
     saveError: unknown,
   ): null {
-    if (this.disposed) {
+    if (this.disposed || epoch !== this.schedulerEpoch) {
       return null;
     }
     this.logger.error("cover", message, formatErrorDetail(saveError));
@@ -705,11 +706,12 @@ export class CoverExtractionSchedulerCore implements CoverExtractionScheduler {
       } catch (saveError) {
         return this.handlePersistenceFailure(
           volumeId,
+          epoch,
           `表紙WebPの保存に失敗したため当該セッションではスキップします: volumeId=${volumeId}`,
           saveError,
         );
       }
-      if (this.disposed) {
+      if (this.disposed || epoch !== this.schedulerEpoch) {
         return null;
       }
       this.rateLimitAttempts.delete(volumeId);
@@ -804,11 +806,12 @@ export class CoverExtractionSchedulerCore implements CoverExtractionScheduler {
         } catch (saveError) {
           return this.handlePersistenceFailure(
             volumeId,
+            epoch,
             `表紙抽出エラー状態の保存に失敗しました: volumeId=${volumeId}`,
             saveError,
           );
         }
-        if (this.disposed) {
+        if (this.disposed || epoch !== this.schedulerEpoch) {
           return null;
         }
         const wasPending = this.pendingVolumesById.delete(volumeId);
