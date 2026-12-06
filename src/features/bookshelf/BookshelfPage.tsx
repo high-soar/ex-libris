@@ -134,6 +134,8 @@ export interface BookshelfPageInitialSnapshot {
   readonly recentHistory?: readonly LocalReadingHistoryItem[];
   readonly errorMessage?: string | null;
   readonly isDragActive?: boolean;
+  readonly isSecretVisible?: boolean;
+  readonly hasSecretRoots?: boolean;
 }
 
 export interface BookshelfPageProps {
