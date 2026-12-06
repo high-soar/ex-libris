@@ -1,5 +1,6 @@
 import type {
   AppBridge,
+  AppStateChangeEvent,
   AppStateChangeListener,
   BackButtonEvent,
   BackButtonListener,
@@ -7,6 +8,7 @@ import type {
 
 export class MockAppBridge implements AppBridge {
   private readonly listeners = new Set<BackButtonListener>();
+  private readonly appStateChangeListeners = new Set<AppStateChangeListener>();
   minimizeAppCalled = false;
   private minimizeAppCount = 0;
 
@@ -22,8 +24,16 @@ export class MockAppBridge implements AppBridge {
     };
   }
 
-  addAppStateChangeListener(_listener: AppStateChangeListener): () => void {
-    return () => {};
+  addAppStateChangeListener(listener: AppStateChangeListener): () => void {
+    this.appStateChangeListeners.add(listener);
+    let isRemoved = false;
+    return () => {
+      if (isRemoved) {
+        return;
+      }
+      isRemoved = true;
+      this.appStateChangeListeners.delete(listener);
+    };
   }
 
   async minimizeApp(): Promise<void> {
@@ -42,12 +52,16 @@ export class MockAppBridge implements AppBridge {
     }
   }
 
-  async emitAppStateChange(_isActive: boolean): Promise<void> {
-    // Red stub
+  async emitAppStateChange(isActive: boolean): Promise<void> {
+    const event: AppStateChangeEvent = { isActive };
+    for (const listener of Array.from(this.appStateChangeListeners)) {
+      await listener(event);
+    }
   }
 
   reset(): void {
     this.listeners.clear();
+    this.appStateChangeListeners.clear();
     this.minimizeAppCalled = false;
     this.minimizeAppCount = 0;
   }

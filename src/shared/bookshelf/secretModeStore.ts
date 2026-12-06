@@ -7,19 +7,19 @@ export interface SecretModeState {
   hideSecretMode: () => void;
 }
 
-export const useSecretModeStore = create<SecretModeState>()(() => ({
+export const useSecretModeStore = create<SecretModeState>()((set) => ({
   isSecretVisible: false,
-  setSecretVisible: (_visible: boolean) => {
-    // Red stub
+  setSecretVisible: (visible: boolean) => {
+    set({ isSecretVisible: visible });
   },
   toggleSecretVisible: () => {
-    // Red stub
+    set((state) => ({ isSecretVisible: !state.isSecretVisible }));
   },
   hideSecretMode: () => {
-    // Red stub
+    set({ isSecretVisible: false });
   },
 }));
 
 export function resetSecretModeState(): void {
-  // Red stub
+  useSecretModeStore.setState({ isSecretVisible: false });
 }

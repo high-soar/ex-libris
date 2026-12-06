@@ -28,8 +28,26 @@ export class CapacitorAppBridge implements AppBridge {
     };
   }
 
-  addAppStateChangeListener(_listener: AppStateChangeListener): () => void {
-    return () => {};
+  addAppStateChangeListener(listener: AppStateChangeListener): () => void {
+    let isRemoved = false;
+    const handlePromise = App.addListener("appStateChange", (event) => {
+      if (!isRemoved) {
+        listener({ isActive: event.isActive });
+      }
+    });
+    void handlePromise.catch(() => {});
+
+    return () => {
+      if (isRemoved) {
+        return;
+      }
+      isRemoved = true;
+      void handlePromise
+        .then((handle) => {
+          void handle.remove().catch(() => {});
+        })
+        .catch(() => {});
+    };
   }
 
   async minimizeApp(): Promise<void> {
