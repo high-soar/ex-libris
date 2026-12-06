@@ -24,6 +24,8 @@ import type {
   DriveFolderMetadata,
 } from "../../providers/gdrive/types";
 import type { MetadataEnrichmentProgressSnapshot } from "../../providers/metadata/types";
+import { hasAnySecretRoot } from "../../shared/bookshelf/secretIsolation";
+import { useSecretModeStore } from "../../shared/bookshelf/secretModeStore";
 import { useRouter } from "../../shared/router/routerContext";
 import {
   INITIAL_COVER_EXTRACTION_SNAPSHOT,
@@ -182,6 +184,14 @@ export function SettingsPage({
     (state) => state.pauseReasons,
   );
 
+  const storeIsSecretVisible = useSecretModeStore(
+    (state) => state.isSecretVisible,
+  );
+  const toggleSecretVisible = useSecretModeStore(
+    (state) => state.toggleSecretVisible,
+  );
+  const hideSecretMode = useSecretModeStore((state) => state.hideSecretMode);
+
   const [authStatus, setAuthStatus] = useState<GoogleAccountAuthStatus>(() => {
     if (initialSnapshot !== undefined) {
       return initialSnapshot.authState.status;
@@ -212,6 +222,7 @@ export function SettingsPage({
   const [isSavingWingSettings, setIsSavingWingSettings] = useState<boolean>(
     initialSnapshot?.isSavingWingSettings ?? false,
   );
+  const [isSavingSecretRoot, setIsSavingSecretRoot] = useState<boolean>(false);
   const [editingWingFolderId, setEditingWingFolderId] = useState<string | null>(
     initialSnapshot?.editingWingFolderId ?? null,
   );
@@ -275,6 +286,9 @@ export function SettingsPage({
     );
 
   const hasSnapshot = initialSnapshot !== undefined;
+  const effectiveIsSecretVisible = hasSnapshot
+    ? (initialSnapshot.isSecretVisible ?? false)
+    : storeIsSecretVisible;
   const effectiveSyncPhase = hasSnapshot
     ? (initialSnapshot.syncState?.phase ?? "idle")
     : storeSyncPhase;
@@ -325,7 +339,10 @@ export function SettingsPage({
   const isAuthBusy =
     authStatus === "signing-in" || authStatus === "signing-out";
   const isSavingSyncRoot =
-    isSubmittingRoot || isPickerSaving || isSavingWingSettings;
+    isSubmittingRoot ||
+    isPickerSaving ||
+    isSavingWingSettings ||
+    isSavingSecretRoot;
   const isBackBlocked =
     isAuthBusy || isSavingSyncRoot || isSavingMetadataSettings;
 
@@ -858,6 +875,87 @@ export function SettingsPage({
     ],
   );
 
+  const handleToggleRootSecret = useCallback(
+    async (folderId: string, nextSecret: boolean) => {
+      if (isSyncingRef.current || isSavingSyncRootRef.current) {
+        return;
+      }
+      isSavingSyncRootRef.current = true;
+      setIsSavingSecretRoot(true);
+      rootsMutationSeqRef.current += 1;
+      const previousRoots = syncRootsRef.current;
+
+      setSyncRoots((prev) =>
+        prev.map((root) =>
+          root.folderId === folderId
+            ? {
+                ...root,
+                isSecret: nextSecret ? 1 : 0,
+                ...(nextSecret ? { metadataFetchEnabled: 0 as const } : {}),
+              }
+            : root,
+        ),
+      );
+      setSyncRootsErrorMessage(null);
+
+      try {
+        const updated = await driveSyncRootsRepo.setSecret(
+          folderId,
+          nextSecret,
+        );
+        if (!isMountedRef.current) {
+          return;
+        }
+        if (updated === null) {
+          setSyncRoots(previousRoots);
+          logger.warn(
+            "settings",
+            "シークレット館設定の更新対象ルートフォルダが見つかりませんでした",
+            folderId,
+          );
+          setSyncRootsErrorMessage(
+            "シークレット館設定の更新に失敗しました（対象フォルダが見つかりません）。",
+          );
+          return;
+        }
+        const nextRoots = previousRoots.map((root) =>
+          root.folderId === folderId ? updated : root,
+        );
+        setSyncRoots(nextRoots);
+        void metadataEnrichmentScheduler.syncQueue();
+        if (!hasAnySecretRoot(nextRoots)) {
+          hideSecretMode();
+        }
+      } catch (error: unknown) {
+        if (!isMountedRef.current) {
+          return;
+        }
+        setSyncRoots(previousRoots);
+        logger.warn(
+          "settings",
+          "ルートフォルダのシークレット館設定更新に失敗しました",
+          formatErrorMessage(error),
+        );
+        setSyncRootsErrorMessage(
+          "ルートフォルダのシークレット館設定更新に失敗しました。",
+        );
+      } finally {
+        if (isMountedRef.current) {
+          isSavingSyncRootRef.current = false;
+          setIsSavingSecretRoot(false);
+          syncDiagnosticsFromLogger();
+        }
+      }
+    },
+    [
+      driveSyncRootsRepo,
+      hideSecretMode,
+      logger,
+      metadataEnrichmentScheduler,
+      syncDiagnosticsFromLogger,
+    ],
+  );
+
   const handleToggleWingEditor = useCallback((folderId: string | null) => {
     if (isSyncingRef.current || isSavingSyncRootRef.current) {
       return;
@@ -966,6 +1064,9 @@ export function SettingsPage({
         setSyncRoots(nextRoots);
         setEditingWingFolderId((prev) => (prev === folderId ? null : prev));
         syncBackgroundQueues();
+        if (!hasAnySecretRoot(nextRoots)) {
+          hideSecretMode();
+        }
       } catch (error: unknown) {
         if (
           !isMountedRef.current ||
@@ -985,6 +1086,7 @@ export function SettingsPage({
     },
     [
       driveSyncRootsRepo,
+      hideSecretMode,
       logger,
       syncBackgroundQueues,
       syncDiagnosticsFromLogger,
@@ -1364,6 +1466,7 @@ export function SettingsPage({
             isSubmitting={isSubmittingRoot}
             isSyncing={isSyncing}
             isSavingSyncRoot={isSavingSyncRoot}
+            isSecretVisible={effectiveIsSecretVisible}
             editingWingFolderId={editingWingFolderId}
             errorMessage={syncRootsErrorMessage}
             openFolderPickerButtonRef={openFolderPickerButtonRef}
@@ -1372,6 +1475,8 @@ export function SettingsPage({
             onOpenFolderPicker={handleOpenFolderPicker}
             onToggleRootEnabled={handleToggleRootEnabled}
             onToggleRootMetadataFetch={handleToggleRootMetadataFetch}
+            onToggleRootSecret={handleToggleRootSecret}
+            onToggleSecretVisible={toggleSecretVisible}
             onToggleWingEditor={handleToggleWingEditor}
             onSaveWingSettings={handleUpdateWingSettings}
             onRemoveRoot={handleRemoveRoot}

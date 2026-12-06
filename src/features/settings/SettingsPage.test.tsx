@@ -3148,6 +3148,7 @@ describe("SettingsPage", () => {
       syncRootsRepo,
       metadataEnrichmentScheduler: enrichmentScheduler,
     });
+    vi.mocked(enrichmentScheduler.syncQueue).mockClear();
 
     // 1. onToggleSecretVisible で useSecretModeStore がトグルされる
     expect(getSyncRootsProps().isSecretVisible).toBe(false);

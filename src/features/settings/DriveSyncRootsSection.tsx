@@ -6,6 +6,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { hasAnySecretRoot } from "../../shared/bookshelf/secretIsolation";
 import {
   WING_DISPLAY_NAME_MAX_LENGTH,
   WING_ICON_PRESETS,
@@ -256,6 +257,7 @@ function SyncRootRow({
   validationError,
   onToggleRootEnabled,
   onToggleRootMetadataFetch,
+  onToggleRootSecret,
   onToggleWingEditor,
   onSaveWingSettings,
   onValidationError,
@@ -274,6 +276,7 @@ function SyncRootRow({
     folderId: string,
     nextEnabled: boolean,
   ) => void;
+  readonly onToggleRootSecret: (folderId: string, nextSecret: boolean) => void;
   readonly onToggleWingEditor: (folderId: string | null) => void;
   readonly onSaveWingSettings: (
     folderId: string,
@@ -287,6 +290,7 @@ function SyncRootRow({
 }): ReactNode {
   const isEnabled = root.enabled === 1;
   const isMetadataFetchEnabled = root.metadataFetchEnabled === 1;
+  const isSecret = root.isSecret === 1;
   const iconMeta = getWingIconPresetMeta(root.iconPreset);
   const themeMeta = getWingThemePresetMeta(root.themePreset);
   const resolvedWingName = resolveWingDisplayName(root);
@@ -298,7 +302,7 @@ function SyncRootRow({
     >
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <span
               aria-hidden="true"
               className="shrink-0 text-base leading-none"
@@ -317,6 +321,14 @@ function SyncRootRow({
             >
               {resolvedWingName}
             </p>
+            {isSecret && (
+              <span
+                data-testid="sync-root-secret-badge"
+                className="shrink-0 rounded-full border border-violet-400/40 bg-violet-500/20 px-2 py-0.5 text-[11px] font-medium text-violet-200"
+              >
+                🔒 シークレット
+              </span>
+            )}
           </div>
           {root.displayName !== null && (
             <p
@@ -386,6 +398,21 @@ function SyncRootRow({
           </button>
           <button
             type="button"
+            data-testid="toggle-secret-root-button"
+            aria-pressed={isSecret}
+            aria-label={`${root.folderName} のシークレット館設定を${isSecret ? "OFF" : "ON"}にする`}
+            disabled={isRowActionsDisabled}
+            onClick={() => onToggleRootSecret(root.folderId, !isSecret)}
+            className={`touch-manipulation rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
+              isSecret
+                ? "border-violet-500/40 bg-violet-500/20 text-violet-200 hover:bg-violet-500/30"
+                : "border-slate-700 bg-slate-800 text-slate-300 hover:bg-slate-700"
+            }`}
+          >
+            {isSecret ? "シークレット: ON" : "シークレット: OFF"}
+          </button>
+          <button
+            type="button"
             data-testid="remove-sync-root-button"
             aria-label={`${root.folderName} を削除`}
             disabled={isRowActionsDisabled}
@@ -427,6 +454,7 @@ export function DriveSyncRootsSection({
   isSubmitting,
   isSyncing = false,
   isSavingSyncRoot = false,
+  isSecretVisible = false,
   editingWingFolderId = null,
   errorMessage,
   openFolderPickerButtonRef,
@@ -435,6 +463,8 @@ export function DriveSyncRootsSection({
   onOpenFolderPicker,
   onToggleRootEnabled,
   onToggleRootMetadataFetch,
+  onToggleRootSecret,
+  onToggleSecretVisible,
   onToggleWingEditor,
   onSaveWingSettings,
   onRemoveRoot,
@@ -465,6 +495,7 @@ export function DriveSyncRootsSection({
       ? wingValidationError.message
       : null;
   const hasError = errorMessage !== null && errorMessage.length > 0;
+  const hasSecretRoot = hasAnySecretRoot(roots);
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -498,6 +529,14 @@ export function DriveSyncRootsSection({
     onSaveWingSettings?.(folderId, input);
   };
 
+  const handleToggleRootSecret = (folderId: string, nextSecret: boolean) => {
+    onToggleRootSecret?.(folderId, nextSecret);
+  };
+
+  const handleToggleSecretVisible = () => {
+    onToggleSecretVisible?.();
+  };
+
   return (
     <section
       data-testid="drive-sync-roots-section"
@@ -528,6 +567,36 @@ export function DriveSyncRootsSection({
           Drive からフォルダを選択
         </button>
       </div>
+
+      {hasSecretRoot && (
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-violet-500/30 bg-violet-950/30 px-3.5 py-2.5">
+          <div className="min-w-0 flex-1">
+            <p className="text-xs font-semibold text-violet-100">
+              シークレット館の表示切替
+            </p>
+            <p className="mt-0.5 text-[11px] leading-relaxed text-violet-200/80">
+              ON
+              にすると本棚にシークレット館を表示します（アプリ再起動・バックグラウンド遷移で自動的に
+              OFF に戻ります）。
+            </p>
+          </div>
+          <button
+            type="button"
+            data-testid="toggle-secret-mode-button"
+            aria-pressed={isSecretVisible}
+            onClick={handleToggleSecretVisible}
+            className={`shrink-0 touch-manipulation rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors ${
+              isSecretVisible
+                ? "border-violet-400/60 bg-violet-500/30 text-violet-100 hover:bg-violet-500/40"
+                : "border-slate-700 bg-slate-800 text-slate-200 hover:bg-slate-700"
+            }`}
+          >
+            {isSecretVisible
+              ? "シークレット館の表示: ON"
+              : "シークレット館の表示: OFF"}
+          </button>
+        </div>
+      )}
 
       {!isConnected && (
         <p
@@ -594,6 +663,7 @@ export function DriveSyncRootsSection({
               validationError={activeWingValidationError}
               onToggleRootEnabled={onToggleRootEnabled}
               onToggleRootMetadataFetch={onToggleRootMetadataFetch}
+              onToggleRootSecret={handleToggleRootSecret}
               onToggleWingEditor={handleToggleWingEditor}
               onSaveWingSettings={handleSaveWingSettings}
               onValidationError={handleWingValidationError}
