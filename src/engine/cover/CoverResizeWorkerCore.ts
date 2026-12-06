@@ -1,3 +1,4 @@
+import type { CoverCropMode } from "../../storage/types";
 import { ENGINE_BUDGETS } from "../constants";
 import type { ZipCompressionMethod } from "../types";
 import {
@@ -12,11 +13,31 @@ import type {
   EncodeCoverWebpResult,
 } from "./types";
 
+export interface CoverCropRect {
+  readonly sx: number;
+  readonly sy: number;
+  readonly sw: number;
+  readonly sh: number;
+}
+
+export function resolveCoverCropRect(
+  sourceWidth: number,
+  sourceHeight: number,
+  cropMode: CoverCropMode = "auto",
+): CoverCropRect {
+  void cropMode;
+  return { sx: 0, sy: 0, sw: sourceWidth, sh: sourceHeight };
+}
+
 export interface CoverCanvas2DContextLike {
   imageSmoothingEnabled: boolean;
   imageSmoothingQuality: ImageSmoothingQuality;
   drawImage(
     image: ImageBitmap,
+    sx: number,
+    sy: number,
+    sw: number,
+    sh: number,
     dx: number,
     dy: number,
     dw: number,
@@ -106,7 +127,17 @@ export class CoverResizeWorkerCore implements CoverResizeWorkerApi {
 
         ctx.imageSmoothingEnabled = true;
         ctx.imageSmoothingQuality = "high";
-        ctx.drawImage(bitmap, 0, 0, targetWidth, targetHeight);
+        ctx.drawImage(
+          bitmap,
+          0,
+          0,
+          bitmap.width,
+          bitmap.height,
+          0,
+          0,
+          targetWidth,
+          targetHeight,
+        );
 
         const webpQuality =
           options?.webpQuality ?? ENGINE_BUDGETS.COVER_WEBP_QUALITY;

@@ -1,9 +1,11 @@
+import type { CoverCropMode } from "../../storage/types";
 import type { ZipCompressionMethod } from "../types";
 
 export interface EncodeCoverWebpOptions {
   readonly maxLongEdgePx?: number;
   readonly webpQuality?: number;
   readonly expectedUncompressedSize?: number;
+  readonly cropMode?: CoverCropMode;
 }
 
 export interface EncodeCoverWebpResult {
