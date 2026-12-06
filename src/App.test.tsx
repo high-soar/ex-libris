@@ -28,6 +28,10 @@ import { MetadataRequestController } from "./providers/metadata/metadataRequestC
 import type { MetadataEnrichmentScheduler } from "./providers/metadata/types";
 import * as SeriesDetailPageModule from "./features/series-detail/SeriesDetailPage";
 import * as SettingsPageModule from "./features/settings/SettingsPage";
+import {
+  resetSecretModeState,
+  useSecretModeStore,
+} from "./shared/bookshelf/secretModeStore";
 import { useRouter } from "./shared/router/routerContext";
 
 const { Default, SettingsRoute, ReaderLocalFallback, SeriesDetailRoute } =
@@ -51,6 +55,7 @@ describe("App", () => {
 
   beforeEach(() => {
     diagnosticLogger.clear();
+    resetSecretModeState();
     delete window.__exLibrisServices;
     window.history.replaceState(null, "", "/");
 
@@ -878,5 +883,67 @@ describe("App", () => {
     expect(bridge.getMinimizeAppCallCount()).toBe(1);
 
     unmount();
+  });
+
+  it("AppShellがappStateChange(isActive=false)およびvisibilitychange(hidden)でシークレット表示を自動OFFし、アンマウント時にリスナーを解除すること (AC-BS-40)", () => {
+    const bridge = new MockAppBridge();
+    const { unmount } = render(<App initialPath="/" appBridge={bridge} />);
+
+    // 1. appStateChange(isActive=true) は維持、isActive=false で自動 OFF
+    useSecretModeStore.getState().setSecretVisible(true);
+    act(() => {
+      bridge.emitAppStateChange(true);
+    });
+    expect(useSecretModeStore.getState().isSecretVisible).toBe(true);
+
+    act(() => {
+      bridge.emitAppStateChange(false);
+    });
+    expect(useSecretModeStore.getState().isSecretVisible).toBe(false);
+
+    // 2. visibilitychange(visible) は維持、hidden で自動 OFF
+    const originalVisibilityDescriptor = Object.getOwnPropertyDescriptor(
+      document,
+      "visibilityState",
+    );
+    try {
+      useSecretModeStore.getState().setSecretVisible(true);
+      Object.defineProperty(document, "visibilityState", {
+        configurable: true,
+        get: () => "visible",
+      });
+      act(() => {
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+      expect(useSecretModeStore.getState().isSecretVisible).toBe(true);
+
+      Object.defineProperty(document, "visibilityState", {
+        configurable: true,
+        get: () => "hidden",
+      });
+      act(() => {
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+      expect(useSecretModeStore.getState().isSecretVisible).toBe(false);
+
+      // 3. アンマウント後は両リスナーが解除される
+      unmount();
+      useSecretModeStore.getState().setSecretVisible(true);
+      act(() => {
+        bridge.emitAppStateChange(false);
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+      expect(useSecretModeStore.getState().isSecretVisible).toBe(true);
+    } finally {
+      if (originalVisibilityDescriptor !== undefined) {
+        Object.defineProperty(
+          document,
+          "visibilityState",
+          originalVisibilityDescriptor,
+        );
+      } else {
+        delete (document as unknown as Record<string, unknown>).visibilityState;
+      }
+    }
   });
 });
