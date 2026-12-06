@@ -840,6 +840,8 @@ describe("BookshelfPage", () => {
       searchButtonRef: expect.any(Object),
       onOpenSettings: expect.any(Function),
       onSyncDrive: expect.any(Function),
+      canToggleSecretMode: false,
+      onToggleSecretMode: expect.any(Function),
     });
     expect(getLatestDriveBannerProps()).toEqual({
       state: { kind: "ready" },
@@ -3270,6 +3272,7 @@ describe("BookshelfPage", () => {
         resolvedName: "有効棚",
         iconPreset: "manga",
         themePreset: "amber",
+        isSecret: false,
       },
     ]);
     act(() => {
@@ -3283,6 +3286,7 @@ describe("BookshelfPage", () => {
         resolvedName: "有効棚",
         iconPreset: "manga",
         themePreset: "amber",
+        isSecret: false,
       },
     ]);
     unmount();
@@ -5975,24 +5979,54 @@ describe("BookshelfPage", () => {
       activeVolumeId: null,
     });
 
-    // 通常館の表紙更新イベントは隔離集計にも反映され、シークレット巻のイベントは無視される
+    // 通常館の表紙更新イベントは隔離集計にも反映され、シークレット巻のイベントや同ステータス重複は無視される
+    act(() => {
+      scheduler.emitVolumeUpdated({
+        volumeId: "vol-normal-1",
+        seriesId: "series-normal",
+        coverStatus: "ready",
+        coverBlob: null,
+        coverUpdatedAt: 98,
+      });
+      scheduler.emitVolumeUpdated({
+        volumeId: "vol-normal-1",
+        seriesId: "series-normal",
+        coverStatus: "pending",
+        coverBlob: null,
+        coverUpdatedAt: 99,
+      });
+      useCoverExtractionStateStore.setState({
+        phase: "running",
+        activeVolumeId: "vol-normal-1",
+      });
+    });
+    expect(getLatestWingStatusStripProps().coverExtractionState).toMatchObject({
+      phase: "running",
+      totalCount: 1,
+      readyCount: 0,
+      pendingCount: 1,
+      errorCount: 0,
+      activeVolumeId: "vol-normal-1",
+    });
+
     act(() => {
       scheduler.emitVolumeUpdated({
         volumeId: "vol-normal-1",
         seriesId: "series-normal",
         coverStatus: "error",
         coverBlob: null,
-        coverUpdatedAt: 99,
+        coverUpdatedAt: 100,
       });
       scheduler.emitVolumeUpdated({
         volumeId: "vol-secret-1",
         seriesId: "series-secret",
         coverStatus: "error",
         coverBlob: null,
-        coverUpdatedAt: 100,
+        coverUpdatedAt: 101,
       });
     });
     expect(getLatestWingStatusStripProps().coverExtractionState).toMatchObject({
+      phase: "idle",
       totalCount: 1,
       readyCount: 0,
       pendingCount: 0,
@@ -6016,7 +6050,7 @@ describe("BookshelfPage", () => {
       getLatestCollectionManagerProps().items.map((item) => item.collection.id),
     ).toEqual(["col-normal", "col-secret-manual", "col-secret-smart"]);
 
-    // シークレット館へ入館し、検索モーダル・プレビューを開いた状態で「隠す」ボタン押下 -> モーダル閉鎖＆L0安全復帰
+    // シークレット館へ入館し、検索モーダルを開いた状態で「隠す」ボタン押下 -> モーダル閉鎖＆L0安全復帰
     act(() => {
       getLatestWingGateListProps().onSelectWing("root-secret");
     });
@@ -6040,6 +6074,91 @@ describe("BookshelfPage", () => {
     expect(
       getLatestWingGateListProps().items.map((item) => item.folderId),
     ).toEqual(["root-normal"]);
+
+    // 3. ON 中に通常館滞在（シークレットフィルタなし）で OFF -> 通常館のまま維持
+    await act(async () => {
+      useSecretModeStore.getState().setSecretVisible(true);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    act(() => {
+      getLatestWingGateListProps().onSelectWing("root-normal");
+    });
+    await act(async () => {
+      useSecretModeStore.getState().hideSecretMode();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(screen.getByTestId("bookshelf-page")).toHaveAttribute(
+      "data-wing-mode",
+      "wing",
+    );
+
+    // 4. ON 中に all-filtered 表示で OFF -> L0 エントランスへ安全復帰
+    await act(async () => {
+      useSecretModeStore.getState().setSecretVisible(true);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    act(() => {
+      useBookshelfUiStateStore
+        .getState()
+        .enterAllFiltered(EMPTY_BOOKSHELF_FILTER_CRITERIA, false);
+    });
+    await act(async () => {
+      useSecretModeStore.getState().hideSecretMode();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(screen.getByTestId("bookshelf-page")).toHaveAttribute(
+      "data-wing-mode",
+      "entrance",
+    );
+
+    // 5. ON 中に appliedFilter にシークレット館指定がある状態で OFF -> L0 復帰＆フィルタ初期化
+    await act(async () => {
+      useSecretModeStore.getState().setSecretVisible(true);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    act(() => {
+      useBookshelfUiStateStore.getState().setAppliedFilter({
+        ...EMPTY_BOOKSHELF_FILTER_CRITERIA,
+        rootFolderId: "root-secret",
+      });
+    });
+    await act(async () => {
+      useSecretModeStore.getState().hideSecretMode();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(
+      useBookshelfUiStateStore.getState().appliedFilter.rootFolderId,
+    ).toBeNull();
+
+    // 6. ON 中に searchDraftFilter にシークレット館指定がある状態で OFF -> L0 復帰＆フィルタ初期化
+    await act(async () => {
+      useSecretModeStore.getState().setSecretVisible(true);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    act(() => {
+      useBookshelfUiStateStore.getState().setSearchDraftFilter(
+        {
+          ...EMPTY_BOOKSHELF_FILTER_CRITERIA,
+          rootFolderId: "root-secret",
+        },
+        { markEdited: true },
+      );
+    });
+    await act(async () => {
+      useSecretModeStore.getState().hideSecretMode();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(
+      useBookshelfUiStateStore.getState().searchDraftFilter.rootFolderId,
+    ).toBeNull();
 
     unmount();
   });
