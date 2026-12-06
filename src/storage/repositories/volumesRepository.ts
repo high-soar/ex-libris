@@ -117,6 +117,15 @@ function isValidCoverCropMode(value: unknown): value is CoverCropMode {
   );
 }
 
+function resetVolumeCoverToPending(record: VolumeRecord): VolumeRecord {
+  return {
+    ...record,
+    coverBlob: null,
+    coverStatus: "pending",
+    coverUpdatedAt: null,
+  };
+}
+
 export function isValidVolumeRecord(record: VolumeRecord): boolean {
   return (
     isNonEmptyString(record.id) &&
@@ -602,12 +611,9 @@ export class DexieVolumesRepository implements VolumesRepository {
             return [];
           }
 
-          const updated: VolumeRecord[] = targets.map((record) => ({
-            ...record,
-            coverBlob: null,
-            coverStatus: "pending",
-            coverUpdatedAt: null,
-          }));
+          const updated: VolumeRecord[] = targets.map(
+            resetVolumeCoverToPending,
+          );
           await this.database.volumes.bulkPut(updated);
           return updated;
         },
@@ -680,12 +686,9 @@ export class DexieVolumesRepository implements VolumesRepository {
               record.coverCropMode !== input.coverCropMode ||
               record.coverPageIndex !== input.coverPageIndex;
             return {
-              ...record,
+              ...resetVolumeCoverToPending(record),
               coverCropMode: input.coverCropMode,
               coverPageIndex: input.coverPageIndex,
-              coverBlob: null,
-              coverStatus: "pending",
-              coverUpdatedAt: null,
               updatedAt: settingsChanged ? timestamp : record.updatedAt,
             };
           });
@@ -726,12 +729,9 @@ export class DexieVolumesRepository implements VolumesRepository {
             return [];
           }
 
-          const updated: VolumeRecord[] = targets.map((record) => ({
-            ...record,
-            coverBlob: null,
-            coverStatus: "pending",
-            coverUpdatedAt: null,
-          }));
+          const updated: VolumeRecord[] = targets.map(
+            resetVolumeCoverToPending,
+          );
           await this.database.volumes.bulkPut(updated);
           return updated;
         },

@@ -836,6 +836,28 @@ export class CoverExtractionSchedulerCore implements CoverExtractionScheduler {
     }
   }
 
+  private async loadEnabledRootIds(): Promise<Set<string>> {
+    const activeRoots = await this.deps.driveSyncRootsRepo.listActive();
+    return new Set(
+      activeRoots
+        .filter((root) => root.enabled === 1)
+        .map((root) => root.folderId),
+    );
+  }
+
+  private emitPendingReset(volumes: readonly VolumeRecord[]): void {
+    for (const volume of volumes) {
+      this.rateLimitAttempts.delete(volume.id);
+      this.emitVolumeUpdated({
+        volumeId: volume.id,
+        seriesId: volume.seriesId,
+        coverStatus: "pending",
+        coverBlob: null,
+        coverUpdatedAt: null,
+      });
+    }
+  }
+
   private async runSyncPass(): Promise<void> {
     if (this.deps.googleAuthBridge.getCachedSession() !== null) {
       this.pauseReasons.delete("unauthenticated");
@@ -845,12 +867,7 @@ export class CoverExtractionSchedulerCore implements CoverExtractionScheduler {
     let visibleVolumes: readonly VolumeRecord[];
     let activeSeries: readonly SeriesRecord[];
     try {
-      const activeRoots = await this.deps.driveSyncRootsRepo.listActive();
-      enabledRootIds = new Set(
-        activeRoots
-          .filter((root) => root.enabled === 1)
-          .map((root) => root.folderId),
-      );
+      enabledRootIds = await this.loadEnabledRootIds();
       [visibleVolumes, activeSeries] = await Promise.all([
         this.deps.volumesRepo.listVisibleByEnabledRoots(enabledRootIds),
         this.deps.seriesRepo.listActive(),
@@ -994,12 +1011,7 @@ export class CoverExtractionSchedulerCore implements CoverExtractionScheduler {
     }
     let resetVolumes: readonly VolumeRecord[];
     try {
-      const activeRoots = await this.deps.driveSyncRootsRepo.listActive();
-      const enabledRootIds = new Set(
-        activeRoots
-          .filter((root) => root.enabled === 1)
-          .map((root) => root.folderId),
-      );
+      const enabledRootIds = await this.loadEnabledRootIds();
       resetVolumes = await this.deps.volumesRepo.resetErrorCoversToPending({
         enabledRootIds,
         seriesId: options?.seriesId,
@@ -1013,17 +1025,7 @@ export class CoverExtractionSchedulerCore implements CoverExtractionScheduler {
       return 0;
     }
 
-    for (const volume of resetVolumes) {
-      this.rateLimitAttempts.delete(volume.id);
-      this.emitVolumeUpdated({
-        volumeId: volume.id,
-        seriesId: volume.seriesId,
-        coverStatus: "pending",
-        coverBlob: null,
-        coverUpdatedAt: null,
-      });
-    }
-
+    this.emitPendingReset(resetVolumes);
     await this.syncQueue();
     return resetVolumes.length;
   }
@@ -1034,12 +1036,7 @@ export class CoverExtractionSchedulerCore implements CoverExtractionScheduler {
     }
     let resetVolumes: readonly VolumeRecord[];
     try {
-      const activeRoots = await this.deps.driveSyncRootsRepo.listActive();
-      const enabledRootIds = new Set(
-        activeRoots
-          .filter((root) => root.enabled === 1)
-          .map((root) => root.folderId),
-      );
+      const enabledRootIds = await this.loadEnabledRootIds();
       resetVolumes = await this.deps.volumesRepo.resetSeriesCoversToPending({
         seriesId,
         enabledRootIds,
@@ -1068,17 +1065,7 @@ export class CoverExtractionSchedulerCore implements CoverExtractionScheduler {
       this.activeVolumeId = null;
     }
 
-    for (const volume of volumes) {
-      this.rateLimitAttempts.delete(volume.id);
-      this.emitVolumeUpdated({
-        volumeId: volume.id,
-        seriesId: volume.seriesId,
-        coverStatus: "pending",
-        coverBlob: null,
-        coverUpdatedAt: null,
-      });
-    }
-
+    this.emitPendingReset(volumes);
     await this.syncQueue();
   }
 
