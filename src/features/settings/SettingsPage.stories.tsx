@@ -52,6 +52,7 @@ const SAMPLE_SYNC_ROOTS: readonly DriveSyncRootRecord[] = [
     themePreset: "amber",
     enabled: 1,
     metadataFetchEnabled: 1,
+    isSecret: 0,
     addedAt: 1_730_000_000_000,
     updatedAt: 1_730_000_000_000,
     deletedAt: null,
@@ -64,6 +65,7 @@ const SAMPLE_SYNC_ROOTS: readonly DriveSyncRootRecord[] = [
     themePreset: "emerald",
     enabled: 0,
     metadataFetchEnabled: 0,
+    isSecret: 0,
     addedAt: 1_730_000_100_000,
     updatedAt: 1_730_000_200_000,
     deletedAt: null,
@@ -331,6 +333,39 @@ export const WingSettingsEditing: Story = {
       },
       syncRoots: SAMPLE_SYNC_ROOTS,
       editingWingFolderId: SAMPLE_SYNC_ROOTS[0].folderId,
+      diagnosticEntries: FIXED_DIAGNOSTIC_ENTRIES,
+      copyStatus: "idle",
+    },
+  },
+};
+
+/** シークレット館設定済みかつシークレット館の表示が ON の状態 */
+export const WithSecretWingVisible: Story = {
+  name: "シークレット館設定済み（表示ON）",
+  args: {
+    logger: createDeterministicStoryLogger(FIXED_DIAGNOSTIC_ENTRIES),
+    initialSnapshot: {
+      authState: {
+        status: "connected",
+        email: "reader@example.com",
+      },
+      syncRoots: [
+        SAMPLE_SYNC_ROOTS[0],
+        {
+          folderId: "3SecretWingFolderId999",
+          folderName: "秘密の書庫フォルダ",
+          displayName: "プライベート館",
+          iconPreset: "archive",
+          themePreset: "violet",
+          enabled: 1,
+          metadataFetchEnabled: 0,
+          isSecret: 1,
+          addedAt: 1_730_000_300_000,
+          updatedAt: 1_730_000_400_000,
+          deletedAt: null,
+        },
+      ],
+      isSecretVisible: true,
       diagnosticEntries: FIXED_DIAGNOSTIC_ENTRIES,
       copyStatus: "idle",
     },

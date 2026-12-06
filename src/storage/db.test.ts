@@ -60,6 +60,7 @@ function createSampleRoot(folderId = "folder-1"): DriveSyncRootRecord {
     themePreset: "amber",
     enabled: 1,
     metadataFetchEnabled: 1,
+    isSecret: 0,
     addedAt: 1000,
     updatedAt: 1000,
     deletedAt: null,

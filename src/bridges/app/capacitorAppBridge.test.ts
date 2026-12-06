@@ -137,4 +137,95 @@ describe("CapacitorAppBridge", () => {
 
     expect(mockAppPlugin.minimizeApp).toHaveBeenCalledTimes(1);
   });
+
+  it("appStateChangeリスナーを登録し、イベント通知・重複解除耐性・解決前解除・エラー抑止が動作すること (AC-BS-40)", async () => {
+    const remove = vi.fn().mockResolvedValue(undefined);
+    let capturedListener: ((event: { isActive: boolean }) => void) | undefined;
+
+    mockAppPlugin.addListener.mockImplementationOnce(
+      async (
+        _eventName: string,
+        listener: (event: { isActive: boolean }) => void,
+      ) => {
+        capturedListener = listener;
+        return { remove };
+      },
+    );
+
+    const bridge = new CapacitorAppBridge();
+    const userListener = vi.fn();
+    const unsubscribe = bridge.addAppStateChangeListener(userListener);
+
+    expect(mockAppPlugin.addListener).toHaveBeenCalledWith(
+      "appStateChange",
+      expect.any(Function),
+    );
+
+    await flushMicrotasks();
+    capturedListener?.({ isActive: false });
+    capturedListener?.({ isActive: true });
+    expect(userListener).toHaveBeenNthCalledWith(1, { isActive: false });
+    expect(userListener).toHaveBeenNthCalledWith(2, { isActive: true });
+
+    unsubscribe();
+    unsubscribe();
+    await flushMicrotasks();
+    expect(remove).toHaveBeenCalledTimes(1);
+
+    // 解決前解除でイベントを無視すること
+    let resolveAdd!: (value: { remove: () => Promise<void> }) => void;
+    let pendingListener: ((event: { isActive: boolean }) => void) | undefined;
+    const removePending = vi.fn().mockResolvedValue(undefined);
+    mockAppPlugin.addListener.mockImplementationOnce(
+      (
+        _eventName: string,
+        listener: (event: { isActive: boolean }) => void,
+      ) => {
+        pendingListener = listener;
+        return new Promise<{ remove: () => Promise<void> }>((resolve) => {
+          resolveAdd = resolve;
+        });
+      },
+    );
+
+    const lateUserListener = vi.fn();
+    const unsubscribePending =
+      bridge.addAppStateChangeListener(lateUserListener);
+    unsubscribePending();
+    pendingListener?.({ isActive: false });
+    expect(lateUserListener).not.toHaveBeenCalled();
+
+    resolveAdd({ remove: removePending });
+    await flushMicrotasks();
+    expect(removePending).toHaveBeenCalledTimes(1);
+
+    // addListener / handle.remove 拒否時も未処理拒否にならないこと
+    const unhandledRejections: unknown[] = [];
+    const onUnhandled = (reason: unknown) => {
+      unhandledRejections.push(reason);
+    };
+    process.on("unhandledRejection", onUnhandled);
+    try {
+      mockAppPlugin.addListener.mockRejectedValueOnce(new Error("unavailable"));
+      const unsubFailAdd = bridge.addAppStateChangeListener(vi.fn());
+      await flushMicrotasks();
+      unsubFailAdd();
+      await flushMicrotasks();
+
+      const failingRemove = vi
+        .fn()
+        .mockRejectedValue(new Error("remove failed"));
+      mockAppPlugin.addListener.mockResolvedValueOnce({
+        remove: failingRemove,
+      });
+      const unsubFailRemove = bridge.addAppStateChangeListener(vi.fn());
+      unsubFailRemove();
+      await flushMicrotasks();
+
+      expect(failingRemove).toHaveBeenCalledTimes(1);
+      expect(unhandledRejections).toEqual([]);
+    } finally {
+      process.off("unhandledRejection", onUnhandled);
+    }
+  });
 });

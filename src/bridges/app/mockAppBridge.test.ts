@@ -56,4 +56,35 @@ describe("MockAppBridge", () => {
     await bridge.triggerBackButton();
     expect(listener).not.toHaveBeenCalled();
   });
+
+  it("appStateChangeリスナー登録・emitAppStateChange・重複解除耐性・reset初期化が動作すること (AC-BS-40)", async () => {
+    const bridge = new MockAppBridge();
+    const firstEvents: boolean[] = [];
+    const secondEvents: boolean[] = [];
+
+    const unsubFirst = bridge.addAppStateChangeListener((event) => {
+      firstEvents.push(event.isActive);
+    });
+    const unsubSecond = bridge.addAppStateChangeListener(async (event) => {
+      secondEvents.push(event.isActive);
+      await Promise.resolve();
+    });
+
+    await bridge.emitAppStateChange(false);
+    await bridge.emitAppStateChange(true);
+    expect(firstEvents).toEqual([false, true]);
+    expect(secondEvents).toEqual([false, true]);
+
+    unsubFirst();
+    unsubFirst();
+    await bridge.emitAppStateChange(false);
+    expect(firstEvents).toEqual([false, true]);
+    expect(secondEvents).toEqual([false, true, false]);
+
+    bridge.reset();
+    await bridge.emitAppStateChange(true);
+    expect(secondEvents).toEqual([false, true, false]);
+
+    unsubSecond();
+  });
 });

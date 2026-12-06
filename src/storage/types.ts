@@ -43,6 +43,7 @@ export interface DriveSyncRootRecord {
   themePreset: WingThemePreset;
   enabled: 0 | 1;
   metadataFetchEnabled: 0 | 1;
+  isSecret: 0 | 1;
   addedAt: number;
   updatedAt: number;
   deletedAt: number | null;

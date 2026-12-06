@@ -11,6 +11,7 @@ const MIXED_SYNC_ROOTS: readonly DriveSyncRootRecord[] = [
     themePreset: "amber",
     enabled: 1,
     metadataFetchEnabled: 1,
+    isSecret: 0,
     addedAt: 1_730_000_000_000,
     updatedAt: 1_730_000_000_000,
     deletedAt: null,
@@ -23,6 +24,7 @@ const MIXED_SYNC_ROOTS: readonly DriveSyncRootRecord[] = [
     themePreset: "emerald",
     enabled: 0,
     metadataFetchEnabled: 0,
+    isSecret: 0,
     addedAt: 1_730_000_100_000,
     updatedAt: 1_730_000_200_000,
     deletedAt: null,
@@ -51,6 +53,7 @@ const meta: Meta<typeof DriveSyncRootsSection> = {
     isSubmitting: false,
     isSyncing: false,
     isSavingSyncRoot: false,
+    isSecretVisible: false,
     editingWingFolderId: null,
     errorMessage: null,
     onChangeFolderInput: () => {},
@@ -58,6 +61,8 @@ const meta: Meta<typeof DriveSyncRootsSection> = {
     onOpenFolderPicker: () => {},
     onToggleRootEnabled: () => {},
     onToggleRootMetadataFetch: () => {},
+    onToggleRootSecret: () => {},
+    onToggleSecretVisible: () => {},
     onToggleWingEditor: () => {},
     onSaveWingSettings: () => {},
     onRemoveRoot: () => {},
@@ -149,5 +154,32 @@ export const ErrorState: Story = {
     errorMessage:
       "マイドライブ直下（root）や無効なフォルダ URL / ID は登録できません。",
     roots: MIXED_SYNC_ROOTS,
+  },
+};
+
+const SECRET_MIXED_SYNC_ROOTS: readonly DriveSyncRootRecord[] = [
+  MIXED_SYNC_ROOTS[0],
+  {
+    folderId: "3SecretWingFolderId999",
+    folderName: "秘密の書庫フォルダ",
+    displayName: "プライベート館",
+    iconPreset: "archive",
+    themePreset: "violet",
+    enabled: 1,
+    metadataFetchEnabled: 0,
+    isSecret: 1,
+    addedAt: 1_730_000_300_000,
+    updatedAt: 1_730_000_400_000,
+    deletedAt: null,
+  },
+];
+
+/** シークレット館設定済みルートが存在しシークレット館の表示が ON の状態 */
+export const WithSecretWingVisible: Story = {
+  name: "シークレット館設定済み（表示ON）",
+  args: {
+    isConnected: true,
+    isSecretVisible: true,
+    roots: SECRET_MIXED_SYNC_ROOTS,
   },
 };

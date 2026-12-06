@@ -49,6 +49,8 @@ related_tests:
   - src/features/settings/SettingsHeader.test.tsx
   - src/features/settings/SettingsPage.test.tsx
   - src/providers/gdrive/driveSyncEngine.test.ts
+  - src/shared/bookshelf/secretIsolation.test.ts
+  - src/shared/bookshelf/secretModeStore.test.ts
   - src/shared/bookshelf/wingTheme.test.ts
   - src/shared/router/RouterProvider.test.tsx
   - src/shared/router/routeMatcher.test.ts

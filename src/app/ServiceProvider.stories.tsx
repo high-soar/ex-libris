@@ -45,6 +45,7 @@ function ServiceStatusPreview() {
 
 const injectedCustomBridge = {
   addBackButtonListener: () => () => {},
+  addAppStateChangeListener: () => () => {},
   minimizeApp: async () => {},
 };
 const injectedCreateCoordinatorSession = () => ({

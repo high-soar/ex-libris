@@ -15,6 +15,7 @@ export interface UpsertDriveSyncRootInput {
   readonly folderId: string;
   readonly folderName: string;
   readonly metadataFetchEnabled?: 0 | 1;
+  readonly isSecret?: 0 | 1;
 }
 
 export interface DriveSyncRootsRepository {
@@ -28,6 +29,10 @@ export interface DriveSyncRootsRepository {
   setMetadataFetchEnabled(
     folderId: string,
     enabled: boolean,
+  ): Promise<DriveSyncRootRecord | null>;
+  setSecret(
+    folderId: string,
+    isSecret: boolean,
   ): Promise<DriveSyncRootRecord | null>;
   updateWingSettings(
     folderId: string,
@@ -64,6 +69,7 @@ export function isValidDriveSyncRootRecord(
     isWingThemePreset(record.themePreset) &&
     (record.enabled === 0 || record.enabled === 1) &&
     (record.metadataFetchEnabled === 0 || record.metadataFetchEnabled === 1) &&
+    (record.isSecret === 0 || record.isSecret === 1) &&
     Number.isFinite(record.addedAt) &&
     Number.isFinite(record.updatedAt) &&
     (record.deletedAt === null || Number.isFinite(record.deletedAt))
@@ -84,6 +90,7 @@ export function normalizeDriveSyncRootRecordOnRead(
       record.themePreset === undefined
         ? DEFAULT_WING_THEME_PRESET
         : record.themePreset,
+    isSecret: record.isSecret === undefined ? 0 : record.isSecret,
   };
   return isValidDriveSyncRootRecord(candidate) ? candidate : null;
 }
@@ -207,6 +214,12 @@ export class DexieDriveSyncRootsRepository implements DriveSyncRootsRepository {
               : validExisting !== null
                 ? validExisting.metadataFetchEnabled
                 : 1;
+          const resolvedIsSecret: 0 | 1 =
+            input.isSecret === 0 || input.isSecret === 1
+              ? input.isSecret
+              : validExisting !== null
+                ? validExisting.isSecret
+                : 0;
           const nextRecord: DriveSyncRootRecord = {
             folderId,
             folderName,
@@ -222,6 +235,7 @@ export class DexieDriveSyncRootsRepository implements DriveSyncRootsRepository {
                 : DEFAULT_WING_THEME_PRESET,
             enabled: 1,
             metadataFetchEnabled: resolvedMetadataFetchEnabled,
+            isSecret: resolvedIsSecret,
             addedAt: validExisting !== null ? validExisting.addedAt : timestamp,
             updatedAt: timestamp,
             deletedAt: null,
@@ -284,6 +298,37 @@ export class DexieDriveSyncRootsRepository implements DriveSyncRootsRepository {
           const updated: DriveSyncRootRecord = {
             ...existing,
             metadataFetchEnabled: enabled ? 1 : 0,
+            updatedAt: this.now(),
+          };
+          await this.database.driveSyncRoots.put(updated);
+          return updated;
+        },
+      );
+    });
+  }
+
+  setSecret(
+    folderId: string,
+    isSecret: boolean,
+  ): Promise<DriveSyncRootRecord | null> {
+    return this.enqueue(async () => {
+      const normalizedId = folderId.trim();
+      if (normalizedId.length === 0) {
+        return null;
+      }
+
+      return this.database.transaction(
+        "rw",
+        this.database.driveSyncRoots,
+        async () => {
+          const existing = await this.findActiveMutableRoot(normalizedId);
+          if (existing === null) {
+            return null;
+          }
+          const updated: DriveSyncRootRecord = {
+            ...existing,
+            isSecret: isSecret ? 1 : 0,
+            ...(isSecret ? { metadataFetchEnabled: 0 as const } : {}),
             updatedAt: this.now(),
           };
           await this.database.driveSyncRoots.put(updated);

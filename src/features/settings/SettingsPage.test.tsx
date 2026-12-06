@@ -36,6 +36,10 @@ import type {
   DriveSyncEngine,
 } from "../../providers/gdrive/types";
 import type { MetadataEnrichmentScheduler } from "../../providers/metadata/types";
+import {
+  resetSecretModeState,
+  useSecretModeStore,
+} from "../../shared/bookshelf/secretModeStore";
 import { RouterProvider } from "../../shared/router/RouterProvider";
 import { useRouter } from "../../shared/router/routerContext";
 import {
@@ -76,6 +80,7 @@ const {
   FolderPickerOpen,
   ErrorState,
   WingSettingsEditing,
+  WithSecretWingVisible,
 } = composeStories(stories);
 
 interface Deferred<T> {
@@ -111,6 +116,7 @@ function createSampleRoot(
     themePreset: "amber",
     enabled: 1,
     metadataFetchEnabled: 1,
+    isSecret: 0,
     addedAt: 1_730_000_000_000,
     updatedAt: 1_730_000_000_000,
     deletedAt: null,
@@ -166,6 +172,13 @@ function createMockSyncRootsRepo(
     ),
     setMetadataFetchEnabled: vi.fn(async (folderId, enabled) =>
       createSampleRoot({ folderId, metadataFetchEnabled: enabled ? 1 : 0 }),
+    ),
+    setSecret: vi.fn(async (folderId, isSecret) =>
+      createSampleRoot({
+        folderId,
+        isSecret: isSecret ? 1 : 0,
+        ...(isSecret ? { metadataFetchEnabled: 0 } : {}),
+      }),
     ),
     updateWingSettings: vi.fn(async (folderId, input) =>
       createSampleRoot({
@@ -316,6 +329,7 @@ describe("SettingsPage", () => {
     resetDriveSyncState();
     resetCoverExtractionState();
     resetMetadataEnrichmentState();
+    resetSecretModeState();
     window.history.replaceState(null, "", "/settings");
     headerSpy = vi
       .spyOn(SettingsHeaderModule, "SettingsHeader")
@@ -3092,5 +3106,194 @@ describe("SettingsPage", () => {
       await flushMicrotasks();
     });
     expect(getPickerProps().isOpen).toBe(false);
+  });
+
+  it("WithSecretWingVisibleストーリーでinitialSnapshot.isSecretVisibleがDriveSyncRootsSectionへ決定論的に渡されること (AC-ST-14)", () => {
+    render(<WithSecretWingVisible />);
+
+    expect(getSyncRootsProps().isSecretVisible).toBe(true);
+    expect(getSyncRootsProps().roots).toHaveLength(2);
+    expect(getSyncRootsProps().roots[1]?.isSecret).toBe(1);
+  });
+
+  it("シークレット館ON/OFF切替（setSecret・保存中isBackBlocked・書誌キュー再同期・0件時hideSecretMode・失敗時ロールバック・アンマウント耐性）および削除時hideSecretMode連動が動作すること (AC-ST-14)", async () => {
+    const rootA = createSampleRoot({
+      folderId: "folder-a",
+      folderName: "通常館A",
+      metadataFetchEnabled: 1,
+      isSecret: 0,
+    });
+    const rootB = createSampleRoot({
+      folderId: "folder-b",
+      folderName: "秘密館B",
+      metadataFetchEnabled: 0,
+      isSecret: 1,
+    });
+
+    const setSecretDeferred = createDeferred<DriveSyncRootRecord | null>();
+    const setSecretMock = vi
+      .fn<DriveSyncRootsRepository["setSecret"]>()
+      .mockImplementationOnce(() => setSecretDeferred.promise);
+    const listActiveMock = vi
+      .fn<DriveSyncRootsRepository["listActive"]>()
+      .mockResolvedValue([rootA, rootB]);
+
+    const syncRootsRepo = createMockSyncRootsRepo({
+      listActive: listActiveMock,
+      setSecret: setSecretMock,
+    });
+    const enrichmentScheduler = createMockMetadataEnrichmentScheduler();
+
+    const { unmount } = await renderSettings({
+      syncRootsRepo,
+      metadataEnrichmentScheduler: enrichmentScheduler,
+    });
+    vi.mocked(enrichmentScheduler.syncQueue).mockClear();
+
+    // 1. onToggleSecretVisible で useSecretModeStore がトグルされる
+    expect(getSyncRootsProps().isSecretVisible).toBe(false);
+    act(() => {
+      getSyncRootsProps().onToggleSecretVisible?.();
+    });
+    expect(useSecretModeStore.getState().isSecretVisible).toBe(true);
+    expect(getSyncRootsProps().isSecretVisible).toBe(true);
+
+    // 2. folder-a をシークレット ON へ切替（保存中 isSavingSyncRoot/isBackBlocked=true、書誌連携 OFF 連動）
+    act(() => {
+      void getSyncRootsProps().onToggleRootSecret?.("folder-a", true);
+    });
+    expect(getSyncRootsProps().isSavingSyncRoot).toBe(true);
+    expect(getHeaderProps().isBackBlocked).toBe(true);
+    expect(getSyncRootsProps().roots[0]).toMatchObject({
+      folderId: "folder-a",
+      isSecret: 1,
+      metadataFetchEnabled: 0,
+    });
+
+    // 保存中の二重呼出はガードされる
+    act(() => {
+      void getSyncRootsProps().onToggleRootSecret?.("folder-b", false);
+    });
+    expect(setSecretMock).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      setSecretDeferred.resolve({
+        ...rootA,
+        isSecret: 1,
+        metadataFetchEnabled: 0,
+        updatedAt: 2000,
+      });
+      await flushMicrotasks();
+    });
+    expect(getSyncRootsProps().isSavingSyncRoot).toBe(false);
+    expect(getHeaderProps().isBackBlocked).toBe(false);
+    expect(enrichmentScheduler.syncQueue).toHaveBeenCalledTimes(1);
+    expect(useSecretModeStore.getState().isSecretVisible).toBe(true);
+
+    // 3. 同期実行中は onToggleRootSecret がガードされる
+    act(() => {
+      useDriveSyncStateStore.setState({ phase: "syncing" });
+    });
+    act(() => {
+      void getSyncRootsProps().onToggleRootSecret?.("folder-a", false);
+    });
+    expect(setSecretMock).toHaveBeenCalledTimes(1);
+    act(() => {
+      useDriveSyncStateStore.setState({ phase: "idle" });
+    });
+
+    // 4. setSecret が null を返した場合は直前の syncRoots へロールバック＋エラー通知
+    setSecretMock.mockResolvedValueOnce(null);
+    await act(async () => {
+      await getSyncRootsProps().onToggleRootSecret?.("folder-a", false);
+    });
+    expect(getSyncRootsProps().roots[0]?.isSecret).toBe(1);
+    expect(getSyncRootsProps().errorMessage).toContain(
+      "対象フォルダが見つかりません",
+    );
+
+    // 5. setSecret が例外送出した場合はロールバック＋エラー通知
+    setSecretMock.mockRejectedValueOnce(new Error("db write failed"));
+    await act(async () => {
+      await getSyncRootsProps().onToggleRootSecret?.("folder-a", false);
+    });
+    expect(getSyncRootsProps().roots[0]?.isSecret).toBe(1);
+    expect(getSyncRootsProps().errorMessage).toBe(
+      "ルートフォルダのシークレット館設定更新に失敗しました。",
+    );
+
+    // 6. folder-a を OFF に戻しても folder-b が残るため isSecretVisible は維持、
+    //    さらに folder-b を削除して全ルートからシークレット館が 0 件になると hideSecretMode() で OFF へ戻る
+    setSecretMock.mockResolvedValueOnce({
+      ...rootA,
+      isSecret: 0,
+      metadataFetchEnabled: 0,
+      updatedAt: 3000,
+    });
+    await act(async () => {
+      await getSyncRootsProps().onToggleRootSecret?.("folder-a", false);
+    });
+    expect(useSecretModeStore.getState().isSecretVisible).toBe(true);
+
+    listActiveMock.mockResolvedValueOnce([
+      { ...rootA, isSecret: 0, metadataFetchEnabled: 0, updatedAt: 3000 },
+    ]);
+    await act(async () => {
+      await getSyncRootsProps().onRemoveRoot("folder-b");
+    });
+    expect(useSecretModeStore.getState().isSecretVisible).toBe(false);
+
+    // 7. 最後のシークレット館を setSecret(false) で OFF にした場合も hideSecretMode() で OFF へ戻る
+    setSecretMock.mockResolvedValueOnce({
+      ...rootA,
+      isSecret: 1,
+      metadataFetchEnabled: 0,
+      updatedAt: 4000,
+    });
+    await act(async () => {
+      await getSyncRootsProps().onToggleRootSecret?.("folder-a", true);
+    });
+    act(() => {
+      getSyncRootsProps().onToggleSecretVisible?.();
+    });
+    expect(useSecretModeStore.getState().isSecretVisible).toBe(true);
+
+    setSecretMock.mockResolvedValueOnce({
+      ...rootA,
+      isSecret: 0,
+      metadataFetchEnabled: 0,
+      updatedAt: 5000,
+    });
+    await act(async () => {
+      await getSyncRootsProps().onToggleRootSecret?.("folder-a", false);
+    });
+    expect(useSecretModeStore.getState().isSecretVisible).toBe(false);
+
+    // 8. 解決前アンマウント（resolve / reject）でエラーにならないこと
+    const unmountResolveDeferred = createDeferred<DriveSyncRootRecord | null>();
+    setSecretMock.mockImplementationOnce(() => unmountResolveDeferred.promise);
+    act(() => {
+      void getSyncRootsProps().onToggleRootSecret?.("folder-a", true);
+    });
+    unmount();
+    await act(async () => {
+      unmountResolveDeferred.resolve(rootA);
+      await flushMicrotasks();
+    });
+
+    const unmountRejectDeferred = createDeferred<DriveSyncRootRecord | null>();
+    const repo2 = createMockSyncRootsRepo({
+      listActive: vi.fn(async () => [rootA]),
+      setSecret: vi.fn(() => unmountRejectDeferred.promise),
+    });
+    const rendered2 = await renderSettings({ syncRootsRepo: repo2 });
+    act(() => {
+      void getSyncRootsProps().onToggleRootSecret?.("folder-a", true);
+    });
+    rendered2.unmount();
+    await act(async () => {
+      unmountRejectDeferred.reject(new Error("late failure"));
+      await flushMicrotasks();
+    });
   });
 });
