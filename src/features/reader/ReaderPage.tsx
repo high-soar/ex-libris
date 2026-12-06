@@ -17,11 +17,14 @@ import type {
   ZipPageEntry,
 } from "../../engine/types";
 import { ZipArchiveError, isAbortError } from "../../engine/zip/errors";
+import { resolveVisibleRootIds } from "../../shared/bookshelf/secretIsolation";
+import { useSecretModeStore } from "../../shared/bookshelf/secretModeStore";
 import { matchRoute } from "../../shared/router/routeMatcher";
 import {
   type ReaderOriginState,
   useRouter,
 } from "../../shared/router/routerContext";
+import { useBookshelfUiStateStore } from "../bookshelf/bookshelfUiStateStore";
 import type { ReaderSettingsRepository } from "../../storage/repositories/readerSettingsRepository";
 import type { ReadingProgressRepository } from "../../storage/repositories/readingProgressRepository";
 import type { SeriesRepository } from "../../storage/repositories/seriesRepository";
@@ -117,12 +120,14 @@ type ActiveReaderSource =
       readonly kind: "local-session";
       readonly descriptor: LocalArchiveSource;
       readonly displayLabel: string;
+      readonly logLabel: string;
     }
   | {
       readonly kind: "gdrive";
       readonly descriptor: DriveArchiveSource;
       readonly seriesId: string;
       readonly displayLabel: string;
+      readonly logLabel: string;
     };
 
 interface ReaderRuntime {
@@ -631,6 +636,10 @@ export function ReaderPage({
     | null
   >(null);
 
+  const isSecretVisible = useSecretModeStore((state) => state.isSecretVisible);
+  const isSecretVolumeRef = useRef(false);
+  const prevSecretVisibleRef = useRef(isSecretVisible);
+
   const totalPagesRef = useRef(totalPages);
   totalPagesRef.current = totalPages;
   const currentPageIndexRef = useRef(currentPageIndex);
@@ -713,7 +722,7 @@ export function ReaderPage({
           diagnosticLogger.warn(
             "reader",
             "読書進捗の保存に失敗しました",
-            `${activeSource.displayLabel}: ${formatErrorMessage(progressError)}`,
+            `${activeSource.logLabel}: ${formatErrorMessage(progressError)}`,
           );
         });
       void seriesRepo
@@ -741,7 +750,7 @@ export function ReaderPage({
         diagnosticLogger.warn(
           "reader",
           "読書進捗の保存に失敗しました",
-          `${activeSource.displayLabel}: ${formatErrorMessage(progressError)}`,
+          `${activeSource.logLabel}: ${formatErrorMessage(progressError)}`,
         );
       });
   }, [initialSnapshot, readingProgressRepo, seriesRepo]);
@@ -990,7 +999,7 @@ export function ReaderPage({
         const extracted = extractReaderError(repairError);
         reportArchiveError(
           extracted,
-          `${extracted.code}: ${runtime.activeSource.displayLabel}`,
+          `${extracted.code}: ${runtime.activeSource.logLabel}`,
         );
       }
     },
@@ -1348,6 +1357,7 @@ export function ReaderPage({
     setArchiveError(null);
     fallbackSeriesIdRef.current = null;
     setFallbackSeriesId(null);
+    isSecretVolumeRef.current = false;
     isShaderSheetOpenRef.current = false;
     setIsShaderSheetOpen(false);
     setShaderSaveStatus("idle");
@@ -1473,7 +1483,7 @@ export function ReaderPage({
         const extracted = extractReaderError(error);
         reportArchiveError(
           extracted,
-          `${extracted.code}: ${activeSource.displayLabel}`,
+          `${extracted.code}: ${activeSource.logLabel}`,
         );
       }
     };
@@ -1485,6 +1495,7 @@ export function ReaderPage({
         kind: "local-session",
         descriptor: buildLocalArchiveSource(activeSession),
         displayLabel: activeSession.fileName,
+        logLabel: activeSession.fileName,
       });
     } else {
       const targetVolumeId = volumeId!;
@@ -1518,15 +1529,24 @@ export function ReaderPage({
           if (!isPrevalidationActive()) {
             return;
           }
-          const enabledRootIds = new Set(
-            roots
-              .filter((root) => root.enabled === 1)
-              .map((root) => root.folderId),
+          const matchedRoot = roots.find(
+            (root) => root.folderId === volume.rootFolderId,
+          );
+          const isSecretVolume = matchedRoot?.isSecret === 1;
+          const isCurrentlySecretVisible =
+            useSecretModeStore.getState().isSecretVisible;
+          const visibleRootIds = resolveVisibleRootIds(
+            roots,
+            isCurrentlySecretVisible,
           );
           if (
             volume.isTrashed === 1 ||
-            !enabledRootIds.has(volume.rootFolderId)
+            !visibleRootIds.has(volume.rootFolderId)
           ) {
+            if (isSecretVolume && !isCurrentlySecretVisible) {
+              fallbackSeriesIdRef.current = null;
+              setFallbackSeriesId(null);
+            }
             reportArchiveError(
               {
                 code: "VOLUME_UNAVAILABLE",
@@ -1537,10 +1557,26 @@ export function ReaderPage({
             return;
           }
 
+          isSecretVolumeRef.current = isSecretVolume;
+
+          const evictIfSecretHidden = (): boolean => {
+            if (
+              !isSecretVolume ||
+              useSecretModeStore.getState().isSecretVisible
+            ) {
+              return false;
+            }
+            isClosingRef.current = true;
+            releaseResources();
+            useBookshelfUiStateStore.getState().returnToEntrance();
+            replace("/");
+            return true;
+          };
+
           const authSession =
             googleAuthBridge.getCachedSession() ??
             (await googleAuthBridge.getSession());
-          if (!isPrevalidationActive()) {
+          if (!isPrevalidationActive() || evictIfSecretHidden()) {
             return;
           }
           if (authSession === null) {
@@ -1559,7 +1595,7 @@ export function ReaderPage({
             volume.seriesId,
             isPrevalidationActive,
           );
-          if (!isPrevalidationActive()) {
+          if (!isPrevalidationActive() || evictIfSecretHidden()) {
             return;
           }
 
@@ -1571,6 +1607,7 @@ export function ReaderPage({
             descriptor: buildDriveArchiveSource(volume),
             seriesId: volume.seriesId,
             displayLabel: resolvedTitle,
+            logLabel: isSecretVolume ? `volumeId=${volume.id}` : resolvedTitle,
           });
         } catch (error) {
           if (!isPrevalidationActive()) {
@@ -1604,9 +1641,37 @@ export function ReaderPage({
     driveSyncRootsRepo,
     googleAuthBridge,
     loadPageWindow,
+    releaseResources,
     releaseRuntime,
     replace,
     reportArchiveError,
+  ]);
+
+  useEffect(() => {
+    if (initialSnapshot !== undefined) {
+      return;
+    }
+    const wasVisible = prevSecretVisibleRef.current;
+    prevSecretVisibleRef.current = isSecretVisible;
+    if (
+      !wasVisible ||
+      isSecretVisible ||
+      !isSecretVolumeRef.current ||
+      isClosingRef.current
+    ) {
+      return;
+    }
+    isClosingRef.current = true;
+    persistCurrentProgress();
+    releaseResources();
+    useBookshelfUiStateStore.getState().returnToEntrance();
+    replace("/");
+  }, [
+    initialSnapshot,
+    isSecretVisible,
+    persistCurrentProgress,
+    releaseResources,
+    replace,
   ]);
 
   useEffect(() => {

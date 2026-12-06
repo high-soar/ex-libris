@@ -60,6 +60,14 @@ import * as ReaderCanvasModule from "../../webgl/ReaderCanvas";
 import { L1PageCache } from "../../webgl/l1PageCache";
 import { DEFAULT_SHADER_CORRECTION_PARAMS } from "../../webgl/shaderParams";
 import type { ShaderCorrectionParams } from "../../webgl/types";
+import {
+  resetSecretModeState,
+  useSecretModeStore,
+} from "../../shared/bookshelf/secretModeStore";
+import {
+  resetBookshelfUiState,
+  useBookshelfUiStateStore,
+} from "../bookshelf/bookshelfUiStateStore";
 import * as ReaderErrorViewModule from "./ReaderErrorView";
 import * as ReaderHudOverlayModule from "./ReaderHudOverlay";
 import { ReaderPage, type ReaderPageProps } from "./ReaderPage";
@@ -296,6 +304,8 @@ describe("ReaderPage", () => {
   beforeEach(async () => {
     await resetTestDb();
     diagnosticLogger.clear();
+    resetSecretModeState();
+    resetBookshelfUiState();
     useLocalReaderSessionStore.setState({ session: null });
     window.history.replaceState(null, "", "/read/local");
     setWindowSize(1024, 768);
@@ -5696,5 +5706,468 @@ describe("ReaderPage", () => {
       await flushMicrotasks();
     });
     expect(errorViewSpy).not.toHaveBeenCalled();
+  });
+
+  it("シークレット表示OFF時のシークレット巻直アクセスはWorker未起動でVOLUME_UNAVAILABLE（戻り先/固定）を表示し、ON閲覧中の診断ログに作品名を露出せず、自動OFF時に進捗保存・全解放・L0退避すること (AC-RD-21)", async () => {
+    const secretRoot: DriveSyncRootRecord = {
+      folderId: "root-secret",
+      folderName: "SecretArchive",
+      displayName: "奥書庫",
+      iconPreset: "archive",
+      themePreset: "violet",
+      enabled: 1,
+      metadataFetchEnabled: 0,
+      isSecret: 1,
+      addedAt: 1,
+      updatedAt: 1,
+      deletedAt: null,
+    };
+    const secretVolume: VolumeRecord = {
+      id: "vol-secret-1",
+      seriesId: "series-secret-1",
+      volumeNumber: 1,
+      volumeLabel: "第1巻",
+      rawFileName: "秘密のタイトル_01.cbz",
+      driveFileId: "drive-secret-1",
+      parentFolderId: "root-secret",
+      rootFolderId: "root-secret",
+      fileSize: 2048,
+      md5Checksum: "md5-secret-1",
+      driveModifiedTime: 100,
+      coverBlob: null,
+      coverStatus: "pending",
+      coverCropMode: "auto",
+      coverPageIndex: 0,
+      coverUpdatedAt: null,
+      isTrashed: 0,
+      addedAt: 1,
+      updatedAt: 1,
+    };
+    const secretSeries: SeriesRecord = {
+      id: "series-secret-1",
+      title: "秘密のタイトル",
+      titleReading: "ひみつのたいとる",
+      authors: [],
+      publisher: "",
+      label: "",
+      tags: [],
+      synopsis: "",
+      publicationStatus: "unknown",
+      knownTotalVolumes: null,
+      externalIds: {},
+      metadataStatus: "pending",
+      sourceTitleKeys: ["秘密のタイトル"],
+      metadataLocked: false,
+      representativeVolumeId: "vol-secret-1",
+      readerPresetJson: null,
+      lastReadAt: null,
+      addedAt: 1,
+      updatedAt: 1,
+      deletedAt: null,
+    };
+    const authSession: GoogleAuthSession = {
+      accessToken: "token-secret",
+      expiresAt: Date.now() + 60_000,
+      email: "reader@example.com",
+    };
+
+    const createRouter = (): RouterContextValue => ({
+      currentPath: "/read/volume/vol-secret-1",
+      route: {
+        name: "reader-volume",
+        path: "/read/volume/vol-secret-1",
+        volumeId: "vol-secret-1",
+      },
+      readerOriginState: {
+        readerOrigin: null,
+        seriesId: null,
+        canGoBackFrom: null,
+      },
+      navigate: vi.fn(),
+      replace: vi.fn(),
+      back: vi.fn(),
+      exitReader: vi.fn(),
+      isBackBlocked: false,
+      setBackBlocked: vi.fn(),
+    });
+
+    // 1. OFF 時の直アクセス -> Worker 未起動で VOLUME_UNAVAILABLE、戻り先は "/" 固定（fallbackSeriesId = null）
+    const router1 = createRouter();
+    const createCoordinator1 = vi.fn();
+    const services1 = {
+      createCoordinatorSession: createCoordinator1,
+      zipIndexCacheRepo: createMockZipIndexCacheRepo(),
+      readingProgressRepo: createMockReadingProgressRepo(),
+      readerSettingsRepo: createMockReaderSettingsRepo(),
+      volumesRepo: { getById: vi.fn().mockResolvedValue(secretVolume) },
+      seriesRepo: {
+        getById: vi.fn().mockResolvedValue(secretSeries),
+        updateLastReadAt: vi.fn().mockResolvedValue(undefined),
+      },
+      driveSyncRootsRepo: {
+        listActive: vi.fn().mockResolvedValue([secretRoot]),
+      },
+      googleAuthBridge: {
+        getCachedSession: vi.fn().mockReturnValue(authSession),
+        getSession: vi.fn().mockResolvedValue(authSession),
+      },
+    } as unknown as ServiceContextValue;
+
+    const { unmount: unmount1 } = render(
+      <ServiceContext.Provider value={services1}>
+        <RouterContext.Provider value={router1}>
+          <ReaderPage />
+        </RouterContext.Provider>
+      </ServiceContext.Provider>,
+    );
+
+    await waitFor(() => expect(errorViewSpy).toHaveBeenCalled());
+    expect(getLatestErrorViewProps().errorCode).toBe("VOLUME_UNAVAILABLE");
+    expect(getLatestErrorViewProps().backLabel).toBe("ホームへ戻る");
+    expect(createCoordinator1).not.toHaveBeenCalled();
+
+    act(() => {
+      getLatestErrorViewProps().onBackToHome?.();
+    });
+    expect(router1.exitReader).toHaveBeenCalledWith(null);
+    unmount1();
+
+    // 2. ON 時にオープン失敗した場合も診断ログ詳細に作品タイトル・ファイル名を露出しない
+    diagnosticLogger.clear();
+    useSecretModeStore.getState().setSecretVisible(true);
+    const router2 = createRouter();
+    const failingSession = createMockCoordinatorSession({
+      openArchive: vi
+        .fn()
+        .mockRejectedValue(new ZipArchiveError("CORRUPT_ZIP", "破損")),
+    });
+    const services2 = {
+      ...services1,
+      createCoordinatorSession: vi.fn(() => failingSession.handle),
+    } as unknown as ServiceContextValue;
+
+    const { unmount: unmount2 } = render(
+      <ServiceContext.Provider value={services2}>
+        <RouterContext.Provider value={router2}>
+          <ReaderPage />
+        </RouterContext.Provider>
+      </ServiceContext.Provider>,
+    );
+
+    await waitFor(() =>
+      expect(getLatestErrorViewProps().errorCode).toBe("CORRUPT_ZIP"),
+    );
+    const errorEntries = diagnosticLogger.getEntries();
+    expect(errorEntries.some((e) => e.detail?.includes("秘密のタイトル"))).toBe(
+      false,
+    );
+    expect(
+      errorEntries.some((e) => e.detail?.includes("volumeId=vol-secret-1")),
+    ).toBe(true);
+    unmount2();
+
+    // 3. ON 閲覧中に自動 OFF 発火 -> 進捗フラッシュ保存・L1 bitmap.close・Coordinator 停止・L0 退避
+    useSecretModeStore.getState().setSecretVisible(true);
+    useBookshelfUiStateStore.getState().enterWing("root-secret");
+    const bitmap = createFakeBitmap();
+    const activeSession = createMockCoordinatorSession({
+      openArchive: vi.fn(async () => ({
+        pageCount: 5,
+        entries: [],
+        fromIndexCache: false,
+      })),
+      requestVisiblePages: vi.fn(
+        async (indices: readonly number[], _prefetch, epoch: number) =>
+          indices.map((i: number) =>
+            createReadyFrame(i, epoch, i === 0 ? bitmap : createFakeBitmap()),
+          ),
+      ),
+    });
+    const progressPut = vi.fn().mockResolvedValue(undefined);
+    const updateLastReadAt = vi.fn().mockResolvedValue(undefined);
+    const router3 = createRouter();
+    const services3 = {
+      ...services1,
+      createCoordinatorSession: vi.fn(() => activeSession.handle),
+      readingProgressRepo: createMockReadingProgressRepo({ put: progressPut }),
+      seriesRepo: {
+        getById: vi.fn().mockResolvedValue(secretSeries),
+        updateLastReadAt,
+      },
+    } as unknown as ServiceContextValue;
+
+    const { unmount: unmount3 } = render(
+      <ServiceContext.Provider value={services3}>
+        <RouterContext.Provider value={router3}>
+          <ReaderPage />
+        </RouterContext.Provider>
+      </ServiceContext.Provider>,
+    );
+
+    await waitFor(() =>
+      expect(getLatestCanvasProps().slots).toEqual([
+        expect.objectContaining({
+          frame: expect.objectContaining({ status: "ready", pageIndex: 0 }),
+        }),
+      ]),
+    );
+    progressPut.mockClear();
+    updateLastReadAt.mockClear();
+
+    act(() => {
+      useSecretModeStore.getState().hideSecretMode();
+    });
+
+    expect(progressPut).toHaveBeenCalledTimes(1);
+    expect(updateLastReadAt).toHaveBeenCalledTimes(1);
+    expect(bitmap.close).toHaveBeenCalledTimes(1);
+    expect(activeSession.api.closeArchive).toHaveBeenCalledTimes(1);
+    expect(activeSession.dispose).toHaveBeenCalledTimes(1);
+    expect(useBookshelfUiStateStore.getState().viewMode).toEqual({
+      kind: "entrance",
+    });
+    expect(router3.replace).toHaveBeenCalledWith("/");
+    unmount3();
+  });
+
+  it("シークレット巻のプリバリデーション待機中（getSession / readActiveSeriesSafely）に自動OFFが発火した場合はWorker未起動・タイトル未設定で/へ二重退避なく退避すること (AC-RD-21)", async () => {
+    const secretRoot: DriveSyncRootRecord = {
+      folderId: "root-secret",
+      folderName: "SecretArchive",
+      displayName: "奥書庫",
+      iconPreset: "archive",
+      themePreset: "violet",
+      enabled: 1,
+      metadataFetchEnabled: 0,
+      isSecret: 1,
+      addedAt: 1,
+      updatedAt: 1,
+      deletedAt: null,
+    };
+    const secretVolume: VolumeRecord = {
+      id: "vol-secret-race",
+      seriesId: "series-secret-race",
+      volumeNumber: 1,
+      volumeLabel: "第1巻",
+      rawFileName: "競合秘密_01.cbz",
+      driveFileId: "drive-secret-race",
+      parentFolderId: "root-secret",
+      rootFolderId: "root-secret",
+      fileSize: 2048,
+      md5Checksum: "md5-secret-race",
+      driveModifiedTime: 100,
+      coverBlob: null,
+      coverStatus: "pending",
+      coverCropMode: "auto",
+      coverPageIndex: 0,
+      coverUpdatedAt: null,
+      isTrashed: 0,
+      addedAt: 1,
+      updatedAt: 1,
+    };
+    const secretSeries: SeriesRecord = {
+      id: "series-secret-race",
+      title: "競合秘密タイトル",
+      titleReading: "きょうごうひみつたいとる",
+      authors: [],
+      publisher: "",
+      label: "",
+      tags: [],
+      synopsis: "",
+      publicationStatus: "unknown",
+      knownTotalVolumes: null,
+      externalIds: {},
+      metadataStatus: "pending",
+      sourceTitleKeys: ["競合秘密タイトル"],
+      metadataLocked: false,
+      representativeVolumeId: "vol-secret-race",
+      readerPresetJson: null,
+      lastReadAt: null,
+      addedAt: 1,
+      updatedAt: 1,
+      deletedAt: null,
+    };
+    const authSession: GoogleAuthSession = {
+      accessToken: "token-secret-race",
+      expiresAt: Date.now() + 60_000,
+      email: "reader@example.com",
+    };
+    const createRouter = (): RouterContextValue => ({
+      currentPath: "/read/volume/vol-secret-race",
+      route: {
+        name: "reader-volume",
+        path: "/read/volume/vol-secret-race",
+        volumeId: "vol-secret-race",
+      },
+      readerOriginState: {
+        readerOrigin: null,
+        seriesId: null,
+        canGoBackFrom: null,
+      },
+      navigate: vi.fn(),
+      replace: vi.fn(),
+      back: vi.fn(),
+      exitReader: vi.fn(),
+      isBackBlocked: false,
+      setBackBlocked: vi.fn(),
+    });
+
+    // 1. getSession() 待機中に effect フラッシュ付きで hideSecretMode() -> 即時退避し、後続解決でも Worker 未起動・二重退避なし
+    useSecretModeStore.getState().setSecretVisible(true);
+    useBookshelfUiStateStore.getState().enterWing("root-secret");
+    let resolveSession1!: (value: GoogleAuthSession | null) => void;
+    const getSession1 = vi.fn(
+      () =>
+        new Promise<GoogleAuthSession | null>((resolve) => {
+          resolveSession1 = resolve;
+        }),
+    );
+    const createCoordinator1 = vi.fn();
+    const seriesGetById1 = vi.fn().mockResolvedValue(secretSeries);
+    const router1 = createRouter();
+    const services1 = {
+      createCoordinatorSession: createCoordinator1,
+      zipIndexCacheRepo: createMockZipIndexCacheRepo(),
+      readingProgressRepo: createMockReadingProgressRepo(),
+      readerSettingsRepo: createMockReaderSettingsRepo(),
+      volumesRepo: { getById: vi.fn().mockResolvedValue(secretVolume) },
+      seriesRepo: {
+        getById: seriesGetById1,
+        updateLastReadAt: vi.fn().mockResolvedValue(undefined),
+      },
+      driveSyncRootsRepo: {
+        listActive: vi.fn().mockResolvedValue([secretRoot]),
+      },
+      googleAuthBridge: {
+        getCachedSession: vi.fn().mockReturnValue(null),
+        getSession: getSession1,
+      },
+    } as unknown as ServiceContextValue;
+
+    const { unmount: unmount1 } = render(
+      <ServiceContext.Provider value={services1}>
+        <RouterContext.Provider value={router1}>
+          <ReaderPage />
+        </RouterContext.Provider>
+      </ServiceContext.Provider>,
+    );
+
+    await waitFor(() => expect(getSession1).toHaveBeenCalledTimes(1));
+    act(() => {
+      useSecretModeStore.getState().hideSecretMode();
+    });
+    expect(router1.replace).toHaveBeenCalledTimes(1);
+    expect(router1.replace).toHaveBeenCalledWith("/");
+    expect(useBookshelfUiStateStore.getState().viewMode).toEqual({
+      kind: "entrance",
+    });
+
+    await act(async () => {
+      resolveSession1(authSession);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(seriesGetById1).not.toHaveBeenCalled();
+    expect(createCoordinator1).not.toHaveBeenCalled();
+    expect(router1.replace).toHaveBeenCalledTimes(1);
+    unmount1();
+
+    // 2. getSession() 解決と同一マイクロタスクで hideSecretMode()（effect 発火前）-> evictIfSecretHidden で退避し二重退避なし
+    useSecretModeStore.getState().setSecretVisible(true);
+    useBookshelfUiStateStore.getState().enterWing("root-secret");
+    let resolveSession2!: (value: GoogleAuthSession | null) => void;
+    const getSession2 = vi.fn(
+      () =>
+        new Promise<GoogleAuthSession | null>((resolve) => {
+          resolveSession2 = resolve;
+        }),
+    );
+    const createCoordinator2 = vi.fn();
+    const seriesGetById2 = vi.fn().mockResolvedValue(secretSeries);
+    const router2 = createRouter();
+    const services2 = {
+      ...services1,
+      createCoordinatorSession: createCoordinator2,
+      seriesRepo: {
+        getById: seriesGetById2,
+        updateLastReadAt: vi.fn().mockResolvedValue(undefined),
+      },
+      googleAuthBridge: {
+        getCachedSession: vi.fn().mockReturnValue(null),
+        getSession: getSession2,
+      },
+    } as unknown as ServiceContextValue;
+
+    const { unmount: unmount2 } = render(
+      <ServiceContext.Provider value={services2}>
+        <RouterContext.Provider value={router2}>
+          <ReaderPage />
+        </RouterContext.Provider>
+      </ServiceContext.Provider>,
+    );
+
+    await waitFor(() => expect(getSession2).toHaveBeenCalledTimes(1));
+    await act(async () => {
+      resolveSession2(authSession);
+      useSecretModeStore.getState().hideSecretMode();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(seriesGetById2).not.toHaveBeenCalled();
+    expect(createCoordinator2).not.toHaveBeenCalled();
+    expect(useBookshelfUiStateStore.getState().viewMode).toEqual({
+      kind: "entrance",
+    });
+    expect(router2.replace).toHaveBeenCalledTimes(1);
+    expect(router2.replace).toHaveBeenCalledWith("/");
+    unmount2();
+
+    // 3. readActiveSeriesSafely() 解決と同一マイクロタスクで hideSecretMode() -> タイトル未設定・Worker未起動で退避し二重退避なし
+    useSecretModeStore.getState().setSecretVisible(true);
+    useBookshelfUiStateStore.getState().enterWing("root-secret");
+    let resolveSeries3!: (value: SeriesRecord | null) => void;
+    const seriesGetById3 = vi.fn(
+      () =>
+        new Promise<SeriesRecord | null>((resolve) => {
+          resolveSeries3 = resolve;
+        }),
+    );
+    const createCoordinator3 = vi.fn();
+    const router3 = createRouter();
+    const services3 = {
+      ...services1,
+      createCoordinatorSession: createCoordinator3,
+      seriesRepo: {
+        getById: seriesGetById3,
+        updateLastReadAt: vi.fn().mockResolvedValue(undefined),
+      },
+      googleAuthBridge: {
+        getCachedSession: vi.fn().mockReturnValue(authSession),
+        getSession: vi.fn().mockResolvedValue(authSession),
+      },
+    } as unknown as ServiceContextValue;
+
+    const { unmount: unmount3 } = render(
+      <ServiceContext.Provider value={services3}>
+        <RouterContext.Provider value={router3}>
+          <ReaderPage />
+        </RouterContext.Provider>
+      </ServiceContext.Provider>,
+    );
+
+    await waitFor(() => expect(seriesGetById3).toHaveBeenCalledTimes(1));
+    await act(async () => {
+      resolveSeries3(secretSeries);
+      useSecretModeStore.getState().hideSecretMode();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(createCoordinator3).not.toHaveBeenCalled();
+    expect(useBookshelfUiStateStore.getState().viewMode).toEqual({
+      kind: "entrance",
+    });
+    expect(router3.replace).toHaveBeenCalledTimes(1);
+    expect(router3.replace).toHaveBeenCalledWith("/");
+    unmount3();
   });
 });

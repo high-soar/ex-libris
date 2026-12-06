@@ -43,6 +43,10 @@ import {
   resetDriveSyncState,
   useDriveSyncStateStore,
 } from "../../shared/sync/driveSyncStateStore";
+import {
+  resetSecretModeState,
+  useSecretModeStore,
+} from "../../shared/bookshelf/secretModeStore";
 import { INITIAL_METADATA_ENRICHMENT_SNAPSHOT } from "../../shared/sync/metadataEnrichmentStateStore";
 import * as ViewportObserverModule from "../../shared/ui/useViewportVolumeObserver";
 import type { CollectionsRepository } from "../../storage/repositories/collectionsRepository";
@@ -440,6 +444,7 @@ describe("SeriesDetailPage", () => {
     diagnosticLogger.clear();
     resetBookshelfUiState();
     resetDriveSyncState();
+    resetSecretModeState();
     headerSpy = vi
       .spyOn(SeriesDetailHeaderModule, "SeriesDetailHeader")
       .mockImplementation(() => null);
@@ -3253,5 +3258,203 @@ describe("SeriesDetailPage", () => {
       }),
       undefined,
     );
+  });
+
+  it("シークレット表示OFF時はシークレット専属シリーズへ直アクセスされるとEmptyStateを表示し、通常シリーズではシークレット専用手動棚を除外すること (AC-SD-20)", async () => {
+    const normalRoot = createRoot({ folderId: "root-normal", isSecret: 0 });
+    const secretRoot = createRoot({ folderId: "root-secret", isSecret: 1 });
+    const secretSeries = createSeries({ id: "series-secret", title: "秘密作" });
+    const secretVol = createVolume({
+      id: "vol-secret-1",
+      seriesId: "series-secret",
+      rootFolderId: "root-secret",
+    });
+
+    // 1. OFF 時にシークレット専属シリーズへ直アクセス -> SeriesDetailEmptyState
+    const servicesSecret = createMockServices({
+      driveSyncRootsRepo: {
+        listActive: vi.fn().mockResolvedValue([normalRoot, secretRoot]),
+        countEnabled: vi.fn().mockResolvedValue(2),
+        upsertRoot: vi.fn(),
+        updateWingSettings: vi.fn(),
+        setEnabled: vi.fn(),
+        setMetadataFetchEnabled: vi.fn(),
+        setSecret: vi.fn(),
+        removeRoot: vi.fn(),
+      },
+      seriesRepo: createMockSeriesRepository({
+        getById: vi.fn().mockResolvedValue(secretSeries),
+        listActive: vi.fn().mockResolvedValue([secretSeries]),
+      }),
+      volumesRepo: createMockVolumesRepository({
+        listBySeriesId: vi.fn().mockResolvedValue([secretVol]),
+      }),
+    });
+    const router = createMockRouter();
+
+    const { unmount } = render(
+      <ServiceContext.Provider value={servicesSecret}>
+        <RouterContext.Provider value={router}>
+          <SeriesDetailPage seriesId="series-secret" />
+        </RouterContext.Provider>
+      </ServiceContext.Provider>,
+    );
+
+    await waitFor(() => expect(emptyStateSpy).toHaveBeenCalled());
+    expect(summarySpy).not.toHaveBeenCalled();
+    unmount();
+
+    // 2. OFF 時に通常シリーズを開いた場合、シークレット専用手動棚は SeriesCollectionsModal から除外される
+    const normalSeries = createSeries({ id: "series-normal", title: "通常作" });
+    const normalVol = createVolume({
+      id: "vol-normal-1",
+      seriesId: "series-normal",
+      rootFolderId: "root-normal",
+    });
+    const normalManualCol: CollectionRecord = {
+      id: "col-normal",
+      name: "通常棚",
+      kind: "manual",
+      smartFilterJson: null,
+      sortOrder: 0,
+      createdAt: 1,
+      updatedAt: 1,
+      deletedAt: null,
+    };
+    const secretManualCol: CollectionRecord = {
+      id: "col-secret-only",
+      name: "秘密専用手動棚",
+      kind: "manual",
+      smartFilterJson: null,
+      sortOrder: 1,
+      createdAt: 2,
+      updatedAt: 2,
+      deletedAt: null,
+    };
+
+    const servicesNormal = createMockServices({
+      driveSyncRootsRepo: {
+        listActive: vi.fn().mockResolvedValue([normalRoot, secretRoot]),
+        countEnabled: vi.fn().mockResolvedValue(2),
+        upsertRoot: vi.fn(),
+        updateWingSettings: vi.fn(),
+        setEnabled: vi.fn(),
+        setMetadataFetchEnabled: vi.fn(),
+        setSecret: vi.fn(),
+        removeRoot: vi.fn(),
+      },
+      seriesRepo: createMockSeriesRepository({
+        getById: vi.fn().mockResolvedValue(normalSeries),
+        listActive: vi.fn().mockResolvedValue([normalSeries]),
+      }),
+      volumesRepo: createMockVolumesRepository({
+        listBySeriesId: vi.fn().mockResolvedValue([normalVol]),
+        listVisibleByEnabledRoots: vi.fn().mockResolvedValue([normalVol]),
+      }),
+      collectionsRepo: createMockCollectionsRepository({
+        listActiveCollections: vi
+          .fn()
+          .mockResolvedValue([normalManualCol, secretManualCol]),
+        listActiveMemberships: vi.fn().mockResolvedValue([
+          {
+            id: "col-normal:series-normal",
+            collectionId: "col-normal",
+            seriesId: "series-normal",
+            addedAt: 1,
+            updatedAt: 1,
+            deletedAt: null,
+          },
+          {
+            id: "col-secret-only:series-secret",
+            collectionId: "col-secret-only",
+            seriesId: "series-secret",
+            addedAt: 2,
+            updatedAt: 2,
+            deletedAt: null,
+          },
+        ]),
+        listCollectionIdsBySeriesId: vi.fn().mockResolvedValue(["col-normal"]),
+      }),
+    });
+
+    const { unmount: unmountNormal } = render(
+      <ServiceContext.Provider value={servicesNormal}>
+        <RouterContext.Provider value={router}>
+          <SeriesDetailPage seriesId="series-normal" />
+        </RouterContext.Provider>
+      </ServiceContext.Provider>,
+    );
+
+    await waitFor(() => expect(summarySpy).toHaveBeenCalled());
+    expect(
+      collectionsModalSpy.mock.calls
+        .at(-1)![0]
+        .manualCollections.map((c) => c.id),
+    ).toEqual(["col-normal"]);
+    unmountNormal();
+  });
+
+  it("シークレット専属シリーズ閲覧中にisSecretVisibleがtrue→falseへ切り替わった場合、モーダルと検索を閉じてL0エントランスへreplace退避すること (AC-SD-20)", async () => {
+    useSecretModeStore.getState().setSecretVisible(true);
+    useBookshelfUiStateStore.getState().enterWing("root-secret");
+
+    const secretRoot = createRoot({ folderId: "root-secret", isSecret: 1 });
+    const secretSeries = createSeries({ id: "series-secret", title: "秘密作" });
+    const secretVol = createVolume({
+      id: "vol-secret-1",
+      seriesId: "series-secret",
+      rootFolderId: "root-secret",
+    });
+
+    const services = createMockServices({
+      driveSyncRootsRepo: {
+        listActive: vi.fn().mockResolvedValue([secretRoot]),
+        countEnabled: vi.fn().mockResolvedValue(1),
+        upsertRoot: vi.fn(),
+        updateWingSettings: vi.fn(),
+        setEnabled: vi.fn(),
+        setMetadataFetchEnabled: vi.fn(),
+        setSecret: vi.fn(),
+        removeRoot: vi.fn(),
+      },
+      seriesRepo: createMockSeriesRepository({
+        getById: vi.fn().mockResolvedValue(secretSeries),
+        listActive: vi.fn().mockResolvedValue([secretSeries]),
+      }),
+      volumesRepo: createMockVolumesRepository({
+        listBySeriesId: vi.fn().mockResolvedValue([secretVol]),
+      }),
+    });
+    const router = createMockRouter();
+
+    const { unmount } = render(
+      <ServiceContext.Provider value={services}>
+        <RouterContext.Provider value={router}>
+          <SeriesDetailPage seriesId="series-secret" />
+        </RouterContext.Provider>
+      </ServiceContext.Provider>,
+    );
+
+    await waitFor(() => expect(summarySpy).toHaveBeenCalled());
+
+    // モーダルを開き検索実行中の状態で自動 OFF
+    act(() => {
+      summarySpy.mock.calls.at(-1)![0].onOpenMetadataSearch?.();
+    });
+    expect(searchModalSpy.mock.calls.at(-1)![0].isOpen).toBe(true);
+    act(() => {
+      searchModalSpy.mock.calls.at(-1)![0].onSearch();
+    });
+
+    act(() => {
+      useSecretModeStore.getState().hideSecretMode();
+    });
+
+    expect(router.replace).toHaveBeenCalledWith("/");
+    expect(useBookshelfUiStateStore.getState().viewMode).toEqual({
+      kind: "entrance",
+    });
+    expect(searchModalSpy.mock.calls.at(-1)![0].isOpen).toBe(false);
+    unmount();
   });
 });

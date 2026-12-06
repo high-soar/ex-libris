@@ -40,7 +40,12 @@ import { RouterProvider } from "../../shared/router/RouterProvider";
 import {
   INITIAL_COVER_EXTRACTION_SNAPSHOT,
   resetCoverExtractionState,
+  useCoverExtractionStateStore,
 } from "../../shared/sync/coverExtractionStateStore";
+import {
+  resetSecretModeState,
+  useSecretModeStore,
+} from "../../shared/bookshelf/secretModeStore";
 import { INITIAL_METADATA_ENRICHMENT_SNAPSHOT } from "../../shared/sync/metadataEnrichmentStateStore";
 import {
   resetDriveSyncState,
@@ -122,6 +127,7 @@ const {
   WithCollectionManagerOpen,
   WithBookPulloutPreview,
   WithWarpHighlight,
+  EntranceWithSecretModeOn,
 } = composeStories(stories);
 
 interface Deferred<T> {
@@ -558,6 +564,7 @@ describe("BookshelfPage", () => {
     resetBookshelfUiState();
     resetDriveSyncState();
     resetCoverExtractionState();
+    resetSecretModeState();
     window.history.replaceState(null, "", "/");
 
     headerSpy = vi
@@ -833,6 +840,8 @@ describe("BookshelfPage", () => {
       searchButtonRef: expect.any(Object),
       onOpenSettings: expect.any(Function),
       onSyncDrive: expect.any(Function),
+      canToggleSecretMode: false,
+      onToggleSecretMode: expect.any(Function),
     });
     expect(getLatestDriveBannerProps()).toEqual({
       state: { kind: "ready" },
@@ -3263,6 +3272,7 @@ describe("BookshelfPage", () => {
         resolvedName: "有効棚",
         iconPreset: "manga",
         themePreset: "amber",
+        isSecret: false,
       },
     ]);
     act(() => {
@@ -3276,6 +3286,7 @@ describe("BookshelfPage", () => {
         resolvedName: "有効棚",
         iconPreset: "manga",
         themePreset: "amber",
+        isSecret: false,
       },
     ]);
     unmount();
@@ -5777,6 +5788,444 @@ describe("BookshelfPage", () => {
     expect(buildWingStacksSpy).not.toHaveBeenCalled();
     expect(quickResumeSpy).not.toHaveBeenCalled();
     expect(wingGateItemsSpy).not.toHaveBeenCalled();
+
+    unmount();
+  });
+
+  it("EntranceWithSecretModeOnストーリーでシークレット表示中バナーと鍵付き館カードを描画すること (AC-BS-39)", () => {
+    render(<EntranceWithSecretModeOn />);
+
+    const banner = screen.getByTestId("secret-mode-banner");
+    expect(banner).toHaveTextContent("🔒 シークレット表示中");
+    expect(screen.getByTestId("secret-mode-hide-button")).toHaveTextContent(
+      "隠す",
+    );
+    expect(getLatestHeaderProps().canToggleSecretMode).toBe(true);
+    expect(
+      getLatestWingGateListProps().items.some(
+        (item) => item.folderId === "root-secret" && item.isSecret === true,
+      ),
+    ).toBe(true);
+  });
+
+  it("シークレット館OFF時は作品・館・シークレット専用棚名・表紙抽出件数を完全隔離し、ON切替で統合表示＋バナー表示、ON→OFFでモーダル閉鎖＆安全復帰すること (AC-BS-38, AC-BS-39, AC-BS-40)", async () => {
+    const scheduler = createMockCoverExtractionScheduler();
+    const normalRoot: DriveSyncRootRecord = {
+      folderId: "root-normal",
+      folderName: "Normal",
+      displayName: "通常館",
+      iconPreset: "manga",
+      themePreset: "amber",
+      enabled: 1,
+      metadataFetchEnabled: 1,
+      isSecret: 0,
+      addedAt: 1,
+      updatedAt: 1,
+      deletedAt: null,
+    };
+    const secretRoot: DriveSyncRootRecord = {
+      folderId: "root-secret",
+      folderName: "Secret",
+      displayName: "奥書庫",
+      iconPreset: "archive",
+      themePreset: "violet",
+      enabled: 1,
+      metadataFetchEnabled: 0,
+      isSecret: 1,
+      addedAt: 2,
+      updatedAt: 2,
+      deletedAt: null,
+    };
+    const normalSeries = createSampleSeriesRecord({
+      id: "series-normal",
+      title: "通常作品",
+      titleReading: "つうじょうさくひん",
+    });
+    const secretSeries = createSampleSeriesRecord({
+      id: "series-secret",
+      title: "秘密作品",
+      titleReading: "ひみつさくひん",
+    });
+    const normalVol = createSampleVolumeRecord({
+      id: "vol-normal-1",
+      seriesId: "series-normal",
+      rootFolderId: "root-normal",
+      coverStatus: "ready",
+    });
+    const secretVol = createSampleVolumeRecord({
+      id: "vol-secret-1",
+      seriesId: "series-secret",
+      rootFolderId: "root-secret",
+      coverStatus: "pending",
+    });
+    const allVolumes = [normalVol, secretVol];
+
+    const normalManualCol: CollectionRecord = {
+      id: "col-normal",
+      name: "通常お気に入り",
+      kind: "manual",
+      smartFilterJson: null,
+      sortOrder: 0,
+      createdAt: 1,
+      updatedAt: 1,
+      deletedAt: null,
+    };
+    const secretManualCol: CollectionRecord = {
+      id: "col-secret-manual",
+      name: "秘密専用手動棚",
+      kind: "manual",
+      smartFilterJson: null,
+      sortOrder: 1,
+      createdAt: 2,
+      updatedAt: 2,
+      deletedAt: null,
+    };
+    const secretSmartCol: CollectionRecord = {
+      id: "col-secret-smart",
+      name: "秘密専用スマート棚",
+      kind: "smart",
+      smartFilterJson: serializeSmartFilterJson({
+        query: "",
+        rootFolderId: "root-secret",
+        readStatus: "all",
+        tags: [],
+      }),
+      sortOrder: 2,
+      createdAt: 3,
+      updatedAt: 3,
+      deletedAt: null,
+    };
+    const memberships: SeriesCollectionRecord[] = [
+      {
+        id: "col-normal:series-normal",
+        collectionId: "col-normal",
+        seriesId: "series-normal",
+        addedAt: 1,
+        updatedAt: 1,
+        deletedAt: null,
+      },
+      {
+        id: "col-secret-manual:series-secret",
+        collectionId: "col-secret-manual",
+        seriesId: "series-secret",
+        addedAt: 2,
+        updatedAt: 2,
+        deletedAt: null,
+      },
+    ];
+
+    useCoverExtractionStateStore.setState({
+      phase: "running",
+      totalCount: 2,
+      readyCount: 1,
+      pendingCount: 1,
+      errorCount: 0,
+      activeVolumeId: "vol-secret-1",
+      pauseReasons: [],
+    });
+
+    const { unmount } = await renderAndFlush(
+      <TestServiceProvider
+        coverExtractionScheduler={scheduler}
+        driveSyncRootsRepo={createMockDriveSyncRootsRepo({
+          listActive: vi.fn(async () => [normalRoot, secretRoot]),
+        })}
+        seriesRepo={createMockSeriesRepo({
+          listActive: vi.fn(async () => [normalSeries, secretSeries]),
+        })}
+        volumesRepo={createMockVolumesRepo({
+          listVisibleByEnabledRoots: vi.fn(async (rootIds) =>
+            allVolumes.filter((v) => rootIds.has(v.rootFolderId)),
+          ),
+        })}
+        collectionsRepo={createMockCollectionsRepo({
+          listActiveCollections: vi.fn(async () => [
+            normalManualCol,
+            secretManualCol,
+            secretSmartCol,
+          ]),
+          listActiveMemberships: vi.fn(async () => memberships),
+        })}
+      >
+        <RouterProvider initialPath="/">
+          <BookshelfPage
+            initialDriveSetupState={{ kind: "ready" }}
+            initialRecentHistory={[]}
+          />
+        </RouterProvider>
+      </TestServiceProvider>,
+    );
+
+    // 1. 初期状態（OFF）: シークレット館・作品・専用棚名が完全除外、バナー非表示
+    expect(screen.queryByTestId("secret-mode-banner")).toBeNull();
+    expect(getLatestHeaderProps().canToggleSecretMode).toBe(true);
+    expect(
+      getLatestWingGateListProps().items.map((item) => item.folderId),
+    ).toEqual(["root-normal"]);
+    expect(
+      getLatestCollectionManagerProps().items.map((item) => item.collection.id),
+    ).toEqual(["col-normal"]);
+
+    // 通常館へ入館したとき、表紙抽出件数は通常館のみ（1/1 ready, pending=0, activeVolumeId=null）へ隔離される
+    act(() => {
+      getLatestWingGateListProps().onSelectWing("root-normal");
+    });
+    expect(getLatestWingStatusStripProps().coverExtractionState).toMatchObject({
+      phase: "idle",
+      totalCount: 1,
+      readyCount: 1,
+      pendingCount: 0,
+      errorCount: 0,
+      activeVolumeId: null,
+    });
+
+    // 通常館の表紙更新イベントは隔離集計にも反映され、シークレット巻のイベントや同ステータス重複は無視される
+    act(() => {
+      scheduler.emitVolumeUpdated({
+        volumeId: "vol-normal-1",
+        seriesId: "series-normal",
+        coverStatus: "ready",
+        coverBlob: null,
+        coverUpdatedAt: 98,
+      });
+      scheduler.emitVolumeUpdated({
+        volumeId: "vol-normal-1",
+        seriesId: "series-normal",
+        coverStatus: "pending",
+        coverBlob: null,
+        coverUpdatedAt: 99,
+      });
+      useCoverExtractionStateStore.setState({
+        phase: "running",
+        activeVolumeId: "vol-normal-1",
+      });
+    });
+    expect(getLatestWingStatusStripProps().coverExtractionState).toMatchObject({
+      phase: "running",
+      totalCount: 1,
+      readyCount: 0,
+      pendingCount: 1,
+      errorCount: 0,
+      activeVolumeId: "vol-normal-1",
+    });
+
+    act(() => {
+      scheduler.emitVolumeUpdated({
+        volumeId: "vol-normal-1",
+        seriesId: "series-normal",
+        coverStatus: "error",
+        coverBlob: null,
+        coverUpdatedAt: 100,
+      });
+      scheduler.emitVolumeUpdated({
+        volumeId: "vol-secret-1",
+        seriesId: "series-secret",
+        coverStatus: "error",
+        coverBlob: null,
+        coverUpdatedAt: 101,
+      });
+    });
+    expect(getLatestWingStatusStripProps().coverExtractionState).toMatchObject({
+      phase: "idle",
+      totalCount: 1,
+      readyCount: 0,
+      pendingCount: 0,
+      errorCount: 1,
+    });
+
+    // 2. ヘッダー長押しコールバックで ON 切替 -> バナー表示・シークレット館＆専用棚が統合表示
+    act(() => {
+      getLatestHeaderProps().onReturnToEntrance?.();
+    });
+    await act(async () => {
+      getLatestHeaderProps().onToggleSecretMode?.();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(screen.getByTestId("secret-mode-banner")).toBeInTheDocument();
+    expect(
+      getLatestWingGateListProps().items.map((item) => item.folderId),
+    ).toEqual(["root-normal", "root-secret"]);
+    expect(
+      getLatestCollectionManagerProps().items.map((item) => item.collection.id),
+    ).toEqual(["col-normal", "col-secret-manual", "col-secret-smart"]);
+
+    // シークレット館へ入館し、検索モーダルを開いた状態で「隠す」ボタン押下 -> モーダル閉鎖＆L0安全復帰
+    act(() => {
+      getLatestWingGateListProps().onSelectWing("root-secret");
+    });
+    act(() => {
+      getLatestHeaderProps().onOpenSearch?.();
+    });
+    expect(getLatestSearchModalProps().isOpen).toBe(true);
+
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("secret-mode-hide-button"));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(useSecretModeStore.getState().isSecretVisible).toBe(false);
+    expect(screen.queryByTestId("secret-mode-banner")).toBeNull();
+    expect(getLatestSearchModalProps().isOpen).toBe(false);
+    expect(screen.getByTestId("bookshelf-page")).toHaveAttribute(
+      "data-wing-mode",
+      "entrance",
+    );
+    expect(
+      getLatestWingGateListProps().items.map((item) => item.folderId),
+    ).toEqual(["root-normal"]);
+
+    // 3. ON 中に通常館滞在（シークレットフィルタなし）で OFF -> 通常館のまま維持
+    await act(async () => {
+      useSecretModeStore.getState().setSecretVisible(true);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    act(() => {
+      getLatestWingGateListProps().onSelectWing("root-normal");
+    });
+    await act(async () => {
+      useSecretModeStore.getState().hideSecretMode();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(screen.getByTestId("bookshelf-page")).toHaveAttribute(
+      "data-wing-mode",
+      "wing",
+    );
+
+    // 4. ON 中に all-filtered 表示で OFF -> L0 エントランスへ安全復帰
+    await act(async () => {
+      useSecretModeStore.getState().setSecretVisible(true);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    act(() => {
+      useBookshelfUiStateStore
+        .getState()
+        .enterAllFiltered(EMPTY_BOOKSHELF_FILTER_CRITERIA, false);
+    });
+    await act(async () => {
+      useSecretModeStore.getState().hideSecretMode();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(screen.getByTestId("bookshelf-page")).toHaveAttribute(
+      "data-wing-mode",
+      "entrance",
+    );
+
+    // 5. ON 中に appliedFilter にシークレット館指定がある状態で OFF -> L0 復帰＆フィルタ初期化
+    await act(async () => {
+      useSecretModeStore.getState().setSecretVisible(true);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    act(() => {
+      useBookshelfUiStateStore.getState().setAppliedFilter({
+        ...EMPTY_BOOKSHELF_FILTER_CRITERIA,
+        rootFolderId: "root-secret",
+      });
+    });
+    await act(async () => {
+      useSecretModeStore.getState().hideSecretMode();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(
+      useBookshelfUiStateStore.getState().appliedFilter.rootFolderId,
+    ).toBeNull();
+
+    // 6. ON 中に searchDraftFilter にシークレット館指定がある状態で OFF -> L0 復帰＆フィルタ初期化
+    await act(async () => {
+      useSecretModeStore.getState().setSecretVisible(true);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    act(() => {
+      useBookshelfUiStateStore.getState().setSearchDraftFilter(
+        {
+          ...EMPTY_BOOKSHELF_FILTER_CRITERIA,
+          rootFolderId: "root-secret",
+        },
+        { markEdited: true },
+      );
+    });
+    await act(async () => {
+      useSecretModeStore.getState().hideSecretMode();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(
+      useBookshelfUiStateStore.getState().searchDraftFilter.rootFolderId,
+    ).toBeNull();
+
+    unmount();
+  });
+
+  it("有効ルートがシークレット館のみかつOFF時はDriveSyncEmptyStateではなくLocalArchiveEmptyStateを表示して存在を推測させないこと (AC-BS-38)", async () => {
+    const secretRoot: DriveSyncRootRecord = {
+      folderId: "root-secret",
+      folderName: "SecretOnly",
+      displayName: "秘密館のみ",
+      iconPreset: "archive",
+      themePreset: "violet",
+      enabled: 1,
+      metadataFetchEnabled: 0,
+      isSecret: 1,
+      addedAt: 1,
+      updatedAt: 1,
+      deletedAt: null,
+    };
+    const secretSeries = createSampleSeriesRecord({
+      id: "series-secret",
+      title: "秘密作品",
+    });
+    const secretVol = createSampleVolumeRecord({
+      id: "vol-secret-1",
+      seriesId: "series-secret",
+      rootFolderId: "root-secret",
+    });
+
+    const { unmount } = await renderAndFlush(
+      <TestServiceProvider
+        driveSyncRootsRepo={createMockDriveSyncRootsRepo({
+          listActive: vi.fn(async () => [secretRoot]),
+        })}
+        seriesRepo={createMockSeriesRepo({
+          listActive: vi.fn(async () => [secretSeries]),
+        })}
+        volumesRepo={createMockVolumesRepo({
+          listVisibleByEnabledRoots: vi.fn(async (rootIds) =>
+            rootIds.has("root-secret") ? [secretVol] : [],
+          ),
+        })}
+      >
+        <RouterProvider initialPath="/">
+          <BookshelfPage
+            initialDriveSetupState={{ kind: "ready" }}
+            initialRecentHistory={[]}
+          />
+        </RouterProvider>
+      </TestServiceProvider>,
+    );
+
+    expect(driveEmptySpy).not.toHaveBeenCalled();
+    expect(emptyStateSpy).toHaveBeenCalled();
+    expect(screen.queryByTestId("secret-mode-banner")).toBeNull();
+    expect(getLatestHeaderProps().canSync).toBe(false);
+
+    // ON に切り替えるとシークレット館のエントランスが現れ同期ボタンも活性化する
+    await act(async () => {
+      getLatestHeaderProps().onToggleSecretMode?.();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(screen.getByTestId("secret-mode-banner")).toBeInTheDocument();
+    expect(getLatestHeaderProps().canSync).toBe(true);
+    expect(
+      getLatestWingGateListProps().items.map((item) => item.folderId),
+    ).toEqual(["root-secret"]);
 
     unmount();
   });

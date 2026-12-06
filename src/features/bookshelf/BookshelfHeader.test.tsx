@@ -1,9 +1,9 @@
 import { composeStories } from "@storybook/react";
-import { render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { APP_NAME } from "../../shared/constants/app";
-import { BookshelfHeader } from "./BookshelfHeader";
+import { BookshelfHeader, SECRET_LONG_PRESS_MS } from "./BookshelfHeader";
 import * as stories from "./BookshelfHeader.stories";
 
 const { Default, InWing, SearchFilterActive, SyncDisabled, Syncing } =
@@ -170,5 +170,177 @@ describe("BookshelfHeader", () => {
     expect(screen.getByTestId("header-settings-button")).toHaveClass(
       "touch-manipulation",
     );
+  });
+
+  it("canToggleSecretMode=trueのとき左側ブランド領域の800ms長押しでonToggleSecretModeを1回発火しcontextmenuを抑止すること (AC-BS-39)", () => {
+    vi.useFakeTimers();
+    const dispatchPointer = (
+      target: HTMLElement,
+      type: "pointerdown" | "pointermove",
+      clientX: number,
+      clientY: number,
+    ) => {
+      fireEvent(
+        target,
+        new MouseEvent(type, {
+          bubbles: true,
+          cancelable: true,
+          clientX,
+          clientY,
+        }),
+      );
+    };
+    try {
+      const onToggleSecretMode = vi.fn();
+      render(
+        <BookshelfHeader
+          canToggleSecretMode
+          onToggleSecretMode={onToggleSecretMode}
+        />,
+      );
+
+      const trigger = screen.getByTestId("header-brand-trigger");
+      expect(trigger).toHaveClass("select-none");
+
+      const contextMenuEvent = new MouseEvent("contextmenu", {
+        bubbles: true,
+        cancelable: true,
+      });
+      trigger.dispatchEvent(contextMenuEvent);
+      expect(contextMenuEvent.defaultPrevented).toBe(true);
+
+      dispatchPointer(trigger, "pointerdown", 20, 20);
+      // 10px以内の微移動はキャンセルされない
+      dispatchPointer(trigger, "pointermove", 25, 25);
+      act(() => {
+        vi.advanceTimersByTime(SECRET_LONG_PRESS_MS - 1);
+      });
+      expect(onToggleSecretMode).not.toHaveBeenCalled();
+
+      act(() => {
+        vi.advanceTimersByTime(1);
+      });
+      expect(onToggleSecretMode).toHaveBeenCalledTimes(1);
+
+      // 発火後のpointerMoveやpointerUpでエラーや二重発火が起きないこと
+      dispatchPointer(trigger, "pointermove", 100, 100);
+      fireEvent.pointerUp(trigger);
+      expect(onToggleSecretMode).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("10px超移動・pointerUp・pointerCancel・pointerLeave・アンマウント時に長押しタイマーがキャンセルされ、無効時やコールバック未指定時は無反応であること (AC-BS-39)", () => {
+    vi.useFakeTimers();
+    const dispatchPointer = (
+      target: HTMLElement,
+      type: "pointerdown" | "pointermove",
+      clientX: number,
+      clientY: number,
+    ) => {
+      fireEvent(
+        target,
+        new MouseEvent(type, {
+          bubbles: true,
+          cancelable: true,
+          clientX,
+          clientY,
+        }),
+      );
+    };
+    try {
+      const onToggleSecretMode = vi.fn();
+
+      // 1. canToggleSecretMode=false（既定）時は無反応かつcontextmenu未抑止
+      const { unmount: unmountDisabled } = render(
+        <BookshelfHeader
+          canToggleSecretMode={false}
+          onToggleSecretMode={onToggleSecretMode}
+        />,
+      );
+      const disabledTrigger = screen.getByTestId("header-brand-trigger");
+      const allowedContextMenu = new MouseEvent("contextmenu", {
+        bubbles: true,
+        cancelable: true,
+      });
+      disabledTrigger.dispatchEvent(allowedContextMenu);
+      expect(allowedContextMenu.defaultPrevented).toBe(false);
+      dispatchPointer(disabledTrigger, "pointerdown", 10, 10);
+      act(() => {
+        vi.advanceTimersByTime(SECRET_LONG_PRESS_MS + 100);
+      });
+      expect(onToggleSecretMode).not.toHaveBeenCalled();
+      unmountDisabled();
+
+      // 2. onToggleSecretMode未指定時も無反応
+      const { unmount: unmountNoCallback } = render(
+        <BookshelfHeader canToggleSecretMode />,
+      );
+      dispatchPointer(
+        screen.getByTestId("header-brand-trigger"),
+        "pointerdown",
+        10,
+        10,
+      );
+      act(() => {
+        vi.advanceTimersByTime(SECRET_LONG_PRESS_MS + 100);
+      });
+      unmountNoCallback();
+
+      // 3. 各種キャンセル経路
+      const { unmount } = render(
+        <BookshelfHeader
+          canToggleSecretMode
+          onToggleSecretMode={onToggleSecretMode}
+        />,
+      );
+      const trigger = screen.getByTestId("header-brand-trigger");
+
+      // 10px超移動
+      dispatchPointer(trigger, "pointerdown", 10, 10);
+      dispatchPointer(trigger, "pointermove", 25, 10);
+      act(() => {
+        vi.advanceTimersByTime(SECRET_LONG_PRESS_MS);
+      });
+      expect(onToggleSecretMode).not.toHaveBeenCalled();
+
+      // pointerUp
+      dispatchPointer(trigger, "pointerdown", 10, 10);
+      act(() => {
+        vi.advanceTimersByTime(400);
+      });
+      fireEvent.pointerUp(trigger);
+      act(() => {
+        vi.advanceTimersByTime(SECRET_LONG_PRESS_MS);
+      });
+      expect(onToggleSecretMode).not.toHaveBeenCalled();
+
+      // pointerCancel
+      dispatchPointer(trigger, "pointerdown", 10, 10);
+      fireEvent.pointerCancel(trigger);
+      act(() => {
+        vi.advanceTimersByTime(SECRET_LONG_PRESS_MS);
+      });
+      expect(onToggleSecretMode).not.toHaveBeenCalled();
+
+      // pointerLeave
+      dispatchPointer(trigger, "pointerdown", 10, 10);
+      fireEvent.pointerLeave(trigger);
+      act(() => {
+        vi.advanceTimersByTime(SECRET_LONG_PRESS_MS);
+      });
+      expect(onToggleSecretMode).not.toHaveBeenCalled();
+
+      // アンマウント時
+      dispatchPointer(trigger, "pointerdown", 10, 10);
+      unmount();
+      act(() => {
+        vi.advanceTimersByTime(SECRET_LONG_PRESS_MS);
+      });
+      expect(onToggleSecretMode).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

@@ -13,7 +13,7 @@ import {
 import * as CoverThumbnailModule from "../../shared/ui/CoverThumbnail";
 import * as stories from "./LibraryWingGateList.stories";
 
-const { MultipleWings, SingleWing } = composeStories(stories);
+const { MultipleWings, SingleWing, WithSecretWing } = composeStories(stories);
 
 describe("LibraryWingGateList", () => {
   let coverSpy: MockInstance<typeof CoverThumbnailModule.CoverThumbnail>;
@@ -105,5 +105,20 @@ describe("LibraryWingGateList", () => {
     await user.click(cards[1]!);
     expect(onSelectWing).toHaveBeenCalledTimes(1);
     expect(onSelectWing).toHaveBeenCalledWith("root-novel");
+  });
+
+  it("WithSecretWingストーリーでシークレット館カードにのみ控えめな鍵バッジを表示すること (AC-BS-39)", () => {
+    render(<WithSecretWing />);
+
+    const cards = screen.getAllByTestId("library-wing-gate-card");
+    expect(cards).toHaveLength(2);
+    expect(
+      cards[0]!.querySelector('[data-testid="library-wing-secret-badge"]'),
+    ).toBeNull();
+    const secretBadge = cards[1]!.querySelector(
+      '[data-testid="library-wing-secret-badge"]',
+    );
+    expect(secretBadge).not.toBeNull();
+    expect(secretBadge).toHaveTextContent("🔒 シークレット");
   });
 });

@@ -699,3 +699,35 @@ export const WithWarpHighlight: Story = {
     },
   },
 };
+
+/** シークレット館表示 ON 時の第0層「書庫エントランス」状態（バナー＋鍵バッジ付き館カード） */
+export const EntranceWithSecretModeOn: Story = {
+  name: "書庫エントランス（シークレット表示ON）",
+  args: {
+    initialSnapshot: {
+      driveSetupState: { kind: "ready" },
+      initialViewMode: { kind: "entrance" },
+      isSecretVisible: true,
+      hasSecretRoots: true,
+      seriesItems: SAMPLE_SERIES_ITEMS,
+      activeRoots: [
+        ...SAMPLE_ACTIVE_ROOTS,
+        {
+          folderId: "root-secret",
+          folderName: "Private_Archive",
+          displayName: "書庫奥室",
+          resolvedName: "書庫奥室",
+          iconPreset: "archive",
+          themePreset: "violet",
+          isSecret: true,
+        },
+      ],
+      collections: SAMPLE_COLLECTIONS,
+      memberships: SAMPLE_MEMBERSHIPS,
+      sortOrder: "lastReadDesc",
+      syncPhase: "completed",
+      lastSyncedAt: FIXED_SYNCED_AT,
+      recentHistory: [],
+    },
+  },
+};

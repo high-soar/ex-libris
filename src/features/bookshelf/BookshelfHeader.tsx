@@ -1,5 +1,16 @@
-import type { ReactNode, RefObject } from "react";
+import {
+  type MouseEvent,
+  type PointerEvent,
+  type ReactNode,
+  type RefObject,
+  useCallback,
+  useEffect,
+  useRef,
+} from "react";
 import { APP_NAME } from "../../shared/constants/app";
+
+export const SECRET_LONG_PRESS_MS = 800;
+const SECRET_LONG_PRESS_MOVE_TOLERANCE_PX = 10;
 
 export interface BookshelfHeaderProps {
   readonly showEntranceButton?: boolean;
@@ -12,6 +23,8 @@ export interface BookshelfHeaderProps {
   readonly hasActiveFilter?: boolean;
   readonly onOpenSearch?: () => void;
   readonly searchButtonRef?: RefObject<HTMLButtonElement | null>;
+  readonly canToggleSecretMode?: boolean;
+  readonly onToggleSecretMode?: () => void;
 }
 
 function SyncSpinner(): ReactNode {
@@ -69,8 +82,61 @@ export function BookshelfHeader({
   hasActiveFilter = false,
   onOpenSearch,
   searchButtonRef,
+  canToggleSecretMode = false,
+  onToggleSecretMode,
 }: BookshelfHeaderProps): ReactNode {
   const isSyncDisabled = !canSync || isSyncing;
+  const longPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const startPointRef = useRef<{ x: number; y: number } | null>(null);
+
+  const cancelLongPress = useCallback(() => {
+    if (longPressTimerRef.current !== null) {
+      clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
+    startPointRef.current = null;
+  }, []);
+
+  useEffect(() => cancelLongPress, [cancelLongPress]);
+
+  const handleBrandPointerDown = useCallback(
+    (event: PointerEvent<HTMLDivElement>) => {
+      if (!canToggleSecretMode || onToggleSecretMode === undefined) {
+        return;
+      }
+      cancelLongPress();
+      startPointRef.current = { x: event.clientX, y: event.clientY };
+      longPressTimerRef.current = setTimeout(() => {
+        longPressTimerRef.current = null;
+        startPointRef.current = null;
+        onToggleSecretMode();
+      }, SECRET_LONG_PRESS_MS);
+    },
+    [canToggleSecretMode, cancelLongPress, onToggleSecretMode],
+  );
+
+  const handleBrandPointerMove = useCallback(
+    (event: PointerEvent<HTMLDivElement>) => {
+      if (startPointRef.current === null) {
+        return;
+      }
+      const dx = event.clientX - startPointRef.current.x;
+      const dy = event.clientY - startPointRef.current.y;
+      if (Math.hypot(dx, dy) > SECRET_LONG_PRESS_MOVE_TOLERANCE_PX) {
+        cancelLongPress();
+      }
+    },
+    [cancelLongPress],
+  );
+
+  const handleBrandContextMenu = useCallback(
+    (event: MouseEvent<HTMLDivElement>) => {
+      if (canToggleSecretMode) {
+        event.preventDefault();
+      }
+    },
+    [canToggleSecretMode],
+  );
 
   return (
     <header
@@ -81,7 +147,16 @@ export function BookshelfHeader({
       }}
       className="bookshelf-header flex flex-nowrap items-center justify-between gap-2 border-b border-slate-800/80 bg-slate-950/90 px-3 backdrop-blur-sm sm:gap-4 sm:px-6"
     >
-      <div className="flex min-w-0 items-center gap-2 sm:gap-2.5">
+      <div
+        data-testid="header-brand-trigger"
+        className="flex min-w-0 select-none items-center gap-2 sm:gap-2.5"
+        onPointerDown={handleBrandPointerDown}
+        onPointerMove={handleBrandPointerMove}
+        onPointerUp={cancelLongPress}
+        onPointerCancel={cancelLongPress}
+        onPointerLeave={cancelLongPress}
+        onContextMenu={handleBrandContextMenu}
+      >
         <span
           aria-hidden="true"
           className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg border border-[#f6d59e]/75 text-xs font-extrabold tracking-tight text-[#161007] shadow-sm sm:h-7 sm:w-7"

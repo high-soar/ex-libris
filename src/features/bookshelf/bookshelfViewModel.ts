@@ -35,6 +35,7 @@ export interface BookshelfRootOption {
   readonly resolvedName: string;
   readonly iconPreset: WingIconPreset;
   readonly themePreset: WingThemePreset;
+  readonly isSecret?: boolean;
 }
 
 export interface BookshelfSeriesCardItem extends SearchableSeriesItem {
@@ -64,6 +65,7 @@ export interface LibraryWingGateItem {
   readonly resolvedName: string;
   readonly iconPreset: WingIconPreset;
   readonly themePreset: WingThemePreset;
+  readonly isSecret?: boolean;
   readonly seriesCount: number;
   readonly volumeCount: number;
   readonly previewVolumes: readonly VolumeRecord[];
@@ -364,6 +366,7 @@ export function buildLibraryWingGateItems(
       resolvedName: root.resolvedName,
       iconPreset: root.iconPreset,
       themePreset: root.themePreset,
+      isSecret: root.isSecret === true,
       seriesCount: wingSeries.length,
       volumeCount,
       previewVolumes,

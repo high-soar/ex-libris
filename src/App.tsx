@@ -18,6 +18,7 @@ import { SeriesDetailPage } from "./features/series-detail/SeriesDetailPage";
 import type { SeriesDetailPageInitialSnapshot } from "./features/series-detail/types";
 import { SettingsPage } from "./features/settings/SettingsPage";
 import type { SettingsPageInitialSnapshot } from "./features/settings/types";
+import { useSecretModeStore } from "./shared/bookshelf/secretModeStore";
 import { RouterProvider } from "./shared/router/RouterProvider";
 import { useRouter } from "./shared/router/routerContext";
 
@@ -89,6 +90,24 @@ function AppShell({
   useEffect(() => {
     diagnosticLogger.info("app", "ExLibris shell initialized");
   }, []);
+
+  useEffect(() => {
+    const unsubscribeAppState = appBridge.addAppStateChangeListener((event) => {
+      if (!event.isActive) {
+        useSecretModeStore.getState().hideSecretMode();
+      }
+    });
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === "hidden") {
+        useSecretModeStore.getState().hideSecretMode();
+      }
+    };
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    return () => {
+      unsubscribeAppState();
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+    };
+  }, [appBridge]);
 
   useEffect(() => {
     return appBridge.addBackButtonListener(() => {
