@@ -76,9 +76,6 @@ function resolveWingThemePreset(
   roots: readonly DriveSyncRootRecord[],
   representativeRootFolderId: string | null,
 ): WingThemePreset {
-  if (representativeRootFolderId === null) {
-    return DEFAULT_WING_THEME_PRESET;
-  }
   const matchedRoot = roots.find(
     (root) =>
       root.enabled === 1 && root.folderId === representativeRootFolderId,
@@ -289,8 +286,8 @@ export function SeriesDetailPage({
   isCollectionsModalOpenRef.current = isCollectionsModalOpen;
   const isAnyModalOpenRef = useRef<boolean>(isAnyModalOpen);
   isAnyModalOpenRef.current = isAnyModalOpen;
-  const editingCoverVolumeIdRef = useRef<string | null>(editingCoverVolumeId);
-  editingCoverVolumeIdRef.current = editingCoverVolumeId;
+  const editingCoverVolumeItemRef = useRef(editingCoverVolumeItem);
+  editingCoverVolumeItemRef.current = editingCoverVolumeItem;
   const isSearchingRef = useRef<boolean>(isSearching);
   isSearchingRef.current = isSearching;
   const isApplyingCandidateRef = useRef<boolean>(isApplyingCandidate);
@@ -786,18 +783,12 @@ export function SeriesDetailPage({
   const handleSaveVolumeCoverSettings = useCallback(
     async (input: VolumeCoverSettingsSubmitInput): Promise<void> => {
       const current = viewModelRef.current;
-      const targetVolumeId = editingCoverVolumeIdRef.current;
+      const targetItem = editingCoverVolumeItemRef.current;
       if (
         isSavingCoverSettingsRef.current ||
         current === null ||
-        targetVolumeId === null
+        targetItem === null
       ) {
-        return;
-      }
-      const targetItem = current.volumes.find(
-        (item) => item.volume.id === targetVolumeId,
-      );
-      if (targetItem === undefined) {
         return;
       }
       const targetVolume = targetItem.volume;

@@ -3146,4 +3146,108 @@ describe("SeriesDetailPage", () => {
       await Promise.resolve();
     });
   });
+
+  it("initialSnapshotのcoverSettingsModalStateでvolumeId省略・不一致およびenabledRootIds未解決時の保存を安全に処理する (AC-SD-06, AC-SD-17)", async () => {
+    const vol1 = createVolume({ id: "vol-1", coverStatus: "pending" });
+    const series = createSeries({ representativeVolumeId: "vol-1" });
+    const updateCoverSettings = vi
+      .fn<VolumesRepository["updateCoverSettings"]>()
+      .mockResolvedValue([vol1]);
+    const services = createMockServices({
+      volumesRepo: createMockVolumesRepository({ updateCoverSettings }),
+    });
+    const router = createMockRouter();
+
+    const snapshotViewModel = {
+      series,
+      representativeVolume: vol1,
+      volumeCount: 1,
+      completedCount: 0,
+      quickLaunch: {
+        volume: vol1,
+        kind: "start" as const,
+        bookshelfLabel: "第01巻から読む",
+        seriesDetailLabel: "第01巻から読む",
+      },
+      volumes: [
+        {
+          volume: vol1,
+          isOmnibus: false,
+          fileSizeLabel: "40.0 MB",
+          readStatus: "unread" as const,
+          progress: null,
+          progressPercent: null,
+        },
+      ],
+    };
+
+    // volumeId 省略時は representativeVolume.id にフォールバックし、enabledRootIds 未解決で保存できる
+    const { unmount } = render(
+      <ServiceContext.Provider value={services}>
+        <RouterContext.Provider value={router}>
+          <SeriesDetailPage
+            seriesId="series-1"
+            initialSnapshot={{
+              kind: "ready",
+              viewModel: snapshotViewModel,
+              coverSettingsModalState: {
+                isOpen: true,
+              },
+            }}
+          />
+        </RouterContext.Provider>
+      </ServiceContext.Provider>,
+    );
+    expect(coverSettingsModalSpy).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        isOpen: true,
+        volumeItem: expect.objectContaining({
+          volume: expect.objectContaining({ id: "vol-1" }),
+        }),
+      }),
+      undefined,
+    );
+    await act(async () => {
+      await coverSettingsModalSpy.mock.calls.at(-1)![0].onSubmit({
+        coverCropMode: "auto",
+        coverPageIndex: 0,
+        applyToSeries: false,
+        setAsRepresentative: true,
+      });
+    });
+    expect(updateCoverSettings).toHaveBeenCalledWith({
+      volumeId: "vol-1",
+      coverCropMode: "auto",
+      coverPageIndex: 0,
+      applyToSeries: false,
+    });
+    unmount();
+
+    // 不一致 volumeId の snapshot はモーダル非表示として安全に扱う
+    coverSettingsModalSpy.mockClear();
+    render(
+      <ServiceContext.Provider value={services}>
+        <RouterContext.Provider value={router}>
+          <SeriesDetailPage
+            seriesId="series-1"
+            initialSnapshot={{
+              kind: "ready",
+              viewModel: snapshotViewModel,
+              coverSettingsModalState: {
+                isOpen: true,
+                volumeId: "missing-vol",
+              },
+            }}
+          />
+        </RouterContext.Provider>
+      </ServiceContext.Provider>,
+    );
+    expect(coverSettingsModalSpy).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        isOpen: false,
+        volumeItem: null,
+      }),
+      undefined,
+    );
+  });
 });
