@@ -366,6 +366,7 @@ export function buildLibraryWingGateItems(
       resolvedName: root.resolvedName,
       iconPreset: root.iconPreset,
       themePreset: root.themePreset,
+      isSecret: root.isSecret === true,
       seriesCount: wingSeries.length,
       volumeCount,
       previewVolumes,

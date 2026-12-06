@@ -106,6 +106,14 @@ export function LibraryWingGateList({
                     >
                       {iconMeta.plateLabel}
                     </span>
+                    {item.isSecret === true && (
+                      <span
+                        data-testid="library-wing-secret-badge"
+                        className="rounded border border-violet-400/40 bg-violet-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-violet-200"
+                      >
+                        🔒 シークレット
+                      </span>
+                    )}
                     <span className="font-mono text-[10px] text-slate-400">
                       {item.seriesCount} 作品 / {item.volumeCount} 冊
                     </span>
