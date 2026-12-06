@@ -12,10 +12,10 @@
 docs/
 ├── index.md                           # [OKF 予約名] ドキュメント全体目次・OKF 知識バンドル規約（本ファイル）
 ├── guidelines/                        # 【柱1：人間・AI共通の開発規約・基準の正本】
-│   ├── workflow.md                    # 開発プロセス標準（マイクロWF、正本＋差分仕様の2層管理、Task Completion Gate 7条件、ミニMilestone運用）
+│   ├── workflow.md                    # 開発プロセス標準（マイクロWF、Step 2 高リスク判定、重要度トリアージ付きGate 7条件、軽量Milestone振り返り）
 │   ├── testing.md                     # テスト・実装規律の正本（TDD、4層責務境界、1対1 Story/UT、親子分離、VRT、C0/C1 100%、バグ記録・原因D設計同期）
-│   └── review-comment-format.md       # レビューコメント記述基準（[P0]〜[P3] ＋ 4要素フォーマット、横断レビュー集約形式）
-├── specs/                             # 【柱2：製品仕様・設計（App全体正本 ＋ 差分仕様の2層構成）】
+│   └── review-comment-format.md       # レビューコメント記述基準（[P0]〜[P3] トリアージ ＋ 4要素フォーマット、横断レビュー集約形式）
+├── specs/                             # 【柱2：製品仕様・設計（App全体正本の直接更新を基本とする）】
 │   ├── requirements.md                # [App全体正本] 全体要件定義・機能一覧・ミニMilestoneロードマップ
 │   ├── architecture.md                # [App全体正本] 4層＋マルチスレッドアーキテクチャと共通インターフェース契約
 │   ├── db-schema.md                   # [App全体正本] Dexie.js（IndexedDB）主要テーブル・インデックス定義の正本
@@ -23,12 +23,11 @@ docs/
 │   ├── features/                      # [App全体正本] 画面・機能別の現在仕様書（AC一覧・コンポーネント構成・テスト責務）
 │   ├── engine/                        # [App全体正本] ZIP/ZIP64パーサー・Coordinator/Decode Worker・L1/L2キャッシュ・表紙WebP抽出・WebGL2描画仕様書
 │   ├── providers/                     # [App全体正本] Google Drive同期・ファイル名パーサー・公開書誌API（NDL/GoogleBooks/AniList、楽天ブックスは v1.1+ 任意拡張）仕様書
-│   └── changes/                       # [差分仕様 (Delta Specs)] 要望（親Issue）ごとの設計差分・テスト計画・Sub-issue分割
-│       └── archive/                   # 完了済みの差分仕様アーカイブ（親Issueクローズ時に git mv で移動）
-└── quality/                           # 【柱3：品質分析・バグ記録・申し送り管理】
-    ├── bug-and-handover-log.md        # バグ記録票（製品/支援分離、原因5分類 L/S/D/B/A）＆ 申し送り事項（HO-xx）追跡シート
-    ├── archive/                       # 完了した各マイルストーンのバグ記録・解決済み申し送りアーカイブ（Step 3 で移動）
-    └── reports/                       # ミニリリース Milestone ごとの品質分析・改善（Kaizen）レポート格納先
+│   └── changes/                       # [任意：超大規模機能のみ] 差分仕様（Delta Specs）格納先および過去アーカイブ（archive/）
+└── quality/                           # 【柱3：実バグ記録・申し送り管理・過去レポート資産】
+    ├── bug-and-handover-log.md        # 実バグ記録（製品コードの[P0]/[P1]・CI/実機不具合）＆ 申し送り事項（HO-xx）追跡シート
+    ├── archive/                       # 過去マイルストーンのバグ記録アーカイブ（履歴資産）
+    └── reports/                       # 過去マイルストーンの品質分析レポート（履歴資産）
 ```
 
 ---
@@ -42,33 +41,14 @@ docs/
 
 ---
 
-## 3. `docs/specs/` の 2 層管理ルール（App 全体正本 ＋ 差分仕様）
+## 3. `docs/specs/` の管理ルール（App 全体正本の直接更新）
 
-Phase 4 以降のイテレーティブ開発では、**「① App 全体の現在仕様（正本：Canonical Specs）」** と **「② 今回の要望 Issue で何を変えるか（差分仕様：Delta Specs）」** の 2 つの観点を明確に分けて管理します。
+Phase 4 以降のイテレーティブ開発では、二重管理と事務オーバーヘッドを避けるため、**App 全体正本（`docs/specs/*.md`, `features/*.md`, `engine/*.md`, `providers/*.md`）を単独の設計 PR（Step 2）で直接更新する 1 層運用を基本** とします。
 
-```mermaid
-flowchart LR
-    subgraph Step2 ["1. 設計 PR（要望着手時）"]
-        Delta["<b>差分仕様を作成</b><br><code>docs/specs/changes/issue-XX-slug.md</code><br>・変更背景と差分要件<br>・テスト計画とSub-issue分割"]
-        Canon["<b>App全体正本を同時更新</b><br><code>docs/specs/*.md</code>, <code>features/*.md</code>, <code>engine/*.md</code> 等<br>・常に最新の全体仕様へ反映"]
-        Delta <-->|"同一設計PR内でセット更新"| Canon
-    end
-
-    subgraph Step3 ["2. MK / IT 実装期間中"]
-        Impl["TDD実装・単体テスト・VRT・IT<br>※原因D発覚時は差分仕様と全体正本の両方を同期修正"]
-    end
-
-    subgraph Step4 ["3. 親 Issue 完了時（最終 PR）"]
-        Archive["<b>完了済みアーカイブへ移動</b><br><code>docs/specs/changes/archive/issue-XX-slug.md</code><br>（<code>changes/</code> 直下は進行中のみに保つ）"]
-    end
-
-    Step2 --> Step3 --> Step4
-```
-
-| 区分                                     | 配置先                                                                                                     | 役割・記載内容                                                                                                                                                                                                                                                | ライフサイクル                                                                                                     |
-| :--------------------------------------- | :--------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | :----------------------------------------------------------------------------------------------------------------- |
-| **App 全体正本**<br>（Canonical Specs）  | `docs/specs/*.md`<br>`docs/specs/features/*.md`<br>`docs/specs/engine/*.md`<br>`docs/specs/providers/*.md` | **「今この瞬間のアプリ全体の仕様」** を表す唯一の正本。<br>タスク分割や一時的な移行手順は書かず、恒久的な仕様（要件、4層＋Worker契約、Dexie定義、画面遷移、各機能・エンジンの `AC-xx` と構成）のみを記載する。                                                | Phase 2 で初期骨格を作成し、Phase 4 以降の各設計 PR で常に最新状態へ更新し続ける。                                 |
-| **差分仕様**<br>（Delta / Change Specs） | `docs/specs/changes/issue-XX-<slug>.md`<br>（完了後: `changes/archive/`）                                  | **「特定の要望 Issue（`#XX`）で何をどう追加・変更するか」** を定義する設計計画書。<br>変更背景、影響する全体正本ファイル一覧、追加・変更・廃止する仕様の差分、UT/VRT/IT テスト観点、Sub-issue 分割計画、申し送り（`HO-xx`）・Android 実機検証計画を記載する。 | 要望 Issue の設計 PR で `changes/` 直下に作成し、親 Issue 完了時（最終 PR）に **`changes/archive/` へ移動** する。 |
+| 区分                                    | 配置先                                                                                                     | 役割・記載内容                                                                                                                                                       | ライフサイクル                                                                                 |
+| :-------------------------------------- | :--------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :--------------------------------------------------------------------------------------------- |
+| **App 全体正本**<br>（Canonical Specs） | `docs/specs/*.md`<br>`docs/specs/features/*.md`<br>`docs/specs/engine/*.md`<br>`docs/specs/providers/*.md` | **「今この瞬間のアプリ全体の仕様」** を表す唯一の正本。<br>恒久的な仕様（要件、4層＋Worker契約、Dexie定義、画面遷移、各機能・エンジンの `AC-xx` と構成）を記載する。 | Step 2 の単独設計 PR（`docs(specs): ...`）で常に最新状態へ直接更新する（`status: Approved`）。 |
+| **差分メモ / 計画**<br>（Issue / PR）   | 親 Issue 本文 / 設計 PR 本文<br>（超大規模機能のみ `docs/specs/changes/issue-XX-<slug>.md` を任意作成可）  | 今回の要望の変更背景、影響範囲、テスト計画、Sub-issue 分割、申し送り（`HO-xx`）・Android 実機検証計画を記載する。                                                    | 親 Issue / PR 上で管理する（`changes/` を任意作成した場合のみ完了時に `archive/` へ移動）。    |
 
 ---
 

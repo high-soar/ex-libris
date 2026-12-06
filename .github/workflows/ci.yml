@@ -11,8 +11,62 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
+  detect-changes:
+    name: Detect Changed Paths
+    runs-on: ubuntu-latest
+    outputs:
+      has_code: ${{ steps.filter.outputs.has_code }}
+
+    steps:
+      - name: Checkout code
+        if: github.event_name == 'pull_request'
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Classify changed files
+        id: filter
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if [ "${EVENT_NAME}" != "pull_request" ]; then
+            echo "Push event on main: running full CI suite."
+            echo "has_code=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          CHANGED_FILES="$(git -c core.quotepath=false diff --name-only "${BASE_SHA}...${HEAD_SHA}" || true)"
+
+          if [ -z "${CHANGED_FILES}" ]; then
+            echo "Could not determine changed files; defaulting to full CI suite."
+            echo "has_code=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          echo "Changed files:"
+          printf '%s\n' "${CHANGED_FILES}"
+
+          grep_status=0
+          NON_DOCS="$(printf '%s\n' "${CHANGED_FILES}" | grep -Ev '^(docs/|AGENTS\.md$|README\.md$|\.agents/agents/|\.agents/skills/[^/]+/SKILL\.md$|\.github/ISSUE_TEMPLATE/|\.github/pull_request_template\.md$)')" || grep_status=$?
+          if [ "${grep_status}" -gt 1 ]; then
+            echo "grep failed with exit code ${grep_status}; defaulting to full CI suite (fail-closed)."
+            echo "has_code=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ -n "${NON_DOCS}" ]; then
+            echo "Code/config changes detected; running full CI suite:"
+            printf '%s\n' "${NON_DOCS}"
+            echo "has_code=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Docs/agent-markdown-only PR detected; skipping VRT/E2E/Android/unit-coverage."
+            echo "has_code=false" >> "$GITHUB_OUTPUT"
+          fi
+
   lint-and-unit:
     name: Static Checks & Unit Tests
+    needs: [detect-changes]
     runs-on: ubuntu-latest
 
     steps:
@@ -35,16 +89,21 @@ jobs:
         run: npm run format:check
 
       - name: ESLint static analysis
+        if: needs.detect-changes.outputs.has_code != 'false'
         run: npm run lint
 
       - name: TypeScript type check
+        if: needs.detect-changes.outputs.has_code != 'false'
         run: npm run typecheck
 
       - name: Vitest unit tests & coverage (100% threshold)
+        if: needs.detect-changes.outputs.has_code != 'false'
         run: npm run test:coverage
 
   vrt-and-e2e:
     name: VRT, WebGL2 E2E & Build (Debian 12 Parity)
+    needs: [detect-changes]
+    if: needs.detect-changes.outputs.has_code != 'false'
     runs-on: ubuntu-latest
     container:
       image: node:24-bookworm
@@ -106,6 +165,8 @@ jobs:
 
   android-compile:
     name: Android Java Compilation
+    needs: [detect-changes]
+    if: needs.detect-changes.outputs.has_code != 'false'
     runs-on: ubuntu-latest
 
     steps:
@@ -228,19 +289,37 @@ jobs:
 
   quality-gate:
     name: Lint, Test & Quality Gates
-    needs: [lint-and-unit, vrt-and-e2e, android-compile]
+    needs: [detect-changes, lint-and-unit, vrt-and-e2e, android-compile]
     runs-on: ubuntu-latest
     if: always()
 
     steps:
       - name: Verify all quality gates passed
         env:
+          DETECT_RESULT: ${{ needs.detect-changes.result }}
+          HAS_CODE: ${{ needs.detect-changes.outputs.has_code }}
           LINT_UNIT_RESULT: ${{ needs.lint-and-unit.result }}
           VRT_E2E_RESULT: ${{ needs.vrt-and-e2e.result }}
           ANDROID_COMPILE_RESULT: ${{ needs.android-compile.result }}
         run: |
-          if [ "${LINT_UNIT_RESULT}" != "success" ] || [ "${VRT_E2E_RESULT}" != "success" ] || [ "${ANDROID_COMPILE_RESULT}" != "success" ]; then
-            echo "Quality Gate Failed: lint-and-unit=${LINT_UNIT_RESULT}, vrt-and-e2e=${VRT_E2E_RESULT}, android-compile=${ANDROID_COMPILE_RESULT}"
+          if [ "${DETECT_RESULT}" != "success" ] || [ "${LINT_UNIT_RESULT}" != "success" ]; then
+            echo "Quality Gate Failed: detect-changes=${DETECT_RESULT}, lint-and-unit=${LINT_UNIT_RESULT}"
+            exit 1
+          fi
+          if [ "${HAS_CODE}" = "false" ]; then
+            if [ "${VRT_E2E_RESULT}" != "skipped" ] && [ "${VRT_E2E_RESULT}" != "success" ]; then
+              echo "Quality Gate Failed (docs-only): vrt-and-e2e=${VRT_E2E_RESULT}"
+              exit 1
+            fi
+            if [ "${ANDROID_COMPILE_RESULT}" != "skipped" ] && [ "${ANDROID_COMPILE_RESULT}" != "success" ]; then
+              echo "Quality Gate Failed (docs-only): android-compile=${ANDROID_COMPILE_RESULT}"
+              exit 1
+            fi
+            echo "All docs-only quality gate checks passed successfully."
+            exit 0
+          fi
+          if [ "${VRT_E2E_RESULT}" != "success" ] || [ "${ANDROID_COMPILE_RESULT}" != "success" ]; then
+            echo "Quality Gate Failed: vrt-and-e2e=${VRT_E2E_RESULT}, android-compile=${ANDROID_COMPILE_RESULT}"
             exit 1
           fi
           echo "All quality gate checks passed successfully."

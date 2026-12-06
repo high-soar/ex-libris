@@ -3,7 +3,7 @@ type: guideline
 title: "レビューコメント記述仕様（SSOT）"
 description: "PRレビューおよびMilestone横断レビューにおける重要度（P0〜P3）、4要素フォーマット、およびマルチモデル並行起動時の指摘ID採番規則の正本。"
 status: "Approved"
-updated: "2026-11-18"
+updated: "2026-12-06"
 tags: [review, pr-reviewer, phase-final-reviewer, severity]
 related_specs:
   - docs/index.md
@@ -64,11 +64,17 @@ related_tests: []
   - **実行した検証**: `npm run lint:okf`, `npm run typecheck`, `npm run lint`, `npm run test:coverage`, `npm run test:vrt` 等
   - **判定**: Actionable な指摘事項はありません。
   ```
-- **スレッド返信と Resolve**: 実装者は各スレッドに修正コミット SHA（原因 `D` は設計同期 SHA 併記）を返信し、`pr-reviewer` が検証済みのスレッドのみを Resolve します。`pr-reviewer` 自身は PR の Approve や Merge、Issue クローズを行いません。
+- **スレッド返信と重要度に応じた収束（トリアージ制）**:
+  - **`[P0]` / `[P1]` 指摘あり**: 実装者は修正コミット SHA（原因 `D` は設計同期含む）と検証結果を返信し、`pr-reviewer` が **修正差分＋指摘箇所のみに限定した Round 2+ 再レビュー** で解消確認（Resolved）を投稿する。
+  - **`[P2]` のみ**: 実装者が修正コミット＋CI PASS＋修正サマリーを PR に返信すれば **Round 2 再レビュー省略可（Gate 6 PASS）** とする（大規模な構造・設計変更を伴う `[P2]` のみ再レビューを実施）。
+  - **`[P3]` のみ**: **修正任意（マージブロッカーにしない）＆ Round 2 不要**。
+  - `pr-reviewer` 自身は PR の Approve や Merge、Issue クローズを行わない。
 
 ---
 
 ## 5. 節目横断レビュー（Phase / ミニMilestone 完了レビュー）の集約形式
+
+横断レビューは **製品コードの実バグ・メモリ/UX リスク・IT 回帰（`[P0]`/`[P1]` および実害のある `[P2]`）** に集中し、ドキュメントの軽微な表記揺れ等の支援指摘は対象外とします。
 
 ### 5.1 指摘 ID（Finding ID）の採番ルール（ラウンドプレフィックス方式）
 

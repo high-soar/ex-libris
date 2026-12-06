@@ -3,7 +3,7 @@ type: guideline
 title: "テスト・実装規律の正本（SSOT）"
 description: "ExLibrisの4層テスト体系（Streaming Engine / Metadata Provider / Dexie Storage / WebGL2 Viewer & Bridge）、TDDコミット規約、1対1 Story/UT、親子分離、C0/C1 100%、VRT、およびKaizen再発防止ルールの正本。"
 status: "Approved"
-updated: "2026-12-04"
+updated: "2026-12-06"
 tags:
   [
     testing,
@@ -202,11 +202,10 @@ flowchart TB
 
 ## 6. バグ記録と原因分類 `D`（設計不備）の即時同期ルール
 
-TDD 初回 Red 以降（Green/Refactor、VRT/IT、独立 AI レビュー、横断レビュー、実機確認）で検出された不備は、[docs/quality/bug-and-handover-log.md](../quality/bug-and-handover-log.md)（Step 2 設計 PR レビュー指摘を含む）および PR 本文に記録します。
+TDD 初回 Red 以降（Green/Refactor、VRT/IT、独立 AI レビュー、横断レビュー、実機確認）で検出された **製品コードの実バグ（`[P0]`/`[P1]` 指摘、CI/IT 失敗、実機不具合）** および **後続への申し送り事項（`HO-xx`）** は、[docs/quality/bug-and-handover-log.md](../quality/bug-and-handover-log.md) に記録します。
 
-- **成果物区分**: `製品コード`（`src/` 配下の本番コード） / `支援成果物`（テスト、Storybook、フィクスチャ、モック、設計書単体記述、CI/設定）
-- **原因 5 分類と判定基準**: `L` (Logic) / `S` (State) / `D` (Design) / `B` (Boundary) / `A` (Async)
-  - 主要導線・操作方向の IT シナリオ網羅漏れ、仕様間・ドキュメント間の記載漏れ、および契約未整備は `B`（境界値）ではなく **`D`（Design: 設計・検証観点考慮漏れ）** に分類する（`B` は 0 件・サイズ上限・JSDOM/Node ESM/DPR 等の技術的・環境的境界値に限定する）。
-- **原因分類 `D` の設計書即時同期とコミット記録規約**:
-  - 原因が `D` の場合、必ず同一 PR 内で `docs/specs/`（App 全体正本＋進行中の差分仕様）を同時修正し、コード修正コミットと設計同期コミットの双方を台帳へ明記する（Markdown 表セル内ではパイプ記号を使用せず `/` 区切り等を用いること）。
-  - PR を `--squash --delete-branch` でマージした後は、消滅するトピックブランチ上の個別コミット SHA 単体ではなく、**`main` ブランチ上に実在する squash コミット SHA および PR 番号を主表記として記録**（必要に応じて PR 内コミット SHA を括弧で併記）し、後続 PR や台帳整理時に必ず整合させる。特に Step 2 設計 PR や Step 4 IT PR 自体のマージ前に台帳へ記入した行（およびアーカイブ移動した差分仕様パス）は、直後の後続 PR または Milestone Step 2 / Step 3 にて `PR #XX @ <main-squash-sha>` および `docs/specs/changes/archive/...` へ必ず正規化する（`R1-05`）。
+- **記録対象外（ノイズ削減）**: PR 内で即修正した軽微指摘（`[P2]` 軽微・`[P3]`・テスト名の表記揺れ・ドキュメント誤記のみ等）は台帳への記入を省略してよい。また、PR マージ後の `main` squash SHA への事後正規化作業も不要とする。
+- **成果物区分**: `製品コード`（`src/` 配下の本番コード） / `支援成果物`（IT テスト不備・CI 設定不備など再発防止価値があるもののみ）
+- **原因 5 分類**: `L` (Logic) / `S` (State) / `D` (Design) / `B` (Boundary) / `A` (Async)
+- **原因分類 `D` の設計書即時同期ルール**:
+  - 原因が `D`（仕様・設計の不備や矛盾）の場合は、コードのみを修正せず **必ず同一 PR 内で `docs/specs/` の該当正本を同時修正** する（Markdown 表セル内ではパイプ記号を使用せず `/` 区切り等を用いること）。

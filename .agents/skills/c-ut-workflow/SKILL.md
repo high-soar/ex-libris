@@ -36,13 +36,13 @@ MK 作業はファイル編集数やテスト・VRT 実行ログが多く、メ�
    - Red（型スタブ＋テスト失敗確認） → Green（最小実装） → Refactor の各ステップで個別にコミット（英語 type + 日本語要約）を刻むこと（`.githooks/pre-commit` の `typecheck` が通る状態で振る舞いアサーションを失敗させること）。
    - `.tsx` を作成・変更する場合は、同階層に `.stories.tsx` と `.test.tsx`（`composeStories` 全件実行＋分岐補完）を 1対1 で作成し、親のテストでは直下の子に `vi.spyOn(...).mockImplementation(() => null)` を適用して Props・コールバック配線のみを検証すること。
    - 新規 Dexie.js テーブル・インデックス・フィールド追加時は、スキーマ定義（マイグレーション含む）→ 型定義（`types.ts`）→ Repository → Store / Hook / Container → Page → View → Storybook / UT / IT の全層伝播を確認すること。
-   - Green 以降や検証中に不備を見つけた場合は `docs/quality/bug-and-handover-log.md` に記録し、原因分類 `D`（設計不備）の場合は必ず `docs/specs/` も同時修正すること。
+   - Green 以降や検証中に製品コードの実バグ（`[P0]`/`[P1]`・CI/IT 失敗等）を見つけた場合は `docs/quality/bug-and-handover-log.md` に記録し、原因分類 `D`（設計不備）の場合は必ず `docs/specs/` も同時修正すること（PR 内で即直した軽微表記揺れ等は記録省略可）。
 3. 完了前検証:
    - `npm run lint:okf`, `npm run typecheck`, `npm run lint`, `npm run format:check`, `npm run test:coverage`（C0/C1/Functions/Lines 100%）を実行し PASS を確認すること。
    - `.env.local` の有無に関わらずテスト・ビルドが 100% 決定論的に PASS することを確認すること（モック DI 徹底）。
    - UI/Story 変更時は `npm run test:vrt:update` および `npm run test:vrt`（`Reader/*`・`WebGL/*`: 1280px/375px、その他: 768px/375px）を実行し PASS を確認すること。
 4. 報告内容:
-   - 作成したコミット SHA 一覧、カバレッジ・VRT 検証結果、記録した不備（L/S/D/B/A）と申し送り（HO-xx）を報告してください（※push や PR 作成は親が行います）。
+   - 作成したコミット SHA 一覧、カバレッジ・VRT 検証結果、記録した製品バグ（該当時）と申し送り（HO-xx）を報告してください（※push や PR 作成は親が行います）。
 ```
 
 ---

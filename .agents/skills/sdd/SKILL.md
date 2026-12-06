@@ -13,9 +13,9 @@ Use this workflow to author, update, and mechanically validate documentation in 
 
 1. **Set the scope**:
    - Confirm the user's goal, target screens (`SCR-xx`), streaming/rendering engine modules (`engine/*.md`), or storage/metadata providers (`providers/*.md`), constraints, and what is out of scope. Inspect existing Canonical App Specs in `docs/specs/` first.
-2. **Maintain 2-Layer Specifications (`docs/specs/`)**:
-   - **Per-Issue Delta Spec (`docs/specs/changes/issue-XX-<slug>.md`, `type: spec-delta`)**: In Phase 4+, create a Delta Spec for the Feature Request Issue detailing why the change is needed, what changes across the layers, the UT/VRT/IT test plan, Sub-issue breakdown, Handover items (`HO-xx`), and the Android physical device verification plan (`親 Issue #XX 完了前` vs. `Milestone v0.X 完了前`).
-   - **Canonical App Specs (`docs/specs/*.md`, `features/*.md`, `engine/*.md`, `providers/*.md`)**: In the **same Design Update PR**, reflect the changes into the Canonical App Specs with `status: Review (#Issue番号)` so the canonical files always represent the complete, up-to-date system specification.
+2. **Update Canonical App Specs Directly (`docs/specs/`)**:
+   - **Canonical App Specs (`docs/specs/*.md`, `features/*.md`, `engine/*.md`, `providers/*.md`)**: In a standalone Step 2 Design Update PR (`docs(specs): ...`), update the affected Canonical App Specs directly while keeping `status: "Approved"` (always representing the latest valid system specification). Record the change summary, test plan, Sub-issue breakdown, Handover items (`HO-xx`), and Android device verification category (`区分 A` vs. `区分 B`) in the parent Issue and Design PR body.
+   - **Optional Delta Spec (`docs/specs/changes/issue-XX-<slug>.md`, `type: spec-delta`)**: Only create a separate Delta Spec for very large multi-screen / multi-layer features where a standalone planning doc is genuinely helpful.
 3. **Apply OKF YAML Frontmatter (No Markdown Metadata Tables)**:
    - Every `.md` file under `docs/` (except the reserved bundle index `docs/index.md`) must begin with an OKF YAML frontmatter block as defined in [docs/index.md §4](../../../docs/index.md#4-okfopen-knowledge-formatyaml-フロントマター規約):
      - Required fields: `type`, `title`, `description`, `status`, `updated` (`"YYYY-MM-DD"`), `tags`, `related_specs`, `related_tests` (plus `issue: "#N"` for `spec-delta`).
@@ -25,9 +25,9 @@ Use this workflow to author, update, and mechanically validate documentation in 
    - Define verifiable Acceptance Criteria (`AC-xx`), Screen Transitions (`TR-xx`), interface / Worker RPC / Dexie.js schema changes, component responsibilities (parent vs. child), and UT/VRT/IT test perspectives.
 5. **Resolve material ambiguity (Open Questions)**:
    - Never invent unspoken product rules. Ask the user with clear options when edge cases, error recovery, memory budgets, or UI behaviors are ambiguous.
-6. **Keep specifications in sync & archive upon completion**:
-   - If implementation or testing reveals a design flaw (defect cause `D`), update **both** the active Delta Spec and the Canonical App Specs in the same PR.
-   - In the final PR that closes the parent Issue (`Closes #XX`), update the Delta Spec's frontmatter `status` to `Completed (Archived)` and move it to `docs/specs/changes/archive/issue-XX-<slug>.md`.
+6. **Keep specifications in sync**:
+   - If implementation or testing reveals a design flaw (defect cause `D`), update the corresponding Canonical App Specs in `docs/specs/` in the same PR.
+   - If an optional Delta Spec was created in `docs/specs/changes/`, update its frontmatter `status` to `"Completed (Archived)"` and move it to `docs/specs/changes/archive/` in the final parent-closing PR.
 7. **Run Mechanical OKF Validation (Mandatory)**:
    - After creating or editing any file in `docs/`, always run the bundled validator script before committing or opening a PR:
      ```sh
