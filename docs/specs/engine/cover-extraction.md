@@ -1,9 +1,9 @@
 ---
 type: spec-engine
 title: "2段優先度・表紙 WebP 自動抽出スケジューラ ＆ 閲覧優先プリエンプション仕様書"
-description: "専用 cover.worker（長辺350px WebP縮小・即時 bitmap.close()）、CoverExtractionSchedulerCore（viewport-high 即時優先＋background-low 最大2冊/秒）、zipIndexCache 0RTT共有・自己修復、429/403指数バックオフ、およびSCR-03/Drive同期プリエンプションの正本"
-status: "Approved"
-updated: "2026-12-04"
+description: "専用 cover.worker（見開きカバー半裁クロップ＋長辺350px WebP縮小・即時 bitmap.close()）、CoverExtractionSchedulerCore（viewport-high 即時優先＋background-low 最大2冊/秒・作品単位一括再抽出・設定変更即時再抽出）、zipIndexCache 0RTT共有・自己修復、429/403指数バックオフ、およびSCR-03/Drive同期プリエンプションの正本"
+status: "Review (#224)"
+updated: "2026-12-05"
 tags:
   [
     engine,
@@ -75,19 +75,19 @@ related_tests:
 
 ## 2. モジュール構成と責務境界（4層・純粋テスト規約）
 
-| モジュールパス                                     |  レイヤー  | 責務                                                                                                                                                                                                                       |
-| :------------------------------------------------- | :--------: | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `src/engine/constants.ts`                          |  共通定数  | 表紙抽出関連定数（`COVER_BG_MAX_PER_SECOND`, `COVER_MAX_LONG_EDGE_PX`, `COVER_WEBP_QUALITY`, `COVER_RATE_LIMIT_MAX_RETRIES`, `COVER_RATE_LIMIT_BASE_BACKOFF_MS`）を `ENGINE_BUDGETS` で一元管理                            |
-| `src/engine/zip/decompressSlice.ts`                |  Layer 2   | Store (`0`) / Deflate (`8`: `DecompressionStream("deflate-raw")` ＋ `fflate.Inflate` ストリーミングフォールバック) 伸長純関数および伸長サイズ上限ガード（`DecodeWorkerCore` / `CoverResizeWorkerCore` 共用）               |
-| `src/engine/cover/types.ts`                        |  Layer 2   | `CoverResizeWorkerApi`, `CoverWorkerClientHandle`, `CoverExtractionPauseReason`, `CoverExtractionPhase`, `CoverExtractionProgressSnapshot`, `CoverExtractionVolumeUpdateEvent`, `CoverExtractionScheduler` 等の純粋型定義  |
-| `src/engine/cover/CoverResizeWorkerCore.ts`        |  Layer 2   | Worker グローバル非依存の伸長（`expectedUncompressedSize` 上限ガード付き）・`createImageBitmap`・`OffscreenCanvas` 長辺上限 350px 縮小・WebP `Blob` 変換・`finally` 即時 `bitmap.close()` 実装                             |
-| `src/engine/cover/cover.worker.ts`                 |  Layer 2   | `registerZipArchiveErrorTransferHandler()` 登録、`CoverResizeWorkerCore` 初期化、および `Comlink.expose` のみの薄いブートストラップ（条件分岐ゼロ）                                                                        |
-| `src/engine/cover/CoverExtractionSchedulerCore.ts` |  Layer 2   | 2 段優先度キュー（`viewport-high` / `background-low`）、優先度跨ぎレート制御、理由別 `pause`/`resume`、`429`/`403`・一時通信障害指数バックオフ、`zipIndexCache` 自己修復、DB 保存連携・耐障害性状態機械                    |
-| `src/engine/cover/MockCoverArchiveRangeReader.ts`  |  Layer 2   | 通常 Web プレビュー（非ネイティブ・非 WebDriver）で外部通信ゼロ（`NFR-05`）のまま決定論的モック ZIP バイナリを返す表紙抽出用 `ArchiveRangeReader`                                                                          |
-| `src/shared/bookshelf/seriesOrdering.ts`           | 共有純関数 | シリーズ並び順（`sortSeriesItems`）および代表表紙巻解決（`resolveRepresentativeVolume`）の UI 非依存 SSOT（`CoverExtractionSchedulerCore` と `bookshelfViewModel` の双方から参照）                                         |
-| `src/app/coverWorkerClient.ts`                     |  Layer 4   | `cover.worker.ts` の生成・Comlink ラップ・`prepareDecodeTransfer` 送信バッファ分離・`error`/`messageerror` クラッシュ検知時即時 `DECODE_FAILED` reject・`dispose()` 時保留中/破棄後 RPC 即時 `AbortError` reject           |
-| `src/shared/sync/coverExtractionStateStore.ts`     |  Layer 4   | `SCR-01` / `SCR-02` / `SCR-04` 横断の表紙抽出進捗スナップショット（`phase`, `totalCount`, `readyCount`, `pendingCount`, `errorCount`, `activeVolumeId`, `pauseReasons`）を保持する Zustand ストア                          |
-| `src/shared/ui/useViewportVolumeObserver.ts`       |  Layer 4   | `SCR-01` / `SCR-02` の `data-cover-volume-id` 要素を `IntersectionObserver`（`rootMargin: "200px 0px"`、`scanKey` によるレイヤー切替再走査対応）で監視し、`viewport-high` 対象巻 ID 集合をスケジューラへ通知する共通フック |
+| モジュールパス                                     |  レイヤー  | 責務                                                                                                                                                                                                                              |
+| :------------------------------------------------- | :--------: | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `src/engine/constants.ts`                          |  共通定数  | 表紙抽出関連定数（`COVER_BG_MAX_PER_SECOND`, `COVER_MAX_LONG_EDGE_PX`, `COVER_WEBP_QUALITY`, `COVER_AUTO_SPREAD_ASPECT_RATIO`, `COVER_RATE_LIMIT_MAX_RETRIES`, `COVER_RATE_LIMIT_BASE_BACKOFF_MS`）を `ENGINE_BUDGETS` で一元管理 |
+| `src/engine/zip/decompressSlice.ts`                |  Layer 2   | Store (`0`) / Deflate (`8`: `DecompressionStream("deflate-raw")` ＋ `fflate.Inflate` ストリーミングフォールバック) 伸長純関数および伸長サイズ上限ガード（`DecodeWorkerCore` / `CoverResizeWorkerCore` 共用）                      |
+| `src/engine/cover/types.ts`                        |  Layer 2   | `CoverResizeWorkerApi`, `CoverWorkerClientHandle`, `CoverExtractionPauseReason`, `CoverExtractionPhase`, `CoverExtractionProgressSnapshot`, `CoverExtractionVolumeUpdateEvent`, `CoverExtractionScheduler` 等の純粋型定義         |
+| `src/engine/cover/CoverResizeWorkerCore.ts`        |  Layer 2   | Worker グローバル非依存の伸長（`expectedUncompressedSize` 上限ガード付き）・`createImageBitmap`・`OffscreenCanvas` 長辺上限 350px 縮小・WebP `Blob` 変換・`finally` 即時 `bitmap.close()` 実装                                    |
+| `src/engine/cover/cover.worker.ts`                 |  Layer 2   | `registerZipArchiveErrorTransferHandler()` 登録、`CoverResizeWorkerCore` 初期化、および `Comlink.expose` のみの薄いブートストラップ（条件分岐ゼロ）                                                                               |
+| `src/engine/cover/CoverExtractionSchedulerCore.ts` |  Layer 2   | 2 段優先度キュー（`viewport-high` / `background-low`）、優先度跨ぎレート制御、理由別 `pause`/`resume`、`429`/`403`・一時通信障害指数バックオフ、`zipIndexCache` 自己修復、DB 保存連携・耐障害性状態機械                           |
+| `src/engine/cover/MockCoverArchiveRangeReader.ts`  |  Layer 2   | 通常 Web プレビュー（非ネイティブ・非 WebDriver）で外部通信ゼロ（`NFR-05`）のまま決定論的モック ZIP バイナリを返す表紙抽出用 `ArchiveRangeReader`                                                                                 |
+| `src/shared/bookshelf/seriesOrdering.ts`           | 共有純関数 | シリーズ並び順（`sortSeriesItems`）および代表表紙巻解決（`resolveRepresentativeVolume`）の UI 非依存 SSOT（`CoverExtractionSchedulerCore` と `bookshelfViewModel` の双方から参照）                                                |
+| `src/app/coverWorkerClient.ts`                     |  Layer 4   | `cover.worker.ts` の生成・Comlink ラップ・`prepareDecodeTransfer` 送信バッファ分離・`error`/`messageerror` クラッシュ検知時即時 `DECODE_FAILED` reject・`dispose()` 時保留中/破棄後 RPC 即時 `AbortError` reject                  |
+| `src/shared/sync/coverExtractionStateStore.ts`     |  Layer 4   | `SCR-01` / `SCR-02` / `SCR-04` 横断の表紙抽出進捗スナップショット（`phase`, `totalCount`, `readyCount`, `pendingCount`, `errorCount`, `activeVolumeId`, `pauseReasons`）を保持する Zustand ストア                                 |
+| `src/shared/ui/useViewportVolumeObserver.ts`       |  Layer 4   | `SCR-01` / `SCR-02` の `data-cover-volume-id` 要素を `IntersectionObserver`（`rootMargin: "200px 0px"`、`scanKey` によるレイヤー切替再走査対応）で監視し、`viewport-high` 対象巻 ID 集合をスケジューラへ通知する共通フック        |
 
 ---
 
@@ -95,13 +95,14 @@ related_tests:
 
 ### 3.1 基準定数（`ENGINE_BUDGETS` 拡張）
 
-| 定数名                             | 設定値 | 設計根拠・用途                                                                                    |
-| :--------------------------------- | :----: | :------------------------------------------------------------------------------------------------ |
-| `COVER_BG_MAX_PER_SECOND`          |  `2`   | `background-low` キューの最大処理レート（最小間隔 `500ms` = `Math.ceil(1000 / 2)`）               |
-| `COVER_MAX_LONG_EDGE_PX`           | `350`  | 表紙 WebP の長辺最大ピクセル数（元画像の長辺が 350px 以下の場合は拡大せず元寸法を維持）           |
-| `COVER_WEBP_QUALITY`               | `0.8`  | `OffscreenCanvas.convertToBlob({ type: "image/webp", quality })` の品質係数（約 15〜25KB/冊目安） |
-| `COVER_RATE_LIMIT_MAX_RETRIES`     |  `3`   | 同一巻に対する `429` / `403` Rate Limit 応答時の最大自動リトライ回数（初回含め最大 4 回試行）     |
-| `COVER_RATE_LIMIT_BASE_BACKOFF_MS` | `1000` | Rate Limit 検知時の指数バックオフ基準待機時間（`1000ms → 2000ms → 4000ms`）                       |
+| 定数名                             | 設定値 | 設計根拠・用途                                                                                          |
+| :--------------------------------- | :----: | :------------------------------------------------------------------------------------------------------ |
+| `COVER_BG_MAX_PER_SECOND`          |  `2`   | `background-low` キューの最大処理レート（最小間隔 `500ms` = `Math.ceil(1000 / 2)`）                     |
+| `COVER_MAX_LONG_EDGE_PX`           | `350`  | 表紙 WebP の長辺最大ピクセル数（クロップ後の元寸法長辺が 350px 以下の場合は拡大せず元寸法を維持）       |
+| `COVER_WEBP_QUALITY`               | `0.8`  | `OffscreenCanvas.convertToBlob({ type: "image/webp", quality })` の品質係数（約 15〜25KB/冊目安）       |
+| `COVER_AUTO_SPREAD_ASPECT_RATIO`   | `1.2`  | `coverCropMode === "auto"` 時の見開きカバー判定閾値（`width / height >= 1.2` で左半分を自動トリミング） |
+| `COVER_RATE_LIMIT_MAX_RETRIES`     |  `3`   | 同一巻に対する `429` / `403` Rate Limit 応答時の最大自動リトライ回数（初回含め最大 4 回試行）           |
+| `COVER_RATE_LIMIT_BASE_BACKOFF_MS` | `1000` | Rate Limit 検知時の指数バックオフ基準待機時間（`1000ms → 2000ms → 4000ms`）                             |
 
 ### 3.2 `CoverResizeWorkerCore` と `coverWorkerClient` 契約
 
@@ -110,6 +111,7 @@ export interface EncodeCoverWebpOptions {
   readonly maxLongEdgePx?: number;
   readonly webpQuality?: number;
   readonly expectedUncompressedSize?: number;
+  readonly cropMode?: CoverCropMode;
 }
 
 export interface EncodeCoverWebpResult {
@@ -127,17 +129,22 @@ export interface CoverResizeWorkerApi {
 }
 ```
 
-1. **`CoverResizeWorkerCore.encodeCoverWebp` 処理手順**:
+1. **`CoverResizeWorkerCore.encodeCoverWebp` 処理手順（見開きカバー半裁クロップ対応 / `v0.5 [3/4]` `#224`）**:
    - `decompressZipSlice(compressedData, compressionMethod, { ...deps, maxUncompressedBytes: computeMaxDecompressedBytes(options?.expectedUncompressedSize) })` で伸長バイト列を取得し（`expectedUncompressedSize + 1KB` マージン、かつ絶対上限 `160 MiB` を超過した場合は Zip Bomb / OOM 防止のため即時切断して `ZipArchiveError("DECODE_FAILED", ...)` を送出）、`new Blob([rawBytes])` から `createImageBitmap(blob)` を実行する（失敗時は `ZipArchiveError("DECODE_FAILED", ...)`）。
-   - `bitmap` 取得後は必ず `try { ... } finally { bitmap.close(); }` ブロック内で処理し、後続の検証・描画・エンコードのいずれで例外が発生しても **`bitmap.close()` が 100% 実行される** ことを保証する。
+   - `bitmap` 取得後は必ず `try { ... } finally { bitmap.close(); }` ブロック内で処理し、後続の検証・クロップ・描画・エンコードのいずれで例外が発生しても **`bitmap.close()` が 100% 実行される** ことを保証する。
    - `bitmap.width <= 0 || bitmap.height <= 0`（または非有限値）の場合は `ZipArchiveError("DECODE_FAILED", ...)` を送出する。
-   - 縮小寸法の算出（拡大禁止）：
+   - **ソース切り出し矩形の算出（`resolveCoverCropRect(sourceWidth, sourceHeight, cropMode = "auto")`）**:
+     - `cropMode === "auto"` は `sourceWidth / sourceHeight >= ENGINE_BUDGETS.COVER_AUTO_SPREAD_ASPECT_RATIO`（`1.2`）なら日本の右開きマンガのカバー展開（左=表1・中央=背表紙・右=表4）に合わせて `"left-half"`、`< 1.2` なら `"full"` と解決する。
+     - `effectiveMode === "full"` または `sourceWidth <= 1`: `{ sx: 0, sy: 0, sw: sourceWidth, sh: sourceHeight }`
+     - `effectiveMode === "left-half"`: `sw = Math.floor(sourceWidth / 2)` → `{ sx: 0, sy: 0, sw, sh: sourceHeight }`
+     - `effectiveMode === "right-half"`: `sx = Math.floor(sourceWidth / 2)`, `sw = sourceWidth - sx` → `{ sx, sy: 0, sw, sh: sourceHeight }`
+   - 縮小寸法の算出（クロップ後寸法基準・拡大禁止）：
      - `maxLongEdge = options?.maxLongEdgePx ?? ENGINE_BUDGETS.COVER_MAX_LONG_EDGE_PX`
-     - `longEdge = Math.max(bitmap.width, bitmap.height)`
+     - `longEdge = Math.max(rect.sw, rect.sh)`
      - `scale = longEdge > maxLongEdge ? maxLongEdge / longEdge : 1`
-     - `targetWidth = Math.max(1, Math.round(bitmap.width * scale))`
-     - `targetHeight = Math.max(1, Math.round(bitmap.height * scale))`
-   - `createOffscreenCanvas(targetWidth, targetHeight)`（デフォルト `new OffscreenCanvas(w, h)`）から `"2d"` コンテキストを取得し（`null` 時は `DECODE_FAILED`）、`imageSmoothingEnabled = true`, `imageSmoothingQuality = "high"` を設定して `ctx.drawImage(bitmap, 0, 0, targetWidth, targetHeight)` を実行する。
+     - `targetWidth = Math.max(1, Math.round(rect.sw * scale))`
+     - `targetHeight = Math.max(1, Math.round(rect.sh * scale))`
+   - `createOffscreenCanvas(targetWidth, targetHeight)`（デフォルト `new OffscreenCanvas(w, h)`）から `"2d"` コンテキストを取得し（`null` 時は `DECODE_FAILED`）、`imageSmoothingEnabled = true`, `imageSmoothingQuality = "high"` を設定して 9 引数 **`ctx.drawImage(bitmap, rect.sx, rect.sy, rect.sw, rect.sh, 0, 0, targetWidth, targetHeight)`** を実行する。
    - `await canvas.convertToBlob({ type: "image/webp", quality: options?.webpQuality ?? ENGINE_BUDGETS.COVER_WEBP_QUALITY })` を呼び出し、`blob.size > 0` を検証（0 バイト時は `DECODE_FAILED`）して `{ blob, width: targetWidth, height: targetHeight }` を返却する。
 2. **`coverWorkerClient` の転送保護・異常終了自己復旧・破棄時 RPC 決済**:
    - Main Thread から Worker へ `compressedData` を渡す際は、`coordinatorTransfer.prepareDecodeTransfer(compressedData)` を用いて部分 `subarray` の余剰バッファ転送・共有デタッチを防止する。
@@ -192,6 +199,10 @@ export interface CoverExtractionScheduler {
   resume(reason: CoverExtractionPauseReason): void;
   /** 有効ルート配下の error 巻（seriesId 指定時は当該シリーズのみ）を pending に戻して再キュー投入する */
   retryFailedCovers(options?: { readonly seriesId?: string }): Promise<number>;
+  /** 指定シリーズの有効巻を全件 pending に戻し（updatedAt 非変更）、進行中旧ジョブを中断して再キュー投入する（#224） */
+  reextractSeriesCovers(seriesId: string): Promise<number>;
+  /** 表紙設定変更後に pending 化された巻群の進行中旧設定ジョブを中断し、pending イベント配信＋再キュー投入する（#224） */
+  notifyVolumesPending(volumes: readonly VolumeRecord[]): Promise<void>;
   getSnapshot(): CoverExtractionProgressSnapshot;
   subscribeProgress(
     listener: (snapshot: CoverExtractionProgressSnapshot) => void,
@@ -247,13 +258,14 @@ export interface CoverExtractionScheduler {
    - 注入された `createRangeReader(volume)`（実機 Android および Playwright WebDriver 環境では `GoogleDriveRangeReader`［`getAccessToken: (opts) => googleAuthBridge.getValidAccessToken(opts)`, `onDiagnostic` は `logger.warn` / `logger.error` へ `"cover"` スコープで転送］、非ネイティブ通常ブラウザ `npm run dev` プレビュー環境では外部通信ゼロのインメモリ合成 1 ページ ZIP リーダー `MockCoverArchiveRangeReader`［`NFR-05`］）を構築する。
    - **目次解決（0 RTT キャッシュ優先 ＋ 1 回限り自己修復）**:
      - `reader.totalSize === volume.fileSize`（実サイズ一致リーダー）の場合、`cacheKey = "gdrive:${volume.driveFileId}:${volume.md5Checksum ?? volume.fileSize}"` で `zipIndexCacheRepo.get(cacheKey)` を参照し、`validateZipIndexEntries` を通過すれば `fromIndexCache = true`（0 RTT）で採用する。未保持・不正時は `parseZipDirectory(reader, signal)`（1 RTT）を実行し、実サイズ一致リーダーであれば成功時に `zipIndexCacheRepo.put(cacheKey, entries)` へ非ブロッキング保存する（非ネイティブ開発プレビューの合成リーダーでは模擬 `volume.fileSize` とバイト長が異なるため `zipIndexCache` 読み書きをスキップして不整合を防ぐ）。
-     - `targetEntry = entries[volume.coverPageIndex]`（`0 <= volume.coverPageIndex < entries.length`）に対して `readCompressedPageSlice(reader, targetEntry, signal)` → `coverWorker.encodeCoverWebp(slice, targetEntry.compressionMethod, { expectedUncompressedSize: targetEntry.uncompressedSize })` を実行する。
+     - `targetEntry = entries[volume.coverPageIndex]`（`0 <= volume.coverPageIndex < entries.length`）に対して `readCompressedPageSlice(reader, targetEntry, signal)` → `coverWorker.encodeCoverWebp(slice, targetEntry.compressionMethod, { expectedUncompressedSize: targetEntry.uncompressedSize, cropMode: volume.coverCropMode })` を実行する。
      - **`fromIndexCache === true` 時の 1 回限り自己修復**: キャッシュ由来エントリで `volume.coverPageIndex >= entries.length`、または `CORRUPT_ZIP` / `DECODE_FAILED` が発生した場合は、`await zipIndexCacheRepo.delete(cacheKey)` の上で `parseZipDirectory(reader, signal)` による再解析・キャッシュ更新とページ抽出を **同一試行内で 1 回だけ** フォールバック実行する。
    - **DB 永続化・イベント配信・永続化失敗時の安全継続（`R1-02`, `R1-08`）**:
      - `runLoop` での `processVolume` 呼び出しは必ず `try/finally` で囲んで `activeVolumeId` を解除し、`ensureLoopRunning` にも `.catch` ＋ `logger.error("cover", ...)` を備えて未処理 rejection と `"running"` 固着を防止する。
-     - `VolumesRepository.saveCoverReady({ volumeId: volume.id, expectedMd5Checksum: volume.md5Checksum, expectedFileSize: volume.fileSize, coverBlob: result.blob })` を呼び出す。整合ガードを通過して保存された場合、`readyCount` / `pendingCount` を更新して `subscribeProgress` および `subscribeVolumeUpdated({ volumeId, seriesId, coverStatus: "ready", coverBlob, coverUpdatedAt })` を発火する。
+     - `VolumesRepository.saveCoverReady({ volumeId: volume.id, expectedMd5Checksum: volume.md5Checksum, expectedFileSize: volume.fileSize, expectedCoverCropMode: volume.coverCropMode, expectedCoverPageIndex: volume.coverPageIndex, coverBlob: result.blob })` を呼び出す（`saveCoverError` にも同一の `expectedCoverCropMode` / `expectedCoverPageIndex` を渡す）。整合ガードを通過して保存された場合、`readyCount` / `pendingCount` を更新して `subscribeProgress` および `subscribeVolumeUpdated({ volumeId, seriesId, coverStatus: "ready", coverBlob, coverUpdatedAt })` を発火する。
+     - **設定変更・作品一括再抽出時の進行中ジョブ中断（`reextractSeriesCovers` / `notifyVolumesPending` / `v0.5 [3/4]` `#224`）**: 対象巻 ID 集合に現在実行中の `activeVolumeId` が含まれる場合は、即座に `schedulerEpoch += 1`・`abortActiveOperation()`・`activeVolumeId = null` で旧設定ジョブを中断した上で全対象巻の `rateLimitAttempts` をクリアして `"pending"` イベントを即時配信し、`await syncQueue()` を実行する（`reextractSeriesCovers` の Dexie 呼び出し失敗時は `logger.error("cover", ...)` を記録して `0` を返す）。
      - **`saveCoverReady` / `saveCoverError` の IndexedDB 例外（`QuotaExceededError`・トランザクション中断等）時**: Core 内の `try/catch` で捕捉して `logger.error("cover", ...)` を記録し、DB 上の `coverStatus = "pending"` を維持したまま当該セッションのキューから安全スキップ（無限再試行ループ防止）して次巻へ継続する（次回 `syncQueue()` またはアプリ再起動時に再試行可能）。
-     - **`syncQueue()` / `retryFailedCovers()` の Dexie 呼び出し失敗時**: Core 内で catch して `logger.error("cover", ...)` を記録し、未処理 rejection を送出せず安全に resolve（`retryFailedCovers` は `0` 返却）させる。
+     - **`syncQueue()` / `retryFailedCovers()` / `reextractSeriesCovers()` の Dexie 呼び出し失敗時**: Core 内で catch して `logger.error("cover", ...)` を記録し、未処理 rejection を送出せず安全に resolve（`retryFailedCovers` / `reextractSeriesCovers` は `0` 返却）させる。
 2. **中断・レート制限・認証切れ・一時通信障害・個別ファイル異常の厳格分類**:
    - **① プリエンプション／中断（`AbortError` または `signal.aborted` または `pauseReasons.size > 0`）**:
      - **エラー扱いにせず**、当該巻を `pending` のまま元の優先度キュー先頭へ戻して終了する（`coverStatus` は `"pending"` 維持、リトライ回数も消費しない）。
@@ -268,7 +280,7 @@ export interface CoverExtractionScheduler {
      - 連続一時障害回数 `transientErrorAttempts` が `COVER_RATE_LIMIT_MAX_RETRIES`（`3`）未満の間は、当該巻を `"pending"` のままキュー先頭へ戻し、`phase = "backoff"` で指数バックオフ（**`1000ms → 2000ms → 4000ms`**）待機後に再試行する（1 冊でも成功または非一時エラー確定した時点でカウンタを `0` へリセット）。
      - `3` 回のリトライすべてに失敗した場合（計 4 回連続失敗）は、`diagnosticLogger.warn("cover", ...)` を記録し、当該巻を `"pending"` のままキュー先頭へ戻した上で当該セッションの自動ループを待機停止（`phase = "idle"`、`pendingCount` 維持、`errorCount` 非加算）とする。端末のオンライン復帰（`AndroidManifest.xml` の `ACCESS_NETWORK_STATE` 権限下で `ServiceProvider` が購読する `window` の `online` イベント）、フォアグラウンド復帰（`visibilitychange` `visible` かつ `idle`・`pendingCount > 0`・`pauseReasons` 空）、または次回 `syncQueue()`・`resume()`・`retryFailedCovers()` 呼び出し時に待機停止を解除して自動再試行を再開する。
    - **⑤ 恒久的／個別アーカイブ異常（`404`, 非 Rate Limit の `403`, `416`, `CORRUPT_ZIP`, `EMPTY_ARCHIVE`, `ENCRYPTED_ZIP`, `UNSUPPORTED_COMPRESSION`, `DECODE_FAILED`, `coverPageIndex` 範囲外）**:
-     - リトライを行わず `diagnosticLogger.warn("cover", ...)` を記録し、`VolumesRepository.saveCoverError({ volumeId: volume.id, expectedMd5Checksum: volume.md5Checksum, expectedFileSize: volume.fileSize })` で `coverStatus = "error"`, `coverBlob = null` を保存し、`subscribeVolumeUpdated`（`coverStatus: "error"`）と進捗更新を通知して直ちに次巻へ進む。
+     - リトライを行わず `diagnosticLogger.warn("cover", ...)` を記録し、`VolumesRepository.saveCoverError({ volumeId: volume.id, expectedMd5Checksum: volume.md5Checksum, expectedFileSize: volume.fileSize, expectedCoverCropMode: volume.coverCropMode, expectedCoverPageIndex: volume.coverPageIndex })` で `coverStatus = "error"`, `coverBlob = null` を保存し、`subscribeVolumeUpdated`（`coverStatus: "error"`）と進捗更新を通知して直ちに次巻へ進む。
 
 ### 4.5 実行環境境界・プリエンプション・一時停止理由（`pauseReasons`）の連携規約
 
@@ -303,3 +315,5 @@ export interface CoverExtractionScheduler {
 | `AC-COV-06` | `429` および Rate Limit 系 `403` 応答時はキュー全体を指数バックオフ（`1s → 2s → 4s`、同一巻最大 3 回リトライ後に `error` 化）し、オフライン・通信断・`AUTH_NETWORK_ERROR`・`5xx` の一時通信障害時は指数バックオフ（`1s → 2s → 4s`）後に上限到達しても恒久 `error` 化せず `pending` 維持のまま待機停止（端末オンライン復帰 `window` `online` イベント・フォアグラウンド復帰 `visibilitychange` や次回 `syncQueue()` / `resume()` / `retryFailedCovers()` で自動再開）し、セッション失効・未認証時は `pending` 維持のまま一時停止する（有効セッション維持下の個別 `401`・`404`・非 Rate Limit `403`・破損アーカイブは当該巻 `error` として次巻へ進む）。 |
 | `AC-COV-07` | `SCR-03`（`/read/local`・`/read/volume/:volumeId`）への遷移瞬間（直接 URL・`popstate` 含む）、手動 Drive 同期実行中、および進行中巻の所属ルート無効化／解除時は進行中の表紙 Range 通信・待機タイマーが同期的に `abort()` され、リーダー終了（`TR-07` / `TR-08` / `TR-10`）・同期完了時に自動再開する（`NFR-04`）。                                                                                                                                                                                                                                                                                                                                     |
 | `AC-COV-08` | `src/engine/cover/`（`MockCoverArchiveRangeReader.ts` 含む、`cover.worker.ts` / `types.ts` を除く）、`src/shared/bookshelf/seriesOrdering.ts`、`decompressSlice.ts`、`coverWorkerClient.ts`、`coverExtractionStateStore.ts`、`useViewportVolumeObserver.ts`、および拡張後の `GoogleDriveRangeReader` / `VolumesRepository` がすべて C0/C1/Functions/Lines 100% 単体テストを PASS する。                                                                                                                                                                                                                                                                |
+| `AC-COV-09` | `CoverResizeWorkerCore`（`resolveCoverCropRect`）は `coverCropMode`（`"auto"`［`width / height >= 1.2` で左半分、`< 1.2` で全体］・`"full"`・`"left-half"`・`"right-half"`）に従いクロップ後寸法基準で長辺上限 `350px` WebP へ縮小し、成否を問わず `bitmap.close()` を実行する（`sourceWidth <= 1` 等の境界値でも安全動作する）。                                                                                                                                                                                                                                                                                                                      |
+| `AC-COV-10` | `CoverExtractionSchedulerCore` は `reextractSeriesCovers(seriesId)`（`updatedAt` 非変更）および `notifyVolumesPending(volumes)` 実行時に対象巻が進行中であれば旧設定ジョブを即座に `abort()` して `"pending"` イベント配信＋再キュー投入を行い、`saveCoverReady`/`saveCoverError` の `expectedCoverCropMode`/`expectedCoverPageIndex` 整合ガードにより抽出中に設定変更された巻へ旧結果が上書きされない。                                                                                                                                                                                                                                               |
