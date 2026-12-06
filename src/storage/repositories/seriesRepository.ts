@@ -703,9 +703,33 @@ export class DexieSeriesRepository implements SeriesRepository {
     seriesId: string,
     representativeVolumeId: string | null,
   ): Promise<SeriesRecord | null> {
-    void seriesId;
-    void representativeVolumeId;
-    return Promise.resolve(null);
+    return this.enqueue(async () => {
+      const normalizedId = seriesId.trim();
+      if (normalizedId.length === 0) {
+        return null;
+      }
+      const normalizedRepId =
+        representativeVolumeId === null
+          ? null
+          : representativeVolumeId.trim() || null;
+
+      return this.database.transaction("rw", this.database.series, async () => {
+        const existing = await this.findActiveMutableSeries(normalizedId);
+        if (existing === null) {
+          return null;
+        }
+        if (existing.representativeVolumeId === normalizedRepId) {
+          return existing;
+        }
+        const updated: SeriesRecord = {
+          ...existing,
+          representativeVolumeId: normalizedRepId,
+          updatedAt: this.now(),
+        };
+        await this.database.series.put(updated);
+        return updated;
+      });
+    });
   }
 
   resetNotFoundMetadataToPending(

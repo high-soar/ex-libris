@@ -1261,6 +1261,17 @@ describe("DexieVolumesRepository", () => {
     expect((await db.volumes.get("v-s1-trashed"))?.coverCropMode).toBe("auto");
     expect((await db.volumes.get("v-s2-1"))?.coverCropMode).toBe("auto");
 
+    // シリーズ一括適用（enabledRootIds に該当ルートが 0 件の場合は []）
+    expect(
+      await repo.updateCoverSettings({
+        volumeId: "v-s1-1",
+        coverCropMode: "left-half",
+        coverPageIndex: 0,
+        applyToSeries: true,
+        enabledRootIds: new Set(["root-none"]),
+      }),
+    ).toEqual([]);
+
     // シリーズ一括適用（enabledRootIds 省略時は同一シリーズの全非ゴミ箱巻を対象）
     clock = 63_000;
     const seriesAllRoots = await repo.updateCoverSettings({

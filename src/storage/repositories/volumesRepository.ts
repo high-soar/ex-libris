@@ -108,6 +108,15 @@ function compareStringsAsc(a: string, b: string): number {
   return 0;
 }
 
+function isValidCoverCropMode(value: unknown): value is CoverCropMode {
+  return (
+    value === "auto" ||
+    value === "full" ||
+    value === "left-half" ||
+    value === "right-half"
+  );
+}
+
 export function isValidVolumeRecord(record: VolumeRecord): boolean {
   return (
     isNonEmptyString(record.id) &&
@@ -128,10 +137,7 @@ export function isValidVolumeRecord(record: VolumeRecord): boolean {
     (record.coverStatus === "pending" ||
       record.coverStatus === "ready" ||
       record.coverStatus === "error") &&
-    (record.coverCropMode === "auto" ||
-      record.coverCropMode === "full" ||
-      record.coverCropMode === "left-half" ||
-      record.coverCropMode === "right-half") &&
+    isValidCoverCropMode(record.coverCropMode) &&
     Number.isSafeInteger(record.coverPageIndex) &&
     record.coverPageIndex >= 0 &&
     (record.coverUpdatedAt === null ||
@@ -486,6 +492,8 @@ export class DexieVolumesRepository implements VolumesRepository {
     coverStatus: "ready" | "error",
     coverBlob: Blob | null,
     coverUpdatedAt?: number,
+    expectedCoverCropMode?: CoverCropMode,
+    expectedCoverPageIndex?: number,
   ): Promise<VolumeRecord | null> {
     return this.enqueue(async () => {
       const normalizedId = volumeId.trim();
@@ -510,7 +518,11 @@ export class DexieVolumesRepository implements VolumesRepository {
           if (
             existing.isTrashed !== 0 ||
             existing.md5Checksum !== normalizedExpectedMd5 ||
-            existing.fileSize !== expectedFileSize
+            existing.fileSize !== expectedFileSize ||
+            (expectedCoverCropMode !== undefined &&
+              existing.coverCropMode !== expectedCoverCropMode) ||
+            (expectedCoverPageIndex !== undefined &&
+              existing.coverPageIndex !== expectedCoverPageIndex)
           ) {
             return null;
           }
@@ -536,6 +548,8 @@ export class DexieVolumesRepository implements VolumesRepository {
       "ready",
       input.coverBlob,
       input.coverUpdatedAt,
+      input.expectedCoverCropMode,
+      input.expectedCoverPageIndex,
     );
   }
 
@@ -547,6 +561,8 @@ export class DexieVolumesRepository implements VolumesRepository {
       "error",
       null,
       input.coverUpdatedAt,
+      input.expectedCoverCropMode,
+      input.expectedCoverPageIndex,
     );
   }
 
@@ -602,14 +618,124 @@ export class DexieVolumesRepository implements VolumesRepository {
   updateCoverSettings(
     input: UpdateVolumeCoverSettingsInput,
   ): Promise<readonly VolumeRecord[]> {
-    void input;
-    return Promise.resolve([]);
+    return this.enqueue(async () => {
+      if (!isValidCoverCropMode(input.coverCropMode)) {
+        throw new Error(
+          "coverCropMode must be auto, full, left-half, or right-half",
+        );
+      }
+      if (
+        !Number.isSafeInteger(input.coverPageIndex) ||
+        input.coverPageIndex < 0
+      ) {
+        throw new Error("coverPageIndex must be a non-negative safe integer");
+      }
+      const normalizedId = input.volumeId.trim();
+      if (normalizedId.length === 0) {
+        return [];
+      }
+
+      return this.database.transaction(
+        "rw",
+        this.database.volumes,
+        async () => {
+          const baseRecord = await this.database.volumes.get(normalizedId);
+          if (!baseRecord) {
+            return [];
+          }
+          if (!isValidVolumeRecord(baseRecord)) {
+            await this.database.volumes.delete(normalizedId);
+            return [];
+          }
+          if (baseRecord.isTrashed !== 0) {
+            return [];
+          }
+
+          let targets: VolumeRecord[];
+          if (input.applyToSeries === true) {
+            const seriesRecords = await this.database.volumes
+              .where("seriesId")
+              .equals(baseRecord.seriesId)
+              .toArray();
+            const valid = await this.filterAndPurgeCorrupt(seriesRecords);
+            targets = valid
+              .filter(
+                (record) =>
+                  record.isTrashed === 0 &&
+                  (input.enabledRootIds === undefined ||
+                    input.enabledRootIds.has(record.rootFolderId)),
+              )
+              .sort(compareVolumesForDisplay);
+          } else {
+            targets = [baseRecord];
+          }
+
+          if (targets.length === 0) {
+            return [];
+          }
+
+          const timestamp = this.now();
+          const updated: VolumeRecord[] = targets.map((record) => {
+            const settingsChanged =
+              record.coverCropMode !== input.coverCropMode ||
+              record.coverPageIndex !== input.coverPageIndex;
+            return {
+              ...record,
+              coverCropMode: input.coverCropMode,
+              coverPageIndex: input.coverPageIndex,
+              coverBlob: null,
+              coverStatus: "pending",
+              coverUpdatedAt: null,
+              updatedAt: settingsChanged ? timestamp : record.updatedAt,
+            };
+          });
+          await this.database.volumes.bulkPut(updated);
+          return updated;
+        },
+      );
+    });
   }
 
   resetSeriesCoversToPending(
     input: ResetSeriesCoversToPendingInput,
   ): Promise<readonly VolumeRecord[]> {
-    void input;
-    return Promise.resolve([]);
+    return this.enqueue(async () => {
+      const normalizedSeriesId = input.seriesId.trim();
+      if (normalizedSeriesId.length === 0 || input.enabledRootIds.size === 0) {
+        return [];
+      }
+
+      return this.database.transaction(
+        "rw",
+        this.database.volumes,
+        async () => {
+          const records = await this.database.volumes
+            .where("seriesId")
+            .equals(normalizedSeriesId)
+            .toArray();
+          const valid = await this.filterAndPurgeCorrupt(records);
+          const targets = valid
+            .filter(
+              (record) =>
+                record.isTrashed === 0 &&
+                input.enabledRootIds.has(record.rootFolderId),
+            )
+            .sort(compareVolumesForDisplay);
+
+          if (targets.length === 0) {
+            return [];
+          }
+
+          const updated: VolumeRecord[] = targets.map((record) => ({
+            ...record,
+            coverBlob: null,
+            coverStatus: "pending",
+            coverUpdatedAt: null,
+          }));
+          await this.database.volumes.bulkPut(updated);
+          return updated;
+        },
+      );
+    });
   }
 }
