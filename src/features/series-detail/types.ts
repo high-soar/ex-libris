@@ -2,7 +2,9 @@ import type {
   MergedMetadataCandidate,
   MetadataProviderSearchError,
 } from "../../providers/metadata/types";
+import type { WingThemePreset } from "../../shared/bookshelf/wingTheme";
 import type { CollectionRecord } from "../../storage/types";
+import type { SeriesVolumeDisplayMode } from "../bookshelf/bookshelfUiStateStore";
 import type { SeriesDetailViewModel } from "../bookshelf/bookshelfViewModel";
 
 export interface SeriesDetailSearchModalSnapshot {
@@ -29,12 +31,23 @@ export interface SeriesDetailCollectionsModalSnapshot {
   readonly errorMessage?: string | null;
 }
 
+export interface SeriesDetailCoverSettingsModalSnapshot {
+  readonly isOpen: boolean;
+  readonly volumeId?: string | null;
+  readonly knownTotalPages?: number | null;
+  readonly isSaving?: boolean;
+  readonly errorMessage?: string | null;
+}
+
 export type SeriesDetailPageInitialSnapshot =
   | { readonly kind: "loading" }
   | { readonly kind: "empty" }
   | {
       readonly kind: "ready";
       readonly viewModel: SeriesDetailViewModel;
+      readonly wingThemePreset?: WingThemePreset;
+      readonly volumeDisplayMode?: SeriesVolumeDisplayMode;
+      readonly isCoverEditMode?: boolean;
       readonly isGoogleConnected?: boolean;
       readonly isSyncing?: boolean;
       readonly manualCollections?: readonly CollectionRecord[];
@@ -42,6 +55,7 @@ export type SeriesDetailPageInitialSnapshot =
       readonly searchModalState?: SeriesDetailSearchModalSnapshot;
       readonly editModalState?: SeriesDetailEditModalSnapshot;
       readonly collectionsModalState?: SeriesDetailCollectionsModalSnapshot;
+      readonly coverSettingsModalState?: SeriesDetailCoverSettingsModalSnapshot;
       readonly isSavingMetadata?: boolean;
       readonly metadataActionError?: string | null;
     };

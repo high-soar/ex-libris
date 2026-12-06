@@ -316,3 +316,38 @@ export const CollectionsModalOpen: Story = {
     },
   },
 };
+
+/** 表紙調整モードを有効化した木製本棚コレクション表示 */
+export const CoverEditMode: Story = {
+  name: "表紙調整モード表示中",
+  args: {
+    initialSnapshot: {
+      kind: "ready",
+      viewModel: SAMPLE_VIEW_MODEL,
+      wingThemePreset: "emerald",
+      volumeDisplayMode: "shelf",
+      isCoverEditMode: true,
+      isGoogleConnected: true,
+      isSyncing: false,
+    },
+  },
+};
+
+/** 巻の表紙設定モーダルを開いた状態（背面 inert） */
+export const VolumeCoverSettingsModalOpen: Story = {
+  name: "表紙設定モーダル表示中",
+  args: {
+    initialSnapshot: {
+      kind: "ready",
+      viewModel: SAMPLE_VIEW_MODEL,
+      wingThemePreset: "amber",
+      volumeDisplayMode: "shelf",
+      isCoverEditMode: true,
+      coverSettingsModalState: {
+        isOpen: true,
+        volumeId: "vol-1",
+        knownTotalPages: 192,
+      },
+    },
+  },
+};

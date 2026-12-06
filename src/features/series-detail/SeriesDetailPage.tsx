@@ -15,6 +15,11 @@ import type {
   MergedMetadataCandidate,
   MetadataProviderSearchError,
 } from "../../providers/metadata/types";
+import { resolveRepresentativeVolumeNonEmpty } from "../../shared/bookshelf/seriesOrdering";
+import {
+  DEFAULT_WING_THEME_PRESET,
+  type WingThemePreset,
+} from "../../shared/bookshelf/wingTheme";
 import { buildReaderVolumePath } from "../../shared/router/routeMatcher";
 import { useRouter } from "../../shared/router/routerContext";
 import { useDriveSyncStateStore } from "../../shared/sync/driveSyncStateStore";
@@ -22,9 +27,15 @@ import { useViewportVolumeObserver } from "../../shared/ui/useViewportVolumeObse
 import type { UpdateManualMetadataInput } from "../../storage/repositories/seriesRepository";
 import type {
   CollectionRecord,
+  DriveSyncRootRecord,
   ReadingProgressRecord,
+  SeriesRecord,
+  VolumeRecord,
 } from "../../storage/types";
-import { useBookshelfUiStateStore } from "../bookshelf/bookshelfUiStateStore";
+import {
+  type SeriesVolumeDisplayMode,
+  useBookshelfUiStateStore,
+} from "../bookshelf/bookshelfUiStateStore";
 import {
   type SeriesDetailViewModel,
   buildSeriesDetailViewModel,
@@ -36,6 +47,10 @@ import { SeriesDetailHeader } from "./SeriesDetailHeader";
 import { SeriesMetadataEditModal } from "./SeriesMetadataEditModal";
 import { SeriesSummaryCard } from "./SeriesSummaryCard";
 import { SeriesVolumeListSection } from "./SeriesVolumeListSection";
+import {
+  VolumeCoverSettingsModal,
+  type VolumeCoverSettingsSubmitInput,
+} from "./VolumeCoverSettingsModal";
 import type { SeriesDetailPageInitialSnapshot } from "./types";
 
 export interface SeriesDetailPageProps {
@@ -57,6 +72,17 @@ function isAbortedSearchError(error: unknown): boolean {
   );
 }
 
+function resolveWingThemePreset(
+  roots: readonly DriveSyncRootRecord[],
+  representativeRootFolderId: string | null,
+): WingThemePreset {
+  const matchedRoot = roots.find(
+    (root) =>
+      root.enabled === 1 && root.folderId === representativeRootFolderId,
+  );
+  return matchedRoot?.themePreset ?? DEFAULT_WING_THEME_PRESET;
+}
+
 export function SeriesDetailPage({
   seriesId,
   initialSnapshot,
@@ -69,6 +95,7 @@ export function SeriesDetailPage({
     collectionsRepo,
     driveSyncRootsRepo,
     readingProgressRepo,
+    zipIndexCacheRepo,
     coverExtractionScheduler,
     metadataRequestController,
     ndlMetadataClient,
@@ -83,6 +110,12 @@ export function SeriesDetailPage({
   const clearSeriesDetailScroll = useBookshelfUiStateStore(
     (state) => state.clearSeriesDetailScroll,
   );
+  const storeVolumeDisplayMode = useBookshelfUiStateStore(
+    (state) => state.seriesVolumeDisplayMode,
+  );
+  const setStoreVolumeDisplayMode = useBookshelfUiStateStore(
+    (state) => state.setSeriesVolumeDisplayMode,
+  );
   const completedSyncCount = useDriveSyncStateStore(
     (state) => state.completedSyncCount,
   );
@@ -96,15 +129,28 @@ export function SeriesDetailPage({
   const collectionsButtonRef = useRef<HTMLButtonElement | null>(null);
   const openSearchButtonRef = useRef<HTMLButtonElement | null>(null);
   const openEditButtonRef = useRef<HTMLButtonElement | null>(null);
+  const coverTriggerRef = useRef<HTMLElement | null>(null);
   const isMountedRef = useRef<boolean>(true);
   const searchAbortRef = useRef<AbortController | null>(null);
   const searchEpochRef = useRef<number>(0);
+  const coverTotalPagesEpochRef = useRef<number>(0);
+  const enabledRootIdsRef = useRef<ReadonlySet<string> | null>(null);
 
   const [isSettled, setIsSettled] = useState<boolean>(
     hasSnapshot ? initialSnapshot.kind !== "loading" : false,
   );
   const [viewModel, setViewModel] = useState<SeriesDetailViewModel | null>(
     readySnapshot?.viewModel ?? null,
+  );
+  const [wingThemePreset, setWingThemePreset] = useState<WingThemePreset>(
+    readySnapshot?.wingThemePreset ?? DEFAULT_WING_THEME_PRESET,
+  );
+  const [snapshotDisplayMode, setSnapshotDisplayMode] =
+    useState<SeriesVolumeDisplayMode>(
+      readySnapshot?.volumeDisplayMode ?? "shelf",
+    );
+  const [isCoverEditMode, setIsCoverEditMode] = useState<boolean>(
+    readySnapshot?.isCoverEditMode ?? false,
   );
   const [manualCollections, setManualCollections] = useState<
     readonly CollectionRecord[]
@@ -169,6 +215,25 @@ export function SeriesDetailPage({
     string | null
   >(readySnapshot?.collectionsModalState?.errorMessage ?? null);
 
+  const [editingCoverVolumeId, setEditingCoverVolumeId] = useState<
+    string | null
+  >(() =>
+    readySnapshot?.coverSettingsModalState?.isOpen
+      ? (readySnapshot.coverSettingsModalState.volumeId ??
+        readySnapshot.viewModel.representativeVolume.id)
+      : null,
+  );
+  const [editingCoverKnownTotalPages, setEditingCoverKnownTotalPages] =
+    useState<number | null>(
+      readySnapshot?.coverSettingsModalState?.knownTotalPages ?? null,
+    );
+  const [isSavingCoverSettings, setIsSavingCoverSettings] = useState<boolean>(
+    readySnapshot?.coverSettingsModalState?.isSaving ?? false,
+  );
+  const [coverSettingsError, setCoverSettingsError] = useState<string | null>(
+    readySnapshot?.coverSettingsModalState?.errorMessage ?? null,
+  );
+
   const [isTogglingLock, setIsTogglingLock] = useState<boolean>(
     readySnapshot?.isSavingMetadata ?? false,
   );
@@ -176,11 +241,31 @@ export function SeriesDetailPage({
     readySnapshot?.metadataActionError ?? null,
   );
 
+  const editingCoverVolumeItem = useMemo(() => {
+    if (editingCoverVolumeId === null || viewModel === null) {
+      return null;
+    }
+    return (
+      viewModel.volumes.find(
+        (item) => item.volume.id === editingCoverVolumeId,
+      ) ?? null
+    );
+  }, [editingCoverVolumeId, viewModel]);
+
+  const isCoverSettingsModalOpen = editingCoverVolumeItem !== null;
+  const effectiveVolumeDisplayMode = hasSnapshot
+    ? snapshotDisplayMode
+    : storeVolumeDisplayMode;
+
   const isAnyModalOpen =
-    isSearchModalOpen || isEditModalOpen || isCollectionsModalOpen;
+    isSearchModalOpen ||
+    isEditModalOpen ||
+    isCollectionsModalOpen ||
+    isCoverSettingsModalOpen;
   const isSavingMetadata =
     isApplyingCandidate || isSavingEdit || isTogglingLock;
-  const isBackBlocked = isSavingMetadata || isSavingCollections;
+  const isBackBlocked =
+    isSavingMetadata || isSavingCollections || isSavingCoverSettings;
 
   const assignedCollections = useMemo(() => {
     const idSet = new Set(assignedCollectionIds);
@@ -199,6 +284,10 @@ export function SeriesDetailPage({
   isEditModalOpenRef.current = isEditModalOpen;
   const isCollectionsModalOpenRef = useRef<boolean>(isCollectionsModalOpen);
   isCollectionsModalOpenRef.current = isCollectionsModalOpen;
+  const isAnyModalOpenRef = useRef<boolean>(isAnyModalOpen);
+  isAnyModalOpenRef.current = isAnyModalOpen;
+  const editingCoverVolumeItemRef = useRef(editingCoverVolumeItem);
+  editingCoverVolumeItemRef.current = editingCoverVolumeItem;
   const isSearchingRef = useRef<boolean>(isSearching);
   isSearchingRef.current = isSearching;
   const isApplyingCandidateRef = useRef<boolean>(isApplyingCandidate);
@@ -207,6 +296,8 @@ export function SeriesDetailPage({
   isSavingEditRef.current = isSavingEdit;
   const isSavingCollectionsRef = useRef<boolean>(isSavingCollections);
   isSavingCollectionsRef.current = isSavingCollections;
+  const isSavingCoverSettingsRef = useRef<boolean>(isSavingCoverSettings);
+  isSavingCoverSettingsRef.current = isSavingCoverSettings;
   const isTogglingLockRef = useRef<boolean>(isTogglingLock);
   isTogglingLockRef.current = isTogglingLock;
   const isSavingMetadataRef = useRef<boolean>(isSavingMetadata);
@@ -237,7 +328,19 @@ export function SeriesDetailPage({
     scheduler: coverExtractionScheduler,
     pendingVolumeIds,
     enabled: !hasSnapshot,
+    scanKey: `${seriesId}:${effectiveVolumeDisplayMode}`,
   });
+
+  useEffect(() => {
+    if (hasSnapshot) {
+      return;
+    }
+    setIsCoverEditMode(false);
+    setEditingCoverVolumeId(null);
+    setEditingCoverKnownTotalPages(null);
+    setCoverSettingsError(null);
+    coverTotalPagesEpochRef.current += 1;
+  }, [hasSnapshot, seriesId]);
 
   useEffect(() => {
     isMountedRef.current = true;
@@ -419,6 +522,13 @@ export function SeriesDetailPage({
           enabledRootIds,
           progressByVolumeId,
         });
+        enabledRootIdsRef.current = enabledRootIds;
+        setWingThemePreset(
+          resolveWingThemePreset(
+            roots,
+            nextViewModel?.representativeVolume.rootFolderId ?? null,
+          ),
+        );
         setManualCollections(nextManualCollections);
         setAssignedCollectionIds(nextAssignedCollectionIds);
         setViewModel(nextViewModel);
@@ -432,6 +542,8 @@ export function SeriesDetailPage({
           "シリーズ詳細の読み込みに失敗しました",
           `${seriesId}: ${formatErrorMessage(error)}`,
         );
+        enabledRootIdsRef.current = null;
+        setWingThemePreset(DEFAULT_WING_THEME_PRESET);
         setManualCollections([]);
         setAssignedCollectionIds([]);
         setViewModel(null);
@@ -500,6 +612,16 @@ export function SeriesDetailPage({
     setIsCollectionsModalOpen(false);
   }, []);
 
+  const handleCloseCoverSettings = useCallback(() => {
+    if (isSavingCoverSettingsRef.current) {
+      return;
+    }
+    coverTotalPagesEpochRef.current += 1;
+    setEditingCoverVolumeId(null);
+    setEditingCoverKnownTotalPages(null);
+    setCoverSettingsError(null);
+  }, []);
+
   const handleCloseActiveModal = useCallback(() => {
     if (isBackBlockedRef.current) {
       return;
@@ -512,9 +634,14 @@ export function SeriesDetailPage({
       handleCloseMetadataEdit();
       return;
     }
-    handleCloseCollections();
+    if (isCollectionsModalOpenRef.current) {
+      handleCloseCollections();
+      return;
+    }
+    handleCloseCoverSettings();
   }, [
     handleCloseCollections,
+    handleCloseCoverSettings,
     handleCloseMetadataEdit,
     handleCloseMetadataSearch,
   ]);
@@ -559,14 +686,229 @@ export function SeriesDetailPage({
     void coverExtractionScheduler.retryFailedCovers({ seriesId });
   }, [coverExtractionScheduler, seriesId]);
 
+  const handleReextractAllCovers = useCallback(() => {
+    void coverExtractionScheduler
+      .reextractSeriesCovers(seriesId)
+      .catch((error: unknown) => {
+        diagnosticLogger.warn(
+          "series-detail",
+          "作品の表紙一括再抽出の開始に失敗しました",
+          formatErrorMessage(error),
+        );
+      });
+  }, [coverExtractionScheduler, seriesId]);
+
+  const handleChangeVolumeDisplayMode = useCallback(
+    (mode: SeriesVolumeDisplayMode) => {
+      if (hasSnapshot) {
+        setSnapshotDisplayMode(mode);
+        return;
+      }
+      setStoreVolumeDisplayMode(mode);
+    },
+    [hasSnapshot, setStoreVolumeDisplayMode],
+  );
+
+  const handleToggleCoverEditMode = useCallback(() => {
+    if (isSavingCoverSettingsRef.current) {
+      return;
+    }
+    setIsCoverEditMode((prev) => !prev);
+  }, []);
+
+  const handleOpenVolumeCoverSettings = useCallback(
+    (volumeId: string, triggerElement?: HTMLElement | null) => {
+      const current = viewModelRef.current;
+      if (
+        current === null ||
+        isBackBlockedRef.current ||
+        isAnyModalOpenRef.current
+      ) {
+        return;
+      }
+      const targetItem = current.volumes.find(
+        (item) => item.volume.id === volumeId,
+      );
+      if (targetItem === undefined) {
+        return;
+      }
+      coverTriggerRef.current = triggerElement ?? null;
+      coverTotalPagesEpochRef.current += 1;
+      const requestEpoch = coverTotalPagesEpochRef.current;
+      const progressTotalPages = targetItem.progress?.totalPageCount ?? null;
+      const initialKnownTotalPages =
+        progressTotalPages !== null && progressTotalPages >= 1
+          ? progressTotalPages
+          : null;
+      setEditingCoverVolumeId(volumeId);
+      setEditingCoverKnownTotalPages(initialKnownTotalPages);
+      setCoverSettingsError(null);
+
+      if (initialKnownTotalPages !== null) {
+        return;
+      }
+
+      const { driveFileId, md5Checksum, fileSize } = targetItem.volume;
+      const cacheKey = `gdrive:${driveFileId}:${md5Checksum ?? fileSize}`;
+      void zipIndexCacheRepo
+        .get(cacheKey)
+        .then((entries) => {
+          if (
+            !isMountedRef.current ||
+            coverTotalPagesEpochRef.current !== requestEpoch
+          ) {
+            return;
+          }
+          if (entries !== null && entries.length >= 1) {
+            setEditingCoverKnownTotalPages(entries.length);
+          }
+        })
+        .catch((error: unknown) => {
+          if (
+            !isMountedRef.current ||
+            coverTotalPagesEpochRef.current !== requestEpoch
+          ) {
+            return;
+          }
+          diagnosticLogger.warn(
+            "series-detail",
+            "ZIP目次キャッシュからの総ページ数取得に失敗しました",
+            formatErrorMessage(error),
+          );
+        });
+    },
+    [zipIndexCacheRepo],
+  );
+
+  const handleSaveVolumeCoverSettings = useCallback(
+    async (input: VolumeCoverSettingsSubmitInput): Promise<void> => {
+      const current = viewModelRef.current;
+      const targetItem = editingCoverVolumeItemRef.current;
+      if (
+        isSavingCoverSettingsRef.current ||
+        current === null ||
+        targetItem === null
+      ) {
+        return;
+      }
+      const targetVolume = targetItem.volume;
+
+      const needsCoverReextract =
+        input.applyToSeries ||
+        input.coverCropMode !== targetVolume.coverCropMode ||
+        input.coverPageIndex !== targetVolume.coverPageIndex ||
+        targetVolume.coverStatus !== "ready";
+
+      const wasExplicitRep =
+        current.series.representativeVolumeId === targetVolume.id;
+      let nextRepresentativeVolumeId: string | null | undefined;
+      if (input.setAsRepresentative && !wasExplicitRep) {
+        nextRepresentativeVolumeId = targetVolume.id;
+      } else if (!input.setAsRepresentative && wasExplicitRep) {
+        nextRepresentativeVolumeId = null;
+      }
+
+      isSavingCoverSettingsRef.current = true;
+      setIsSavingCoverSettings(true);
+      setCoverSettingsError(null);
+
+      try {
+        if (needsCoverReextract) {
+          const enabledRootIds = enabledRootIdsRef.current;
+          const updatedVolumes = await volumesRepo.updateCoverSettings({
+            volumeId: targetVolume.id,
+            coverCropMode: input.coverCropMode,
+            coverPageIndex: input.coverPageIndex,
+            applyToSeries: input.applyToSeries,
+            ...(enabledRootIds !== null ? { enabledRootIds } : {}),
+          });
+          if (!isMountedRef.current) {
+            return;
+          }
+          if (updatedVolumes.length > 0) {
+            const updatedVolumeById = new Map(
+              updatedVolumes.map((volume) => [volume.id, volume]),
+            );
+            setViewModel((prev) => {
+              const nextVolumes = prev!.volumes.map((item) => {
+                const updated = updatedVolumeById.get(item.volume.id);
+                return updated === undefined
+                  ? item
+                  : { ...item, volume: updated };
+              });
+              const nextVolumeRecords = nextVolumes.map((item) => item.volume);
+              const nextRepresentativeVolume =
+                resolveRepresentativeVolumeNonEmpty(
+                  prev!.series,
+                  nextVolumeRecords as [VolumeRecord, ...VolumeRecord[]],
+                );
+              return {
+                ...prev!,
+                representativeVolume: nextRepresentativeVolume,
+                volumes: nextVolumes,
+              };
+            });
+            void coverExtractionScheduler.notifyVolumesPending(updatedVolumes);
+          }
+        }
+
+        if (nextRepresentativeVolumeId !== undefined) {
+          const updatedSeries: SeriesRecord | null =
+            await seriesRepo.setRepresentativeVolumeId(
+              seriesId,
+              nextRepresentativeVolumeId,
+            );
+          if (!isMountedRef.current) {
+            return;
+          }
+          if (updatedSeries !== null) {
+            setViewModel((prev) => {
+              const volumeRecords = prev!.volumes.map((item) => item.volume);
+              const nextRepresentativeVolume =
+                resolveRepresentativeVolumeNonEmpty(
+                  updatedSeries,
+                  volumeRecords as [VolumeRecord, ...VolumeRecord[]],
+                );
+              return {
+                ...prev!,
+                series: updatedSeries,
+                representativeVolume: nextRepresentativeVolume,
+              };
+            });
+          }
+        }
+
+        coverTotalPagesEpochRef.current += 1;
+        setEditingCoverVolumeId(null);
+        setEditingCoverKnownTotalPages(null);
+      } catch (error: unknown) {
+        if (!isMountedRef.current) {
+          return;
+        }
+        diagnosticLogger.warn(
+          "series-detail",
+          "表紙設定の保存に失敗しました",
+          formatErrorMessage(error),
+        );
+        setCoverSettingsError(
+          "表紙設定の保存に失敗しました。時間をおいて再試行してください。",
+        );
+      } finally {
+        if (isMountedRef.current) {
+          isSavingCoverSettingsRef.current = false;
+          setIsSavingCoverSettings(false);
+        }
+      }
+    },
+    [coverExtractionScheduler, seriesId, seriesRepo, volumesRepo],
+  );
+
   const handleOpenMetadataSearch = useCallback(() => {
     const current = viewModelRef.current;
     if (
       current === null ||
       isBackBlockedRef.current ||
-      isSearchModalOpenRef.current ||
-      isEditModalOpenRef.current ||
-      isCollectionsModalOpenRef.current
+      isAnyModalOpenRef.current
     ) {
       return;
     }
@@ -584,9 +926,7 @@ export function SeriesDetailPage({
     if (
       viewModelRef.current === null ||
       isBackBlockedRef.current ||
-      isSearchModalOpenRef.current ||
-      isEditModalOpenRef.current ||
-      isCollectionsModalOpenRef.current
+      isAnyModalOpenRef.current
     ) {
       return;
     }
@@ -599,9 +939,7 @@ export function SeriesDetailPage({
     if (
       viewModelRef.current === null ||
       isBackBlockedRef.current ||
-      isSearchModalOpenRef.current ||
-      isEditModalOpenRef.current ||
-      isCollectionsModalOpenRef.current
+      isAnyModalOpenRef.current
     ) {
       return;
     }
@@ -967,8 +1305,17 @@ export function SeriesDetailPage({
               />
               <SeriesVolumeListSection
                 volumes={viewModel.volumes}
+                displayMode={effectiveVolumeDisplayMode}
+                isCoverEditMode={isCoverEditMode}
+                representativeVolumeId={viewModel.representativeVolume.id}
+                wingThemePreset={wingThemePreset}
+                isSavingCoverSettings={isSavingCoverSettings}
                 canRetryCovers={canRetryCovers}
                 onRetryFailedCovers={handleRetryFailedCovers}
+                onChangeDisplayMode={handleChangeVolumeDisplayMode}
+                onToggleCoverEditMode={handleToggleCoverEditMode}
+                onOpenVolumeCoverSettings={handleOpenVolumeCoverSettings}
+                onReextractAllCovers={handleReextractAllCovers}
                 onSelectVolume={handleSelectVolume}
               />
             </>
@@ -1024,6 +1371,25 @@ export function SeriesDetailPage({
               setCollectionsErrorMessage(null);
             }}
             onClose={handleCloseCollections}
+          />
+          <VolumeCoverSettingsModal
+            isOpen={isCoverSettingsModalOpen}
+            volumeItem={editingCoverVolumeItem}
+            volumeCount={viewModel.volumeCount}
+            knownTotalPages={editingCoverKnownTotalPages}
+            isExplicitRepresentative={
+              editingCoverVolumeItem !== null &&
+              viewModel.series.representativeVolumeId ===
+                editingCoverVolumeItem.volume.id
+            }
+            isSaving={isSavingCoverSettings}
+            errorMessage={coverSettingsError}
+            fallbackFocusRef={coverTriggerRef}
+            onSubmit={handleSaveVolumeCoverSettings}
+            onClearError={() => {
+              setCoverSettingsError(null);
+            }}
+            onClose={handleCloseCoverSettings}
           />
         </>
       )}
