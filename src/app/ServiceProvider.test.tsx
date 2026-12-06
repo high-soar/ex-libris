@@ -610,6 +610,8 @@ describe("ServiceProvider", () => {
       pause: vi.fn(),
       resume: vi.fn(),
       retryFailedCovers: vi.fn(async () => 0),
+      reextractSeriesCovers: vi.fn(async () => 0),
+      notifyVolumesPending: vi.fn(async () => {}),
       getSnapshot: vi.fn(() => ({
         phase: "idle" as const,
         totalCount: 0,
@@ -1417,6 +1419,8 @@ describe("ServiceProvider", () => {
       pause: vi.fn(),
       resume: vi.fn(),
       retryFailedCovers: vi.fn(async () => 0),
+      reextractSeriesCovers: vi.fn(async () => 0),
+      notifyVolumesPending: vi.fn(async () => {}),
       getSnapshot: vi.fn(() => initialSnapshot),
       subscribeProgress: vi.fn((listener) => {
         progressListener = listener;
@@ -1640,6 +1644,8 @@ describe("ServiceProvider", () => {
       pause: vi.fn(),
       resume: vi.fn(),
       retryFailedCovers: vi.fn(async () => 0),
+      reextractSeriesCovers: vi.fn(async () => 0),
+      notifyVolumesPending: vi.fn(async () => {}),
       getSnapshot: vi.fn(() => ({
         phase: "idle" as const,
         totalCount: 1,
@@ -1691,6 +1697,8 @@ describe("ServiceProvider", () => {
       pause: vi.fn(),
       resume: vi.fn(),
       retryFailedCovers: vi.fn(async () => 0),
+      reextractSeriesCovers: vi.fn(async () => 0),
+      notifyVolumesPending: vi.fn(async () => {}),
       getSnapshot: vi.fn(() => snapshot),
       subscribeProgress: vi.fn(() => () => {}),
       subscribeVolumeUpdated: vi.fn(() => () => {}),

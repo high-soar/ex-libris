@@ -193,6 +193,8 @@ describe("serviceContext", () => {
         pause: vi.fn(),
         resume: vi.fn(),
         retryFailedCovers: vi.fn(async () => 0),
+        reextractSeriesCovers: vi.fn(async () => 0),
+        notifyVolumesPending: vi.fn(async () => {}),
         getSnapshot: vi.fn(() => ({
           phase: "idle" as const,
           totalCount: 0,

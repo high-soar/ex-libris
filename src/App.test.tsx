@@ -500,6 +500,8 @@ describe("App", () => {
         events.push(`resume:${reason}`);
       }),
       retryFailedCovers: vi.fn(async () => 0),
+      reextractSeriesCovers: vi.fn(async () => 0),
+      notifyVolumesPending: vi.fn(async () => {}),
       getSnapshot: vi.fn(() => ({
         phase: "idle" as const,
         totalCount: 0,

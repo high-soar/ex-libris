@@ -40,6 +40,7 @@ export interface CoverExtractionSchedulerDeps {
     | "saveCoverReady"
     | "saveCoverError"
     | "resetErrorCoversToPending"
+    | "resetSeriesCoversToPending"
   >;
   readonly zipIndexCacheRepo: ZipIndexCacheRepository;
   readonly googleAuthBridge: Pick<GoogleAuthBridge, "getCachedSession">;
@@ -1020,6 +1021,16 @@ export class CoverExtractionSchedulerCore implements CoverExtractionScheduler {
     return resetVolumes.length;
   }
 
+  async reextractSeriesCovers(seriesId: string): Promise<number> {
+    void seriesId;
+    return 0;
+  }
+
+  async notifyVolumesPending(volumes: readonly VolumeRecord[]): Promise<void> {
+    void volumes;
+    return undefined;
+  }
+
   getSnapshot(): CoverExtractionProgressSnapshot {
     return this.buildSnapshot();
   }
@@ -1116,6 +1127,16 @@ export class NoopCoverExtractionScheduler implements CoverExtractionScheduler {
   }): Promise<number> {
     void _options;
     return 0;
+  }
+
+  async reextractSeriesCovers(_seriesId: string): Promise<number> {
+    void _seriesId;
+    return 0;
+  }
+
+  async notifyVolumesPending(_volumes: readonly VolumeRecord[]): Promise<void> {
+    void _volumes;
+    return undefined;
   }
 
   getSnapshot(): CoverExtractionProgressSnapshot {
