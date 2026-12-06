@@ -1,8 +1,69 @@
 #!/usr/bin/env bash
-set -e
+set -euo pipefail
+
+ZERO_SHA="0000000000000000000000000000000000000000"
+DOCS_ONLY_REGEX='^(docs/|AGENTS\.md$|README\.md$|\.agents/agents/|\.agents/skills/[^/]+/SKILL\.md$|\.github/ISSUE_TEMPLATE/|\.github/pull_request_template\.md$)'
+
+needs_coverage=0
+saw_ref=0
+
+while read -r local_ref local_sha remote_ref remote_sha; do
+  [ -z "${local_ref:-}" ] && continue
+  saw_ref=1
+
+  # Branch deletion push does not need coverage tests
+  if [ "${local_sha}" = "${ZERO_SHA}" ]; then
+    continue
+  fi
+
+  # Direct push to main always runs full coverage verification
+  if [ "${remote_ref}" = "refs/heads/main" ]; then
+    echo "=== [pre-push hook] Direct push to main detected; running full coverage verification ==="
+    needs_coverage=1
+    break
+  fi
+
+  if [ "${remote_sha}" != "${ZERO_SHA}" ] && git cat-file -e "${remote_sha}^{commit}" 2>/dev/null; then
+    changed_files="$(git -c core.quotepath=false diff --name-only "${remote_sha}..${local_sha}" || true)"
+  else
+    base_sha="$(git merge-base origin/main "${local_sha}" 2>/dev/null || git merge-base main "${local_sha}" 2>/dev/null || true)"
+    if [ -z "${base_sha}" ]; then
+      echo "=== [pre-push hook] Could not determine base commit; defaulting to full coverage verification ==="
+      needs_coverage=1
+      break
+    fi
+    changed_files="$(git -c core.quotepath=false diff --name-only "${base_sha}..${local_sha}" || true)"
+  fi
+
+  if [ -z "${changed_files}" ]; then
+    continue
+  fi
+
+  grep_status=0
+  non_docs="$(printf '%s\n' "${changed_files}" | grep -Ev "${DOCS_ONLY_REGEX}")" || grep_status=$?
+  if [ "${grep_status}" -gt 1 ]; then
+    echo "=== [pre-push hook] Path filter failed (exit ${grep_status}); defaulting to full coverage verification ==="
+    needs_coverage=1
+    break
+  fi
+  if [ -n "${non_docs}" ]; then
+    needs_coverage=1
+    break
+  fi
+done
+
+if [ "${saw_ref}" -eq 0 ]; then
+  needs_coverage=1
+fi
+
+if [ "${needs_coverage}" -eq 0 ]; then
+  echo "=== [pre-push hook] Docs/agent-markdown-only push detected; skipping unit coverage tests (run npm run lint:okf & format:check) ==="
+  npm run lint:okf
+  npm run format:check
+  exit 0
+fi
 
 echo "=== [pre-push hook] Running unit tests and coverage verification ==="
 npm run test:coverage
 
 echo "=== [pre-push hook] Coverage checks passed! ==="
-
