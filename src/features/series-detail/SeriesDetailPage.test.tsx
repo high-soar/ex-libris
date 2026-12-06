@@ -62,6 +62,8 @@ import {
   resetBookshelfUiState,
   useBookshelfUiStateStore,
 } from "../bookshelf/bookshelfUiStateStore";
+import type { ZipPageEntry } from "../../engine/types";
+import type { ZipIndexCacheRepository } from "../../storage/repositories/zipIndexCacheRepository";
 import * as MetadataSearchModalModule from "./MetadataSearchModal";
 import * as SeriesCollectionsModalModule from "./SeriesCollectionsModal";
 import * as SeriesDetailEmptyStateModule from "./SeriesDetailEmptyState";
@@ -71,6 +73,7 @@ import * as stories from "./SeriesDetailPage.stories";
 import * as SeriesMetadataEditModalModule from "./SeriesMetadataEditModal";
 import * as SeriesSummaryCardModule from "./SeriesSummaryCard";
 import * as SeriesVolumeListSectionModule from "./SeriesVolumeListSection";
+import * as VolumeCoverSettingsModalModule from "./VolumeCoverSettingsModal";
 
 const {
   Ready,
@@ -80,6 +83,8 @@ const {
   SearchModalOpen,
   EditModalOpen,
   CollectionsModalOpen,
+  CoverEditMode,
+  VolumeCoverSettingsModalOpen,
 } = composeStories(stories);
 
 function createSeries(overrides: Partial<SeriesRecord> = {}): SeriesRecord {
@@ -356,6 +361,13 @@ function createMockServices(
       delete: vi.fn().mockResolvedValue(undefined),
       clearLocal: vi.fn().mockResolvedValue(undefined),
     },
+    zipIndexCacheRepo: {
+      get: vi.fn<ZipIndexCacheRepository["get"]>().mockResolvedValue(null),
+      put: vi.fn<ZipIndexCacheRepository["put"]>().mockResolvedValue(undefined),
+      delete: vi
+        .fn<ZipIndexCacheRepository["delete"]>()
+        .mockResolvedValue(undefined),
+    },
     coverExtractionScheduler: createMockCoverExtractionScheduler(),
     metadataRequestController: new MetadataRequestController({
       httpClient: new MockMetadataHttpClient(),
@@ -415,6 +427,9 @@ describe("SeriesDetailPage", () => {
   let collectionsModalSpy: MockInstance<
     typeof SeriesCollectionsModalModule.SeriesCollectionsModal
   >;
+  let coverSettingsModalSpy: MockInstance<
+    typeof VolumeCoverSettingsModalModule.VolumeCoverSettingsModal
+  >;
   let viewportObserverSpy: MockInstance<
     typeof ViewportObserverModule.useViewportVolumeObserver
   >;
@@ -443,6 +458,9 @@ describe("SeriesDetailPage", () => {
       .mockImplementation(() => null);
     collectionsModalSpy = vi
       .spyOn(SeriesCollectionsModalModule, "SeriesCollectionsModal")
+      .mockImplementation(() => null);
+    coverSettingsModalSpy = vi
+      .spyOn(VolumeCoverSettingsModalModule, "VolumeCoverSettingsModal")
       .mockImplementation(() => null);
     viewportObserverSpy = vi.spyOn(
       ViewportObserverModule,
@@ -545,7 +563,7 @@ describe("SeriesDetailPage", () => {
     );
     unmountSearchModal();
 
-    render(<EditModalOpen />);
+    const { unmount: unmountEditModal } = render(<EditModalOpen />);
     expect(screen.getByTestId("series-detail-main-content")).toHaveAttribute(
       "inert",
     );
@@ -553,6 +571,51 @@ describe("SeriesDetailPage", () => {
       expect.objectContaining({
         isOpen: true,
         series: expect.objectContaining({ title: "ダンジョン飯" }),
+      }),
+      undefined,
+    );
+    unmountEditModal();
+
+    const { unmount: unmountCoverEdit } = render(<CoverEditMode />);
+    expect(
+      screen.getByTestId("series-detail-main-content"),
+    ).not.toHaveAttribute("inert");
+    expect(volumeListSpy).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        displayMode: "shelf",
+        isCoverEditMode: true,
+        wingThemePreset: "emerald",
+        representativeVolumeId: "vol-1",
+        isSavingCoverSettings: false,
+      }),
+      undefined,
+    );
+    act(() => {
+      volumeListSpy.mock.calls.at(-1)![0].onChangeDisplayMode?.("list");
+    });
+    expect(volumeListSpy).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        displayMode: "list",
+      }),
+      undefined,
+    );
+    unmountCoverEdit();
+
+    render(<VolumeCoverSettingsModalOpen />);
+    expect(screen.getByTestId("series-detail-main-content")).toHaveAttribute(
+      "inert",
+    );
+    expect(coverSettingsModalSpy).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        isOpen: true,
+        volumeItem: expect.objectContaining({
+          volume: expect.objectContaining({ id: "vol-1" }),
+        }),
+        volumeCount: 3,
+        knownTotalPages: 192,
+        isExplicitRepresentative: true,
+        isSaving: false,
+        errorMessage: null,
       }),
       undefined,
     );
@@ -2383,6 +2446,703 @@ describe("SeriesDetailPage", () => {
     unmount4();
     await act(async () => {
       resolveSaveUnmount(["c1"]);
+      await Promise.resolve();
+    });
+  });
+
+  it("所属館テーマ解決・本棚/リスト表示モード連携・scanKey再走査・表紙調整モードの切替と作品切替時リセットを行う (AC-SD-15, AC-SD-16)", async () => {
+    const services = createMockServices({
+      driveSyncRootsRepo: {
+        listActive: vi.fn().mockResolvedValue([
+          createRoot({
+            folderId: "root-1",
+            themePreset: "sapphire",
+            enabled: 1,
+          }),
+          createRoot({
+            folderId: "root-disabled",
+            themePreset: "rose",
+            enabled: 0,
+          }),
+        ]),
+        countEnabled: vi.fn().mockResolvedValue(1),
+        upsertRoot: vi.fn(),
+        setEnabled: vi.fn(),
+        setMetadataFetchEnabled: vi.fn(),
+        updateWingSettings: vi.fn(),
+        removeRoot: vi.fn(),
+      },
+      volumesRepo: createMockVolumesRepository({
+        listBySeriesId: vi
+          .fn()
+          .mockResolvedValue([
+            createVolume({ id: "vol-1", rootFolderId: "root-1" }),
+          ]),
+      }),
+    });
+    const router = createMockRouter();
+
+    const { rerender } = render(
+      <ServiceContext.Provider value={services}>
+        <RouterContext.Provider value={router}>
+          <SeriesDetailPage seriesId="series-1" />
+        </RouterContext.Provider>
+      </ServiceContext.Provider>,
+    );
+
+    await waitFor(() => expect(volumeListSpy).toHaveBeenCalled());
+    expect(volumeListSpy).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        wingThemePreset: "sapphire",
+        displayMode: "shelf",
+        isCoverEditMode: false,
+        representativeVolumeId: "vol-1",
+      }),
+      undefined,
+    );
+    expect(viewportObserverSpy).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        screenKey: "series-detail",
+        scanKey: "series-1:shelf",
+      }),
+    );
+
+    // 表示モード切替が bookshelfUiStateStore と scanKey へ連動する
+    act(() => {
+      volumeListSpy.mock.calls.at(-1)![0].onChangeDisplayMode?.("list");
+    });
+    expect(useBookshelfUiStateStore.getState().seriesVolumeDisplayMode).toBe(
+      "list",
+    );
+    expect(viewportObserverSpy).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        scanKey: "series-1:list",
+      }),
+    );
+
+    // 表紙調整モードを ON にしてから別作品へ遷移すると自動 OFF に戻る
+    act(() => {
+      volumeListSpy.mock.calls.at(-1)![0].onChangeDisplayMode?.("shelf");
+      volumeListSpy.mock.calls.at(-1)![0].onToggleCoverEditMode?.();
+    });
+    expect(volumeListSpy).toHaveBeenLastCalledWith(
+      expect.objectContaining({ isCoverEditMode: true }),
+      undefined,
+    );
+
+    rerender(
+      <ServiceContext.Provider value={services}>
+        <RouterContext.Provider value={router}>
+          <SeriesDetailPage seriesId="series-2" />
+        </RouterContext.Provider>
+      </ServiceContext.Provider>,
+    );
+    await waitFor(() =>
+      expect(viewportObserverSpy).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          scanKey: "series-2:shelf",
+        }),
+      ),
+    );
+    expect(volumeListSpy).toHaveBeenLastCalledWith(
+      expect.objectContaining({ isCoverEditMode: false }),
+      undefined,
+    );
+  });
+
+  it("表紙設定モーダル起動時に進捗またはzipIndexCacheから総ページ数をローカル解決し、世代ガードとフォーカス復帰refを維持する (AC-SD-17)", async () => {
+    const vol1 = createVolume({
+      id: "vol-1",
+      driveFileId: "drive-v1",
+      md5Checksum: "md5-v1",
+      fileSize: 1000,
+    });
+    const vol2 = createVolume({
+      id: "vol-2",
+      volumeNumber: 2,
+      volumeLabel: "第02巻",
+      driveFileId: "drive-v2",
+      md5Checksum: null,
+      fileSize: 2048,
+    });
+    const vol3 = createVolume({
+      id: "vol-3",
+      volumeNumber: 3,
+      volumeLabel: "第03巻",
+      driveFileId: "drive-v3",
+      md5Checksum: "md5-v3",
+      fileSize: 3000,
+    });
+    const vol4 = createVolume({
+      id: "vol-4",
+      volumeNumber: 4,
+      volumeLabel: "第04巻",
+      driveFileId: "drive-v4",
+      md5Checksum: "md5-v4",
+      fileSize: 4000,
+    });
+
+    const progressMap = new Map<string, ReadingProgressRecord>([
+      [
+        "vol-1",
+        {
+          targetKey: "vol:vol-1",
+          volumeId: "vol-1",
+          currentPageIndex: 10,
+          totalPageCount: 180,
+          readStatus: "reading",
+          spreadPageOffset: 0,
+          lastReadAt: 1_730_000_000_000,
+          updatedAt: 1_730_000_000_000,
+        },
+      ],
+    ]);
+
+    const dummyEntry = (i: number): ZipPageEntry => ({
+      pageIndex: i,
+      entryName: `p${i}.jpg`,
+      entryNameByteLength: `p${i}.jpg`.length,
+      compressionMethod: 0,
+      compressedSize: 10,
+      uncompressedSize: 10,
+      localHeaderOffset: i * 64,
+      physicalEnd: (i + 1) * 64,
+      crc32: 0,
+    });
+
+    let resolveVol2Cache!: (entries: readonly ZipPageEntry[] | null) => void;
+    let rejectVol4Cache!: (error: Error) => void;
+    const zipIndexCacheGet = vi.fn<ZipIndexCacheRepository["get"]>(
+      (cacheKey) => {
+        if (cacheKey === "gdrive:drive-v2:2048") {
+          return new Promise((resolve) => {
+            resolveVol2Cache = resolve;
+          });
+        }
+        if (cacheKey === "gdrive:drive-v3:md5-v3") {
+          return Promise.resolve([]);
+        }
+        if (cacheKey === "gdrive:drive-v4:md5-v4") {
+          return new Promise((_, reject) => {
+            rejectVol4Cache = reject;
+          });
+        }
+        return Promise.resolve(null);
+      },
+    );
+
+    const services = createMockServices({
+      volumesRepo: createMockVolumesRepository({
+        listBySeriesId: vi.fn().mockResolvedValue([vol1, vol2, vol3, vol4]),
+      }),
+      readingProgressRepo: {
+        get: vi.fn().mockResolvedValue(null),
+        put: vi.fn().mockResolvedValue(undefined),
+        listByVolumeIds: vi.fn().mockResolvedValue(progressMap),
+        listRecentLocal: vi.fn().mockResolvedValue([]),
+        delete: vi.fn().mockResolvedValue(undefined),
+        clearLocal: vi.fn().mockResolvedValue(undefined),
+      },
+      zipIndexCacheRepo: {
+        get: zipIndexCacheGet,
+        put: vi.fn().mockResolvedValue(undefined),
+        delete: vi.fn().mockResolvedValue(undefined),
+      },
+    });
+    const router = createMockRouter();
+
+    const { unmount } = render(
+      <ServiceContext.Provider value={services}>
+        <RouterContext.Provider value={router}>
+          <SeriesDetailPage seriesId="series-1" />
+        </RouterContext.Provider>
+      </ServiceContext.Provider>,
+    );
+    await waitFor(() => expect(volumeListSpy).toHaveBeenCalled());
+
+    // 1. readingProgress.totalPageCount >= 1 は即時採用（zipIndexCacheRepo 非呼出）
+    const triggerBtn = document.createElement("button");
+    act(() => {
+      volumeListSpy.mock.calls
+        .at(-1)![0]
+        .onOpenVolumeCoverSettings?.("vol-1", triggerBtn);
+    });
+    expect(zipIndexCacheGet).not.toHaveBeenCalled();
+    expect(coverSettingsModalSpy).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        isOpen: true,
+        knownTotalPages: 180,
+        isExplicitRepresentative: true,
+      }),
+      undefined,
+    );
+    expect(
+      coverSettingsModalSpy.mock.calls.at(-1)![0].fallbackFocusRef?.current,
+    ).toBe(triggerBtn);
+
+    // 存在しない巻ID指定時は何もしない / モーダル開表示中は他モーダル起動抑止
+    act(() => {
+      summarySpy.mock.calls.at(-1)![0].onOpenMetadataSearch?.();
+      summarySpy.mock.calls.at(-1)![0].onOpenMetadataEdit?.();
+      summarySpy.mock.calls.at(-1)![0].onOpenCollections?.();
+      volumeListSpy.mock.calls.at(-1)![0].onOpenVolumeCoverSettings?.("vol-2");
+    });
+    expect(searchModalSpy.mock.calls.at(-1)![0].isOpen).toBe(false);
+    expect(editModalSpy.mock.calls.at(-1)![0].isOpen).toBe(false);
+    expect(collectionsModalSpy.mock.calls.at(-1)![0].isOpen).toBe(false);
+
+    // 閉鎖してから未知 volumeId を呼ぶと無視される
+    act(() => {
+      coverSettingsModalSpy.mock.calls.at(-1)![0].onClose();
+    });
+    act(() => {
+      volumeListSpy.mock.calls
+        .at(-1)![0]
+        .onOpenVolumeCoverSettings?.("non-existent-vol");
+    });
+    expect(coverSettingsModalSpy.mock.calls.at(-1)![0].isOpen).toBe(false);
+
+    // 2. md5Checksum === null の巻は fileSize キーで zipIndexCacheRepo を非同期解決
+    act(() => {
+      volumeListSpy.mock.calls.at(-1)![0].onOpenVolumeCoverSettings?.("vol-2");
+    });
+    expect(zipIndexCacheGet).toHaveBeenCalledWith("gdrive:drive-v2:2048");
+    expect(
+      coverSettingsModalSpy.mock.calls.at(-1)![0].knownTotalPages,
+    ).toBeNull();
+    await act(async () => {
+      resolveVol2Cache([dummyEntry(0), dummyEntry(1), dummyEntry(2)]);
+      await Promise.resolve();
+    });
+    expect(coverSettingsModalSpy.mock.calls.at(-1)![0].knownTotalPages).toBe(3);
+
+    // 3. キャッシュが空配列の場合は null 維持
+    act(() => {
+      coverSettingsModalSpy.mock.calls.at(-1)![0].onClose();
+    });
+    await act(async () => {
+      volumeListSpy.mock.calls.at(-1)![0].onOpenVolumeCoverSettings?.("vol-3");
+      await Promise.resolve();
+    });
+    expect(zipIndexCacheGet).toHaveBeenCalledWith("gdrive:drive-v3:md5-v3");
+    expect(
+      coverSettingsModalSpy.mock.calls.at(-1)![0].knownTotalPages,
+    ).toBeNull();
+
+    // 4. zipIndexCacheRepo が reject しても診断ログ記録のみで安全に継続
+    act(() => {
+      coverSettingsModalSpy.mock.calls.at(-1)![0].onClose();
+    });
+    act(() => {
+      volumeListSpy.mock.calls.at(-1)![0].onOpenVolumeCoverSettings?.("vol-4");
+    });
+    await act(async () => {
+      rejectVol4Cache(new Error("idb read error"));
+      await Promise.resolve();
+    });
+    expect(
+      diagnosticLogger.getEntries().some((e) => e.scope === "series-detail"),
+    ).toBe(true);
+
+    // 5. 解決前に閉鎖・アンマウントされた場合は世代ガードで破棄される
+    act(() => {
+      coverSettingsModalSpy.mock.calls.at(-1)![0].onClose();
+    });
+    act(() => {
+      volumeListSpy.mock.calls.at(-1)![0].onOpenVolumeCoverSettings?.("vol-2");
+    });
+    act(() => {
+      coverSettingsModalSpy.mock.calls.at(-1)![0].onClose();
+    });
+    await act(async () => {
+      resolveVol2Cache([dummyEntry(0)]);
+      await Promise.resolve();
+    });
+    expect(coverSettingsModalSpy.mock.calls.at(-1)![0].isOpen).toBe(false);
+
+    // エラー解決前にアンマウントしても安全
+    act(() => {
+      volumeListSpy.mock.calls.at(-1)![0].onOpenVolumeCoverSettings?.("vol-4");
+    });
+    unmount();
+    await act(async () => {
+      rejectVol4Cache(new Error("unmounted idb error"));
+      await Promise.resolve();
+    });
+  });
+
+  it("表紙設定保存・全巻一括適用・代表表紙設定/解除・優先度1/2戻る制御・エラー耐性・一括再抽出を正しく実行する (AC-SD-16, AC-SD-17, AC-SD-18, AC-SD-19)", async () => {
+    const vol1 = createVolume({
+      id: "vol-1",
+      coverStatus: "ready",
+      coverCropMode: "auto",
+      coverPageIndex: 0,
+      coverBlob: new Blob(["old1"]),
+      coverUpdatedAt: 1000,
+    });
+    const vol2 = createVolume({
+      id: "vol-2",
+      volumeNumber: 2,
+      volumeLabel: "第02巻",
+      coverStatus: "ready",
+      coverCropMode: "auto",
+      coverPageIndex: 0,
+      coverBlob: new Blob(["old2"]),
+      coverUpdatedAt: 1000,
+    });
+    const series = createSeries({ representativeVolumeId: "vol-1" });
+
+    let resolveUpdateCover!: (volumes: readonly VolumeRecord[]) => void;
+    const updateCoverSettings =
+      vi.fn<VolumesRepository["updateCoverSettings"]>();
+    const setRepresentativeVolumeId =
+      vi.fn<SeriesRepository["setRepresentativeVolumeId"]>();
+    const coverScheduler = createMockCoverExtractionScheduler();
+
+    const services = createMockServices({
+      seriesRepo: createMockSeriesRepository({
+        getById: vi.fn().mockResolvedValue(series),
+        setRepresentativeVolumeId,
+      }),
+      volumesRepo: createMockVolumesRepository({
+        listBySeriesId: vi.fn().mockResolvedValue([vol1, vol2]),
+        updateCoverSettings,
+      }),
+      coverExtractionScheduler: coverScheduler,
+    });
+    const router = createMockRouter();
+    const onRegisterModalBack = vi.fn();
+
+    const { unmount } = render(
+      <ServiceContext.Provider value={services}>
+        <RouterContext.Provider value={router}>
+          <SeriesDetailPage
+            seriesId="series-1"
+            onRegisterModalBack={onRegisterModalBack}
+          />
+        </RouterContext.Provider>
+      </ServiceContext.Provider>,
+    );
+    await waitFor(() => expect(volumeListSpy).toHaveBeenCalled());
+
+    // 1. モーダル表示中の優先度 2 戻る制御（onRegisterModalBack）で閉鎖できる
+    act(() => {
+      volumeListSpy.mock.calls.at(-1)![0].onOpenVolumeCoverSettings?.("vol-2");
+    });
+    expect(screen.getByTestId("series-detail-main-content")).toHaveAttribute(
+      "inert",
+    );
+    const closeByBack = onRegisterModalBack.mock.calls.at(-1)![0] as () => void;
+    expect(typeof closeByBack).toBe("function");
+    act(() => {
+      closeByBack();
+    });
+    expect(coverSettingsModalSpy.mock.calls.at(-1)![0].isOpen).toBe(false);
+
+    // 2. 変更なし（ready 巻で設定・代表とも未変更）の保存は DB を呼ばず即閉鎖
+    act(() => {
+      volumeListSpy.mock.calls.at(-1)![0].onOpenVolumeCoverSettings?.("vol-2");
+    });
+    await act(async () => {
+      await coverSettingsModalSpy.mock.calls.at(-1)![0].onSubmit({
+        coverCropMode: "auto",
+        coverPageIndex: 0,
+        applyToSeries: false,
+        setAsRepresentative: false,
+      });
+    });
+    expect(updateCoverSettings).not.toHaveBeenCalled();
+    expect(setRepresentativeVolumeId).not.toHaveBeenCalled();
+    expect(coverSettingsModalSpy.mock.calls.at(-1)![0].isOpen).toBe(false);
+
+    // 3. クロップ/ページ変更＋代表表紙ON保存（保存中は優先度1ブロック＆閉鎖・トグル・多重送信抑止）
+    updateCoverSettings.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveUpdateCover = resolve;
+        }),
+    );
+    const updatedVol2: VolumeRecord = {
+      ...vol2,
+      coverCropMode: "right-half",
+      coverPageIndex: 2,
+      coverStatus: "pending",
+      coverBlob: null,
+      coverUpdatedAt: null,
+      updatedAt: 2000,
+    };
+    const updatedSeriesRep2: SeriesRecord = {
+      ...series,
+      representativeVolumeId: "vol-2",
+      updatedAt: 2000,
+    };
+    setRepresentativeVolumeId.mockResolvedValueOnce(updatedSeriesRep2);
+
+    act(() => {
+      volumeListSpy.mock.calls.at(-1)![0].onOpenVolumeCoverSettings?.("vol-2");
+    });
+    let savePromise!: Promise<void>;
+    act(() => {
+      savePromise = Promise.resolve(
+        coverSettingsModalSpy.mock.calls.at(-1)![0].onSubmit({
+          coverCropMode: "right-half",
+          coverPageIndex: 2,
+          applyToSeries: false,
+          setAsRepresentative: true,
+        }),
+      );
+    });
+    expect(router.setBackBlocked).toHaveBeenLastCalledWith(true);
+    expect(headerSpy.mock.calls.at(-1)![0].isBackBlocked).toBe(true);
+
+    // 保存中は閉鎖・トグル・二重送信・onRegisterModalBack をすべて抑止
+    act(() => {
+      coverSettingsModalSpy.mock.calls.at(-1)![0].onClose();
+      volumeListSpy.mock.calls.at(-1)![0].onToggleCoverEditMode?.();
+      void coverSettingsModalSpy.mock.calls.at(-1)![0].onSubmit({
+        coverCropMode: "full",
+        coverPageIndex: 0,
+        applyToSeries: false,
+        setAsRepresentative: false,
+      });
+      (onRegisterModalBack.mock.calls.at(-1)![0] as () => void)();
+    });
+    expect(coverSettingsModalSpy.mock.calls.at(-1)![0].isOpen).toBe(true);
+    expect(updateCoverSettings).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      resolveUpdateCover([updatedVol2]);
+      await savePromise;
+    });
+    expect(updateCoverSettings).toHaveBeenCalledWith({
+      volumeId: "vol-2",
+      coverCropMode: "right-half",
+      coverPageIndex: 2,
+      applyToSeries: false,
+      enabledRootIds: new Set(["root-1"]),
+    });
+    expect(coverScheduler.notifyVolumesPending).toHaveBeenCalledWith([
+      updatedVol2,
+    ]);
+    expect(setRepresentativeVolumeId).toHaveBeenCalledWith("series-1", "vol-2");
+    expect(summarySpy.mock.calls.at(-1)![0].representativeVolume.id).toBe(
+      "vol-2",
+    );
+    expect(volumeListSpy.mock.calls.at(-1)![0].representativeVolumeId).toBe(
+      "vol-2",
+    );
+    expect(coverSettingsModalSpy.mock.calls.at(-1)![0].isOpen).toBe(false);
+    expect(router.setBackBlocked).toHaveBeenLastCalledWith(false);
+
+    // 4. 全巻一括適用＋固定代表表紙解除（OFF -> null で先頭巻 vol-1 に戻る）
+    const updatedVol1All: VolumeRecord = {
+      ...vol1,
+      coverCropMode: "full",
+      coverPageIndex: 1,
+      coverStatus: "pending",
+      coverBlob: null,
+      coverUpdatedAt: null,
+      updatedAt: 3000,
+    };
+    const updatedVol2All: VolumeRecord = {
+      ...updatedVol2,
+      coverCropMode: "full",
+      coverPageIndex: 1,
+      coverStatus: "pending",
+      coverBlob: null,
+      coverUpdatedAt: null,
+      updatedAt: 3000,
+    };
+    updateCoverSettings.mockResolvedValueOnce([updatedVol1All, updatedVol2All]);
+    setRepresentativeVolumeId.mockResolvedValueOnce({
+      ...updatedSeriesRep2,
+      representativeVolumeId: null,
+      updatedAt: 3000,
+    });
+    act(() => {
+      volumeListSpy.mock.calls.at(-1)![0].onOpenVolumeCoverSettings?.("vol-2");
+    });
+    await act(async () => {
+      await coverSettingsModalSpy.mock.calls.at(-1)![0].onSubmit({
+        coverCropMode: "full",
+        coverPageIndex: 1,
+        applyToSeries: true,
+        setAsRepresentative: false,
+      });
+    });
+    expect(setRepresentativeVolumeId).toHaveBeenLastCalledWith(
+      "series-1",
+      null,
+    );
+    expect(summarySpy.mock.calls.at(-1)![0].representativeVolume.id).toBe(
+      "vol-1",
+    );
+
+    // 5. DB 失敗時はモーダルを開いたまま errorMessage を表示し、onClearError でクリアできる
+    updateCoverSettings.mockRejectedValueOnce(new Error("db write failed"));
+    act(() => {
+      volumeListSpy.mock.calls.at(-1)![0].onOpenVolumeCoverSettings?.("vol-1");
+    });
+    await act(async () => {
+      await coverSettingsModalSpy.mock.calls.at(-1)![0].onSubmit({
+        coverCropMode: "left-half",
+        coverPageIndex: 0,
+        applyToSeries: false,
+        setAsRepresentative: false,
+      });
+    });
+    expect(coverSettingsModalSpy.mock.calls.at(-1)![0].isOpen).toBe(true);
+    expect(coverSettingsModalSpy.mock.calls.at(-1)![0].errorMessage).toContain(
+      "表紙設定の保存に失敗しました",
+    );
+    act(() => {
+      coverSettingsModalSpy.mock.calls.at(-1)![0].onClearError?.();
+    });
+    expect(coverSettingsModalSpy.mock.calls.at(-1)![0].errorMessage).toBeNull();
+
+    // 6. 空配列 / null 返却時も安全に閉鎖できる
+    updateCoverSettings.mockResolvedValueOnce([]);
+    setRepresentativeVolumeId.mockResolvedValueOnce(null);
+    await act(async () => {
+      await coverSettingsModalSpy.mock.calls.at(-1)![0].onSubmit({
+        coverCropMode: "left-half",
+        coverPageIndex: 0,
+        applyToSeries: false,
+        setAsRepresentative: true,
+      });
+    });
+    expect(coverSettingsModalSpy.mock.calls.at(-1)![0].isOpen).toBe(false);
+
+    // 7. 作品単位一括再抽出（正常＋失敗安全ハンドリング）
+    act(() => {
+      volumeListSpy.mock.calls.at(-1)![0].onReextractAllCovers?.();
+    });
+    expect(coverScheduler.reextractSeriesCovers).toHaveBeenCalledWith(
+      "series-1",
+    );
+
+    vi.mocked(coverScheduler.reextractSeriesCovers).mockRejectedValueOnce(
+      new Error("reextract failed"),
+    );
+    await act(async () => {
+      volumeListSpy.mock.calls.at(-1)![0].onReextractAllCovers?.();
+      await Promise.resolve();
+    });
+    expect(
+      diagnosticLogger
+        .getEntries()
+        .some((e) =>
+          e.message.includes("作品の表紙一括再抽出の開始に失敗しました"),
+        ),
+    ).toBe(true);
+
+    // 8. 保存中にアンマウントしても安全
+    let resolveUnmountCover!: (volumes: readonly VolumeRecord[]) => void;
+    updateCoverSettings.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveUnmountCover = resolve;
+        }),
+    );
+    act(() => {
+      volumeListSpy.mock.calls.at(-1)![0].onOpenVolumeCoverSettings?.("vol-1");
+    });
+    act(() => {
+      void coverSettingsModalSpy.mock.calls.at(-1)![0].onSubmit({
+        coverCropMode: "right-half",
+        coverPageIndex: 0,
+        applyToSeries: false,
+        setAsRepresentative: false,
+      });
+    });
+    unmount();
+    await act(async () => {
+      resolveUnmountCover([updatedVol1All]);
+      await Promise.resolve();
+    });
+  });
+
+  it("表紙設定保存の代表表紙更新中およびエラー発生時のアンマウントを安全に処理する (AC-SD-17, AC-SD-19)", async () => {
+    const vol1 = createVolume({ id: "vol-1", coverStatus: "ready" });
+    const series = createSeries({ representativeVolumeId: null });
+
+    let resolveRep!: (s: SeriesRecord | null) => void;
+    let rejectRep!: (e: Error) => void;
+    const setRepresentativeVolumeId = vi
+      .fn<SeriesRepository["setRepresentativeVolumeId"]>()
+      .mockImplementationOnce(
+        () =>
+          new Promise((res) => {
+            resolveRep = res;
+          }),
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise((_, rej) => {
+            rejectRep = rej;
+          }),
+      );
+
+    const services = createMockServices({
+      seriesRepo: createMockSeriesRepository({
+        getById: vi.fn().mockResolvedValue(series),
+        setRepresentativeVolumeId,
+      }),
+      volumesRepo: createMockVolumesRepository({
+        listBySeriesId: vi.fn().mockResolvedValue([vol1]),
+      }),
+    });
+    const router = createMockRouter();
+
+    const { unmount: unmount1 } = render(
+      <ServiceContext.Provider value={services}>
+        <RouterContext.Provider value={router}>
+          <SeriesDetailPage seriesId="series-1" />
+        </RouterContext.Provider>
+      </ServiceContext.Provider>,
+    );
+    await waitFor(() => expect(volumeListSpy).toHaveBeenCalled());
+    act(() => {
+      volumeListSpy.mock.calls.at(-1)![0].onOpenVolumeCoverSettings?.("vol-1");
+    });
+    act(() => {
+      void coverSettingsModalSpy.mock.calls.at(-1)![0].onSubmit({
+        coverCropMode: "auto",
+        coverPageIndex: 0,
+        applyToSeries: false,
+        setAsRepresentative: true,
+      });
+    });
+    unmount1();
+    await act(async () => {
+      resolveRep({ ...series, representativeVolumeId: "vol-1" });
+      await Promise.resolve();
+    });
+
+    volumeListSpy.mockClear();
+    coverSettingsModalSpy.mockClear();
+    const { unmount: unmount2 } = render(
+      <ServiceContext.Provider value={services}>
+        <RouterContext.Provider value={router}>
+          <SeriesDetailPage seriesId="series-1" />
+        </RouterContext.Provider>
+      </ServiceContext.Provider>,
+    );
+    await waitFor(() => expect(volumeListSpy).toHaveBeenCalled());
+    act(() => {
+      volumeListSpy.mock.calls.at(-1)![0].onOpenVolumeCoverSettings?.("vol-1");
+    });
+    act(() => {
+      void coverSettingsModalSpy.mock.calls.at(-1)![0].onSubmit({
+        coverCropMode: "auto",
+        coverPageIndex: 0,
+        applyToSeries: false,
+        setAsRepresentative: true,
+      });
+    });
+    unmount2();
+    await act(async () => {
+      rejectRep(new Error("unmounted rep error"));
       await Promise.resolve();
     });
   });
