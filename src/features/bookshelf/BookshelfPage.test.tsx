@@ -286,6 +286,7 @@ function createMockSeriesRepo(
     applyMetadataCandidate: vi.fn(async () => null),
     updateManualMetadata: vi.fn(async () => null),
     setMetadataLocked: vi.fn(async () => null),
+    setRepresentativeVolumeId: vi.fn(async () => null),
     resetNotFoundMetadataToPending: vi.fn(async () => 0),
     ...overrides,
   };
@@ -305,6 +306,8 @@ function createMockVolumesRepo(
     saveCoverReady: vi.fn(async () => null),
     saveCoverError: vi.fn(async () => null),
     resetErrorCoversToPending: vi.fn(async () => []),
+    updateCoverSettings: vi.fn(async () => []),
+    resetSeriesCoversToPending: vi.fn(async () => []),
     ...overrides,
   };
 }

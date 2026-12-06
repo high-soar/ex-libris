@@ -515,6 +515,7 @@ describe("ServiceProvider", () => {
       applyMetadataCandidate: vi.fn(async () => null),
       updateManualMetadata: vi.fn(async () => null),
       setMetadataLocked: vi.fn(async () => null),
+      setRepresentativeVolumeId: vi.fn(async () => null),
       resetNotFoundMetadataToPending: vi.fn(async () => 0),
     };
     const customSeriesRepo2: SeriesRepository = {
@@ -532,6 +533,8 @@ describe("ServiceProvider", () => {
       saveCoverReady: vi.fn(async () => null),
       saveCoverError: vi.fn(async () => null),
       resetErrorCoversToPending: vi.fn(async () => []),
+      updateCoverSettings: vi.fn(async () => []),
+      resetSeriesCoversToPending: vi.fn(async () => []),
     };
     const customVolumesRepo2: VolumesRepository = {
       ...customVolumesRepo1,

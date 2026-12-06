@@ -74,6 +74,10 @@ export interface SeriesRepository {
     seriesId: string,
     locked: boolean,
   ): Promise<SeriesRecord | null>;
+  setRepresentativeVolumeId(
+    seriesId: string,
+    representativeVolumeId: string | null,
+  ): Promise<SeriesRecord | null>;
   resetNotFoundMetadataToPending(
     eligibleSeriesIds: ReadonlySet<string>,
   ): Promise<number>;
@@ -693,6 +697,15 @@ export class DexieSeriesRepository implements SeriesRepository {
         return updated;
       });
     });
+  }
+
+  setRepresentativeVolumeId(
+    seriesId: string,
+    representativeVolumeId: string | null,
+  ): Promise<SeriesRecord | null> {
+    void seriesId;
+    void representativeVolumeId;
+    return Promise.resolve(null);
   }
 
   resetNotFoundMetadataToPending(

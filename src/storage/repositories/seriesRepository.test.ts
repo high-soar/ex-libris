@@ -1212,4 +1212,71 @@ describe("DexieSeriesRepository", () => {
       updatedAt: 4_000,
     });
   });
+
+  it("setRepresentativeVolumeIdはアクティブ行のみ対象とし、トリム正規化および値変化時のみupdatedAtを更新すること", async () => {
+    let clock = 20_000;
+    const repo = new DexieSeriesRepository(db, { now: () => clock });
+
+    await db.series.bulkPut([
+      createValidSeries({
+        id: "s-active",
+        title: "代表表紙テスト",
+        representativeVolumeId: null,
+        updatedAt: 5_000,
+      }),
+      createValidSeries({
+        id: "s-deleted",
+        title: "削除済み作品",
+        deletedAt: 4_000,
+        updatedAt: 4_000,
+      }),
+      createValidSeries({
+        id: "s-corrupt",
+        title: "   ",
+        updatedAt: 3_000,
+      }),
+    ]);
+
+    // 空 ID・未存在・論理削除・破損は null
+    expect(await repo.setRepresentativeVolumeId("   ", "v-1")).toBeNull();
+    expect(await repo.setRepresentativeVolumeId("missing", "v-1")).toBeNull();
+    expect(await repo.setRepresentativeVolumeId("s-deleted", "v-1")).toBeNull();
+    expect(await repo.setRepresentativeVolumeId("s-corrupt", "v-1")).toBeNull();
+    expect(await db.series.get("s-corrupt")).toBeUndefined();
+
+    // 同値（初期 null に対して null / 空白文字列正規化）は updatedAt 非変更
+    const sameNull = await repo.setRepresentativeVolumeId(" s-active ", "   ");
+    expect(sameNull).toMatchObject({
+      id: "s-active",
+      representativeVolumeId: null,
+      updatedAt: 5_000,
+    });
+
+    // 非 null 設定（前後トリム + updatedAt 更新）
+    clock = 21_000;
+    const setVol = await repo.setRepresentativeVolumeId("s-active", "  vol-2 ");
+    expect(setVol).toMatchObject({
+      id: "s-active",
+      representativeVolumeId: "vol-2",
+      updatedAt: 21_000,
+    });
+
+    // 同値再設定は updatedAt 非変更
+    clock = 22_000;
+    const sameVol = await repo.setRepresentativeVolumeId("s-active", "vol-2");
+    expect(sameVol).toMatchObject({
+      id: "s-active",
+      representativeVolumeId: "vol-2",
+      updatedAt: 21_000,
+    });
+
+    // null 解除（updatedAt 更新）
+    clock = 23_000;
+    const cleared = await repo.setRepresentativeVolumeId("s-active", null);
+    expect(cleared).toMatchObject({
+      id: "s-active",
+      representativeVolumeId: null,
+      updatedAt: 23_000,
+    });
+  });
 });

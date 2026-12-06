@@ -283,6 +283,12 @@ function createMockVolumesRepository(
     resetErrorCoversToPending: vi
       .fn<VolumesRepository["resetErrorCoversToPending"]>()
       .mockResolvedValue([]),
+    updateCoverSettings: vi
+      .fn<VolumesRepository["updateCoverSettings"]>()
+      .mockResolvedValue([]),
+    resetSeriesCoversToPending: vi
+      .fn<VolumesRepository["resetSeriesCoversToPending"]>()
+      .mockResolvedValue([]),
     ...overrides,
   };
 }
@@ -300,6 +306,7 @@ function createMockSeriesRepository(
     applyMetadataCandidate: vi.fn().mockResolvedValue(null),
     updateManualMetadata: vi.fn().mockResolvedValue(null),
     setMetadataLocked: vi.fn().mockResolvedValue(null),
+    setRepresentativeVolumeId: vi.fn().mockResolvedValue(null),
     resetNotFoundMetadataToPending: vi.fn().mockResolvedValue(0),
     ...overrides,
   };

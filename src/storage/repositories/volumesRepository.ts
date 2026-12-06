@@ -1,5 +1,5 @@
 import { ExLibrisDatabase, db } from "../db";
-import type { VolumeRecord } from "../types";
+import type { CoverCropMode, VolumeRecord } from "../types";
 
 export interface UpsertVolumeFromDriveSyncInput {
   readonly seriesId: string;
@@ -25,6 +25,8 @@ export interface SaveCoverReadyInput {
   readonly volumeId: string;
   readonly expectedMd5Checksum: string | null;
   readonly expectedFileSize: number;
+  readonly expectedCoverCropMode?: CoverCropMode;
+  readonly expectedCoverPageIndex?: number;
   readonly coverBlob: Blob;
   readonly coverUpdatedAt?: number;
 }
@@ -33,12 +35,27 @@ export interface SaveCoverErrorInput {
   readonly volumeId: string;
   readonly expectedMd5Checksum: string | null;
   readonly expectedFileSize: number;
+  readonly expectedCoverCropMode?: CoverCropMode;
+  readonly expectedCoverPageIndex?: number;
   readonly coverUpdatedAt?: number;
 }
 
 export interface ResetErrorCoversToPendingInput {
   readonly enabledRootIds: ReadonlySet<string>;
   readonly seriesId?: string;
+}
+
+export interface UpdateVolumeCoverSettingsInput {
+  readonly volumeId: string;
+  readonly coverCropMode: CoverCropMode;
+  readonly coverPageIndex: number;
+  readonly applyToSeries?: boolean;
+  readonly enabledRootIds?: ReadonlySet<string>;
+}
+
+export interface ResetSeriesCoversToPendingInput {
+  readonly seriesId: string;
+  readonly enabledRootIds: ReadonlySet<string>;
 }
 
 export interface VolumesRepository {
@@ -59,6 +76,12 @@ export interface VolumesRepository {
   saveCoverError(input: SaveCoverErrorInput): Promise<VolumeRecord | null>;
   resetErrorCoversToPending(
     input: ResetErrorCoversToPendingInput,
+  ): Promise<readonly VolumeRecord[]>;
+  updateCoverSettings(
+    input: UpdateVolumeCoverSettingsInput,
+  ): Promise<readonly VolumeRecord[]>;
+  resetSeriesCoversToPending(
+    input: ResetSeriesCoversToPendingInput,
   ): Promise<readonly VolumeRecord[]>;
 }
 
@@ -574,5 +597,19 @@ export class DexieVolumesRepository implements VolumesRepository {
         },
       );
     });
+  }
+
+  updateCoverSettings(
+    input: UpdateVolumeCoverSettingsInput,
+  ): Promise<readonly VolumeRecord[]> {
+    void input;
+    return Promise.resolve([]);
+  }
+
+  resetSeriesCoversToPending(
+    input: ResetSeriesCoversToPendingInput,
+  ): Promise<readonly VolumeRecord[]> {
+    void input;
+    return Promise.resolve([]);
   }
 }
