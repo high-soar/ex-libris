@@ -57,6 +57,7 @@ related_tests:
   - test/it/library-entrance.spec.ts
   - test/it/library-kinetic-bookcase.spec.ts
   - test/it/library-virtual-shelf-warp.spec.ts
+  - test/it/secret-wing-isolation.spec.ts
 ---
 
 # ExLibris Dexie.js（IndexedDB）ローカルDBスキーマ定義
