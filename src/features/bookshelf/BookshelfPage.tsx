@@ -2209,7 +2209,7 @@ export function BookshelfPage({
         <BookshelfHeader
           showEntranceButton={canReturnToEntrance}
           onReturnToEntrance={handleReturnToEntrance}
-          canSync={driveSetupState.kind === "ready"}
+          canSync={driveSetupState.kind === "ready" && !isHiddenSecretOnlyEmpty}
           isSyncing={isSyncing}
           canSearch={hasVisibleSeries}
           hasActiveFilter={hasActiveFilter}

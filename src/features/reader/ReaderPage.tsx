@@ -637,8 +637,6 @@ export function ReaderPage({
   >(null);
 
   const isSecretVisible = useSecretModeStore((state) => state.isSecretVisible);
-  const isSecretVisibleRef = useRef(isSecretVisible);
-  isSecretVisibleRef.current = isSecretVisible;
   const isSecretVolumeRef = useRef(false);
   const prevSecretVisibleRef = useRef(isSecretVisible);
 
@@ -1535,15 +1533,17 @@ export function ReaderPage({
             (root) => root.folderId === volume.rootFolderId,
           );
           const isSecretVolume = matchedRoot?.isSecret === 1;
+          const isCurrentlySecretVisible =
+            useSecretModeStore.getState().isSecretVisible;
           const visibleRootIds = resolveVisibleRootIds(
             roots,
-            isSecretVisibleRef.current,
+            isCurrentlySecretVisible,
           );
           if (
             volume.isTrashed === 1 ||
             !visibleRootIds.has(volume.rootFolderId)
           ) {
-            if (isSecretVolume && !isSecretVisibleRef.current) {
+            if (isSecretVolume && !isCurrentlySecretVisible) {
               fallbackSeriesIdRef.current = null;
               setFallbackSeriesId(null);
             }
@@ -1557,10 +1557,26 @@ export function ReaderPage({
             return;
           }
 
+          isSecretVolumeRef.current = isSecretVolume;
+
+          const evictIfSecretHidden = (): boolean => {
+            if (
+              !isSecretVolume ||
+              useSecretModeStore.getState().isSecretVisible
+            ) {
+              return false;
+            }
+            isClosingRef.current = true;
+            releaseResources();
+            useBookshelfUiStateStore.getState().returnToEntrance();
+            replace("/");
+            return true;
+          };
+
           const authSession =
             googleAuthBridge.getCachedSession() ??
             (await googleAuthBridge.getSession());
-          if (!isPrevalidationActive()) {
+          if (!isPrevalidationActive() || evictIfSecretHidden()) {
             return;
           }
           if (authSession === null) {
@@ -1579,11 +1595,10 @@ export function ReaderPage({
             volume.seriesId,
             isPrevalidationActive,
           );
-          if (!isPrevalidationActive()) {
+          if (!isPrevalidationActive() || evictIfSecretHidden()) {
             return;
           }
 
-          isSecretVolumeRef.current = isSecretVolume;
           const resolvedTitle = formatDriveVolumeTitle(activeSeries, volume);
           setDisplayTitle(resolvedTitle);
 
@@ -1626,6 +1641,7 @@ export function ReaderPage({
     driveSyncRootsRepo,
     googleAuthBridge,
     loadPageWindow,
+    releaseResources,
     releaseRuntime,
     replace,
     reportArchiveError,
@@ -1637,7 +1653,12 @@ export function ReaderPage({
     }
     const wasVisible = prevSecretVisibleRef.current;
     prevSecretVisibleRef.current = isSecretVisible;
-    if (!wasVisible || isSecretVisible || !isSecretVolumeRef.current) {
+    if (
+      !wasVisible ||
+      isSecretVisible ||
+      !isSecretVolumeRef.current ||
+      isClosingRef.current
+    ) {
       return;
     }
     isClosingRef.current = true;

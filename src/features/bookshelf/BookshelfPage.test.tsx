@@ -6213,14 +6213,16 @@ describe("BookshelfPage", () => {
     expect(driveEmptySpy).not.toHaveBeenCalled();
     expect(emptyStateSpy).toHaveBeenCalled();
     expect(screen.queryByTestId("secret-mode-banner")).toBeNull();
+    expect(getLatestHeaderProps().canSync).toBe(false);
 
-    // ON に切り替えるとシークレット館のエントランスが現れる
+    // ON に切り替えるとシークレット館のエントランスが現れ同期ボタンも活性化する
     await act(async () => {
       getLatestHeaderProps().onToggleSecretMode?.();
       await Promise.resolve();
       await Promise.resolve();
     });
     expect(screen.getByTestId("secret-mode-banner")).toBeInTheDocument();
+    expect(getLatestHeaderProps().canSync).toBe(true);
     expect(
       getLatestWingGateListProps().items.map((item) => item.folderId),
     ).toEqual(["root-secret"]);
