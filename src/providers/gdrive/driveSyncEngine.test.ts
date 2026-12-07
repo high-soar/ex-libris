@@ -1674,7 +1674,17 @@ describe("DefaultDriveSyncEngine", () => {
       await collectionsRepo.listCollectionIdsBySeriesId(targetSeriesId),
     ).toEqual([col1.id]);
 
-    // 2. volA2 も 移動先B へリネーム移動（旧シリーズが非ゴミ箱巻 0 冊になる）
+    // 2. volA2 も 移動先B へリネーム移動（旧シリーズが非ゴミ箱巻 0 冊になる。volA2 進捗 22_000 < oldSeries 25_000 -> 25_000 採用）
+    const volA2 = (await volumesRepo.getByDriveFileId("file-a2"))!;
+    clock = 22_000;
+    await readingProgressRepo.put({
+      targetKey: `vol:${volA2.id}`,
+      volumeId: volA2.id,
+      currentPageIndex: 1,
+      totalPageCount: 10,
+      readStatus: "reading",
+      spreadPageOffset: 0,
+    });
     clock = 40_000;
     mockClient.upsertItem({
       id: "file-a2",
@@ -1698,6 +1708,7 @@ describe("DefaultDriveSyncEngine", () => {
     expect(targetColIds).toHaveLength(2);
 
     // 3. 移動先シリーズが既にさらに新しい lastReadAt (50_000) を持つ場合はダウングレードしない
+    //    （volC1 進捗 18_000 > oldSeries 15_000 の分岐も併せて検証）
     await seriesRepo.updateLastReadAt(targetSeriesId, 50_000);
     clock = 60_000;
     mockClient.upsertItem({
@@ -1713,6 +1724,15 @@ describe("DefaultDriveSyncEngine", () => {
     await engine.sync();
     const volC1 = (await volumesRepo.getByDriveFileId("file-c1"))!;
     await seriesRepo.updateLastReadAt(volC1.seriesId, 15_000);
+    clock = 18_000;
+    await readingProgressRepo.put({
+      targetKey: `vol:${volC1.id}`,
+      volumeId: volC1.id,
+      currentPageIndex: 1,
+      totalPageCount: 10,
+      readStatus: "reading",
+      spreadPageOffset: 0,
+    });
     // col1 のみ既に targetSeriesId にあるため追加不要ケースも検証
     await collectionsRepo.setSeriesCollections(volC1.seriesId, [col1.id]);
 
