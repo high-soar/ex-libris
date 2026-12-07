@@ -3349,7 +3349,13 @@ describe("SeriesDetailPage", () => {
       }),
       volumesRepo: createMockVolumesRepository({
         listBySeriesId: vi.fn().mockResolvedValue([normalVol]),
-        listVisibleByEnabledRoots: vi.fn().mockResolvedValue([normalVol]),
+        listVisibleByEnabledRoots: vi
+          .fn()
+          .mockImplementation(async (rootIds: ReadonlySet<string>) =>
+            [normalVol, secretVol].filter((volume) =>
+              rootIds.has(volume.rootFolderId),
+            ),
+          ),
       }),
       collectionsRepo: createMockCollectionsRepository({
         listActiveCollections: vi

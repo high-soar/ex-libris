@@ -48,10 +48,11 @@ export function filterCollectionsForVisibility({
   collections,
   membershipMap,
   secretRootIds,
+  secretSeriesIds,
   visibleSeriesIds,
   isSecretVisible,
 }: FilterCollectionsForVisibilityInput): readonly CollectionRecord[] {
-  if (isSecretVisible) {
+  if (isSecretVisible || secretRootIds.size === 0) {
     return collections;
   }
 
@@ -72,12 +73,16 @@ export function filterCollectionsForVisibility({
     if (memberIds === undefined || memberIds.size === 0) {
       return true;
     }
+    let hasSecretMember = false;
     for (const seriesId of memberIds) {
       if (visibleSeriesIds.has(seriesId)) {
         return true;
       }
+      if (secretSeriesIds.has(seriesId)) {
+        hasSecretMember = true;
+      }
     }
-    return false;
+    return !hasSecretMember;
   });
 }
 
