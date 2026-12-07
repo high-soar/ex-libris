@@ -75,6 +75,7 @@ export interface BuildBookshelfSeriesItemsInput {
   readonly seriesList: readonly SeriesRecord[];
   readonly visibleVolumes: readonly VolumeRecord[];
   readonly progressByVolumeId: ReadonlyMap<string, ReadingProgressRecord>;
+  readonly hiddenVolumeSeriesIds?: ReadonlySet<string>;
 }
 
 export interface SeriesDetailVolumeItem {
