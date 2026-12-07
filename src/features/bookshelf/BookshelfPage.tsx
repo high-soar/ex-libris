@@ -92,8 +92,13 @@ import {
   type DriveSetupBannerState,
 } from "./DriveSetupBanner";
 import { DriveSyncEmptyState } from "./DriveSyncEmptyState";
+import { COMPACT_LANDSCAPE_MEDIA_QUERY } from "../../shared/bookshelf/virtualShelfMath";
 import { LibraryBreadcrumbBar } from "./LibraryBreadcrumbBar";
 import { LibraryKineticStage } from "./LibraryKineticStage";
+import {
+  LibraryLandscapeSidebar,
+  type LibraryLandscapeSidebarStackItem,
+} from "./LibraryLandscapeSidebar";
 import { LibraryLocalArchiveCard } from "./LibraryLocalArchiveCard";
 import { LibraryNeighborNavBar } from "./LibraryNeighborNavBar";
 import { LibraryQuickRail } from "./LibraryQuickRail";
@@ -309,6 +314,7 @@ export function BookshelfPage({
   initialRecentHistory,
   initialDriveSetupState,
   initialSnapshot,
+  isCompactLandscape,
   onRegisterModalBack,
   onRegisterLayerBack,
 }: BookshelfPageProps) {
@@ -533,6 +539,14 @@ export function BookshelfPage({
         ? window.matchMedia("(prefers-reduced-motion: reduce)").matches
         : false,
   );
+  const [viewportIsCompactLandscape, setViewportIsCompactLandscape] =
+    useState<boolean>(() =>
+      typeof window.matchMedia === "function"
+        ? window.matchMedia(COMPACT_LANDSCAPE_MEDIA_QUERY).matches
+        : false,
+    );
+  const resolvedIsCompactLandscape =
+    isCompactLandscape ?? viewportIsCompactLandscape;
 
   const [isDriveSetupSettled, setIsDriveSetupSettled] = useState<boolean>(
     resolvedInitialDriveSetup !== undefined,
@@ -880,6 +894,24 @@ export function BookshelfPage({
         : [],
     [resolvedWingPosition],
   );
+  const landscapeSidebarItems = useMemo<
+    readonly LibraryLandscapeSidebarStackItem[]
+  >(
+    () =>
+      resolvedWingPosition !== null
+        ? resolvedWingPosition.visibleStacks.map((stack) => ({
+            id: stack.id,
+            title: stack.title,
+            badgeLabel:
+              stack.kind === "books"
+                ? String(stack.items.length)
+                : `${stack.children.length}棚`,
+          }))
+        : [],
+    [resolvedWingPosition],
+  );
+  const isCompactLandscapeWingView =
+    resolvedWingPosition !== null && resolvedIsCompactLandscape;
 
   useEffect(() => {
     if (
@@ -909,6 +941,23 @@ export function BookshelfPage({
       queryList.removeEventListener("change", handleChange);
     };
   }, []);
+
+  useEffect(() => {
+    if (
+      isCompactLandscape !== undefined ||
+      typeof window.matchMedia !== "function"
+    ) {
+      return;
+    }
+    const queryList = window.matchMedia(COMPACT_LANDSCAPE_MEDIA_QUERY);
+    const handleChange = () => {
+      setViewportIsCompactLandscape(queryList.matches);
+    };
+    queryList.addEventListener("change", handleChange);
+    return () => {
+      queryList.removeEventListener("change", handleChange);
+    };
+  }, [isCompactLandscape]);
 
   const entranceQuickResume = useMemo(
     () =>
@@ -2205,81 +2254,136 @@ export function BookshelfPage({
       <div
         data-testid="bookshelf-main-content"
         inert={isAnyModalOpen}
-        className="flex min-h-0 flex-1 flex-col"
+        className={`flex min-h-0 flex-1 ${
+          isCompactLandscapeWingView ? "flex-row" : "flex-col"
+        }`}
       >
-        <BookshelfHeader
-          showEntranceButton={canReturnToEntrance}
-          onReturnToEntrance={handleReturnToEntrance}
-          canSync={driveSetupState.kind === "ready" && !isHiddenSecretOnlyEmpty}
-          isSyncing={isSyncing}
-          canSearch={hasVisibleSeries}
-          hasActiveFilter={hasActiveFilter}
-          onOpenSearch={handleOpenSearch}
-          searchButtonRef={searchButtonRef}
-          onSyncDrive={handleSyncDrive}
-          onOpenSettings={handleOpenSettings}
-          canToggleSecretMode={effectiveHasEnabledSecret}
-          onToggleSecretMode={toggleSecretVisible}
-        />
-        {showSecretModeBanner && (
-          <div
-            data-testid="secret-mode-banner"
-            role="status"
-            className="flex shrink-0 items-center justify-between gap-2 border-b border-violet-500/35 bg-violet-950/75 px-3 py-1 text-xs text-violet-100 sm:px-6"
-          >
-            <span className="truncate font-medium">🔒 シークレット表示中</span>
-            <button
-              type="button"
-              data-testid="secret-mode-hide-button"
-              onClick={hideSecretMode}
-              className="shrink-0 touch-manipulation rounded-md border border-violet-400/50 bg-violet-500/20 px-2.5 py-0.5 text-[11px] font-semibold text-violet-100 transition-colors hover:bg-violet-500/35"
-            >
-              隠す
-            </button>
-          </div>
-        )}
-        {resolvedWingPosition !== null && (
-          <LibraryBreadcrumbBar
-            mode="wing"
+        {resolvedWingPosition !== null && resolvedIsCompactLandscape ? (
+          <LibraryLandscapeSidebar
             wingIcon={activeWingIcon}
             wingName={activeWingName}
-            activeL1Title={resolvedWingPosition.l1Stack.title}
+            activeL1Title={
+              resolvedWingPosition.depth === 2
+                ? resolvedWingPosition.l1Stack.title
+                : undefined
+            }
             activeL2Title={
               resolvedWingPosition.depth === 2
                 ? resolvedWingPosition.activeStack.title
                 : undefined
             }
+            items={landscapeSidebarItems}
+            activeStackId={resolvedWingPosition.activeStack.id}
+            prefersReducedMotion={prefersReducedMotion}
+            canSync={
+              driveSetupState.kind === "ready" && !isHiddenSecretOnlyEmpty
+            }
+            isSyncing={isSyncing}
+            canSearch={hasVisibleSeries}
+            hasActiveFilter={hasActiveFilter}
+            canToggleSecretMode={effectiveHasEnabledSecret}
+            showSecretModeBanner={showSecretModeBanner}
+            searchButtonRef={searchButtonRef}
+            upLevelButtonRef={upLevelButtonRef}
             onReturnToEntrance={handleReturnToEntrance}
+            onOpenSearch={handleOpenSearch}
+            onSyncDrive={handleSyncDrive}
+            onOpenSettings={handleOpenSettings}
+            onToggleSecretMode={toggleSecretVisible}
+            onHideSecretMode={hideSecretMode}
             onRiseToWingRoot={handleRiseToWingRoot}
             onRiseToL1={handleRiseToL1}
-            upLevelButtonRef={upLevelButtonRef}
+            onSelectStack={handleSelectStack}
           />
-        )}
-        {isEmptyWingView && (
-          <LibraryBreadcrumbBar
-            mode="wing"
-            wingIcon={activeWingIcon}
-            wingName={activeWingName}
-            onReturnToEntrance={handleReturnToEntrance}
-          />
-        )}
-        {isAllFilteredView && (
-          <LibraryBreadcrumbBar
-            mode="all-filtered"
-            onReturnToEntrance={handleReturnToEntrance}
-          />
+        ) : (
+          <>
+            <BookshelfHeader
+              showEntranceButton={canReturnToEntrance}
+              onReturnToEntrance={handleReturnToEntrance}
+              canSync={
+                driveSetupState.kind === "ready" && !isHiddenSecretOnlyEmpty
+              }
+              isSyncing={isSyncing}
+              canSearch={hasVisibleSeries}
+              hasActiveFilter={hasActiveFilter}
+              onOpenSearch={handleOpenSearch}
+              searchButtonRef={searchButtonRef}
+              onSyncDrive={handleSyncDrive}
+              onOpenSettings={handleOpenSettings}
+              canToggleSecretMode={effectiveHasEnabledSecret}
+              onToggleSecretMode={toggleSecretVisible}
+            />
+            {showSecretModeBanner && (
+              <div
+                data-testid="secret-mode-banner"
+                role="status"
+                className="flex shrink-0 items-center justify-between gap-2 border-b border-violet-500/35 bg-violet-950/75 px-3 py-1 text-xs text-violet-100 sm:px-6"
+              >
+                <span className="truncate font-medium">
+                  🔒 シークレット表示中
+                </span>
+                <button
+                  type="button"
+                  data-testid="secret-mode-hide-button"
+                  onClick={hideSecretMode}
+                  className="shrink-0 touch-manipulation rounded-md border border-violet-400/50 bg-violet-500/20 px-2.5 py-0.5 text-[11px] font-semibold text-violet-100 transition-colors hover:bg-violet-500/35"
+                >
+                  隠す
+                </button>
+              </div>
+            )}
+            {resolvedWingPosition !== null && (
+              <LibraryBreadcrumbBar
+                mode="wing"
+                wingIcon={activeWingIcon}
+                wingName={activeWingName}
+                activeL1Title={resolvedWingPosition.l1Stack.title}
+                activeL2Title={
+                  resolvedWingPosition.depth === 2
+                    ? resolvedWingPosition.activeStack.title
+                    : undefined
+                }
+                onReturnToEntrance={handleReturnToEntrance}
+                onRiseToWingRoot={handleRiseToWingRoot}
+                onRiseToL1={handleRiseToL1}
+                upLevelButtonRef={upLevelButtonRef}
+              />
+            )}
+            {isEmptyWingView && (
+              <LibraryBreadcrumbBar
+                mode="wing"
+                wingIcon={activeWingIcon}
+                wingName={activeWingName}
+                onReturnToEntrance={handleReturnToEntrance}
+              />
+            )}
+            {isAllFilteredView && (
+              <LibraryBreadcrumbBar
+                mode="all-filtered"
+                onReturnToEntrance={handleReturnToEntrance}
+              />
+            )}
+          </>
         )}
         <main
           ref={mainRef}
           data-drag-active={String(isDragActive)}
-          style={{
-            paddingBottom: isWingKineticView
-              ? "env(safe-area-inset-bottom, 0px)"
-              : "calc(2rem + env(safe-area-inset-bottom, 0px))",
-          }}
+          style={
+            isCompactLandscapeWingView
+              ? {
+                  paddingTop: "env(safe-area-inset-top, 0px)",
+                  paddingRight: "env(safe-area-inset-right, 0px)",
+                  paddingBottom: "env(safe-area-inset-bottom, 0px)",
+                }
+              : {
+                  paddingBottom: isWingKineticView
+                    ? "env(safe-area-inset-bottom, 0px)"
+                    : "calc(2rem + env(safe-area-inset-bottom, 0px))",
+                }
+          }
           className={`flex-1 flex flex-col transition-colors ${
             isWingKineticView
-              ? "min-h-0 overflow-hidden"
+              ? "min-w-0 min-h-0 overflow-hidden"
               : `items-center gap-6 p-4 sm:p-6 ${
                   isBranchA && !isEmptyWingView
                     ? "justify-start"
@@ -2378,12 +2482,14 @@ export function BookshelfPage({
 
           {resolvedWingPosition !== null && (
             <>
-              <LibraryNeighborNavBar
-                prevTitle={prevWingStack?.title ?? null}
-                nextTitle={nextWingStack?.title ?? null}
-                onStepPrev={handleStepPrevStack}
-                onStepNext={handleStepNextStack}
-              />
+              {!isCompactLandscapeWingView && (
+                <LibraryNeighborNavBar
+                  prevTitle={prevWingStack?.title ?? null}
+                  nextTitle={nextWingStack?.title ?? null}
+                  onStepPrev={handleStepPrevStack}
+                  onStepNext={handleStepNextStack}
+                />
+              )}
               <BookshelfWingStatusStrip
                 appliedFilter={activeAppliedFilter}
                 activeRoots={activeRoots}
@@ -2402,6 +2508,7 @@ export function BookshelfPage({
                 hasActiveFilter={hasActiveFilter}
                 savedScrollTop={activeSavedShelfScrollTop}
                 prefersReducedMotion={prefersReducedMotion}
+                isCompactLandscape={resolvedIsCompactLandscape}
                 warpHighlightSeriesId={activeWarpHighlightSeriesId}
                 pendingWarpScroll={storePendingWarpScroll}
                 manageButtonRef={manageButtonRef}
@@ -2419,12 +2526,14 @@ export function BookshelfPage({
                 onClearFilter={handleClearFilter}
                 onShelfScrollTopChange={handleShelfScrollTopChange}
               />
-              <LibraryQuickRail
-                items={quickRailItems}
-                activeStackId={resolvedWingPosition.activeStack.id}
-                prefersReducedMotion={prefersReducedMotion}
-                onSelectStack={handleSelectStack}
-              />
+              {!isCompactLandscapeWingView && (
+                <LibraryQuickRail
+                  items={quickRailItems}
+                  activeStackId={resolvedWingPosition.activeStack.id}
+                  prefersReducedMotion={prefersReducedMotion}
+                  onSelectStack={handleSelectStack}
+                />
+              )}
             </>
           )}
 

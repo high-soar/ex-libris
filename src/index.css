@@ -288,8 +288,13 @@
   }
 
   .stack-unit {
+    --stack-width: 84%;
     top: 2px;
     bottom: 4px;
+  }
+
+  .stage-floating-nav {
+    display: none !important;
   }
 
   .stack-top-light {

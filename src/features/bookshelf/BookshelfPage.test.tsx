@@ -6245,11 +6245,10 @@ describe("BookshelfPage", () => {
     unmount();
   });
 
-  it("スマホ横向き狭高の館内3D書架モードでは2ペイン横並びとしLibraryLandscapeSidebarを単独マウントして上部ヘッダー・パンくず・隣書架ナビ・下部レール・上部シークレット帯を非マウントにすること (AC-BS-37, AC-BS-39)", () => {
-    const sampleItem = WithSeriesGrid.args.initialSnapshot!.seriesItems[0]!;
+  it("スマホ横向き狭高の館内3D書架モードでは2ペイン横並びとしLibraryLandscapeSidebarを単独マウントして上部ヘッダー・パンくず・隣書架ナビ・下部レール・上部シークレット帯を非マウントにすること (AC-BS-37, AC-BS-39)", async () => {
     const activeRoot = WithSeriesGrid.args.initialSnapshot!.activeRoots![0]!;
 
-    const { rerender, unmount } = render(
+    const { unmount } = render(
       <TestServiceProvider>
         <RouterProvider initialPath="/">
           <BookshelfPage
@@ -6287,9 +6286,11 @@ describe("BookshelfPage", () => {
 
     const main = screen.getByRole("main");
     expect(main).toHaveClass("min-w-0", "flex-1", "min-h-0", "overflow-hidden");
-    expect(main.style.paddingTop).toBe("env(safe-area-inset-top, 0px)");
-    expect(main.style.paddingRight).toBe("env(safe-area-inset-right, 0px)");
-    expect(main.style.paddingBottom).toBe("env(safe-area-inset-bottom, 0px)");
+    expect(main).toHaveStyle({
+      paddingTop: "env(safe-area-inset-top, 0px)",
+      paddingRight: "env(safe-area-inset-right, 0px)",
+      paddingBottom: "env(safe-area-inset-bottom, 0px)",
+    });
 
     expect(kineticStageSpy.mock.calls.at(-1)?.[0]).toEqual(
       expect.objectContaining({
@@ -6318,37 +6319,58 @@ describe("BookshelfPage", () => {
     );
     expect(titleKanaItem?.badgeLabel).toMatch(/^\d+棚$/);
 
-    // L2 ダイブ時は activeL1Title / activeL2Title と L2 項目を渡す
+    // L2 ダイブおよびサイドバーコールバックはストア連動の通常館内ビューで検証する
+    unmount();
+
+    const wingRoot: DriveSyncRootRecord = {
+      folderId: "root-landscape",
+      folderName: "LandscapeManga",
+      displayName: "横向き書庫",
+      iconPreset: "archive",
+      themePreset: "amber",
+      enabled: 1,
+      metadataFetchEnabled: 0,
+      isSecret: 0,
+      addedAt: 1,
+      updatedAt: 1,
+      deletedAt: null,
+    };
+    const wingSeries = createSampleSeriesRecord({
+      id: "series-landscape-1",
+      title: "あいうえお物語",
+      titleReading: "あいうえおものがたり",
+    });
+    const wingVol = createSampleVolumeRecord({
+      id: "vol-landscape-1",
+      seriesId: "series-landscape-1",
+      rootFolderId: "root-landscape",
+    });
+    useBookshelfUiStateStore.getState().enterWing("root-landscape");
+
     landscapeSidebarSpy.mockClear();
-    rerender(
-      <TestServiceProvider>
+    headerSpy.mockClear();
+    const { unmount: unmountLive } = await renderAndFlush(
+      <TestServiceProvider
+        driveSyncRootsRepo={createMockDriveSyncRootsRepo({
+          listActive: vi.fn(async () => [wingRoot]),
+        })}
+        seriesRepo={createMockSeriesRepo({
+          listActive: vi.fn(async () => [wingSeries]),
+        })}
+        volumesRepo={createMockVolumesRepo({
+          listVisibleByEnabledRoots: vi.fn(async () => [wingVol]),
+        })}
+      >
         <RouterProvider initialPath="/">
           <BookshelfPage
             isCompactLandscape={true}
-            initialSnapshot={{
-              ...WithSeriesGrid.args.initialSnapshot!,
-              initialViewMode: {
-                kind: "wing",
-                rootFolderId: activeRoot.folderId,
-              },
-              initialWingNavigation: {
-                activeL1StackId: "title-kana",
-                activeL2ParentStackId: "title-kana",
-                activeL2StackId: `kana:${sampleItem.titleReading[0] ? "あ" : "他"}`,
-                shelfScrollPositions: {},
-              },
-              isSecretVisible: false,
-              hasSecretRoots: false,
-            }}
+            initialDriveSetupState={{ kind: "ready" }}
+            initialRecentHistory={[]}
           />
         </RouterProvider>
       </TestServiceProvider>,
     );
 
-    // 実際に有効な L2 スタックへダイブして確認
-    const stageProps = kineticStageSpy.mock.calls.at(-1)?.[0] as
-      LibraryKineticStageModule.LibraryKineticStageProps | undefined;
-    expect(stageProps).toBeDefined();
     act(() => {
       getLatestLandscapeSidebarProps().onSelectStack("title-kana");
     });
@@ -6372,7 +6394,7 @@ describe("BookshelfPage", () => {
     expect(l2Props.activeL1Title).toBe("タイトル五十音書架");
     expect(l2Props.activeL2Title).toBe(firstSubBay!.title);
     expect(l2Props.activeStackId).toBe(firstSubBay!.id);
-    expect(l2Props.items[0]?.badgeLabel).toMatch(/^\d+$/);
+    expect(l2Props.items[0]?.badgeLabel).toBe("1");
 
     // サイドバーの ↑ 上へ / 館ルート復帰 / エントランス復帰 コールバックが動作する
     act(() => {
@@ -6388,10 +6410,12 @@ describe("BookshelfPage", () => {
     });
     expect(getLatestLandscapeSidebarProps().activeStackId).toBe("reading-desk");
 
+    const onReturnToEntrance =
+      getLatestLandscapeSidebarProps().onReturnToEntrance;
     headerSpy.mockClear();
     landscapeSidebarSpy.mockClear();
     act(() => {
-      getLatestLandscapeSidebarProps().onReturnToEntrance();
+      onReturnToEntrance();
     });
     // エントランス復帰後は上部 BookshelfHeader へ自動切替
     expect(headerSpy).toHaveBeenCalled();
@@ -6400,7 +6424,7 @@ describe("BookshelfPage", () => {
       "flex-col",
     );
 
-    unmount();
+    unmountLive();
   });
 
   it("スマホ横向き狭高でもL0エントランス・空館・全館絞り込みでは左サイドバーを非適用とし上部BookshelfHeaderを維持すること (AC-BS-37)", () => {
