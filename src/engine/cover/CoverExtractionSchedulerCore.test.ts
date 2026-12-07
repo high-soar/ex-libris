@@ -2453,4 +2453,279 @@ describe("CoverExtractionSchedulerCore", () => {
     );
     scheduler3.dispose();
   });
+
+  it("coverPageIndexが範囲外の場合はfromIndexCache=trueでも正常なzipIndexCacheを削除・再解析せず即error確定すること (R1-02)", async () => {
+    await seedEnabledRoot("root-1");
+    const zipBytes = makeZipBytes();
+    await db.series.put(makeSeries({ id: "s-1" }));
+    const volume = makeVolume(zipBytes.byteLength, {
+      id: "v-oob-cached",
+      driveFileId: "df-oob-cached",
+      md5Checksum: "md5-oob-cached",
+      coverPageIndex: 5,
+    });
+    await db.volumes.put(volume);
+
+    const cacheRepo = new DexieZipIndexCacheRepository(db);
+    const cacheKey = `gdrive:${volume.driveFileId}:${volume.md5Checksum}`;
+    const validEntries = [
+      {
+        pageIndex: 0,
+        entryName: "001.jpg",
+        entryNameByteLength: 7,
+        compressedSize: 4,
+        uncompressedSize: 4,
+        compressionMethod: 0 as const,
+        localHeaderOffset: 0,
+        physicalEnd: 41,
+        crc32: 0,
+      },
+    ];
+    await cacheRepo.put(cacheKey, validEntries);
+
+    const deleteSpy = vi.spyOn(cacheRepo, "delete");
+    const readRangeSpy = vi.fn();
+
+    const scheduler = new CoverExtractionSchedulerCore(
+      createBaseDeps(zipBytes, {
+        zipIndexCacheRepo: cacheRepo,
+        createRangeReader: (vol) => ({
+          sourceId: `gdrive:${vol.driveFileId}`,
+          totalSize: vol.fileSize,
+          async readRange(offset, length, signal) {
+            readRangeSpy(offset, length);
+            return createMemoryReader(
+              zipBytes,
+              `gdrive:${vol.driveFileId}`,
+            ).readRange(offset, length, signal);
+          },
+        }),
+      }),
+    );
+
+    await scheduler.syncQueue();
+    const snap = await waitForIdle(scheduler);
+
+    expect(snap).toMatchObject({
+      phase: "idle",
+      totalCount: 1,
+      readyCount: 0,
+      pendingCount: 0,
+      errorCount: 1,
+    });
+    expect(deleteSpy).not.toHaveBeenCalled();
+    expect(readRangeSpy).not.toHaveBeenCalled();
+    expect(await cacheRepo.get(cacheKey)).toEqual(validEntries);
+    expect((await db.volumes.get("v-oob-cached"))?.coverStatus).toBe("error");
+    scheduler.dispose();
+  });
+
+  it("reextractSeriesCoversはloadEnabledRootIds待機前に対象シリーズの進行中巻を同期abortし、他シリーズの進行中巻は中断しないこと (R1-10)", async () => {
+    await seedEnabledRoot("root-1");
+    const zipBytes = makeZipBytes();
+    await db.series.bulkPut([
+      makeSeries({ id: "s-1", title: "作品1" }),
+      makeSeries({ id: "s-2", title: "作品2" }),
+    ]);
+    await db.volumes.bulkPut([
+      makeVolume(zipBytes.byteLength, {
+        id: "v-s1-1",
+        seriesId: "s-1",
+        driveFileId: "df-s1-1",
+        coverStatus: "pending",
+      }),
+      makeVolume(zipBytes.byteLength, {
+        id: "v-s2-1",
+        seriesId: "s-2",
+        driveFileId: "df-s2-1",
+        coverStatus: "ready",
+        coverBlob: new Blob([new Uint8Array([1])], { type: "image/webp" }),
+        coverUpdatedAt: 1000,
+      }),
+    ]);
+
+    const readStarted = createDeferred<void>();
+    const readRelease = createDeferred<void>();
+    let capturedSignal: AbortSignal | null = null;
+    let readCount = 0;
+
+    const baseRootsRepo = new DexieDriveSyncRootsRepository(db);
+    let gateListActive = false;
+    const listActiveRelease = createDeferred<void>();
+
+    const scheduler = new CoverExtractionSchedulerCore(
+      createBaseDeps(zipBytes, {
+        driveSyncRootsRepo: {
+          listActive: async () => {
+            if (gateListActive) {
+              await listActiveRelease.promise;
+            }
+            return baseRootsRepo.listActive();
+          },
+        },
+        createRangeReader: (vol) => ({
+          sourceId: `gdrive:${vol.driveFileId}`,
+          totalSize: vol.fileSize,
+          async readRange(offset, length, signal) {
+            if (vol.id === "v-s1-1" && readCount === 0) {
+              readCount += 1;
+              capturedSignal = signal ?? null;
+              readStarted.resolve();
+              await readRelease.promise;
+              if (signal?.aborted) {
+                throw new DOMException("Aborted", "AbortError");
+              }
+            }
+            return createMemoryReader(
+              zipBytes,
+              `gdrive:${vol.driveFileId}`,
+            ).readRange(offset, length, signal);
+          },
+        }),
+      }),
+    );
+
+    await scheduler.syncQueue();
+    await readStarted.promise;
+
+    // 1. 他シリーズ ("s-2") の reextractSeriesCovers では s-1 の進行中ジョブを中断しない
+    gateListActive = true;
+    const otherPromise = scheduler.reextractSeriesCovers("s-2");
+    expect((capturedSignal as AbortSignal | null)?.aborted).toBe(false);
+    expect(scheduler.getSnapshot().activeVolumeId).toBe("v-s1-1");
+
+    // 2. 対象シリーズ ("s-1") の reextractSeriesCovers は listActive 解決前に同期 abort する
+    const targetPromise = scheduler.reextractSeriesCovers("s-1");
+    expect((capturedSignal as AbortSignal | null)?.aborted).toBe(true);
+    expect(scheduler.getSnapshot().activeVolumeId).toBeNull();
+
+    gateListActive = false;
+    listActiveRelease.resolve();
+    readRelease.resolve();
+
+    await Promise.all([otherPromise, targetPromise]);
+    const snap = await waitForIdle(scheduler);
+    expect(snap).toMatchObject({
+      phase: "idle",
+      totalCount: 2,
+      readyCount: 2,
+      pendingCount: 0,
+      errorCount: 0,
+    });
+    scheduler.dispose();
+  });
+
+  it("notifyVolumesPendingはsyncQueue後にDB上でready/error確定済みかつpendingキュー外の巻の最新状態を再配信してUI固着を防ぐこと (R1-10)", async () => {
+    await seedEnabledRoot("root-1");
+    const zipBytes = makeZipBytes();
+    await db.series.put(makeSeries({ id: "s-1" }));
+
+    const readyBlob = new Blob([new Uint8Array([9, 9])], {
+      type: "image/webp",
+    });
+    await db.volumes.bulkPut([
+      makeVolume(zipBytes.byteLength, {
+        id: "v-settled-ready",
+        driveFileId: "df-sr",
+        coverStatus: "ready",
+        coverBlob: readyBlob,
+        coverUpdatedAt: 2222,
+      }),
+      makeVolume(zipBytes.byteLength, {
+        id: "v-settled-error",
+        driveFileId: "df-se",
+        coverStatus: "error",
+        coverBlob: null,
+        coverUpdatedAt: 3333,
+      }),
+      makeVolume(zipBytes.byteLength, {
+        id: "v-trashed-pending",
+        driveFileId: "df-tp",
+        coverStatus: "pending",
+        isTrashed: 1,
+      }),
+    ]);
+
+    const events: CoverExtractionVolumeUpdateEvent[] = [];
+    const baseRepo = new DexieVolumesRepository(db);
+    const logger = createDiagnosticLogger();
+    const scheduler = new CoverExtractionSchedulerCore(
+      createBaseDeps(zipBytes, {
+        logger,
+        volumesRepo: {
+          getById: async (id) => {
+            if (id === "v-getbyid-fail") {
+              throw new Error("db getById error");
+            }
+            return baseRepo.getById(id);
+          },
+          listVisibleByEnabledRoots: (ids) =>
+            baseRepo.listVisibleByEnabledRoots(ids),
+          saveCoverReady: (input) => baseRepo.saveCoverReady(input),
+          saveCoverError: (input) => baseRepo.saveCoverError(input),
+          resetErrorCoversToPending: (input) =>
+            baseRepo.resetErrorCoversToPending(input),
+          resetSeriesCoversToPending: (input) =>
+            baseRepo.resetSeriesCoversToPending(input),
+        },
+      }),
+    );
+    scheduler.subscribeVolumeUpdated((event) => {
+      events.push(event);
+    });
+
+    const staleVolumes = [
+      makeVolume(zipBytes.byteLength, {
+        id: "v-settled-ready",
+        coverStatus: "pending",
+      }),
+      makeVolume(zipBytes.byteLength, {
+        id: "v-settled-error",
+        coverStatus: "pending",
+      }),
+      makeVolume(zipBytes.byteLength, {
+        id: "v-trashed-pending",
+        coverStatus: "pending",
+      }),
+      makeVolume(zipBytes.byteLength, {
+        id: "v-missing",
+        coverStatus: "pending",
+      }),
+      makeVolume(zipBytes.byteLength, {
+        id: "v-getbyid-fail",
+        coverStatus: "pending",
+      }),
+    ];
+
+    await scheduler.notifyVolumesPending(staleVolumes);
+
+    const readyEvents = events.filter((e) => e.volumeId === "v-settled-ready");
+    expect(readyEvents.map((e) => e.coverStatus)).toEqual(["pending", "ready"]);
+    expect(readyEvents[1]?.coverUpdatedAt).toBe(2222);
+
+    const errorEvents = events.filter((e) => e.volumeId === "v-settled-error");
+    expect(errorEvents.map((e) => e.coverStatus)).toEqual(["pending", "error"]);
+    expect(errorEvents[1]?.coverUpdatedAt).toBe(3333);
+
+    // ゴミ箱巻や削除済み巻は ready/error 再配信しない
+    expect(
+      events
+        .filter((e) => e.volumeId === "v-trashed-pending")
+        .map((e) => e.coverStatus),
+    ).toEqual(["pending"]);
+    expect(
+      events
+        .filter((e) => e.volumeId === "v-missing")
+        .map((e) => e.coverStatus),
+    ).toEqual(["pending"]);
+
+    // getById 失敗時はログ記録して例外を漏らさない
+    expect(
+      logger
+        .getEntries()
+        .some((entry) => entry.detail?.includes("db getById error")),
+    ).toBe(true);
+
+    scheduler.dispose();
+  });
 });
