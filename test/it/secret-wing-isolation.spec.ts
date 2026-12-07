@@ -1134,4 +1134,89 @@ test.describe("SCN-13: シークレット館隔離表示・ロゴ長押しステ
     expect(pageErrors).toEqual([]);
     expect(consoleErrors).toEqual([]);
   });
+
+  test("(5) スマホ横向き狭高(844×390)の館内3D書架表示時に左サイドバー内ロゴ長押し800msでシークレット表示ON/OFF切替・サイドバー内バナー表示・「隠す」安全退避が動作すること (AC-BS-37, AC-BS-39, AC-BS-40 / HO-25)", async ({
+    page,
+  }) => {
+    const pageErrors = trackPageErrors(page);
+    const consoleErrors = trackConsoleErrors(page);
+
+    await page.setViewportSize({ width: 844, height: 390 });
+    await page.goto("/");
+    await waitForServicesReady(page);
+    await resetTestDatabase(page);
+
+    const baseTime = 1_760_000_000_000;
+    await seedIndexedDbCatalog(page, {
+      roots: [
+        makeRoot("root-normal", "NormalWing", {
+          displayName: "通常マンガ館",
+          isSecret: 0,
+          addedAt: baseTime + 1_000,
+        }),
+        makeRoot("root-secret", "SecretWing", {
+          displayName: "秘密の書庫",
+          isSecret: 1,
+          themePreset: "violet",
+          addedAt: baseTime + 2_000,
+        }),
+      ],
+      series: [
+        makeSeries("s-normal", "通常作品", { lastReadAt: baseTime + 10_000 }),
+        makeSeries("s-secret", "横向き極秘作品", {
+          lastReadAt: baseTime + 20_000,
+        }),
+      ],
+      volumes: [
+        makeVolume("v-normal-1", "s-normal", "root-normal", 1),
+        makeVolume("v-secret-1", "s-secret", "root-secret", 1),
+      ],
+    });
+
+    await page.reload();
+    await waitForServicesReady(page);
+
+    // 通常館へ入館 → スマホ横向き左サイドバー単独マウント
+    await enterWingFromEntrance(page, "root-normal");
+    const sidebar = page.getByTestId("library-landscape-sidebar");
+    await expect(sidebar).toBeVisible();
+    await expect(page.locator("header.bookshelf-header")).toHaveCount(0);
+    await expect(sidebar.getByTestId("secret-mode-banner")).toHaveCount(0);
+
+    // 1. 左サイドバー内 header-brand-trigger を約 800ms 長押し → シークレット表示 ON＆サイドバー内にバナー表示
+    await expect(sidebar.getByTestId("header-brand-trigger")).toBeVisible();
+    await longPressBrandTrigger(page, true);
+    await expect(sidebar.getByTestId("secret-mode-banner")).toBeVisible();
+    await expect(sidebar.getByTestId("secret-mode-hide-button")).toBeVisible();
+
+    // 2. 左サイドバー内 header-brand-trigger を再度約 800ms 長押し → シークレット表示 OFF
+    await longPressBrandTrigger(page, false);
+    await expect(sidebar.getByTestId("secret-mode-banner")).toHaveCount(0);
+
+    // 3. 再度 ON にして L0 → シークレット館へ入館 → サイドバー内「隠す」ボタンで L0 へ安全退避
+    await longPressBrandTrigger(page, true);
+    await expect(sidebar.getByTestId("secret-mode-banner")).toBeVisible();
+
+    await sidebar.getByTestId("header-entrance-button").click();
+    await expect(page.getByTestId("library-entrance-view")).toBeVisible();
+    await expect(page.getByTestId("library-wing-gate-card")).toHaveCount(2);
+
+    await enterWingFromEntrance(page, "root-secret");
+    await expect(sidebar).toBeVisible();
+    await expect(sidebar.getByTestId("secret-mode-banner")).toBeVisible();
+
+    await sidebar.getByTestId("secret-mode-hide-button").click();
+    await expect(page.getByTestId("library-entrance-view")).toBeVisible();
+    await expect(sidebar).toHaveCount(0);
+    await expect(page.getByTestId("secret-mode-banner")).toHaveCount(0);
+    await expect(page.getByTestId("library-wing-gate-card")).toHaveCount(1);
+    await expect(
+      page.locator(
+        '[data-testid="library-wing-gate-card"][data-root-folder-id="root-normal"]',
+      ),
+    ).toBeVisible();
+
+    expect(pageErrors).toEqual([]);
+    expect(consoleErrors).toEqual([]);
+  });
 });
