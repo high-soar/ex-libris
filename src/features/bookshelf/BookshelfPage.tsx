@@ -280,11 +280,15 @@ function logBrokenSmartCollections(
 function deriveVisibleCoverExtractionSnapshot(
   base: CoverExtractionProgressSnapshot,
   statusByVolumeId: ReadonlyMap<string, CoverStatus>,
+  excludedVolumeIds: ReadonlySet<string>,
 ): CoverExtractionProgressSnapshot {
   let readyCount = 0;
   let pendingCount = 0;
   let errorCount = 0;
-  for (const status of statusByVolumeId.values()) {
+  for (const [volumeId, status] of statusByVolumeId.entries()) {
+    if (excludedVolumeIds.has(volumeId)) {
+      continue;
+    }
     if (status === "ready") {
       readyCount += 1;
     } else if (status === "pending") {
@@ -294,12 +298,14 @@ function deriveVisibleCoverExtractionSnapshot(
     }
   }
   const activeVolumeId =
-    base.activeVolumeId !== null && statusByVolumeId.has(base.activeVolumeId)
+    base.activeVolumeId !== null &&
+    !excludedVolumeIds.has(base.activeVolumeId) &&
+    statusByVolumeId.has(base.activeVolumeId)
       ? base.activeVolumeId
       : null;
   return {
     phase: pendingCount > 0 ? base.phase : "idle",
-    totalCount: statusByVolumeId.size,
+    totalCount: readyCount + pendingCount + errorCount,
     readyCount,
     pendingCount,
     errorCount,
@@ -474,10 +480,10 @@ export function BookshelfPage({
   const [driveSetupState, setDriveSetupState] = useState<DriveSetupBannerState>(
     () => resolvedInitialDriveSetup ?? { kind: "loading" },
   );
-  const [seriesItems, setSeriesItems] = useState<
+  const [rawSeriesItems, setSeriesItems] = useState<
     readonly BookshelfSeriesCardItem[]
   >(() => initialSnapshot?.seriesItems ?? []);
-  const [activeRoots, setActiveRoots] = useState<
+  const [rawActiveRoots, setActiveRoots] = useState<
     readonly BookshelfRootOption[]
   >(() => initialSnapshot?.activeRoots ?? []);
   const [hasEnabledSecret, setHasEnabledSecret] = useState<boolean>(
@@ -485,9 +491,9 @@ export function BookshelfPage({
   );
   const [visibleVolumeCoverStatusMap, setVisibleVolumeCoverStatusMap] =
     useState<ReadonlyMap<string, CoverStatus>>(() => new Map());
-  const [collections, setCollections] = useState<readonly CollectionRecord[]>(
-    () => initialSnapshot?.collections ?? [],
-  );
+  const [rawCollections, setCollections] = useState<
+    readonly CollectionRecord[]
+  >(() => initialSnapshot?.collections ?? []);
   const [memberships, setMemberships] = useState<
     readonly SeriesCollectionRecord[]
   >(() => initialSnapshot?.memberships ?? []);
@@ -569,6 +575,7 @@ export function BookshelfPage({
   const loggedBrokenCollectionKeysRef = useRef<Set<string>>(new Set());
   const secretRootIdsRef = useRef<ReadonlySet<string>>(new Set());
   const secretSeriesIdsRef = useRef<ReadonlySet<string>>(new Set());
+  const secretVolumeIdsRef = useRef<ReadonlySet<string>>(new Set());
   const visibleSeriesIdsRef = useRef<ReadonlySet<string>>(new Set());
   const isSearchModalOpenRef = useRef<boolean>(isSearchModalOpen);
   isSearchModalOpenRef.current = isSearchModalOpen;
@@ -583,6 +590,47 @@ export function BookshelfPage({
     : hasEnabledSecret;
   const showSecretModeBanner = isSecretVisible && effectiveHasEnabledSecret;
   const prevSecretVisibleRef = useRef<boolean>(isSecretVisible);
+
+  const membershipMap = useMemo(
+    () => buildMembershipSeriesMap(memberships),
+    [memberships],
+  );
+  const activeRoots = useMemo(
+    () =>
+      !hasSnapshot && !isSecretVisible
+        ? rawActiveRoots.filter((root) => !root.isSecret)
+        : rawActiveRoots,
+    [hasSnapshot, isSecretVisible, rawActiveRoots],
+  );
+  const seriesItems = useMemo(() => {
+    if (hasSnapshot || isSecretVisible || secretRootIdsRef.current.size === 0) {
+      return rawSeriesItems;
+    }
+    const secretRootIds = secretRootIdsRef.current;
+    return rawSeriesItems.filter((item) =>
+      item.rootFolderIds.every((id) => !secretRootIds.has(id)),
+    );
+  }, [hasSnapshot, isSecretVisible, rawSeriesItems]);
+  const collections = useMemo(() => {
+    if (hasSnapshot || isSecretVisible || secretRootIdsRef.current.size === 0) {
+      return rawCollections;
+    }
+    const visibleSeriesIds = new Set(seriesItems.map((item) => item.seriesId));
+    return filterCollectionsForVisibility({
+      collections: rawCollections,
+      membershipMap,
+      secretRootIds: secretRootIdsRef.current,
+      secretSeriesIds: secretSeriesIdsRef.current,
+      visibleSeriesIds,
+      isSecretVisible: false,
+    });
+  }, [
+    hasSnapshot,
+    isSecretVisible,
+    membershipMap,
+    rawCollections,
+    seriesItems,
+  ]);
 
   const activeViewMode =
     snapshotViewMode ??
@@ -654,6 +702,7 @@ export function BookshelfPage({
         return deriveVisibleCoverExtractionSnapshot(
           rawStoreCoverState,
           visibleVolumeCoverStatusMap,
+          secretVolumeIdsRef.current,
         );
       }
       return rawStoreCoverState;
@@ -723,10 +772,6 @@ export function BookshelfPage({
   const availableTags = useMemo(
     () => collectAvailableTags(seriesItems),
     [seriesItems],
-  );
-  const membershipMap = useMemo(
-    () => buildMembershipSeriesMap(memberships),
-    [memberships],
   );
   const evaluatedCollections = useMemo(
     () =>
@@ -1166,12 +1211,32 @@ export function BookshelfPage({
     setEditingSmartCollection(null);
     setCollectionErrorMessage(null);
     setSmartCollectionErrorMessage(null);
+    const secretRootIds = secretRootIdsRef.current;
+    const secretVolumeIds = secretVolumeIdsRef.current;
+    setActiveRoots((prev) => prev.filter((root) => !root.isSecret));
+    if (secretRootIds.size > 0) {
+      setSeriesItems((prev) =>
+        prev.filter((item) =>
+          item.rootFolderIds.every((id) => !secretRootIds.has(id)),
+        ),
+      );
+    }
+    if (secretVolumeIds.size > 0) {
+      setVisibleVolumeCoverStatusMap((prev) => {
+        const next = new Map<string, CoverStatus>();
+        for (const [volumeId, status] of prev.entries()) {
+          if (!secretVolumeIds.has(volumeId)) {
+            next.set(volumeId, status);
+          }
+        }
+        return next;
+      });
+    }
     const {
       viewMode: currentViewMode,
       appliedFilter: currentAppliedFilter,
       searchDraftFilter: currentSearchDraftFilter,
     } = useBookshelfUiStateStore.getState();
-    const secretRootIds = secretRootIdsRef.current;
     const isInSecretWing =
       currentViewMode.kind === "wing" &&
       secretRootIds.has(currentViewMode.rootFolderId);
@@ -1180,15 +1245,22 @@ export function BookshelfPage({
         secretRootIds.has(currentAppliedFilter.rootFolderId)) ||
       (currentSearchDraftFilter.rootFolderId !== null &&
         secretRootIds.has(currentSearchDraftFilter.rootFolderId));
+    resetStoreSearchFilters();
     if (
       isInSecretWing ||
       currentViewMode.kind === "all-filtered" ||
       hasSecretRootFilter
     ) {
-      resetStoreSearchFilters();
+      setStoreSelectedCollectionId(null);
       returnToEntrance();
     }
-  }, [hasSnapshot, isSecretVisible, resetStoreSearchFilters, returnToEntrance]);
+  }, [
+    hasSnapshot,
+    isSecretVisible,
+    resetStoreSearchFilters,
+    returnToEntrance,
+    setStoreSelectedCollectionId,
+  ]);
 
   useEffect(() => {
     if (hasSnapshot) {
@@ -1211,7 +1283,7 @@ export function BookshelfPage({
         );
         const secretRootIds = new Set(
           activeRootRecords
-            .filter((root) => root.enabled === 1 && root.isSecret === 1)
+            .filter((root) => root.isSecret === 1)
             .map((root) => root.folderId),
         );
         const enabledRootOptions: readonly BookshelfRootOption[] =
@@ -1251,8 +1323,16 @@ export function BookshelfPage({
         const visibleSeriesIds = new Set(
           visibleVolumes.map((volume) => volume.seriesId),
         );
+        const loadedSecretVolumes = isSecretVisible
+          ? visibleVolumes.filter((volume) =>
+              secretRootIds.has(volume.rootFolderId),
+            )
+          : secretVolumes;
         const secretSeriesIds = new Set(
-          secretVolumes.map((volume) => volume.seriesId),
+          loadedSecretVolumes.map((volume) => volume.seriesId),
+        );
+        const secretVolumeIds = new Set(
+          loadedSecretVolumes.map((volume) => volume.id),
         );
         const rawMembershipMap = buildMembershipSeriesMap(activeMemberships);
         const visibleCollections = filterCollectionsForVisibility({
@@ -1265,6 +1345,7 @@ export function BookshelfPage({
         });
         secretRootIdsRef.current = secretRootIds;
         secretSeriesIdsRef.current = secretSeriesIds;
+        secretVolumeIdsRef.current = secretVolumeIds;
         visibleSeriesIdsRef.current = visibleSeriesIds;
         logBrokenSmartCollections(
           visibleCollections,
@@ -1322,7 +1403,9 @@ export function BookshelfPage({
             seriesList,
             visibleVolumes,
             progressByVolumeId,
-            hiddenVolumeSeriesIds: secretSeriesIds,
+            hiddenVolumeSeriesIds: isSecretVisible
+              ? undefined
+              : secretSeriesIds,
           }),
         );
         setIsShelfDataSettled(true);

@@ -6657,7 +6657,7 @@ describe("BookshelfPage", () => {
       id: "col-secret-disabled-smart",
       name: "無効化秘密スマート棚",
       kind: "smart",
-      smartFilterJson: JSON.stringify({
+      smartFilterJson: serializeSmartFilterJson({
         query: "",
         rootFolderId: "root-secret-disabled",
         readStatus: "all",
@@ -6797,7 +6797,7 @@ describe("BookshelfPage", () => {
       id: "col-secret-smart",
       name: "秘密スマート棚",
       kind: "smart",
-      smartFilterJson: JSON.stringify({
+      smartFilterJson: serializeSmartFilterJson({
         query: "",
         rootFolderId: "root-secret",
         readStatus: "all",
