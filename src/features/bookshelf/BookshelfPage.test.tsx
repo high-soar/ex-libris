@@ -88,8 +88,10 @@ import * as BookshelfWingStatusStripModule from "./BookshelfWingStatusStrip";
 import * as CollectionManagerModalModule from "./CollectionManagerModal";
 import * as DriveSetupBannerModule from "./DriveSetupBanner";
 import * as DriveSyncEmptyStateModule from "./DriveSyncEmptyState";
+import { COMPACT_LANDSCAPE_MEDIA_QUERY } from "../../shared/bookshelf/virtualShelfMath";
 import * as LibraryBreadcrumbBarModule from "./LibraryBreadcrumbBar";
 import * as LibraryKineticStageModule from "./LibraryKineticStage";
+import * as LibraryLandscapeSidebarModule from "./LibraryLandscapeSidebar";
 import * as LibraryLocalArchiveCardModule from "./LibraryLocalArchiveCard";
 import * as LibraryNeighborNavBarModule from "./LibraryNeighborNavBar";
 import * as LibraryQuickRailModule from "./LibraryQuickRail";
@@ -532,6 +534,9 @@ describe("BookshelfPage", () => {
   let kineticStageSpy: MockInstance<
     typeof LibraryKineticStageModule.LibraryKineticStage
   >;
+  let landscapeSidebarSpy: MockInstance<
+    typeof LibraryLandscapeSidebarModule.LibraryLandscapeSidebar
+  >;
   let quickRailSpy: MockInstance<
     typeof LibraryQuickRailModule.LibraryQuickRail
   >;
@@ -603,6 +608,9 @@ describe("BookshelfPage", () => {
     kineticStageSpy = vi
       .spyOn(LibraryKineticStageModule, "LibraryKineticStage")
       .mockImplementation(() => null);
+    landscapeSidebarSpy = vi
+      .spyOn(LibraryLandscapeSidebarModule, "LibraryLandscapeSidebar")
+      .mockImplementation(() => null);
     quickRailSpy = vi
       .spyOn(LibraryQuickRailModule, "LibraryQuickRail")
       .mockImplementation(() => null);
@@ -654,6 +662,13 @@ describe("BookshelfPage", () => {
       const lastCall = headerSpy.mock.calls.at(-1);
       expect(lastCall).toBeDefined();
       return lastCall![0] as BookshelfHeaderModule.BookshelfHeaderProps;
+    };
+
+  const getLatestLandscapeSidebarProps =
+    (): LibraryLandscapeSidebarModule.LibraryLandscapeSidebarProps => {
+      const lastCall = landscapeSidebarSpy.mock.calls.at(-1);
+      expect(lastCall).toBeDefined();
+      return lastCall![0] as LibraryLandscapeSidebarModule.LibraryLandscapeSidebarProps;
     };
 
   const getLatestDriveBannerProps =
@@ -6228,5 +6243,324 @@ describe("BookshelfPage", () => {
     ).toEqual(["root-secret"]);
 
     unmount();
+  });
+
+  it("スマホ横向き狭高の館内3D書架モードでは2ペイン横並びとしLibraryLandscapeSidebarを単独マウントして上部ヘッダー・パンくず・隣書架ナビ・下部レール・上部シークレット帯を非マウントにすること (AC-BS-37, AC-BS-39)", () => {
+    const sampleItem = WithSeriesGrid.args.initialSnapshot!.seriesItems[0]!;
+    const activeRoot = WithSeriesGrid.args.initialSnapshot!.activeRoots![0]!;
+
+    const { rerender, unmount } = render(
+      <TestServiceProvider>
+        <RouterProvider initialPath="/">
+          <BookshelfPage
+            isCompactLandscape={true}
+            initialSnapshot={{
+              ...WithSeriesGrid.args.initialSnapshot!,
+              initialViewMode: {
+                kind: "wing",
+                rootFolderId: activeRoot.folderId,
+              },
+              initialWingNavigation: {
+                activeL1StackId: "reading-desk",
+                activeL2ParentStackId: null,
+                activeL2StackId: null,
+                shelfScrollPositions: {},
+              },
+              isSecretVisible: true,
+              hasSecretRoots: true,
+            }}
+          />
+        </RouterProvider>
+      </TestServiceProvider>,
+    );
+
+    const mainContent = screen.getByTestId("bookshelf-main-content");
+    expect(mainContent).toHaveClass("flex-row");
+    expect(mainContent).not.toHaveClass("flex-col");
+
+    expect(landscapeSidebarSpy).toHaveBeenCalled();
+    expect(headerSpy).not.toHaveBeenCalled();
+    expect(breadcrumbSpy).not.toHaveBeenCalled();
+    expect(neighborNavSpy).not.toHaveBeenCalled();
+    expect(quickRailSpy).not.toHaveBeenCalled();
+    expect(screen.queryByTestId("secret-mode-banner")).toBeNull();
+
+    const main = screen.getByRole("main");
+    expect(main).toHaveClass("min-w-0", "flex-1", "min-h-0", "overflow-hidden");
+    expect(main.style.paddingTop).toBe("env(safe-area-inset-top, 0px)");
+    expect(main.style.paddingRight).toBe("env(safe-area-inset-right, 0px)");
+    expect(main.style.paddingBottom).toBe("env(safe-area-inset-bottom, 0px)");
+
+    expect(kineticStageSpy.mock.calls.at(-1)?.[0]).toEqual(
+      expect.objectContaining({
+        isCompactLandscape: true,
+      }),
+    );
+
+    const l1Props = getLatestLandscapeSidebarProps();
+    expect(l1Props.wingName).toBe(activeRoot.resolvedName);
+    expect(l1Props.activeL1Title).toBeUndefined();
+    expect(l1Props.activeL2Title).toBeUndefined();
+    expect(l1Props.activeStackId).toBe("reading-desk");
+    expect(l1Props.showSecretModeBanner).toBe(true);
+    expect(l1Props.canToggleSecretMode).toBe(true);
+    expect(l1Props.items[0]).toEqual({
+      id: "reading-desk",
+      title: "閲覧デスク",
+      badgeLabel: String(
+        WithSeriesGrid.args.initialSnapshot!.seriesItems.filter((item) =>
+          item.rootFolderIds.includes(activeRoot.folderId),
+        ).length,
+      ),
+    });
+    const titleKanaItem = l1Props.items.find(
+      (item) => item.id === "title-kana",
+    );
+    expect(titleKanaItem?.badgeLabel).toMatch(/^\d+棚$/);
+
+    // L2 ダイブ時は activeL1Title / activeL2Title と L2 項目を渡す
+    landscapeSidebarSpy.mockClear();
+    rerender(
+      <TestServiceProvider>
+        <RouterProvider initialPath="/">
+          <BookshelfPage
+            isCompactLandscape={true}
+            initialSnapshot={{
+              ...WithSeriesGrid.args.initialSnapshot!,
+              initialViewMode: {
+                kind: "wing",
+                rootFolderId: activeRoot.folderId,
+              },
+              initialWingNavigation: {
+                activeL1StackId: "title-kana",
+                activeL2ParentStackId: "title-kana",
+                activeL2StackId: `kana:${sampleItem.titleReading[0] ? "あ" : "他"}`,
+                shelfScrollPositions: {},
+              },
+              isSecretVisible: false,
+              hasSecretRoots: false,
+            }}
+          />
+        </RouterProvider>
+      </TestServiceProvider>,
+    );
+
+    // 実際に有効な L2 スタックへダイブして確認
+    const stageProps = kineticStageSpy.mock.calls.at(-1)?.[0] as
+      LibraryKineticStageModule.LibraryKineticStageProps | undefined;
+    expect(stageProps).toBeDefined();
+    act(() => {
+      getLatestLandscapeSidebarProps().onSelectStack("title-kana");
+    });
+    const dirStageProps = kineticStageSpy.mock.calls.at(-1)?.[0] as
+      LibraryKineticStageModule.LibraryKineticStageProps | undefined;
+    const titleKanaStack = dirStageProps!.visibleStacks.find(
+      (stack) => stack.id === "title-kana",
+    );
+    expect(titleKanaStack?.kind).toBe("directory");
+    const firstSubBay =
+      titleKanaStack && titleKanaStack.kind === "directory"
+        ? titleKanaStack.children[0]!
+        : null;
+    expect(firstSubBay).not.toBeNull();
+
+    act(() => {
+      dirStageProps!.onDiveIntoSubBay("title-kana", firstSubBay!.id);
+    });
+
+    const l2Props = getLatestLandscapeSidebarProps();
+    expect(l2Props.activeL1Title).toBe("タイトル五十音書架");
+    expect(l2Props.activeL2Title).toBe(firstSubBay!.title);
+    expect(l2Props.activeStackId).toBe(firstSubBay!.id);
+    expect(l2Props.items[0]?.badgeLabel).toMatch(/^\d+$/);
+
+    // サイドバーの ↑ 上へ / 館ルート復帰 / エントランス復帰 コールバックが動作する
+    act(() => {
+      l2Props.onRiseToL1?.();
+    });
+    expect(getLatestLandscapeSidebarProps().activeL2Title).toBeUndefined();
+
+    act(() => {
+      dirStageProps!.onDiveIntoSubBay("title-kana", firstSubBay!.id);
+    });
+    act(() => {
+      getLatestLandscapeSidebarProps().onRiseToWingRoot?.();
+    });
+    expect(getLatestLandscapeSidebarProps().activeStackId).toBe("reading-desk");
+
+    headerSpy.mockClear();
+    landscapeSidebarSpy.mockClear();
+    act(() => {
+      getLatestLandscapeSidebarProps().onReturnToEntrance();
+    });
+    // エントランス復帰後は上部 BookshelfHeader へ自動切替
+    expect(headerSpy).toHaveBeenCalled();
+    expect(landscapeSidebarSpy).not.toHaveBeenCalled();
+    expect(screen.getByTestId("bookshelf-main-content")).toHaveClass(
+      "flex-col",
+    );
+
+    unmount();
+  });
+
+  it("スマホ横向き狭高でもL0エントランス・空館・全館絞り込みでは左サイドバーを非適用とし上部BookshelfHeaderを維持すること (AC-BS-37)", () => {
+    // 1. L0 エントランス
+    const { unmount: unmountEntrance } = render(
+      <TestServiceProvider>
+        <RouterProvider initialPath="/">
+          <BookshelfPage
+            isCompactLandscape={true}
+            initialSnapshot={LibraryEntrance.args.initialSnapshot!}
+          />
+        </RouterProvider>
+      </TestServiceProvider>,
+    );
+    expect(headerSpy).toHaveBeenCalled();
+    expect(landscapeSidebarSpy).not.toHaveBeenCalled();
+    expect(screen.getByTestId("bookshelf-main-content")).toHaveClass(
+      "flex-col",
+    );
+    unmountEntrance();
+
+    // 2. 空館
+    headerSpy.mockClear();
+    landscapeSidebarSpy.mockClear();
+    const { unmount: unmountEmptyWing } = render(
+      <TestServiceProvider>
+        <RouterProvider initialPath="/">
+          <BookshelfPage
+            isCompactLandscape={true}
+            initialSnapshot={EmptyWing.args.initialSnapshot!}
+          />
+        </RouterProvider>
+      </TestServiceProvider>,
+    );
+    expect(headerSpy).toHaveBeenCalled();
+    expect(landscapeSidebarSpy).not.toHaveBeenCalled();
+    unmountEmptyWing();
+
+    // 3. 全館絞り込み
+    headerSpy.mockClear();
+    landscapeSidebarSpy.mockClear();
+    const { unmount: unmountAllFiltered } = render(
+      <TestServiceProvider>
+        <RouterProvider initialPath="/">
+          <BookshelfPage
+            isCompactLandscape={true}
+            initialSnapshot={WithActiveFilter.args.initialSnapshot!}
+          />
+        </RouterProvider>
+      </TestServiceProvider>,
+    );
+    expect(headerSpy).toHaveBeenCalled();
+    expect(landscapeSidebarSpy).not.toHaveBeenCalled();
+    unmountAllFiltered();
+  });
+
+  it("isCompactLandscape未指定時にmatchMedia(COMPACT_LANDSCAPE_MEDIA_QUERY)の初期評価・動的change追従・アンマウント解放および非サポート環境フォールバックを行うこと (AC-BS-37)", () => {
+    const originalMatchMedia = window.matchMedia;
+    let compactMatches = false;
+    let compactChangeListener: (() => void) | null = null;
+    const compactRemoveListenerSpy = vi.fn();
+    const matchMediaMock = vi.fn().mockImplementation((query: string) => {
+      if (query === COMPACT_LANDSCAPE_MEDIA_QUERY) {
+        return {
+          get matches() {
+            return compactMatches;
+          },
+          addEventListener: (_event: string, listener: () => void) => {
+            compactChangeListener = listener;
+          },
+          removeEventListener: compactRemoveListenerSpy,
+        };
+      }
+      return {
+        matches: false,
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+      };
+    });
+    Object.defineProperty(window, "matchMedia", {
+      configurable: true,
+      writable: true,
+      value: matchMediaMock,
+    });
+
+    try {
+      const activeRoot = WithSeriesGrid.args.initialSnapshot!.activeRoots![0]!;
+      const wingSnapshot = {
+        ...WithSeriesGrid.args.initialSnapshot!,
+        initialViewMode: {
+          kind: "wing" as const,
+          rootFolderId: activeRoot.folderId,
+        },
+      };
+
+      const { unmount } = render(
+        <TestServiceProvider>
+          <RouterProvider initialPath="/">
+            <BookshelfPage initialSnapshot={wingSnapshot} />
+          </RouterProvider>
+        </TestServiceProvider>,
+      );
+
+      expect(matchMediaMock).toHaveBeenCalledWith(
+        COMPACT_LANDSCAPE_MEDIA_QUERY,
+      );
+      expect(headerSpy).toHaveBeenCalled();
+      expect(landscapeSidebarSpy).not.toHaveBeenCalled();
+      expect(compactChangeListener).not.toBeNull();
+
+      // 横向き狭高へ回転 → サイドバーモードへ動的切替
+      headerSpy.mockClear();
+      landscapeSidebarSpy.mockClear();
+      compactMatches = true;
+      act(() => {
+        compactChangeListener!();
+      });
+      expect(landscapeSidebarSpy).toHaveBeenCalled();
+      expect(headerSpy).not.toHaveBeenCalled();
+
+      // 縦画面へ復帰 → 上部ヘッダーへ動的復帰
+      headerSpy.mockClear();
+      landscapeSidebarSpy.mockClear();
+      compactMatches = false;
+      act(() => {
+        compactChangeListener!();
+      });
+      expect(headerSpy).toHaveBeenCalled();
+      expect(landscapeSidebarSpy).not.toHaveBeenCalled();
+
+      unmount();
+      expect(compactRemoveListenerSpy).toHaveBeenCalledWith(
+        "change",
+        compactChangeListener,
+      );
+
+      // matchMedia 非サポート環境フォールバック
+      Object.defineProperty(window, "matchMedia", {
+        configurable: true,
+        writable: true,
+        value: undefined,
+      });
+      headerSpy.mockClear();
+      landscapeSidebarSpy.mockClear();
+      const { unmount: unmountFallback } = render(
+        <TestServiceProvider>
+          <RouterProvider initialPath="/">
+            <BookshelfPage initialSnapshot={wingSnapshot} />
+          </RouterProvider>
+        </TestServiceProvider>,
+      );
+      expect(headerSpy).toHaveBeenCalled();
+      expect(landscapeSidebarSpy).not.toHaveBeenCalled();
+      unmountFallback();
+    } finally {
+      Object.defineProperty(window, "matchMedia", {
+        configurable: true,
+        writable: true,
+        value: originalMatchMedia,
+      });
+    }
   });
 });

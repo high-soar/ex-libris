@@ -152,6 +152,7 @@ export interface BookshelfPageProps {
   readonly initialRecentHistory?: readonly LocalReadingHistoryItem[];
   readonly initialDriveSetupState?: DriveSetupBannerState;
   readonly initialSnapshot?: BookshelfPageInitialSnapshot;
+  readonly isCompactLandscape?: boolean;
   readonly onRegisterModalBack?: (handler: (() => void) | null) => void;
   readonly onRegisterLayerBack?: (handler: (() => void) | null) => void;
 }
