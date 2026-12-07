@@ -2,8 +2,8 @@
 type: spec-engine
 title: "2段優先度・表紙 WebP 自動抽出スケジューラ ＆ 閲覧優先プリエンプション仕様書"
 description: "専用 cover.worker（見開きカバー半裁クロップ＋長辺350px WebP縮小・即時 bitmap.close()）、CoverExtractionSchedulerCore（viewport-high 即時優先＋background-low 最大2冊/秒・作品単位一括再抽出・設定変更即時再抽出）、zipIndexCache 0RTT共有・自己修復、429/403指数バックオフ、およびSCR-03/Drive同期プリエンプションの正本"
-status: "Review (#224)"
-updated: "2026-12-05"
+status: "Approved"
+updated: "2026-12-07"
 tags:
   [
     engine,
@@ -259,11 +259,11 @@ export interface CoverExtractionScheduler {
    - **目次解決（0 RTT キャッシュ優先 ＋ 1 回限り自己修復）**:
      - `reader.totalSize === volume.fileSize`（実サイズ一致リーダー）の場合、`cacheKey = "gdrive:${volume.driveFileId}:${volume.md5Checksum ?? volume.fileSize}"` で `zipIndexCacheRepo.get(cacheKey)` を参照し、`validateZipIndexEntries` を通過すれば `fromIndexCache = true`（0 RTT）で採用する。未保持・不正時は `parseZipDirectory(reader, signal)`（1 RTT）を実行し、実サイズ一致リーダーであれば成功時に `zipIndexCacheRepo.put(cacheKey, entries)` へ非ブロッキング保存する（非ネイティブ開発プレビューの合成リーダーでは模擬 `volume.fileSize` とバイト長が異なるため `zipIndexCache` 読み書きをスキップして不整合を防ぐ）。
      - `targetEntry = entries[volume.coverPageIndex]`（`0 <= volume.coverPageIndex < entries.length`）に対して `readCompressedPageSlice(reader, targetEntry, signal)` → `coverWorker.encodeCoverWebp(slice, targetEntry.compressionMethod, { expectedUncompressedSize: targetEntry.uncompressedSize, cropMode: volume.coverCropMode })` を実行する。
-     - **`fromIndexCache === true` 時の 1 回限り自己修復**: キャッシュ由来エントリで `volume.coverPageIndex >= entries.length`、または `CORRUPT_ZIP` / `DECODE_FAILED` が発生した場合は、`await zipIndexCacheRepo.delete(cacheKey)` の上で `parseZipDirectory(reader, signal)` による再解析・キャッシュ更新とページ抽出を **同一試行内で 1 回だけ** フォールバック実行する。
+     - **`fromIndexCache === true` 時の 1 回限り自己修復と範囲外 `coverPageIndex` の分離（`R1-02`）**: キャッシュ由来エントリで `CORRUPT_ZIP` または `DECODE_FAILED` が発生した場合は、`await zipIndexCacheRepo.delete(cacheKey)` の上で `parseZipDirectory(reader, signal)` による再解析・キャッシュ更新とページ抽出を **同一試行内で 1 回だけ** フォールバック実行する。一方、`volume.coverPageIndex >= entries.length`（範囲外ページ指定）は正常なアーカイブ目次に対するユーザー設定不整合であるため `CORRUPT_ZIP` 扱いから分離し、`fromIndexCache === true` 時であっても正常な `zipIndexCache` を破棄・再取得せず即座に `saveCoverError`（`coverStatus = "error"`）経路へ確定させる。
    - **DB 永続化・イベント配信・永続化失敗時の安全継続（`R1-02`, `R1-08`）**:
      - `runLoop` での `processVolume` 呼び出しは必ず `try/finally` で囲んで `activeVolumeId` を解除し、`ensureLoopRunning` にも `.catch` ＋ `logger.error("cover", ...)` を備えて未処理 rejection と `"running"` 固着を防止する。
      - `VolumesRepository.saveCoverReady({ volumeId: volume.id, expectedMd5Checksum: volume.md5Checksum, expectedFileSize: volume.fileSize, expectedCoverCropMode: volume.coverCropMode, expectedCoverPageIndex: volume.coverPageIndex, coverBlob: result.blob })` を呼び出す（`saveCoverError` にも同一の `expectedCoverCropMode` / `expectedCoverPageIndex` を渡す）。整合ガードを通過して保存された場合、`readyCount` / `pendingCount` を更新して `subscribeProgress` および `subscribeVolumeUpdated({ volumeId, seriesId, coverStatus: "ready", coverBlob, coverUpdatedAt })` を発火する。
-     - **設定変更・作品一括再抽出時の進行中ジョブ中断（`reextractSeriesCovers` / `notifyVolumesPending` / `v0.5 [3/4]` `#224`）**: 対象巻 ID 集合に現在実行中の `activeVolumeId` が含まれる場合は、即座に `schedulerEpoch += 1`・`abortActiveOperation()`・`activeVolumeId = null` で旧設定ジョブを中断した上で全対象巻の `rateLimitAttempts` をクリアして `"pending"` イベントを即時配信し、`await syncQueue()` を実行する（`reextractSeriesCovers` の Dexie 呼び出し失敗時は `logger.error("cover", ...)` を記録して `0` を返す）。
+     - **設定変更・作品一括再抽出時の進行中ジョブ中断（`reextractSeriesCovers` / `notifyVolumesPending` / `v0.5 [3/4]` `#224`・`R1-10`）**: `reextractSeriesCovers(seriesId)` では先頭（`loadEnabledRootIds()` 待機前）に現在進行中巻が対象シリーズに属する場合、`notifyVolumesPending(volumes)` では対象巻 ID 集合に `activeVolumeId` が含まれる場合に、即座に同期で `schedulerEpoch += 1`・`abortActiveOperation()`・`activeVolumeId = null` を実行して旧設定ジョブを中断した上で、全対象巻の `rateLimitAttempts` をクリアして `"pending"` イベントを即時配信し、`await syncQueue()` を実行する。さらに `notifyVolumesPending` では `syncQueue()` 後に渡された巻のうち `pending` キューに残っていない巻の最新 DB 状態を再確認し、既に `"ready"` または `"error"` で確定済みであれば最新状態で `subscribeVolumeUpdated` を再配信して UI の `"pending"` 永久固着を防止する（`reextractSeriesCovers` の Dexie 呼び出し失敗時は `logger.error("cover", ...)` を記録して `0` を返す）。
      - **`saveCoverReady` / `saveCoverError` の IndexedDB 例外（`QuotaExceededError`・トランザクション中断等）時**: Core 内の `try/catch` で捕捉して `logger.error("cover", ...)` を記録し、DB 上の `coverStatus = "pending"` を維持したまま当該セッションのキューから安全スキップ（無限再試行ループ防止）して次巻へ継続する（次回 `syncQueue()` またはアプリ再起動時に再試行可能）。
      - **`syncQueue()` / `retryFailedCovers()` / `reextractSeriesCovers()` の Dexie 呼び出し失敗時**: Core 内で catch して `logger.error("cover", ...)` を記録し、未処理 rejection を送出せず安全に resolve（`retryFailedCovers` / `reextractSeriesCovers` は `0` 返却）させる。
 2. **中断・レート制限・認証切れ・一時通信障害・個別ファイル異常の厳格分類**:
