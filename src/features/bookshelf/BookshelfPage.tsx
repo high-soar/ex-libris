@@ -568,6 +568,7 @@ export function BookshelfPage({
   const pendingEntranceScrollRestoreRef = useRef<boolean>(false);
   const loggedBrokenCollectionKeysRef = useRef<Set<string>>(new Set());
   const secretRootIdsRef = useRef<ReadonlySet<string>>(new Set());
+  const secretSeriesIdsRef = useRef<ReadonlySet<string>>(new Set());
   const visibleSeriesIdsRef = useRef<ReadonlySet<string>>(new Set());
   const isSearchModalOpenRef = useRef<boolean>(isSearchModalOpen);
   isSearchModalOpenRef.current = isSearchModalOpen;
@@ -1208,11 +1209,6 @@ export function BookshelfPage({
           activeRootRecords,
           isSecretVisible,
         );
-        const allEnabledRootIds = new Set(
-          activeRootRecords
-            .filter((root) => root.enabled === 1)
-            .map((root) => root.folderId),
-        );
         const secretRootIds = new Set(
           activeRootRecords
             .filter((root) => root.enabled === 1 && root.isSecret === 1)
@@ -1228,13 +1224,19 @@ export function BookshelfPage({
             themePreset: root.themePreset,
             isSecret: root.isSecret === 1,
           }));
+        const shouldLoadSecretVolumes =
+          !isSecretVisible && secretRootIds.size > 0;
         const [
           visibleVolumes,
+          secretVolumes,
           seriesList,
           activeCollections,
           activeMemberships,
         ] = await Promise.all([
           volumesRepo.listVisibleByEnabledRoots(visibleRootIds),
+          shouldLoadSecretVolumes
+            ? volumesRepo.listVisibleByEnabledRoots(secretRootIds)
+            : Promise.resolve([]),
           seriesRepo.listActive(),
           collectionsRepo.listActiveCollections(),
           collectionsRepo.listActiveMemberships(),
@@ -1249,16 +1251,20 @@ export function BookshelfPage({
         const visibleSeriesIds = new Set(
           visibleVolumes.map((volume) => volume.seriesId),
         );
+        const secretSeriesIds = new Set(
+          secretVolumes.map((volume) => volume.seriesId),
+        );
         const rawMembershipMap = buildMembershipSeriesMap(activeMemberships);
         const visibleCollections = filterCollectionsForVisibility({
           collections: activeCollections,
           membershipMap: rawMembershipMap,
-          allEnabledRootIds,
           secretRootIds,
+          secretSeriesIds,
           visibleSeriesIds,
           isSecretVisible,
         });
         secretRootIdsRef.current = secretRootIds;
+        secretSeriesIdsRef.current = secretSeriesIds;
         visibleSeriesIdsRef.current = visibleSeriesIds;
         logBrokenSmartCollections(
           visibleCollections,
@@ -1316,6 +1322,7 @@ export function BookshelfPage({
             seriesList,
             visibleVolumes,
             progressByVolumeId,
+            hiddenVolumeSeriesIds: secretSeriesIds,
           }),
         );
         setIsShelfDataSettled(true);
@@ -1780,6 +1787,7 @@ export function BookshelfPage({
       collections: nextCollections,
       membershipMap: buildMembershipSeriesMap(nextMemberships),
       secretRootIds: secretRootIdsRef.current,
+      secretSeriesIds: secretSeriesIdsRef.current,
       visibleSeriesIds: visibleSeriesIdsRef.current,
       isSecretVisible,
     });

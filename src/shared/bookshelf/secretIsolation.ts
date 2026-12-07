@@ -8,8 +8,8 @@ import { parseSmartFilterJson } from "./collectionFilterCodec";
 export interface FilterCollectionsForVisibilityInput {
   readonly collections: readonly CollectionRecord[];
   readonly membershipMap: ReadonlyMap<string, ReadonlySet<string>>;
-  readonly allEnabledRootIds?: ReadonlySet<string>;
   readonly secretRootIds: ReadonlySet<string>;
+  readonly secretSeriesIds: ReadonlySet<string>;
   readonly visibleSeriesIds: ReadonlySet<string>;
   readonly isSecretVisible: boolean;
 }

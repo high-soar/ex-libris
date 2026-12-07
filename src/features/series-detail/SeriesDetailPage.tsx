@@ -533,11 +533,17 @@ export function SeriesDetailPage({
         if (activeSeries !== null && visibleVolumeIds.size > 0) {
           const shouldFilterSecretManualCollections =
             !isSecretVisible && hasEnabledSecretRoot(roots);
+          const secretRootIds = new Set(
+            roots
+              .filter((root) => root.enabled === 1 && root.isSecret === 1)
+              .map((root) => root.folderId),
+          );
           const [
             progressMap,
             activeCollections,
             assignedIds,
             allVisibleVolumes,
+            secretVolumes,
             activeMemberships,
           ] = await Promise.all([
             readingProgressRepo.listByVolumeIds(visibleVolumeIds),
@@ -545,6 +551,9 @@ export function SeriesDetailPage({
             collectionsRepo.listCollectionIdsBySeriesId(seriesId),
             shouldFilterSecretManualCollections
               ? volumesRepo.listVisibleByEnabledRoots(visibleRootIds)
+              : Promise.resolve([]),
+            shouldFilterSecretManualCollections
+              ? volumesRepo.listVisibleByEnabledRoots(secretRootIds)
               : Promise.resolve([]),
             shouldFilterSecretManualCollections
               ? collectionsRepo.listActiveMemberships()
@@ -558,18 +567,17 @@ export function SeriesDetailPage({
             (collection) => collection.kind === "manual",
           );
           if (shouldFilterSecretManualCollections) {
-            const secretRootIds = new Set(
-              roots
-                .filter((root) => root.enabled === 1 && root.isSecret === 1)
-                .map((root) => root.folderId),
-            );
             const visibleSeriesIds = new Set(
               allVisibleVolumes.map((volume) => volume.seriesId),
+            );
+            const secretSeriesIds = new Set(
+              secretVolumes.map((volume) => volume.seriesId),
             );
             nextManualCollections = filterCollectionsForVisibility({
               collections: rawManualCollections,
               membershipMap: buildMembershipSeriesMap(activeMemberships),
               secretRootIds,
+              secretSeriesIds,
               visibleSeriesIds,
               isSecretVisible: false,
             });
