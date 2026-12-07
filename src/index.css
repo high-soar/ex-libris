@@ -261,6 +261,12 @@
     -3px 6px 12px rgba(0, 0, 0, 0.72);
 }
 
+@media (min-width: 640px) {
+  .bookshelf-header {
+    --bookshelf-header-px: 1.5rem;
+  }
+}
+
 /* スマホ横向き狭高コンパクトモード（HO-23: 縦クローム圧縮・LibraryNeighborNavBar非表示） */
 @media (orientation: landscape) and (max-height: 500px) {
   .bookshelf-header {

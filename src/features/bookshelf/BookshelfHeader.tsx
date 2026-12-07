@@ -154,8 +154,12 @@ export function BookshelfHeader({
         paddingTop:
           "calc(var(--bookshelf-header-py, 0.625rem) + env(safe-area-inset-top, 0px))",
         paddingBottom: "var(--bookshelf-header-py, 0.625rem)",
+        paddingLeft:
+          "calc(var(--bookshelf-header-px, 0.75rem) + env(safe-area-inset-left, 0px))",
+        paddingRight:
+          "calc(var(--bookshelf-header-px, 0.75rem) + env(safe-area-inset-right, 0px))",
       }}
-      className="bookshelf-header flex flex-nowrap items-center justify-between gap-2 border-b border-slate-800/80 bg-slate-950/90 px-3 backdrop-blur-sm sm:gap-4 sm:px-6"
+      className="bookshelf-header flex flex-nowrap items-center justify-between gap-2 border-b border-slate-800/80 bg-slate-950/90 backdrop-blur-sm sm:gap-4"
     >
       <div
         data-testid="header-brand-trigger"

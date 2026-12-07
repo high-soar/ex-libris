@@ -52,14 +52,14 @@ describe("LibraryLandscapeSidebar", () => {
 
     const sidebar = screen.getByTestId("library-landscape-sidebar");
     expect(sidebar).toHaveAttribute("aria-label", "書庫サイドバー");
-    expect(sidebar.style.width).toBe(
-      "calc(152px + env(safe-area-inset-left, 0px))",
-    );
-    expect(sidebar.style.paddingLeft).toBe("env(safe-area-inset-left, 0px)");
-    expect(sidebar.style.paddingTop).toBe("env(safe-area-inset-top, 0px)");
-    expect(sidebar.style.paddingBottom).toBe(
-      "env(safe-area-inset-bottom, 0px)",
-    );
+    expect(sidebar).toHaveStyle({
+      width: "calc(152px + env(safe-area-inset-left, 0px))",
+      paddingLeft: "env(safe-area-inset-left, 0px)",
+      paddingTop: "env(safe-area-inset-top, 0px)",
+      paddingBottom: "env(safe-area-inset-bottom, 0px)",
+    });
+    expect(sidebar.style.width).toContain("152px");
+    expect(sidebar.style.width).toContain("safe-area-inset-left");
 
     expect(screen.getByTestId("header-brand-trigger")).toHaveTextContent(
       APP_NAME,
