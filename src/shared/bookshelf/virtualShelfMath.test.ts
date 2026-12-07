@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   BOOK_SHELF_COLUMN_GAP_PX,
   BOOK_SHELF_COMPACT_LANDSCAPE_FIVE_COL_WIDTH_PX,
+  BOOK_SHELF_COMPACT_LANDSCAPE_FOUR_COL_WIDTH_PX,
   BOOK_SHELF_COVER_ASPECT_HEIGHT_RATIO,
   BOOK_SHELF_FOOTER_HEIGHT_PX,
   BOOK_SHELF_HORIZONTAL_PADDING_PX,
@@ -27,7 +28,8 @@ describe("virtualShelfMath", () => {
     it("仕様通りの棚段仮想化・列数ブレイクポイント定数を公開していること (AC-BS-32, AC-BS-37)", () => {
       expect(VIRTUAL_SHELF_OVERSCAN_TIERS).toBe(2);
       expect(BOOK_SHELF_TABLET_WIDTH_PX).toBe(480);
-      expect(BOOK_SHELF_COMPACT_LANDSCAPE_FIVE_COL_WIDTH_PX).toBe(520);
+      expect(BOOK_SHELF_COMPACT_LANDSCAPE_FOUR_COL_WIDTH_PX).toBe(400);
+      expect(BOOK_SHELF_COMPACT_LANDSCAPE_FIVE_COL_WIDTH_PX).toBe(480);
       expect(BOOK_SHELF_WIDE_WIDTH_PX).toBe(720);
       expect(COMPACT_LANDSCAPE_MEDIA_QUERY).toBe(
         "(orientation: landscape) and (max-height: 500px)",
@@ -71,22 +73,24 @@ describe("virtualShelfMath", () => {
       expect(resolveBookShelfColumns(1024)).toBe(5);
     });
 
-    it("横向き狭高フラグ（isCompactLandscape）の有無と境界幅（479/480/519/520/719/720）に応じて5列化を判定すること (AC-BS-37)", () => {
-      // isCompactLandscape = false
+    it("横向き狭高フラグ（isCompactLandscape）の有無と境界幅（399/400/479/480/719/720）に応じて4列・5列化を判定すること (AC-BS-37)", () => {
+      // isCompactLandscape = false（通常時 480px / 720px 維持）
+      expect(resolveBookShelfColumns(399, false)).toBe(3);
+      expect(resolveBookShelfColumns(400, false)).toBe(3);
       expect(resolveBookShelfColumns(479, false)).toBe(3);
       expect(resolveBookShelfColumns(480, false)).toBe(4);
-      expect(resolveBookShelfColumns(519, false)).toBe(4);
       expect(resolveBookShelfColumns(520, false)).toBe(4);
       expect(resolveBookShelfColumns(719, false)).toBe(4);
       expect(resolveBookShelfColumns(720, false)).toBe(5);
 
-      // isCompactLandscape = true
+      // isCompactLandscape = true（横向き狭高時 >=400px で 4 列、>=480px で 5 列）
       expect(resolveBookShelfColumns(Number.NaN, true)).toBe(3);
       expect(resolveBookShelfColumns(0, true)).toBe(3);
       expect(resolveBookShelfColumns(-10, true)).toBe(3);
-      expect(resolveBookShelfColumns(479, true)).toBe(3);
-      expect(resolveBookShelfColumns(480, true)).toBe(4);
-      expect(resolveBookShelfColumns(519, true)).toBe(4);
+      expect(resolveBookShelfColumns(399, true)).toBe(3);
+      expect(resolveBookShelfColumns(400, true)).toBe(4);
+      expect(resolveBookShelfColumns(479, true)).toBe(4);
+      expect(resolveBookShelfColumns(480, true)).toBe(5);
       expect(resolveBookShelfColumns(520, true)).toBe(5);
       expect(resolveBookShelfColumns(719, true)).toBe(5);
       expect(resolveBookShelfColumns(720, true)).toBe(5);
