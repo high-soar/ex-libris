@@ -1782,27 +1782,51 @@ test.describe("SCN-11: 90°回転集密書架・左右 2 分割ナビ・階層�
           authors: ["作家A"],
           label: "レーベルA",
           tags: ["ファンタジー"],
-          lastReadAt: now + 5_000,
+          lastReadAt: now + 6_000,
         }),
         makeSeries("s-land-2", "イカロスの翼", {
           titleReading: "いかろすのつばさ",
           authors: ["作家B"],
           label: "レーベルB",
           tags: ["SF"],
-          lastReadAt: now + 4_000,
+          lastReadAt: now + 5_000,
         }),
         makeSeries("s-land-3", "ウラシマ紀行", {
           titleReading: "うらしまきこう",
           authors: ["作家C"],
           label: "レーベルC",
           tags: ["アクション"],
+          lastReadAt: now + 4_000,
+        }),
+        makeSeries("s-land-4", "エメラルド年代記", {
+          titleReading: "えめらるどねんだいき",
+          authors: ["作家A"],
+          label: "レーベルA",
+          tags: [],
           lastReadAt: now + 3_000,
+        }),
+        makeSeries("s-land-5", "オデッセイ外伝", {
+          titleReading: "おでっせいがいでん",
+          authors: ["作家B"],
+          label: "レーベルB",
+          tags: [],
+          lastReadAt: now + 2_000,
+        }),
+        makeSeries("s-land-6", "カレイド幻想曲", {
+          titleReading: "かれいどげんそうきょく",
+          authors: ["作家C"],
+          label: "レーベルC",
+          tags: [],
+          lastReadAt: now + 1_000,
         }),
       ],
       volumes: [
         makeVolume("v-land-1", "s-land-1", "root-landscape", 1),
         makeVolume("v-land-2", "s-land-2", "root-landscape", 1),
         makeVolume("v-land-3", "s-land-3", "root-landscape", 1),
+        makeVolume("v-land-4", "s-land-4", "root-landscape", 1),
+        makeVolume("v-land-5", "s-land-5", "root-landscape", 1),
+        makeVolume("v-land-6", "s-land-6", "root-landscape", 1),
       ],
     });
 
@@ -1823,6 +1847,27 @@ test.describe("SCN-11: 90°回転集密書架・左右 2 分割ナビ・階層�
       '[data-testid="library-stack-unit"][data-rel="center"] .active-stack-subtitle',
     );
     const shelfScroll = page.getByTestId("library-active-shelf-scroll");
+
+    const readTierZeroInfo = async (): Promise<{
+      readonly columns: number;
+      readonly tileCount: number;
+    }> =>
+      page.evaluate(() => {
+        const tier0 = document.querySelector<HTMLElement>(
+          '[data-testid="shelf-tier"][data-tier-index="0"]',
+        );
+        if (!tier0) {
+          return { columns: 0, tileCount: 0 };
+        }
+        const grid = tier0.firstElementChild as HTMLElement | null;
+        const rawCols = grid ? getComputedStyle(grid).gridTemplateColumns : "";
+        const columns =
+          rawCols.trim().length > 0 ? rawCols.trim().split(/\s+/).length : 0;
+        const tileCount = tier0.querySelectorAll(
+          '[data-testid="shelf-book-tile"]',
+        ).length;
+        return { columns, tileCount };
+      });
 
     const assertCompactLandscapeLayout = async (
       viewportHeight: number,
@@ -1858,7 +1903,7 @@ test.describe("SCN-11: 90°回転集密書架・左右 2 分割ナビ・階層�
       }
     };
 
-    // 1. スマホ縦 (375×667): 4ボタン全表示状態でヘッダー1行非折り返し・ナビ/サブタイトル表示・左サイドバー非表示
+    // 1. スマホ縦 (375×667): 4ボタン全表示状態でヘッダー1行非折り返し・ナビ/サブタイトル表示・左サイドバー非表示・3列段組
     await expect(sidebar).toHaveCount(0);
     await expect(entranceBtn).toBeVisible();
     await expect(entranceBtn).toContainText("エントランス");
@@ -1867,6 +1912,7 @@ test.describe("SCN-11: 90°回転集密書架・左右 2 分割ナビ・階層�
     await expect(settingsBtn).toBeVisible();
     await expect(neighborNav).toBeVisible();
     await expect(activeSubtitle).toBeVisible();
+    await expect.poll(readTierZeroInfo).toEqual({ columns: 3, tileCount: 3 });
 
     const portraitHeaderBox = await header.boundingBox();
     const portraitTitleBox = await headerTitle.boundingBox();
@@ -1882,9 +1928,10 @@ test.describe("SCN-11: 90°回転集密書架・左右 2 分割ナビ・階層�
       expect(Math.abs(titleCenterY - settingsCenterY)).toBeLessThanOrEqual(12);
     }
 
-    // 2. スマホ横向き (844×390): 左情報サイドバー単独マウント・上部クローム/フローティング矢印/サブタイトル非表示・棚高さ >= 70% (>= 273px)
+    // 2. スマホ横向き (844×390): 左情報サイドバー単独マウント・上部クローム/フローティング矢印/サブタイトル非表示・棚高さ >= 70% (>= 273px)・5列段組
     await page.setViewportSize({ width: 844, height: 390 });
     await assertCompactLandscapeLayout(390, 273);
+    await expect.poll(readTierZeroInfo).toEqual({ columns: 5, tileCount: 5 });
 
     // サイドバー内縦型 quick-rail-item は棚コードなし・件数バッジ付きであること
     const readingDeskRailItem = sidebar.locator(
@@ -1894,7 +1941,7 @@ test.describe("SCN-11: 90°回転集密書架・左右 2 分割ナビ・階層�
     await expect(readingDeskRailItem).not.toContainText("DESK-01");
     await expect(
       readingDeskRailItem.getByTestId("quick-rail-item-badge"),
-    ).toHaveText("3");
+    ).toHaveText("6");
 
     // 3. 横向き状態 (844×390) での書架切替 3 導線（横スワイプ・側面プレートタップ・サイドバー縦型リストタップ）
     await expect(stage).toHaveAttribute("data-active-stack-id", "reading-desk");
@@ -1998,7 +2045,7 @@ test.describe("SCN-11: 90°回転集密書架・左右 2 分割ナビ・階層�
       sidebar.getByTestId("landscape-sidebar-wing-label"),
     ).toBeVisible();
 
-    // 5. 横向き状態でサイドバーの header-entrance-button から L0 エントランス復帰 → 1 行トップヘッダー切替 → 再入館で左サイドバー復帰
+    // 5. 横向き状態でサイドバーの header-entrance-button から L0 エントランス復帰 → 1 行トップヘッダー切替 → 再入館で左サイドバー＆5列復帰
     await sidebar.getByTestId("header-entrance-button").click();
     await expect(page.getByTestId("library-entrance-view")).toBeVisible();
     await expect(sidebar).toHaveCount(0);
@@ -2011,21 +2058,25 @@ test.describe("SCN-11: 90°回転集密書架・左右 2 分割ナビ・階層�
 
     await enterWingFromEntrance(page, "root-landscape");
     await assertCompactLandscapeLayout(390, 273);
+    await expect.poll(readTierZeroInfo).toEqual({ columns: 5, tileCount: 5 });
 
-    // 6. スマホ横向き (800×360): 左サイドバー表示・棚高さ >= 70% (>= 252px)
+    // 6. スマホ横向き (800×360): 左サイドバー表示・棚高さ >= 70% (>= 252px)・5列段組
     await page.setViewportSize({ width: 800, height: 360 });
     await assertCompactLandscapeLayout(360, 252);
+    await expect.poll(readTierZeroInfo).toEqual({ columns: 5, tileCount: 5 });
 
-    // 7. スマホ横向き (667×375): 左サイドバー表示・棚高さ >= 70% (>= 262px)
+    // 7. スマホ横向き (667×375): 左サイドバー表示・棚高さ >= 70% (>= 262px)・4列段組
     await page.setViewportSize({ width: 667, height: 375 });
     await assertCompactLandscapeLayout(375, 262);
+    await expect.poll(readTierZeroInfo).toEqual({ columns: 4, tileCount: 4 });
 
-    // 8. 縦画面 (375×667) へリサイズ復帰: 左サイドバー非表示、ヘッダー・LibraryNeighborNavBar・.active-stack-subtitle 再表示
+    // 8. 縦画面 (375×667) へリサイズ復帰: 左サイドバー非表示、ヘッダー・LibraryNeighborNavBar・.active-stack-subtitle 再表示・3列段組復帰
     await page.setViewportSize({ width: 375, height: 667 });
     await expect(sidebar).toHaveCount(0);
     await expect(header).toBeVisible();
     await expect(neighborNav).toBeVisible();
     await expect(activeSubtitle).toBeVisible();
+    await expect.poll(readTierZeroInfo).toEqual({ columns: 3, tileCount: 3 });
 
     // 9. デスクトップ横長 (1280×600): コンパクト横向きが誤発火せず、左サイドバー非表示・LibraryNeighborNavBar と .active-stack-subtitle 表示維持
     await page.setViewportSize({ width: 1280, height: 600 });

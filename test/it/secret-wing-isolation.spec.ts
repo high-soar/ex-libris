@@ -1,4 +1,5 @@
 import { expect, test, type BrowserContext, type Page } from "@playwright/test";
+import type { MockAppBridge } from "../../src/bridges/app/mockAppBridge";
 import { serializeSmartFilterJson } from "../../src/shared/bookshelf/collectionFilterCodec";
 import type {
   CollectionRecord,
@@ -380,6 +381,17 @@ async function dispatchVisibilityHidden(page: Page): Promise<void> {
           .visibilityState;
       }
     }
+  });
+}
+
+async function emitAppBridgeBackground(page: Page): Promise<void> {
+  await page.evaluate(async () => {
+    const bridge = window.__exLibrisServices?.appBridge as
+      MockAppBridge | undefined;
+    if (!bridge || typeof bridge.emitAppStateChange !== "function") {
+      throw new Error("MockAppBridge.emitAppStateChange is not available");
+    }
+    await bridge.emitAppStateChange(false);
   });
 }
 
@@ -1215,6 +1227,344 @@ test.describe("SCN-13: シークレット館隔離表示・ロゴ長押しステ
         '[data-testid="library-wing-gate-card"][data-root-folder-id="root-normal"]',
       ),
     ).toBeVisible();
+
+    expect(pageErrors).toEqual([]);
+    expect(consoleErrors).toEqual([]);
+  });
+
+  test("(6) OFF時の全館絞り込み・混在手動棚中身・SeriesCollectionsModal隔離、SCR-04トグルON/OFF切替＆検索下書きゼロ化(R1-07)、MockAppBridge(appStateChange)自動OFFモーダル即閉鎖＆replace退避 (AC-BS-38, AC-BS-40, AC-SD-20, AC-ST-14)", async ({
+    page,
+  }) => {
+    test.setTimeout(60_000);
+    const pageErrors = trackPageErrors(page);
+    const consoleErrors = trackConsoleErrors(page);
+
+    await page.goto("/");
+    await waitForServicesReady(page);
+    await resetTestDatabase(page);
+    await signInMockGoogle(page);
+
+    const baseTime = 1_760_000_000_000;
+    await seedIndexedDbCatalog(page, {
+      roots: [
+        makeRoot("root-normal", "NormalWing", {
+          displayName: "通常マンガ館",
+          isSecret: 0,
+          addedAt: baseTime + 1_000,
+        }),
+        makeRoot("root-secret", "SecretWing", {
+          displayName: "秘密の書庫",
+          isSecret: 1,
+          themePreset: "violet",
+          addedAt: baseTime + 2_000,
+        }),
+      ],
+      series: [
+        makeSeries("s-normal", "通常冒険記", {
+          titleReading: "つうじょうぼうけんき",
+          lastReadAt: baseTime + 10_000,
+        }),
+        makeSeries("s-secret", "極秘秘匿作品", {
+          titleReading: "ごくひひとくさくひん",
+          lastReadAt: baseTime + 50_000,
+        }),
+      ],
+      volumes: [
+        makeVolume("v-normal-1", "s-normal", "root-normal", 1),
+        makeVolume("v-secret-1", "s-secret", "root-secret", 1),
+      ],
+      collections: [
+        makeCollection("col-secret-only", "秘密専用手動棚", "manual", 0),
+        makeCollection("col-mixed", "混在手動棚", "manual", 1),
+        makeCollection("col-empty", "空の手動棚", "manual", 2),
+      ],
+      seriesCollections: [
+        {
+          id: "col-secret-only:s-secret",
+          seriesId: "s-secret",
+          collectionId: "col-secret-only",
+          addedAt: baseTime + 1_000,
+          updatedAt: baseTime + 1_000,
+          deletedAt: null,
+        },
+        {
+          id: "col-mixed:s-normal",
+          seriesId: "s-normal",
+          collectionId: "col-mixed",
+          addedAt: baseTime + 2_000,
+          updatedAt: baseTime + 2_000,
+          deletedAt: null,
+        },
+        {
+          id: "col-mixed:s-secret",
+          seriesId: "s-secret",
+          collectionId: "col-mixed",
+          addedAt: baseTime + 2_500,
+          updatedAt: baseTime + 2_500,
+          deletedAt: null,
+        },
+      ],
+    });
+
+    await page.reload();
+    await waitForServicesReady(page);
+
+    // 1. OFF時の全館絞り込み（all-filtered）でシークレット作品が除外されること
+    await page.getByTestId("header-search-button").click();
+    await expect(page.getByTestId("bookshelf-search-modal")).toBeVisible();
+    await page.getByTestId("bookshelf-search-apply-button").click();
+    await expect(page.getByTestId("bookshelf-search-modal")).toHaveCount(0);
+    await expect(page.getByTestId("bookshelf-page")).toHaveAttribute(
+      "data-wing-mode",
+      "all-filtered",
+    );
+    await expect(page.getByTestId("series-card")).toHaveCount(1);
+    await expect(page.getByTestId("series-card").first()).toContainText(
+      "通常冒険記",
+    );
+
+    // 2. OFF時の混在手動棚（col-mixed）の中身からシークレット作品が除外されること
+    await page.getByTestId("header-entrance-button").click();
+    await expect(page.getByTestId("library-entrance-view")).toBeVisible();
+    await enterWingFromEntrance(page, "root-normal");
+    await openMyShelvesL1(page);
+    await page
+      .locator(
+        '[data-testid="library-sub-bay-card"][data-l2-stack-id="collection:col-mixed"]',
+      )
+      .click();
+    await expect(page.getByTestId("library-kinetic-stage")).toHaveAttribute(
+      "data-layer-depth",
+      "2",
+    );
+    await expect(page.getByTestId("library-kinetic-stage")).toHaveAttribute(
+      "data-active-stack-id",
+      "collection:col-mixed",
+    );
+    await expect(
+      page.locator(
+        '[data-testid="shelf-book-tile"][data-series-id="s-normal"]',
+      ),
+    ).toBeVisible();
+    await expect(
+      page.locator(
+        '[data-testid="shelf-book-tile"][data-series-id="s-secret"]',
+      ),
+    ).toHaveCount(0);
+
+    // 3. OFF時の SeriesCollectionsModal（SCR-02）からシークレット専用手動棚が除外されること (AC-SD-20)
+    await openDetailFromShelfTile(
+      page,
+      page.locator(
+        '[data-testid="shelf-book-tile"][data-series-id="s-normal"]',
+      ),
+    );
+    await expect(page).toHaveURL(/\/series\/s-normal$/);
+    await page.getByTestId("series-open-collections-button").click();
+    const collectionsDialog = page.getByRole("dialog", {
+      name: "コレクション設定",
+    });
+    await expect(collectionsDialog).toBeVisible();
+    await expect(
+      page.locator(
+        '[data-testid="series-collections-checkbox"][data-collection-id="col-mixed"]',
+      ),
+    ).toBeVisible();
+    await expect(
+      page.locator(
+        '[data-testid="series-collections-checkbox"][data-collection-id="col-empty"]',
+      ),
+    ).toBeVisible();
+    await expect(
+      page.locator(
+        '[data-testid="series-collections-checkbox"][data-collection-id="col-secret-only"]',
+      ),
+    ).toHaveCount(0);
+    await page.getByTestId("series-collections-close-button").click();
+    await expect(collectionsDialog).toHaveCount(0);
+    await page.getByTestId("series-detail-back-button").click();
+    await expect(page).toHaveURL(/\/$/);
+
+    // 4. SCR-04 toggle-secret-mode-button の実クリック ON/OFF 切替 (AC-ST-14) ＆ ON中 all-filtered/検索下書き→SCR-04 OFF 復帰時の L0 退避・検索残骸ゼロ確認 (R1-07)
+    await page.getByTestId("header-settings-button").click();
+    await expect(page).toHaveURL(/\/settings$/);
+    const secretModeToggle = page.getByTestId("toggle-secret-mode-button");
+    await expect(secretModeToggle).toHaveText("シークレット館の表示: OFF");
+    await expect(secretModeToggle).toHaveAttribute("aria-pressed", "false");
+
+    await secretModeToggle.click();
+    await expect(secretModeToggle).toHaveText("シークレット館の表示: ON");
+    await expect(secretModeToggle).toHaveAttribute("aria-pressed", "true");
+
+    await page.getByTestId("settings-back-button").click();
+    await expect(page).toHaveURL(/\/$/);
+    await expect(page.getByTestId("secret-mode-banner")).toBeVisible();
+
+    // L0 エントランスへ戻してから全館絞り込み（all-filtered）へ入り検索クエリ適用
+    await page.getByTestId("header-entrance-button").click();
+    await expect(page.getByTestId("library-entrance-view")).toBeVisible();
+    await page.getByTestId("header-search-button").click();
+    await expect(page.getByTestId("bookshelf-search-modal")).toBeVisible();
+    await page.getByTestId("bookshelf-search-input").fill("極秘");
+    await page.getByTestId("bookshelf-search-apply-button").click();
+    await expect(page.getByTestId("bookshelf-page")).toHaveAttribute(
+      "data-wing-mode",
+      "all-filtered",
+    );
+    await expect(page.getByTestId("series-card")).toHaveCount(1);
+    await expect(page.getByTestId("series-card").first()).toContainText(
+      "極秘秘匿作品",
+    );
+
+    // SCR-04 でトグル OFF に切替 → `/` 復帰時に L0 へ戻り検索クエリ・下書き残骸が残らないこと (R1-07)
+    await page.getByTestId("header-settings-button").click();
+    await expect(page).toHaveURL(/\/settings$/);
+    await expect(secretModeToggle).toHaveText("シークレット館の表示: ON");
+    await secretModeToggle.click();
+    await expect(secretModeToggle).toHaveText("シークレット館の表示: OFF");
+    await expect(secretModeToggle).toHaveAttribute("aria-pressed", "false");
+
+    await page.getByTestId("settings-back-button").click();
+    await expect(page).toHaveURL(/\/$/);
+    await expect(page.getByTestId("bookshelf-page")).toHaveAttribute(
+      "data-wing-mode",
+      "entrance",
+    );
+    await expect(page.getByTestId("library-entrance-view")).toBeVisible();
+    await expect(page.getByTestId("secret-mode-banner")).toHaveCount(0);
+    await expect(page.getByTestId("library-wing-gate-card")).toHaveCount(1);
+    await page.getByTestId("header-search-button").click();
+    await expect(page.getByTestId("bookshelf-search-input")).toHaveValue("");
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("bookshelf-search-modal")).toHaveCount(0);
+
+    // 5. MockAppBridge.emitAppStateChange(false)（Capacitor実機バックグラウンド経路相当）による
+    //    検索モーダル即時クローズ（＋下書きクリア）
+    await longPressBrandTrigger(page, true);
+    await expect(page.getByTestId("secret-mode-banner")).toBeVisible();
+    await page.getByTestId("header-search-button").click();
+    await expect(page.getByTestId("bookshelf-search-modal")).toBeVisible();
+    await page.getByTestId("bookshelf-search-input").fill("秘匿下書きクエリ");
+
+    await emitAppBridgeBackground(page);
+
+    await expect(page.getByTestId("bookshelf-search-modal")).toHaveCount(0);
+    await expect(page.getByTestId("secret-mode-banner")).toHaveCount(0);
+    await expect(page.getByTestId("library-entrance-view")).toBeVisible();
+    await page.getByTestId("header-search-button").click();
+    await expect(page.getByTestId("bookshelf-search-input")).toHaveValue("");
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("bookshelf-search-modal")).toHaveCount(0);
+
+    // 6. MockAppBridge.emitAppStateChange(false) による CollectionManagerModal 即時クローズ＆ L0 退避
+    await longPressBrandTrigger(page, true);
+    await expect(page.getByTestId("secret-mode-banner")).toBeVisible();
+    await enterWingFromEntrance(page, "root-secret");
+    await openMyShelvesL1(page);
+    await page.getByTestId("bookshelf-manage-collections-button").click();
+    await expect(page.getByTestId("collection-manager-modal")).toBeVisible();
+
+    await emitAppBridgeBackground(page);
+
+    await expect(page.getByTestId("collection-manager-modal")).toHaveCount(0);
+    await expect(page.getByTestId("secret-mode-banner")).toHaveCount(0);
+    await expect(page.getByTestId("library-entrance-view")).toBeVisible();
+
+    // 7. MockAppBridge.emitAppStateChange(false) によるシークレット詳細からの退避が replace であり
+    //    page.goBack() でシークレット URL に戻らないこと
+    await longPressBrandTrigger(page, true);
+    await expect(page.getByTestId("secret-mode-banner")).toBeVisible();
+    await enterWingFromEntrance(page, "root-secret");
+    await openDetailFromShelfTile(
+      page,
+      page.locator(
+        '[data-testid="shelf-book-tile"][data-series-id="s-secret"]',
+      ),
+    );
+    await expect(page).toHaveURL(/\/series\/s-secret$/);
+
+    await emitAppBridgeBackground(page);
+
+    await expect(page).toHaveURL(/\/$/);
+    await expect(page.getByTestId("library-entrance-view")).toBeVisible();
+    await expect(page.getByTestId("secret-mode-banner")).toHaveCount(0);
+
+    await page.goBack();
+    await expect(page).not.toHaveURL(/\/series\/s-secret/);
+    await expect(page).toHaveURL(/\/$/);
+    await expect(page.getByTestId("library-wing-gate-card")).toHaveCount(1);
+
+    expect(pageErrors).toEqual([]);
+    expect(consoleErrors).toEqual([]);
+  });
+
+  test("(7) ヘッダーロゴ短タップ(300ms)非発火 ＆ 800ms以上長押し発火を page.clock で決定論的に検証 (AC-BS-39)", async ({
+    page,
+  }) => {
+    const pageErrors = trackPageErrors(page);
+    const consoleErrors = trackConsoleErrors(page);
+
+    await page.goto("/");
+    await waitForServicesReady(page);
+    await resetTestDatabase(page);
+
+    const baseTime = 1_760_000_000_000;
+    await seedIndexedDbCatalog(page, {
+      roots: [
+        makeRoot("root-normal", "NormalWing", {
+          displayName: "通常マンガ館",
+          isSecret: 0,
+          addedAt: baseTime + 1_000,
+        }),
+        makeRoot("root-secret", "SecretWing", {
+          displayName: "秘密の書庫",
+          isSecret: 1,
+          addedAt: baseTime + 2_000,
+        }),
+      ],
+      series: [
+        makeSeries("s-normal", "通常作品"),
+        makeSeries("s-secret", "秘密作品"),
+      ],
+      volumes: [
+        makeVolume("v-normal-1", "s-normal", "root-normal", 1),
+        makeVolume("v-secret-1", "s-secret", "root-secret", 1),
+      ],
+    });
+
+    await page.reload();
+    await waitForServicesReady(page);
+    await expect(page.getByTestId("library-entrance-view")).toBeVisible();
+    await expect(page.getByTestId("secret-mode-banner")).toHaveCount(0);
+
+    // 仮想クロックをインストールして一時停止し、タイマー進行を 100% 決定論的に制御（waitForTimeout 不使用）
+    await page.clock.install();
+    await page.clock.pauseAt(Date.now() + 1_000);
+    const trigger = page.getByTestId("header-brand-trigger");
+    const box = await trigger.boundingBox();
+    if (!box) {
+      throw new Error("header-brand-trigger boundingBox is not available");
+    }
+    const cx = box.x + box.width / 2;
+    const cy = box.y + box.height / 2;
+
+    // 1. 300ms 短タップで離す → さらに 1000ms 経過してもシークレット表示は ON にならないこと
+    await page.mouse.move(cx, cy);
+    await page.mouse.down();
+    await page.clock.runFor(300);
+    await page.mouse.up();
+    await page.clock.runFor(1000);
+    await expect(page.getByTestId("secret-mode-banner")).toHaveCount(0);
+    await expect(page.getByTestId("library-wing-gate-card")).toHaveCount(1);
+
+    // 2. 799ms 時点では未発火、800ms 到達でシークレット表示 ON に切り替わること
+    await page.mouse.down();
+    await page.clock.runFor(799);
+    await expect(page.getByTestId("secret-mode-banner")).toHaveCount(0);
+    await page.clock.runFor(1);
+    await page.mouse.up();
+    await expect(page.getByTestId("secret-mode-banner")).toBeVisible();
+    await expect(page.getByTestId("library-wing-gate-card")).toHaveCount(2);
 
     expect(pageErrors).toEqual([]);
     expect(consoleErrors).toEqual([]);

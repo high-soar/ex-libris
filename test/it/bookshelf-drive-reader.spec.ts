@@ -1928,4 +1928,112 @@ test.describe("SCN-05: 仮想本棚・シリーズ詳細・Drive巻リーダー�
 
     expect(pageErrors).toEqual([]);
   });
+
+  test("(7) SCR-02 木製本棚のレスポンシブ列数切替（375×667=3列 / 768×1024=4列 / 844×390=5列 / 375×667縦復帰=3列）(AC-SD-15)", async ({
+    page,
+  }) => {
+    const pageErrors = trackPageErrors(page);
+    const threePageZip = buildSyntheticThreePageArchive();
+
+    await page.setViewportSize({ width: 375, height: 667 });
+    await page.goto("/");
+    await waitForServicesReady(page);
+    await resetTestDatabase(page);
+
+    await signInAndRegisterRoots(page, ["mock-folder-comics"]);
+    const baseTime = Date.parse("2026-11-25T09:10:00.000Z");
+    await seedMockArchiveSizes(page, threePageZip.byteLength, [
+      {
+        id: "mock-file-vol3",
+        name: "[尾田栄一郎] ONE PIECE 第03巻.cbz",
+        parents: ["mock-folder-action"],
+        md5Checksum: "md5-op-03",
+        modifiedTime: baseTime + 1_000,
+      },
+      {
+        id: "mock-file-vol4",
+        name: "[尾田栄一郎] ONE PIECE 第04巻.cbz",
+        parents: ["mock-folder-action"],
+        md5Checksum: "md5-op-04",
+        modifiedTime: baseTime + 2_000,
+      },
+      {
+        id: "mock-file-vol5",
+        name: "[尾田栄一郎] ONE PIECE 第05巻.cbz",
+        parents: ["mock-folder-action"],
+        md5Checksum: "md5-op-05",
+        modifiedTime: baseTime + 3_000,
+      },
+      {
+        id: "mock-file-vol6",
+        name: "[尾田栄一郎] ONE PIECE 第06巻.cbz",
+        parents: ["mock-folder-action"],
+        md5Checksum: "md5-op-06",
+        modifiedTime: baseTime + 4_000,
+      },
+    ]);
+
+    await page.getByTestId("settings-sync-incremental-button").click();
+    await expect(page.getByTestId("settings-sync-status-badge")).toHaveText(
+      "同期完了",
+    );
+
+    await page.getByTestId("settings-back-button").click();
+    await expect(page).toHaveURL(/\/$/);
+    await enterWingFromEntrance(page);
+
+    const onePieceTile = page
+      .getByTestId("shelf-book-tile")
+      .filter({ hasText: "ONE PIECE" });
+    await openDetailFromShelfTile(page, onePieceTile);
+    await expect(page).toHaveURL(/\/series\/.+/);
+    await expect(page.getByTestId("series-volume-shelf")).toBeVisible();
+    await expect(page.getByTestId("series-volume-item")).toHaveCount(6);
+
+    const readSeriesTierZeroInfo = async (): Promise<{
+      readonly columns: number;
+      readonly tileCount: number;
+    }> =>
+      page.evaluate(() => {
+        const tier0 = document.querySelector<HTMLElement>(
+          '[data-testid="series-shelf-tier"][data-tier-index="0"]',
+        );
+        if (!tier0) {
+          return { columns: 0, tileCount: 0 };
+        }
+        const grid = tier0.firstElementChild as HTMLElement | null;
+        const rawCols = grid ? getComputedStyle(grid).gridTemplateColumns : "";
+        const columns =
+          rawCols.trim().length > 0 ? rawCols.trim().split(/\s+/).length : 0;
+        const tileCount = tier0.querySelectorAll(
+          '[data-testid="series-volume-item"]',
+        ).length;
+        return { columns, tileCount };
+      });
+
+    // 1. スマホ縦 (375×667): 3 列・1段目に 3 冊
+    await expect
+      .poll(readSeriesTierZeroInfo)
+      .toEqual({ columns: 3, tileCount: 3 });
+
+    // 2. タブレット縦 (768×1024): 4 列・1段目に 4 冊
+    await page.setViewportSize({ width: 768, height: 1024 });
+    await expect
+      .poll(readSeriesTierZeroInfo)
+      .toEqual({ columns: 4, tileCount: 4 });
+
+    // 3. スマホ横向き (844×390): 5 列・1段目に 5 冊
+    await page.setViewportSize({ width: 844, height: 390 });
+    await expect
+      .poll(readSeriesTierZeroInfo)
+      .toEqual({ columns: 5, tileCount: 5 });
+
+    // 4. スマホ縦復帰 (375×667): 3 列・1段目に 3 冊
+    await page.setViewportSize({ width: 375, height: 667 });
+    await expect
+      .poll(readSeriesTierZeroInfo)
+      .toEqual({ columns: 3, tileCount: 3 });
+
+    expect(pageErrors).toEqual([]);
+  });
 });
