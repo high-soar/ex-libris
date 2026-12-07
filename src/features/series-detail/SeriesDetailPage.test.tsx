@@ -3452,15 +3452,498 @@ describe("SeriesDetailPage", () => {
       searchModalSpy.mock.calls.at(-1)![0].onSearch();
     });
 
+    headerSpy.mockClear();
+    summarySpy.mockClear();
+    volumeListSpy.mockClear();
+    searchModalSpy.mockClear();
+
     act(() => {
       useSecretModeStore.getState().hideSecretMode();
     });
 
+    // 同期レンダー時点で空マスクが返り、作品名・書影・モーダルが1フレームも描画されない
+    expect(screen.getByTestId("series-detail-page")).toBeInTheDocument();
+    expect(headerSpy).not.toHaveBeenCalled();
+    expect(summarySpy).not.toHaveBeenCalled();
+    expect(volumeListSpy).not.toHaveBeenCalled();
+    expect(searchModalSpy).not.toHaveBeenCalled();
     expect(router.replace).toHaveBeenCalledWith("/");
     expect(useBookshelfUiStateStore.getState().viewMode).toEqual({
       kind: "entrance",
     });
-    expect(searchModalSpy.mock.calls.at(-1)![0].isOpen).toBe(false);
     unmount();
+  });
+
+  it("無効化シークレット館（enabled=0, isSecret=1）に属する手動コレクションもOFF時にSeriesCollectionsModalから隔離されること (AC-SD-19)", async () => {
+    const normalRoot = createRoot({
+      folderId: "root-normal",
+      enabled: 1,
+      isSecret: 0,
+    });
+    const disabledSecretRoot = createRoot({
+      folderId: "root-secret-disabled",
+      enabled: 0,
+      isSecret: 1,
+    });
+    const normalSeries = createSeries({ id: "series-normal", title: "通常作" });
+    const normalVol = createVolume({
+      id: "vol-normal-1",
+      seriesId: "series-normal",
+      rootFolderId: "root-normal",
+    });
+    const disabledSecretVol = createVolume({
+      id: "vol-secret-disabled-1",
+      seriesId: "series-secret-disabled",
+      rootFolderId: "root-secret-disabled",
+    });
+    const normalManualCol: CollectionRecord = {
+      id: "col-normal",
+      name: "通常手動棚",
+      kind: "manual",
+      smartFilterJson: null,
+      sortOrder: 0,
+      createdAt: 1,
+      updatedAt: 1,
+      deletedAt: null,
+    };
+    const disabledSecretManualCol: CollectionRecord = {
+      id: "col-secret-disabled",
+      name: "無効化秘密手動棚",
+      kind: "manual",
+      smartFilterJson: null,
+      sortOrder: 1,
+      createdAt: 2,
+      updatedAt: 2,
+      deletedAt: null,
+    };
+
+    const services = createMockServices({
+      driveSyncRootsRepo: {
+        listActive: vi.fn().mockResolvedValue([normalRoot, disabledSecretRoot]),
+        countEnabled: vi.fn().mockResolvedValue(1),
+        upsertRoot: vi.fn(),
+        updateWingSettings: vi.fn(),
+        setEnabled: vi.fn(),
+        setMetadataFetchEnabled: vi.fn(),
+        setSecret: vi.fn(),
+        removeRoot: vi.fn(),
+      },
+      seriesRepo: createMockSeriesRepository({
+        getById: vi.fn().mockResolvedValue(normalSeries),
+        listActive: vi.fn().mockResolvedValue([normalSeries]),
+      }),
+      volumesRepo: createMockVolumesRepository({
+        listBySeriesId: vi.fn().mockResolvedValue([normalVol]),
+        listVisibleByEnabledRoots: vi
+          .fn()
+          .mockImplementation(async (rootIds: ReadonlySet<string>) =>
+            [normalVol, disabledSecretVol].filter((volume) =>
+              rootIds.has(volume.rootFolderId),
+            ),
+          ),
+      }),
+      collectionsRepo: createMockCollectionsRepository({
+        listActiveCollections: vi
+          .fn()
+          .mockResolvedValue([normalManualCol, disabledSecretManualCol]),
+        listActiveMemberships: vi.fn().mockResolvedValue([
+          {
+            id: "col-normal:series-normal",
+            collectionId: "col-normal",
+            seriesId: "series-normal",
+            addedAt: 1,
+            updatedAt: 1,
+            deletedAt: null,
+          },
+          {
+            id: "col-secret-disabled:series-secret-disabled",
+            collectionId: "col-secret-disabled",
+            seriesId: "series-secret-disabled",
+            addedAt: 2,
+            updatedAt: 2,
+            deletedAt: null,
+          },
+        ]),
+        listCollectionIdsBySeriesId: vi.fn().mockResolvedValue(["col-normal"]),
+      }),
+    });
+    const router = createMockRouter();
+
+    const { unmount } = render(
+      <ServiceContext.Provider value={services}>
+        <RouterContext.Provider value={router}>
+          <SeriesDetailPage seriesId="series-normal" />
+        </RouterContext.Provider>
+      </ServiceContext.Provider>,
+    );
+
+    await waitFor(() => expect(summarySpy).toHaveBeenCalled());
+    expect(
+      collectionsModalSpy.mock.calls
+        .at(-1)![0]
+        .manualCollections.map((c) => c.id),
+    ).toEqual(["col-normal"]);
+    unmount();
+  });
+
+  it("シークレット専属シリーズの初期読込await中にOFFへ切り替わった場合、空画面へ残らず即座にL0エントランスへreplace退避すること (AC-SD-20)", async () => {
+    useSecretModeStore.getState().setSecretVisible(true);
+    useBookshelfUiStateStore.getState().enterWing("root-secret");
+
+    const secretRoot = createRoot({ folderId: "root-secret", isSecret: 1 });
+    const secretSeries = createSeries({ id: "series-secret", title: "秘密作" });
+    const secretVol = createVolume({
+      id: "vol-secret-1",
+      seriesId: "series-secret",
+      rootFolderId: "root-secret",
+    });
+
+    let resolveRoots: ((roots: readonly DriveSyncRootRecord[]) => void) | null =
+      null;
+    const listActiveRootsMock = vi.fn(
+      () =>
+        new Promise<readonly DriveSyncRootRecord[]>((resolve) => {
+          resolveRoots = resolve;
+        }),
+    );
+
+    const services = createMockServices({
+      driveSyncRootsRepo: {
+        listActive: listActiveRootsMock,
+        countEnabled: vi.fn().mockResolvedValue(1),
+        upsertRoot: vi.fn(),
+        updateWingSettings: vi.fn(),
+        setEnabled: vi.fn(),
+        setMetadataFetchEnabled: vi.fn(),
+        setSecret: vi.fn(),
+        removeRoot: vi.fn(),
+      },
+      seriesRepo: createMockSeriesRepository({
+        getById: vi.fn().mockResolvedValue(secretSeries),
+        listActive: vi.fn().mockResolvedValue([secretSeries]),
+      }),
+      volumesRepo: createMockVolumesRepository({
+        listBySeriesId: vi.fn().mockResolvedValue([secretVol]),
+      }),
+    });
+    const router = createMockRouter();
+
+    const { unmount } = render(
+      <ServiceContext.Provider value={services}>
+        <RouterContext.Provider value={router}>
+          <SeriesDetailPage seriesId="series-secret" />
+        </RouterContext.Provider>
+      </ServiceContext.Provider>,
+    );
+
+    // 初期読込 Promise 解決前に OFF へ切替
+    act(() => {
+      useSecretModeStore.getState().hideSecretMode();
+    });
+
+    // 先行 await 解決（2回目のロード Effect 用にも解決済み値を返す）
+    listActiveRootsMock.mockResolvedValue([secretRoot]);
+    await act(async () => {
+      resolveRoots?.([secretRoot]);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    await waitFor(() => expect(router.replace).toHaveBeenCalledWith("/"));
+    expect(useBookshelfUiStateStore.getState().viewMode).toEqual({
+      kind: "entrance",
+    });
+    expect(summarySpy).not.toHaveBeenCalled();
+    unmount();
+  });
+
+  it("混在シリーズのON→OFF遷移時にコレクション/表紙設定モーダルを即座に閉鎖し、再読込未解決中でもシークレット巻を同期除外すること (AC-SD-19, AC-SD-20)", async () => {
+    useSecretModeStore.getState().setSecretVisible(true);
+
+    const normalRoot = createRoot({
+      folderId: "root-normal",
+      enabled: 1,
+      isSecret: 0,
+    });
+    const secretRoot = createRoot({
+      folderId: "root-secret",
+      enabled: 1,
+      isSecret: 1,
+    });
+    const mixedSeries = createSeries({ id: "series-mixed", title: "混在作" });
+    const normalVol = createVolume({
+      id: "vol-normal-1",
+      seriesId: "series-mixed",
+      rootFolderId: "root-normal",
+      volumeNumber: 1,
+    });
+    const secretVol = createVolume({
+      id: "vol-secret-2",
+      seriesId: "series-mixed",
+      rootFolderId: "root-secret",
+      volumeNumber: 2,
+    });
+
+    const listActiveRootsMock = vi
+      .fn<() => Promise<readonly DriveSyncRootRecord[]>>()
+      .mockResolvedValue([normalRoot, secretRoot]);
+
+    const services = createMockServices({
+      driveSyncRootsRepo: {
+        listActive: listActiveRootsMock,
+        countEnabled: vi.fn().mockResolvedValue(2),
+        upsertRoot: vi.fn(),
+        updateWingSettings: vi.fn(),
+        setEnabled: vi.fn(),
+        setMetadataFetchEnabled: vi.fn(),
+        setSecret: vi.fn(),
+        removeRoot: vi.fn(),
+      },
+      seriesRepo: createMockSeriesRepository({
+        getById: vi.fn().mockResolvedValue(mixedSeries),
+        listActive: vi.fn().mockResolvedValue([mixedSeries]),
+      }),
+      volumesRepo: createMockVolumesRepository({
+        listBySeriesId: vi.fn().mockResolvedValue([normalVol, secretVol]),
+        listVisibleByEnabledRoots: vi
+          .fn()
+          .mockImplementation(async (rootIds: ReadonlySet<string>) =>
+            [normalVol, secretVol].filter((volume) =>
+              rootIds.has(volume.rootFolderId),
+            ),
+          ),
+      }),
+    });
+    const router = createMockRouter();
+
+    const { unmount } = render(
+      <ServiceContext.Provider value={services}>
+        <RouterContext.Provider value={router}>
+          <SeriesDetailPage seriesId="series-mixed" />
+        </RouterContext.Provider>
+      </ServiceContext.Provider>,
+    );
+
+    await waitFor(() =>
+      expect(volumeListSpy.mock.calls.at(-1)?.[0].volumes).toHaveLength(2),
+    );
+
+    // 1. コレクションモーダルを開いた状態で次回読込を pending にして OFF 切替
+    act(() => {
+      summarySpy.mock.calls.at(-1)![0].onOpenCollections?.();
+    });
+    expect(collectionsModalSpy.mock.calls.at(-1)![0].isOpen).toBe(true);
+
+    let resolveReload:
+      ((roots: readonly DriveSyncRootRecord[]) => void) | null = null;
+    listActiveRootsMock.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveReload = resolve;
+        }),
+    );
+
+    act(() => {
+      useSecretModeStore.getState().hideSecretMode();
+    });
+
+    // 同期レンダー＆OFF effect 時点でシークレット巻が除外されモーダルも閉鎖される
+    expect(
+      volumeListSpy.mock.calls.at(-1)![0].volumes.map((item) => item.volume.id),
+    ).toEqual(["vol-normal-1"]);
+    expect(collectionsModalSpy.mock.calls.at(-1)![0].isOpen).toBe(false);
+    expect(router.replace).not.toHaveBeenCalled();
+
+    // 2. 再 ON -> 表紙設定モーダルを開いた状態で OFF -> 再 ON しても旧モーダルが復活しない
+    await act(async () => {
+      resolveReload?.([normalRoot, secretRoot]);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    await act(async () => {
+      useSecretModeStore.getState().setSecretVisible(true);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    await waitFor(() =>
+      expect(volumeListSpy.mock.calls.at(-1)?.[0].volumes).toHaveLength(2),
+    );
+
+    act(() => {
+      volumeListSpy.mock.calls
+        .at(-1)![0]
+        .onOpenVolumeCoverSettings?.("vol-secret-2");
+    });
+    expect(coverSettingsModalSpy.mock.calls.at(-1)![0].isOpen).toBe(true);
+
+    act(() => {
+      useSecretModeStore.getState().hideSecretMode();
+    });
+    expect(coverSettingsModalSpy.mock.calls.at(-1)![0].isOpen).toBe(false);
+
+    await act(async () => {
+      useSecretModeStore.getState().setSecretVisible(true);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(coverSettingsModalSpy.mock.calls.at(-1)![0].isOpen).toBe(false);
+    unmount();
+  });
+
+  it("更新ハンドラのawait中にviewModelがnullへ変化しても非null断言クラッシュせず安全にno-opすること (R1-12)", async () => {
+    const normalRoot = createRoot({ folderId: "root-normal" });
+    const series = createSeries({
+      id: "series-r1-12",
+      title: "R1-12作品",
+      representativeVolumeId: null,
+    });
+    const volume = createVolume({
+      id: "vol-r1-12-1",
+      seriesId: "series-r1-12",
+      rootFolderId: "root-normal",
+      coverStatus: "ready",
+      coverCropMode: "full",
+      coverPageIndex: 0,
+    });
+
+    let resolveCoverUpdate: ((vols: readonly VolumeRecord[]) => void) | null =
+      null;
+    let resolveRepUpdate: ((s: SeriesRecord | null) => void) | null = null;
+    let resolveManualSave: ((s: SeriesRecord | null) => void) | null = null;
+
+    const getByIdMock = vi
+      .fn<SeriesRepository["getById"]>()
+      .mockResolvedValue(series);
+
+    const services = createMockServices({
+      driveSyncRootsRepo: {
+        listActive: vi.fn().mockResolvedValue([normalRoot]),
+        countEnabled: vi.fn().mockResolvedValue(1),
+        upsertRoot: vi.fn(),
+        updateWingSettings: vi.fn(),
+        setEnabled: vi.fn(),
+        setMetadataFetchEnabled: vi.fn(),
+        setSecret: vi.fn(),
+        removeRoot: vi.fn(),
+      },
+      seriesRepo: createMockSeriesRepository({
+        getById: getByIdMock,
+        listActive: vi.fn().mockResolvedValue([series]),
+        setRepresentativeVolumeId: vi.fn(
+          () =>
+            new Promise<SeriesRecord | null>((resolve) => {
+              resolveRepUpdate = resolve;
+            }),
+        ),
+        updateManualMetadata: vi.fn(
+          () =>
+            new Promise<SeriesRecord | null>((resolve) => {
+              resolveManualSave = resolve;
+            }),
+        ),
+      }),
+      volumesRepo: createMockVolumesRepository({
+        listBySeriesId: vi.fn().mockResolvedValue([volume]),
+        updateCoverSettings: vi.fn(
+          () =>
+            new Promise<readonly VolumeRecord[]>((resolve) => {
+              resolveCoverUpdate = resolve;
+            }),
+        ),
+      }),
+    });
+    const router = createMockRouter();
+
+    // 1. handleSaveVolumeCoverSettings (updateCoverSettings + setRepresentativeVolumeId) 中に viewModel が null 化
+    const { unmount: unmount1 } = render(
+      <ServiceContext.Provider value={services}>
+        <RouterContext.Provider value={router}>
+          <SeriesDetailPage seriesId="series-r1-12" />
+        </RouterContext.Provider>
+      </ServiceContext.Provider>,
+    );
+    await waitFor(() => expect(summarySpy).toHaveBeenCalled());
+
+    act(() => {
+      volumeListSpy.mock.calls
+        .at(-1)![0]
+        .onOpenVolumeCoverSettings?.("vol-r1-12-1");
+    });
+    const savePromise = coverSettingsModalSpy.mock.calls.at(-1)![0].onSubmit({
+      coverCropMode: "right-half",
+      coverPageIndex: 1,
+      applyToSeries: false,
+      setAsRepresentative: true,
+    });
+
+    // 再読込失敗を起こして viewModel を null にする
+    getByIdMock.mockResolvedValueOnce(null);
+    await act(async () => {
+      useDriveSyncStateStore.setState((state) => ({
+        completedSyncCount: state.completedSyncCount + 1,
+      }));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    await waitFor(() => expect(emptyStateSpy).toHaveBeenCalled());
+
+    // null の状態で両 await を解決してもクラッシュしない
+    await act(async () => {
+      resolveCoverUpdate?.([
+        { ...volume, coverCropMode: "right-half", coverPageIndex: 1 },
+      ]);
+      await Promise.resolve();
+      resolveRepUpdate?.({ ...series, representativeVolumeId: "vol-r1-12-1" });
+      await savePromise;
+    });
+    unmount1();
+
+    // 2. handleSaveManualMetadata (updateViewModelSeries 共通パス) 中に viewModel が null 化
+    getByIdMock.mockResolvedValue(series);
+    emptyStateSpy.mockClear();
+    summarySpy.mockClear();
+    const { unmount: unmount2 } = render(
+      <ServiceContext.Provider value={services}>
+        <RouterContext.Provider value={router}>
+          <SeriesDetailPage seriesId="series-r1-12" />
+        </RouterContext.Provider>
+      </ServiceContext.Provider>,
+    );
+    await waitFor(() => expect(summarySpy).toHaveBeenCalled());
+
+    act(() => {
+      summarySpy.mock.calls.at(-1)![0].onOpenMetadataEdit?.();
+    });
+    act(() => {
+      editModalSpy.mock.calls.at(-1)![0].onSubmit({
+        title: "更新後タイトル",
+        titleReading: "",
+        authors: [],
+        publisher: "",
+        label: "",
+        tags: [],
+        synopsis: "",
+        publicationStatus: "unknown",
+        knownTotalVolumes: null,
+        metadataLocked: true,
+      });
+    });
+
+    getByIdMock.mockResolvedValueOnce(null);
+    await act(async () => {
+      useDriveSyncStateStore.setState((state) => ({
+        completedSyncCount: state.completedSyncCount + 1,
+      }));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    await waitFor(() => expect(emptyStateSpy).toHaveBeenCalled());
+
+    await act(async () => {
+      resolveManualSave?.({ ...series, title: "更新後タイトル" });
+      await Promise.resolve();
+    });
+    unmount2();
   });
 });
