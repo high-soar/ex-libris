@@ -29,6 +29,11 @@ import type { MetadataEnrichmentScheduler } from "./providers/metadata/types";
 import * as SeriesDetailPageModule from "./features/series-detail/SeriesDetailPage";
 import * as SettingsPageModule from "./features/settings/SettingsPage";
 import {
+  resetBookshelfUiState,
+  useBookshelfUiStateStore,
+} from "./features/bookshelf/bookshelfUiStateStore";
+import { EMPTY_BOOKSHELF_FILTER_CRITERIA } from "./shared/bookshelf/bookshelfSearchEngine";
+import {
   resetSecretModeState,
   useSecretModeStore,
 } from "./shared/bookshelf/secretModeStore";
@@ -56,6 +61,7 @@ describe("App", () => {
   beforeEach(() => {
     diagnosticLogger.clear();
     resetSecretModeState();
+    resetBookshelfUiState();
     delete window.__exLibrisServices;
     window.history.replaceState(null, "", "/");
 
@@ -945,5 +951,124 @@ describe("App", () => {
         delete (document as unknown as Record<string, unknown>).visibilityState;
       }
     }
+  });
+
+  it("BookshelfPage非マウント中（SCR-04/SCR-02/SCR-03滞在）のON→OFF遷移でuseBookshelfUiStateStoreのall-filtered・検索クエリ・下書き・館滞在を即座に安全化し、Bookshelf滞在中の通常館は維持しつつ検索下書きをクリアすること (AC-BS-40)", () => {
+    const bridge = new MockAppBridge();
+
+    // 1. SCR-04 設定画面表示中にシークレット ON -> OFF 切替（all-filtered + 検索下書き + コレクション選択が残存）
+    useSecretModeStore.getState().setSecretVisible(true);
+    useBookshelfUiStateStore.getState().enterAllFiltered(
+      {
+        ...EMPTY_BOOKSHELF_FILTER_CRITERIA,
+        query: "秘密キーワード",
+        tags: ["秘匿タグ"],
+      },
+      true,
+    );
+    useBookshelfUiStateStore.getState().setSearchDraftFilter(
+      {
+        ...EMPTY_BOOKSHELF_FILTER_CRITERIA,
+        query: "秘匿下書き",
+        rootFolderId: "root-secret",
+      },
+      { markEdited: true },
+    );
+    useBookshelfUiStateStore.getState().setSelectedCollectionId("col-secret");
+
+    const { unmount: unmountSettings } = render(
+      <App initialPath="/settings" appBridge={bridge} />,
+    );
+    act(() => {
+      useSecretModeStore.getState().hideSecretMode();
+    });
+
+    expect(useBookshelfUiStateStore.getState().viewMode).toEqual({
+      kind: "entrance",
+    });
+    expect(useBookshelfUiStateStore.getState().appliedFilter).toEqual(
+      EMPTY_BOOKSHELF_FILTER_CRITERIA,
+    );
+    expect(useBookshelfUiStateStore.getState().searchDraftFilter).toEqual(
+      EMPTY_BOOKSHELF_FILTER_CRITERIA,
+    );
+    expect(useBookshelfUiStateStore.getState().hasSearchDraftEdits).toBe(false);
+    expect(useBookshelfUiStateStore.getState().selectedCollectionId).toBeNull();
+    unmountSettings();
+
+    // 2. SCR-02 通常作品滞在中にバックグラウンド自動 OFF（シークレット館滞在＋下書きが残存）
+    useSecretModeStore.getState().setSecretVisible(true);
+    useBookshelfUiStateStore.getState().enterWing("root-secret");
+    useBookshelfUiStateStore.getState().setSearchDraftFilter(
+      {
+        ...EMPTY_BOOKSHELF_FILTER_CRITERIA,
+        query: "裏検索",
+      },
+      { markEdited: true },
+    );
+    const { unmount: unmountDetail } = render(
+      <App initialPath="/series/series-normal" appBridge={bridge} />,
+    );
+    act(() => {
+      bridge.emitAppStateChange(false);
+    });
+    expect(useSecretModeStore.getState().isSecretVisible).toBe(false);
+    expect(useBookshelfUiStateStore.getState().viewMode).toEqual({
+      kind: "entrance",
+    });
+    expect(useBookshelfUiStateStore.getState().searchDraftFilter).toEqual(
+      EMPTY_BOOKSHELF_FILTER_CRITERIA,
+    );
+    expect(useBookshelfUiStateStore.getState().hasSearchDraftEdits).toBe(false);
+    unmountDetail();
+
+    // 3. BookshelfPage マウント中の通常館滞在で ON -> OFF -> 通常館滞在を維持しつつ検索下書きをクリア
+    useSecretModeStore.getState().setSecretVisible(true);
+    useBookshelfUiStateStore.getState().enterWing("root-normal");
+    useBookshelfUiStateStore.getState().setSearchDraftFilter(
+      {
+        ...EMPTY_BOOKSHELF_FILTER_CRITERIA,
+        query: "下書き残骸",
+      },
+      { markEdited: true },
+    );
+    const { unmount: unmountBookshelf } = render(
+      <App initialPath="/" appBridge={bridge} />,
+    );
+    act(() => {
+      useSecretModeStore.getState().hideSecretMode();
+    });
+    expect(useBookshelfUiStateStore.getState().viewMode).toEqual({
+      kind: "wing",
+      rootFolderId: "root-normal",
+    });
+    expect(useBookshelfUiStateStore.getState().searchDraftFilter).toEqual(
+      EMPTY_BOOKSHELF_FILTER_CRITERIA,
+    );
+    expect(useBookshelfUiStateStore.getState().hasSearchDraftEdits).toBe(false);
+
+    // 4. BookshelfPage マウント中の all-filtered 滞在で ON -> OFF -> L0 エントランス復帰
+    act(() => {
+      useSecretModeStore.getState().setSecretVisible(true);
+    });
+    act(() => {
+      useBookshelfUiStateStore.getState().enterAllFiltered(
+        {
+          ...EMPTY_BOOKSHELF_FILTER_CRITERIA,
+          query: "全件検索シークレット",
+        },
+        true,
+      );
+    });
+    act(() => {
+      useSecretModeStore.getState().hideSecretMode();
+    });
+    expect(useBookshelfUiStateStore.getState().viewMode).toEqual({
+      kind: "entrance",
+    });
+    expect(useBookshelfUiStateStore.getState().appliedFilter).toEqual(
+      EMPTY_BOOKSHELF_FILTER_CRITERIA,
+    );
+    unmountBookshelf();
   });
 });
