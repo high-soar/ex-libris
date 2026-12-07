@@ -3296,4 +3296,165 @@ describe("SettingsPage", () => {
       await flushMicrotasks();
     });
   });
+
+  it("全ルート更新ハンドラ（有効化・書誌連携・削除・シークレット・館設定）がisSavingSyncRootで排他ロック統一され、連続操作時もDB更新後のlistActive確定・キュー同期・hideSecretModeが欠落しないこと (R1-11)", async () => {
+    const rootA = createSampleRoot({
+      folderId: "folder-a",
+      folderName: "通常館A",
+      enabled: 1,
+      metadataFetchEnabled: 1,
+      isSecret: 0,
+    });
+    const rootB = createSampleRoot({
+      folderId: "folder-b",
+      folderName: "秘密館B",
+      enabled: 1,
+      metadataFetchEnabled: 0,
+      isSecret: 1,
+    });
+
+    const setEnabledDeferred = createDeferred<DriveSyncRootRecord | null>();
+    const setMetadataDeferred = createDeferred<DriveSyncRootRecord | null>();
+    const removeDeferred = createDeferred<void>();
+
+    const setEnabledMock = vi
+      .fn<DriveSyncRootsRepository["setEnabled"]>()
+      .mockImplementationOnce(() => setEnabledDeferred.promise);
+    const setMetadataMock = vi
+      .fn<DriveSyncRootsRepository["setMetadataFetchEnabled"]>()
+      .mockImplementationOnce(() => setMetadataDeferred.promise);
+    const removeRootMock = vi
+      .fn<DriveSyncRootsRepository["removeRoot"]>()
+      .mockImplementationOnce(() => removeDeferred.promise);
+    const setSecretMock = vi
+      .fn<DriveSyncRootsRepository["setSecret"]>()
+      .mockResolvedValue({ ...rootA, isSecret: 1, metadataFetchEnabled: 0 });
+    const updateWingMock = vi
+      .fn<DriveSyncRootsRepository["updateWingSettings"]>()
+      .mockResolvedValue({ ...rootA, displayName: "更新館A" });
+    const listActiveMock = vi
+      .fn<DriveSyncRootsRepository["listActive"]>()
+      .mockResolvedValueOnce([rootA, rootB]);
+
+    const syncRootsRepo = createMockSyncRootsRepo({
+      listActive: listActiveMock,
+      setEnabled: setEnabledMock,
+      setMetadataFetchEnabled: setMetadataMock,
+      removeRoot: removeRootMock,
+      setSecret: setSecretMock,
+      updateWingSettings: updateWingMock,
+    });
+    const coverScheduler = createMockCoverExtractionScheduler();
+    const enrichmentScheduler = createMockMetadataEnrichmentScheduler();
+
+    const { unmount } = await renderSettings({
+      syncRootsRepo,
+      coverExtractionScheduler: coverScheduler,
+      metadataEnrichmentScheduler: enrichmentScheduler,
+    });
+    vi.mocked(coverScheduler.syncQueue).mockClear();
+    vi.mocked(enrichmentScheduler.syncQueue).mockClear();
+
+    // 1. handleToggleRootEnabled 実行中は isSavingSyncRoot/isBackBlocked=true で後続操作を排他ロックし、完了時に listActive & syncBackgroundQueues を必ず実行
+    const afterToggleRoots = [{ ...rootA, enabled: 0 as const }, rootB];
+    listActiveMock.mockResolvedValueOnce(afterToggleRoots);
+    act(() => {
+      void getSyncRootsProps().onToggleRootEnabled("folder-a", false);
+    });
+    expect(getSyncRootsProps().isSavingSyncRoot).toBe(true);
+    expect(getHeaderProps().isBackBlocked).toBe(true);
+    act(() => {
+      void getSyncRootsProps().onRemoveRoot("folder-b");
+      void getSyncRootsProps().onToggleRootSecret?.("folder-a", true);
+    });
+    expect(removeRootMock).not.toHaveBeenCalled();
+    expect(setSecretMock).not.toHaveBeenCalled();
+
+    await act(async () => {
+      setEnabledDeferred.resolve(afterToggleRoots[0]);
+      await flushMicrotasks();
+      await flushMicrotasks();
+    });
+    expect(getSyncRootsProps().isSavingSyncRoot).toBe(false);
+    expect(getSyncRootsProps().roots).toEqual(afterToggleRoots);
+    expect(coverScheduler.syncQueue).toHaveBeenCalledTimes(1);
+    expect(enrichmentScheduler.syncQueue).toHaveBeenCalledTimes(1);
+
+    // 2. handleToggleRootMetadataFetch 実行中も排他ロックし、完了時に listActive & enrichment.syncQueue を実行
+    const afterMetaRoots = [
+      { ...afterToggleRoots[0], metadataFetchEnabled: 0 as const },
+      rootB,
+    ];
+    listActiveMock.mockResolvedValueOnce(afterMetaRoots);
+    act(() => {
+      void getSyncRootsProps().onToggleRootMetadataFetch("folder-a", false);
+    });
+    expect(getSyncRootsProps().isSavingSyncRoot).toBe(true);
+    act(() => {
+      void getSyncRootsProps().onRemoveRoot("folder-b");
+    });
+    expect(removeRootMock).not.toHaveBeenCalled();
+
+    await act(async () => {
+      setMetadataDeferred.resolve(afterMetaRoots[0]);
+      await flushMicrotasks();
+      await flushMicrotasks();
+    });
+    expect(getSyncRootsProps().isSavingSyncRoot).toBe(false);
+    expect(getSyncRootsProps().roots).toEqual(afterMetaRoots);
+    expect(enrichmentScheduler.syncQueue).toHaveBeenCalledTimes(2);
+
+    // 3. handleRemoveRoot 実行中も排他ロックし、完了時に listActive・syncBackgroundQueues・0件時 hideSecretMode を確実に実行
+    useSecretModeStore.getState().setSecretVisible(true);
+    const afterRemoveRoots = [afterMetaRoots[0]];
+    listActiveMock.mockResolvedValueOnce(afterRemoveRoots);
+    act(() => {
+      void getSyncRootsProps().onRemoveRoot("folder-b");
+    });
+    expect(getSyncRootsProps().isSavingSyncRoot).toBe(true);
+    act(() => {
+      void getSyncRootsProps().onToggleRootEnabled("folder-a", true);
+    });
+    expect(setEnabledMock).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      removeDeferred.resolve(undefined);
+      await flushMicrotasks();
+      await flushMicrotasks();
+    });
+    expect(getSyncRootsProps().isSavingSyncRoot).toBe(false);
+    expect(getSyncRootsProps().roots).toEqual(afterRemoveRoots);
+    expect(coverScheduler.syncQueue).toHaveBeenCalledTimes(2);
+    expect(enrichmentScheduler.syncQueue).toHaveBeenCalledTimes(3);
+    expect(useSecretModeStore.getState().isSecretVisible).toBe(false);
+
+    // 4. handleToggleRootSecret / handleUpdateWingSettings 成功後も最新 listActive() で state 確定すること
+    const authoritativeSecretRoots = [
+      { ...afterRemoveRoots[0], isSecret: 1 as const, updatedAt: 9001 },
+    ];
+    listActiveMock.mockResolvedValueOnce(authoritativeSecretRoots);
+    await act(async () => {
+      await getSyncRootsProps().onToggleRootSecret?.("folder-a", true);
+    });
+    expect(getSyncRootsProps().roots).toEqual(authoritativeSecretRoots);
+
+    const authoritativeWingRoots = [
+      {
+        ...authoritativeSecretRoots[0],
+        displayName: "DB確定館名",
+        updatedAt: 9002,
+      },
+    ];
+    listActiveMock.mockResolvedValueOnce(authoritativeWingRoots);
+    await act(async () => {
+      await getSyncRootsProps().onSaveWingSettings?.("folder-a", {
+        displayName: "更新館A",
+        iconPreset: "archive",
+        themePreset: "amber",
+      });
+    });
+    expect(getSyncRootsProps().roots).toEqual(authoritativeWingRoots);
+
+    unmount();
+  });
 });
