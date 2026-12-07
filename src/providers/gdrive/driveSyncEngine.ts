@@ -1,5 +1,7 @@
+import type { CollectionsRepository } from "../../storage/repositories/collectionsRepository";
 import type { DriveSyncMetaRepository } from "../../storage/repositories/driveSyncMetaRepository";
 import type { DriveSyncRootsRepository } from "../../storage/repositories/driveSyncRootsRepository";
+import type { ReadingProgressRepository } from "../../storage/repositories/readingProgressRepository";
 import type { SeriesRepository } from "../../storage/repositories/seriesRepository";
 import type { VolumesRepository } from "../../storage/repositories/volumesRepository";
 import type { ZipIndexCacheRepository } from "../../storage/repositories/zipIndexCacheRepository";
@@ -30,6 +32,8 @@ export interface DefaultDriveSyncEngineOptions {
   readonly seriesRepo: SeriesRepository;
   readonly volumesRepo: VolumesRepository;
   readonly zipIndexCacheRepo: ZipIndexCacheRepository;
+  readonly readingProgressRepo?: ReadingProgressRepository;
+  readonly collectionsRepo?: CollectionsRepository;
   readonly now?: () => number;
   readonly maxParentBatchSize?: number;
   readonly maxAncestorDepth?: number;
