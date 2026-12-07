@@ -62,6 +62,7 @@ related_tests:
   - src/features/bookshelf/LibraryBreadcrumbBar.test.tsx
   - src/features/bookshelf/LibraryDirectoryBayList.test.tsx
   - src/features/bookshelf/LibraryKineticStage.test.tsx
+  - src/features/bookshelf/LibraryLandscapeSidebar.test.tsx
   - src/features/bookshelf/LibraryLocalArchiveCard.test.tsx
   - src/features/bookshelf/LibraryNeighborNavBar.test.tsx
   - src/features/bookshelf/LibraryQuickRail.test.tsx
@@ -74,6 +75,7 @@ related_tests:
   - src/features/bookshelf/VirtualBookShelfTiers.test.tsx
   - src/features/bookshelf/bookshelfUiStateStore.test.ts
   - src/features/bookshelf/bookshelfViewModel.test.ts
+  - src/features/bookshelf/useSecretLongPress.test.ts
   - src/features/reader/localReaderSessionStore.test.ts
   - src/shared/bookshelf/bookshelfSearchEngine.test.ts
   - src/shared/bookshelf/collectionFilterCodec.test.ts
@@ -312,7 +314,7 @@ related_tests:
 | `wingTheme`                 | `src/shared/bookshelf/wingTheme.ts`                    | 館アイコンプリセット 6 種・照明カラープリセット 5 色・館表示名バリデーション/フォールバック解決純関数群                                                                                                                                                                                                                                                                                                  |
 | `libraryStackModel`         | `src/shared/bookshelf/libraryStackModel.ts`            | 館内 6 種 L1 大書架 ↔ L2 詳細棚ツリー構築（メタ 0 件自動非表示・タイトル五十音 11 区分/`getTitleKanaRowTitle`・作品数降順→五十音順・マイ書架 `sortOrder`/他館専用棚除外/破損棚）、消滅 L2/L1 安全フォールバック純関数群                                                                                                                                                                                  |
 | `kineticStageMath`          | `src/shared/bookshelf/kineticStageMath.ts`             | 3D 回転書架オフセット変換数式（`center`/`left`/`right`/`far-*`）、横スワイプ方向判定（`Math.abs(dx) > 48 && Math.abs(dx) > Math.abs(dy) * 1.4`）、タッチ水平軸ロック（`resolveTouchSwipeAxisLock`）純関数群                                                                                                                                                                                              |
-| `virtualShelfMath`          | `src/shared/bookshelf/virtualShelfMath.ts`             | 木製棚板仮想化計算エンジン（作品 3/4/5 列［スマホ横向き狭高 `>= 520px` で 5 列化・`COMPACT_LANDSCAPE_MEDIA_QUERY`］・ディレクトリ 1/2 列解決、固定段高算出、上下 2 段オーバースキャン可視窓計算、ワープ先中央寄せ `computeScrollTopForItemIndex`、JSDOM/Storybook フォールバック寸法、1,000 作品 `< 50ms` ベンチマーク）                                                                                 |
+| `virtualShelfMath`          | `src/shared/bookshelf/virtualShelfMath.ts`             | 木製棚板仮想化計算エンジン（作品 3/4/5 列［スマホ横向き狭高 `>= 400px` で 4 列 / `>= 480px` で 5 列化・`COMPACT_LANDSCAPE_MEDIA_QUERY`］・ディレクトリ 1/2 列解決、固定段高算出、上下 2 段オーバースキャン可視窓計算、ワープ先中央寄せ `computeScrollTopForItemIndex`、JSDOM/Storybook フォールバック寸法、1,000 作品 `< 50ms` ベンチマーク）                                                            |
 | `searchWarpResolver`        | `src/shared/bookshelf/searchWarpResolver.ts`           | 検索結果行の配架ロケーション＆ワープ先決定純関数（検索スコープ館優先→`activeRoots` 先頭所属館、検索一致タグ→作品先頭タグ L2 `ジャンル書架`→L2 `タイトル五十音書架`、1,000 作品 `< 50ms` ベンチマーク）                                                                                                                                                                                                   |
 | `seriesOrdering`            | `src/shared/bookshelf/seriesOrdering.ts`               | `Intl.Collator("ja", { sensitivity: "base", numeric: true })` による 6 軸五十音/多軸決定論ソート・代表表紙解決純関数群                                                                                                                                                                                                                                                                                   |
 | `bookshelfSearchEngine`     | `src/shared/bookshelf/bookshelfSearchEngine.ts`        | `BookshelfFilterCriteria` 契約、検索テキスト正規化、事前正規化 `SeriesSearchIndex`、複合フィルタ＋ソート、利用可能タグ集約、5,000 冊 UT ベンチマーク                                                                                                                                                                                                                                                     |

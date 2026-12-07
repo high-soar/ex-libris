@@ -147,7 +147,7 @@ describe("BookshelfHeader", () => {
     await user.click(screen.getByTestId("header-settings-button"));
   });
 
-  it("ヘッダーが--bookshelf-header-py連動のセーフエリア上下余白を確保し全アクションボタンにtouch-manipulationクラスが付与されていること (AC-BS-05, AC-BS-07, AC-BS-08, AC-BS-14)", () => {
+  it("ヘッダーが--bookshelf-header-py/px連動のセーフエリア上下左右余白を確保し全アクションボタンにtouch-manipulationクラスが付与されていること (AC-BS-05, AC-BS-07, AC-BS-08, AC-BS-14, AC-BS-37)", () => {
     render(<InWing />);
 
     const header = screen.getByRole("banner");
@@ -156,6 +156,12 @@ describe("BookshelfHeader", () => {
     );
     expect(header.style.paddingBottom).toBe(
       "var(--bookshelf-header-py, 0.625rem)",
+    );
+    expect(header.style.paddingLeft).toBe(
+      "calc(var(--bookshelf-header-px, 0.75rem) + env(safe-area-inset-left, 0px))",
+    );
+    expect(header.style.paddingRight).toBe(
+      "calc(var(--bookshelf-header-px, 0.75rem) + env(safe-area-inset-right, 0px))",
     );
 
     expect(screen.getByTestId("header-entrance-button")).toHaveClass(

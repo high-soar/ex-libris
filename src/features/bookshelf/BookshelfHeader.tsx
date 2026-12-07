@@ -1,16 +1,8 @@
-import {
-  type MouseEvent,
-  type PointerEvent,
-  type ReactNode,
-  type RefObject,
-  useCallback,
-  useEffect,
-  useRef,
-} from "react";
+import type { ReactNode, RefObject } from "react";
 import { APP_NAME } from "../../shared/constants/app";
+import { SECRET_LONG_PRESS_MS, useSecretLongPress } from "./useSecretLongPress";
 
-export const SECRET_LONG_PRESS_MS = 800;
-const SECRET_LONG_PRESS_MOVE_TOLERANCE_PX = 20;
+export { SECRET_LONG_PRESS_MS };
 
 export interface BookshelfHeaderProps {
   readonly showEntranceButton?: boolean;
@@ -86,67 +78,10 @@ export function BookshelfHeader({
   onToggleSecretMode,
 }: BookshelfHeaderProps): ReactNode {
   const isSyncDisabled = !canSync || isSyncing;
-  const longPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const startPointRef = useRef<{ x: number; y: number } | null>(null);
-
-  const cancelLongPress = useCallback(() => {
-    if (longPressTimerRef.current !== null) {
-      clearTimeout(longPressTimerRef.current);
-      longPressTimerRef.current = null;
-    }
-    startPointRef.current = null;
-  }, []);
-
-  useEffect(() => cancelLongPress, [cancelLongPress]);
-
-  const handleBrandPointerDown = useCallback(
-    (event: PointerEvent<HTMLDivElement>) => {
-      if (!canToggleSecretMode || onToggleSecretMode === undefined) {
-        return;
-      }
-      cancelLongPress();
-      startPointRef.current = { x: event.clientX, y: event.clientY };
-      longPressTimerRef.current = setTimeout(() => {
-        longPressTimerRef.current = null;
-        startPointRef.current = null;
-        onToggleSecretMode();
-      }, SECRET_LONG_PRESS_MS);
-    },
-    [canToggleSecretMode, cancelLongPress, onToggleSecretMode],
-  );
-
-  const handleBrandPointerMove = useCallback(
-    (event: PointerEvent<HTMLDivElement>) => {
-      if (startPointRef.current === null) {
-        return;
-      }
-      const dx = event.clientX - startPointRef.current.x;
-      const dy = event.clientY - startPointRef.current.y;
-      if (Math.hypot(dx, dy) > SECRET_LONG_PRESS_MOVE_TOLERANCE_PX) {
-        cancelLongPress();
-      }
-    },
-    [cancelLongPress],
-  );
-
-  const handleBrandPointerLeave = useCallback(
-    (event: PointerEvent<HTMLDivElement>) => {
-      if (event.pointerType === "touch") {
-        return;
-      }
-      cancelLongPress();
-    },
-    [cancelLongPress],
-  );
-
-  const handleBrandContextMenu = useCallback(
-    (event: MouseEvent<HTMLDivElement>) => {
-      if (canToggleSecretMode) {
-        event.preventDefault();
-      }
-    },
-    [canToggleSecretMode],
-  );
+  const brandLongPressHandlers = useSecretLongPress({
+    enabled: canToggleSecretMode,
+    onTrigger: onToggleSecretMode,
+  });
 
   return (
     <header
@@ -154,19 +89,18 @@ export function BookshelfHeader({
         paddingTop:
           "calc(var(--bookshelf-header-py, 0.625rem) + env(safe-area-inset-top, 0px))",
         paddingBottom: "var(--bookshelf-header-py, 0.625rem)",
+        paddingLeft:
+          "calc(var(--bookshelf-header-px, 0.75rem) + env(safe-area-inset-left, 0px))",
+        paddingRight:
+          "calc(var(--bookshelf-header-px, 0.75rem) + env(safe-area-inset-right, 0px))",
       }}
-      className="bookshelf-header flex flex-nowrap items-center justify-between gap-2 border-b border-slate-800/80 bg-slate-950/90 px-3 backdrop-blur-sm sm:gap-4 sm:px-6"
+      className="bookshelf-header flex flex-nowrap items-center justify-between gap-2 border-b border-slate-800/80 bg-slate-950/90 backdrop-blur-sm sm:gap-4"
     >
       <div
         data-testid="header-brand-trigger"
         className="flex min-w-0 touch-none select-none items-center gap-2 sm:gap-2.5"
         style={{ WebkitTouchCallout: "none", WebkitUserSelect: "none" }}
-        onPointerDown={handleBrandPointerDown}
-        onPointerMove={handleBrandPointerMove}
-        onPointerUp={cancelLongPress}
-        onPointerCancel={cancelLongPress}
-        onPointerLeave={handleBrandPointerLeave}
-        onContextMenu={handleBrandContextMenu}
+        {...brandLongPressHandlers}
       >
         <span
           aria-hidden="true"

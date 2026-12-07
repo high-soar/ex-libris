@@ -39,6 +39,7 @@ related_tests:
   - src/features/bookshelf/LibraryBreadcrumbBar.test.tsx
   - src/features/bookshelf/LibraryDirectoryBayList.test.tsx
   - src/features/bookshelf/LibraryKineticStage.test.tsx
+  - src/features/bookshelf/LibraryLandscapeSidebar.test.tsx
   - src/features/bookshelf/LibraryLocalArchiveCard.test.tsx
   - src/features/bookshelf/LibraryNeighborNavBar.test.tsx
   - src/features/bookshelf/LibraryQuickRail.test.tsx

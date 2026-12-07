@@ -982,7 +982,11 @@ export async function enterWingFromEntrance(
       : page.getByTestId("library-wing-gate-card").first();
   await expect(gate).toBeVisible();
   await gate.click();
-  await expect(page.getByTestId("library-breadcrumb-bar")).toBeVisible();
+  await expect(
+    page
+      .getByTestId("library-breadcrumb-bar")
+      .or(page.getByTestId("library-landscape-sidebar")),
+  ).toBeVisible();
 }
 
 /**

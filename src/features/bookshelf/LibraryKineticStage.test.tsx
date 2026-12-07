@@ -1918,6 +1918,12 @@ describe("LibraryKineticStage", () => {
     );
     expect(activeSubtitle).not.toBeNull();
     expect(activeSubtitle).toHaveTextContent(scrollableStacks[0]!.subtitle);
+    expect(screen.getByTestId("stage-nav-prev")).toHaveClass(
+      "stage-floating-nav",
+    );
+    expect(screen.getByTestId("stage-nav-next")).toHaveClass(
+      "stage-floating-nav",
+    );
 
     expect(shelfSpy.mock.calls.at(-1)?.[0]).toEqual(
       expect.objectContaining({

@@ -465,7 +465,7 @@ describe("SeriesVolumeListSection", () => {
     act(() => {
       lists.get(COMPACT_LANDSCAPE_MEDIA_QUERY)?.triggerChange(true);
     });
-    // compactLandscape true + 540px >= 520px → 5 列 (1段)
+    // compactLandscape true + 540px >= 480px → 5 列 (1段)
     expect(screen.getAllByTestId("series-shelf-tier")).toHaveLength(1);
 
     // ResizeObserver が空配列や width 0 を通知した場合はフォールバック維持（tablet=false → 310px → 3 列 → 2 段）

@@ -1756,7 +1756,7 @@ test.describe("SCN-11: 90°回転集密書架・左右 2 分割ナビ・階層�
     expect(consoleErrors).toEqual([]);
   });
 
-  test("(7) 館内4ボタン全表示時の375×667ヘッダー1行非折り返し ＆ スマホ横向き狭高(844×390/667×375)縦クローム圧縮・棚高さ確保・操作・縦復帰・1280×600非干渉 (AC-BS-05, AC-BS-37 / HO-23)", async ({
+  test("(7) 館内4ボタン全表示時の375×667ヘッダー1行非折り返し ＆ スマホ横向き狭高(844×390/800×360/667×375)左情報サイドバー2ペイン化・棚高さ70%以上・操作・L2ダイブ・L0復帰・縦復帰・1280×600非干渉 (AC-BS-05, AC-BS-37 / HO-25)", async ({
     page,
   }) => {
     const pageErrors = trackPageErrors(page);
@@ -1815,13 +1815,51 @@ test.describe("SCN-11: 90°回転集密書架・左右 2 分割ナビ・階層�
     const headerTitle = header.locator("h1");
     const entranceBtn = page.getByTestId("header-entrance-button");
     const settingsBtn = page.getByTestId("header-settings-button");
+    const breadcrumbBar = page.getByTestId("library-breadcrumb-bar");
     const neighborNav = page.getByTestId("library-neighbor-nav");
+    const floatingNavs = page.locator(".stage-floating-nav");
+    const sidebar = page.getByTestId("library-landscape-sidebar");
     const activeSubtitle = page.locator(
       '[data-testid="library-stack-unit"][data-rel="center"] .active-stack-subtitle',
     );
     const shelfScroll = page.getByTestId("library-active-shelf-scroll");
 
-    // 1. スマホ縦 (375×667): 4ボタン全表示状態でヘッダー1行非折り返し＆「エントランス」標準ラベル表示
+    const assertCompactLandscapeLayout = async (
+      viewportHeight: number,
+      minShelfHeightPx: number,
+    ): Promise<void> => {
+      await expect(sidebar).toHaveCount(1);
+      await expect(sidebar).toBeVisible();
+      await expect(header).toHaveCount(0);
+      await expect(breadcrumbBar).toHaveCount(0);
+      await expect(neighborNav).toHaveCount(0);
+      await expect(activeSubtitle).toBeHidden();
+      const floatingCount = await floatingNavs.count();
+      for (let i = 0; i < floatingCount; i += 1) {
+        await expect(floatingNavs.nth(i)).toBeHidden();
+      }
+
+      const sidebarBox = await sidebar.boundingBox();
+      expect(sidebarBox).not.toBeNull();
+      if (sidebarBox) {
+        expect(sidebarBox.width).toBeGreaterThanOrEqual(148);
+        expect(sidebarBox.width).toBeLessThanOrEqual(156);
+      }
+
+      await expect
+        .poll(async () => (await shelfScroll.boundingBox())?.height ?? 0)
+        .toBeGreaterThanOrEqual(minShelfHeightPx);
+      const shelfBox = await shelfScroll.boundingBox();
+      expect(shelfBox).not.toBeNull();
+      if (shelfBox) {
+        expect(shelfBox.height).toBeGreaterThanOrEqual(
+          Math.floor(viewportHeight * 0.7),
+        );
+      }
+    };
+
+    // 1. スマホ縦 (375×667): 4ボタン全表示状態でヘッダー1行非折り返し・ナビ/サブタイトル表示・左サイドバー非表示
+    await expect(sidebar).toHaveCount(0);
     await expect(entranceBtn).toBeVisible();
     await expect(entranceBtn).toContainText("エントランス");
     await expect(page.getByTestId("header-search-button")).toBeVisible();
@@ -1844,40 +1882,21 @@ test.describe("SCN-11: 90°回転集密書架・左右 2 分割ナビ・階層�
       expect(Math.abs(titleCenterY - settingsCenterY)).toBeLessThanOrEqual(12);
     }
 
-    // 2. スマホ横向き (844×390): ヘッダー1行圧縮・LibraryNeighborNavBar非表示・サブタイトル非表示・棚高さ >= 50% (>= 200px)
+    // 2. スマホ横向き (844×390): 左情報サイドバー単独マウント・上部クローム/フローティング矢印/サブタイトル非表示・棚高さ >= 70% (>= 273px)
     await page.setViewportSize({ width: 844, height: 390 });
-    await expect(neighborNav).toBeHidden();
-    await expect(activeSubtitle).toBeHidden();
+    await assertCompactLandscapeLayout(390, 273);
 
-    const landscape844HeaderBox = await header.boundingBox();
-    const landscape844TitleBox = await headerTitle.boundingBox();
-    const landscape844SettingsBox = await settingsBtn.boundingBox();
-    expect(landscape844HeaderBox).not.toBeNull();
-    expect(landscape844TitleBox).not.toBeNull();
-    expect(landscape844SettingsBox).not.toBeNull();
-    if (
-      landscape844HeaderBox &&
-      landscape844TitleBox &&
-      landscape844SettingsBox
-    ) {
-      expect(landscape844HeaderBox.height).toBeLessThanOrEqual(56);
-      const titleCenterY =
-        landscape844TitleBox.y + landscape844TitleBox.height / 2;
-      const settingsCenterY =
-        landscape844SettingsBox.y + landscape844SettingsBox.height / 2;
-      expect(Math.abs(titleCenterY - settingsCenterY)).toBeLessThanOrEqual(12);
-    }
+    // サイドバー内縦型 quick-rail-item は棚コードなし・件数バッジ付きであること
+    const readingDeskRailItem = sidebar.locator(
+      '[data-testid="quick-rail-item"][data-stack-id="reading-desk"]',
+    );
+    await expect(readingDeskRailItem).toBeVisible();
+    await expect(readingDeskRailItem).not.toContainText("DESK-01");
+    await expect(
+      readingDeskRailItem.getByTestId("quick-rail-item-badge"),
+    ).toHaveText("3");
 
-    await expect
-      .poll(async () => (await shelfScroll.boundingBox())?.height ?? 0)
-      .toBeGreaterThanOrEqual(200);
-    const shelf844Box = await shelfScroll.boundingBox();
-    expect(shelf844Box).not.toBeNull();
-    if (shelf844Box) {
-      expect(shelf844Box.height).toBeGreaterThanOrEqual(390 * 0.5);
-    }
-
-    // 3. 横向き状態 (844×390) での書架切替3導線（横スワイプ・側面プレートタップ・下部 LibraryQuickRail）
+    // 3. 横向き状態 (844×390) での書架切替 3 導線（横スワイプ・側面プレートタップ・サイドバー縦型リストタップ）
     await expect(stage).toHaveAttribute("data-active-stack-id", "reading-desk");
 
     // 3a. 横スワイプ（左スワイプで reading-desk -> title-kana）
@@ -1905,7 +1924,7 @@ test.describe("SCN-11: 90°回転集密書架・左右 2 分割ナビ・階層�
       const clickX =
         (centerUnitBox.x +
           centerUnitBox.width +
-          (stageBox.x + stageBox.width - 48)) /
+          (stageBox.x + stageBox.width - 8)) /
         2;
       const clickY = stageBox.y + stageBox.height / 2;
       const hitSidePanelStackId = await page.evaluate(
@@ -1922,40 +1941,96 @@ test.describe("SCN-11: 90°回転集密書架・左右 2 分割ナビ・階層�
       await page.mouse.click(clickX, clickY);
     }
     await expect(stage).toHaveAttribute("data-active-stack-id", "genre");
+    await waitForStageAnimationsSettled(page);
 
-    // 3c. 下部 LibraryQuickRail タップ（genre -> reading-desk）
-    await page
+    // 3c. サイドバー内縦型 quick-rail-item タップ（genre -> reading-desk -> genre）
+    await sidebar
       .locator('[data-testid="quick-rail-item"][data-stack-id="reading-desk"]')
       .click();
     await expect(stage).toHaveAttribute("data-active-stack-id", "reading-desk");
+    await sidebar
+      .locator('[data-testid="quick-rail-item"][data-stack-id="genre"]')
+      .click();
+    await expect(stage).toHaveAttribute("data-active-stack-id", "genre");
+    await waitForStageAnimationsSettled(page);
 
-    // 4. スマホ横向き (667×375): 同様にヘッダー1行圧縮・ナビ/サブタイトル非表示・棚高さ >= 50% (>= 190px)
+    // 4. 横向き状態での L2 詳細棚ダイブ＆サイドバー L2 パンくず・縦型リスト連動・「↑ 上へ」復帰
+    await page
+      .locator(
+        '[data-testid="library-sub-bay-card"][data-l2-stack-id="genre:ファンタジー"]',
+      )
+      .click();
+    await expect(stage).toHaveAttribute("data-layer-depth", "2");
+    await expect(stage).toHaveAttribute(
+      "data-active-stack-id",
+      "genre:ファンタジー",
+    );
+    await expect(
+      sidebar.getByTestId("breadcrumb-wing-root-button"),
+    ).toBeVisible();
+    await expect(sidebar.getByTestId("landscape-sidebar-parent-l1")).toHaveText(
+      "ジャンル書架",
+    );
+    const upLevelBtn = sidebar.getByTestId("breadcrumb-up-level-button");
+    await expect(upLevelBtn).toBeVisible();
+    await expect(upLevelBtn).toHaveText("↑ 上へ");
+
+    // 縦型リストが L2 サブ棚一覧へ連動切替していること
+    const l2RailIds = await sidebar
+      .getByTestId("quick-rail-item")
+      .evaluateAll((els) =>
+        els.map((el) => el.getAttribute("data-stack-id") ?? ""),
+      );
+    expect(l2RailIds).toEqual([
+      "genre:SF",
+      "genre:アクション",
+      "genre:ファンタジー",
+    ]);
+
+    // 「↑ 上へ」ボタンで L1 (genre) へ復帰
+    await upLevelBtn.click();
+    await expect(stage).toHaveAttribute("data-layer-depth", "1");
+    await expect(stage).toHaveAttribute("data-active-stack-id", "genre");
+    await expect(sidebar.getByTestId("breadcrumb-up-level-button")).toHaveCount(
+      0,
+    );
+    await expect(
+      sidebar.getByTestId("landscape-sidebar-wing-label"),
+    ).toBeVisible();
+
+    // 5. 横向き状態でサイドバーの header-entrance-button から L0 エントランス復帰 → 1 行トップヘッダー切替 → 再入館で左サイドバー復帰
+    await sidebar.getByTestId("header-entrance-button").click();
+    await expect(page.getByTestId("library-entrance-view")).toBeVisible();
+    await expect(sidebar).toHaveCount(0);
+    await expect(header).toBeVisible();
+    const entranceHeaderBox = await header.boundingBox();
+    expect(entranceHeaderBox).not.toBeNull();
+    if (entranceHeaderBox) {
+      expect(entranceHeaderBox.height).toBeLessThanOrEqual(56);
+    }
+
+    await enterWingFromEntrance(page, "root-landscape");
+    await assertCompactLandscapeLayout(390, 273);
+
+    // 6. スマホ横向き (800×360): 左サイドバー表示・棚高さ >= 70% (>= 252px)
+    await page.setViewportSize({ width: 800, height: 360 });
+    await assertCompactLandscapeLayout(360, 252);
+
+    // 7. スマホ横向き (667×375): 左サイドバー表示・棚高さ >= 70% (>= 262px)
     await page.setViewportSize({ width: 667, height: 375 });
-    await expect(neighborNav).toBeHidden();
-    await expect(activeSubtitle).toBeHidden();
+    await assertCompactLandscapeLayout(375, 262);
 
-    const landscape667HeaderBox = await header.boundingBox();
-    expect(landscape667HeaderBox).not.toBeNull();
-    if (landscape667HeaderBox) {
-      expect(landscape667HeaderBox.height).toBeLessThanOrEqual(56);
-    }
-
-    await expect
-      .poll(async () => (await shelfScroll.boundingBox())?.height ?? 0)
-      .toBeGreaterThanOrEqual(190);
-    const shelf667Box = await shelfScroll.boundingBox();
-    expect(shelf667Box).not.toBeNull();
-    if (shelf667Box) {
-      expect(shelf667Box.height).toBeGreaterThanOrEqual(375 * 0.5);
-    }
-
-    // 5. 縦画面 (375×667) へリサイズ復帰: LibraryNeighborNavBar と .active-stack-subtitle が再表示されること
+    // 8. 縦画面 (375×667) へリサイズ復帰: 左サイドバー非表示、ヘッダー・LibraryNeighborNavBar・.active-stack-subtitle 再表示
     await page.setViewportSize({ width: 375, height: 667 });
+    await expect(sidebar).toHaveCount(0);
+    await expect(header).toBeVisible();
     await expect(neighborNav).toBeVisible();
     await expect(activeSubtitle).toBeVisible();
 
-    // 6. デスクトップ横長 (1280×600): コンパクトモードが誤発火せず LibraryNeighborNavBar が表示維持されること
+    // 9. デスクトップ横長 (1280×600): コンパクト横向きが誤発火せず、左サイドバー非表示・LibraryNeighborNavBar と .active-stack-subtitle 表示維持
     await page.setViewportSize({ width: 1280, height: 600 });
+    await expect(sidebar).toHaveCount(0);
+    await expect(header).toBeVisible();
     await expect(neighborNav).toBeVisible();
     await expect(activeSubtitle).toBeVisible();
 

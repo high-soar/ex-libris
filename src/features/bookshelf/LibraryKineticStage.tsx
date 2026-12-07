@@ -1132,7 +1132,7 @@ export function LibraryKineticStage({
         aria-label="前の書架へ"
         disabled={activeIndex <= 0}
         onClick={() => onStepStack(-1)}
-        className="absolute left-2 top-1/2 z-30 hidden h-12 w-9 -translate-y-1/2 touch-manipulation items-center justify-center rounded-xl border border-[#d9a05b]/35 bg-slate-950/80 text-lg text-amber-200 shadow-lg transition-all hover:border-[#d9a05b]/70 hover:bg-slate-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#d9a05b]/70 disabled:cursor-not-allowed disabled:opacity-30 md:flex"
+        className="stage-floating-nav absolute left-2 top-1/2 z-30 hidden h-12 w-9 -translate-y-1/2 touch-manipulation items-center justify-center rounded-xl border border-[#d9a05b]/35 bg-slate-950/80 text-lg text-amber-200 shadow-lg transition-all hover:border-[#d9a05b]/70 hover:bg-slate-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#d9a05b]/70 disabled:cursor-not-allowed disabled:opacity-30 md:flex"
       >
         ‹
       </button>
@@ -1143,7 +1143,7 @@ export function LibraryKineticStage({
         aria-label="次の書架へ"
         disabled={activeIndex >= visibleStacks.length - 1}
         onClick={() => onStepStack(1)}
-        className="absolute right-2 top-1/2 z-30 hidden h-12 w-9 -translate-y-1/2 touch-manipulation items-center justify-center rounded-xl border border-[#d9a05b]/35 bg-slate-950/80 text-lg text-amber-200 shadow-lg transition-all hover:border-[#d9a05b]/70 hover:bg-slate-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#d9a05b]/70 disabled:cursor-not-allowed disabled:opacity-30 md:flex"
+        className="stage-floating-nav absolute right-2 top-1/2 z-30 hidden h-12 w-9 -translate-y-1/2 touch-manipulation items-center justify-center rounded-xl border border-[#d9a05b]/35 bg-slate-950/80 text-lg text-amber-200 shadow-lg transition-all hover:border-[#d9a05b]/70 hover:bg-slate-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#d9a05b]/70 disabled:cursor-not-allowed disabled:opacity-30 md:flex"
       >
         ›
       </button>

@@ -1486,7 +1486,7 @@ test.describe("SCN-12: 木製棚板平置き＆レスポンシブ列数・本引
     expect(consoleErrors).toEqual([]);
   });
 
-  test("(4) スマホ横向き狭高(844×390/667×375)で1段目に5タイル(5列)描画され、縦画面(375×667)へ戻すと3タイル(3列)へ追従復帰すること (AC-BS-32, AC-BS-37 / HO-23)", async ({
+  test("(4) スマホ横向き狭高左サイドバー併用時(844×390/800×360で5列、667×375で4列)とスマホ縦(375×667で3列)の列数追従切替 (AC-BS-32, AC-BS-37 / HO-25)", async ({
     page,
   }) => {
     const pageErrors = trackPageErrors(page);
@@ -1532,6 +1532,7 @@ test.describe("SCN-12: 木製棚板平置き＆レスポンシブ列数・本引
     await waitForServicesReady(page);
     await enterWingFromEntrance(page, "root-land5");
 
+    const sidebar = page.getByTestId("library-landscape-sidebar");
     const readTierZeroInfo = async (): Promise<{
       readonly columns: number;
       readonly tileCount: number;
@@ -1553,20 +1554,29 @@ test.describe("SCN-12: 木製棚板平置き＆レスポンシブ列数・本引
         return { columns, tileCount };
       });
 
-    // 初期縦画面 (375×667): 1段目に 3 タイル（3 列）
+    // 初期縦画面 (375×667): 左サイドバー非表示・1段目に 3 タイル（3 列）
     await expect(page.getByTestId("virtual-book-shelf")).toBeVisible();
+    await expect(sidebar).toHaveCount(0);
     await expect.poll(readTierZeroInfo).toEqual({ columns: 3, tileCount: 3 });
 
-    // スマホ横向き (844×390): 1段目に 5 タイル（5 列）
+    // スマホ横向き (844×390): 左サイドバー表示＋1段目に 5 タイル（5 列）
     await page.setViewportSize({ width: 844, height: 390 });
+    await expect(sidebar).toBeVisible();
     await expect.poll(readTierZeroInfo).toEqual({ columns: 5, tileCount: 5 });
 
-    // スマホ横向き (667×375): 1段目に 5 タイル（5 列）
+    // スマホ横向き (800×360): 左サイドバー表示＋1段目に 5 タイル（5 列）
+    await page.setViewportSize({ width: 800, height: 360 });
+    await expect(sidebar).toBeVisible();
+    await expect.poll(readTierZeroInfo).toEqual({ columns: 5, tileCount: 5 });
+
+    // スマホ横向き (667×375): 左サイドバー表示＋1段目に 4 タイル（4 列）
     await page.setViewportSize({ width: 667, height: 375 });
-    await expect.poll(readTierZeroInfo).toEqual({ columns: 5, tileCount: 5 });
+    await expect(sidebar).toBeVisible();
+    await expect.poll(readTierZeroInfo).toEqual({ columns: 4, tileCount: 4 });
 
-    // 縦画面 (375×667) へ復帰: 1段目に 3 タイル（3 列）
+    // 縦画面 (375×667) へ復帰: 左サイドバー非表示・1段目に 3 タイル（3 列）
     await page.setViewportSize({ width: 375, height: 667 });
+    await expect(sidebar).toHaveCount(0);
     await expect.poll(readTierZeroInfo).toEqual({ columns: 3, tileCount: 3 });
 
     expect(pageErrors).toEqual([]);
