@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { db, resetTestDb } from "../../storage/db";
+import { DexieCollectionsRepository } from "../../storage/repositories/collectionsRepository";
 import { DexieDriveSyncMetaRepository } from "../../storage/repositories/driveSyncMetaRepository";
 import { DexieDriveSyncRootsRepository } from "../../storage/repositories/driveSyncRootsRepository";
+import { DexieReadingProgressRepository } from "../../storage/repositories/readingProgressRepository";
 import { DexieSeriesRepository } from "../../storage/repositories/seriesRepository";
 import { DexieVolumesRepository } from "../../storage/repositories/volumesRepository";
 import { DexieZipIndexCacheRepository } from "../../storage/repositories/zipIndexCacheRepository";
@@ -662,7 +664,7 @@ describe("DefaultDriveSyncEngine", () => {
       coverStatus: "ready",
       coverUpdatedAt: clock,
     });
-    // vol2 は手動編集済み（updatedAt !== addedAt）
+    // vol2 は表紙設定変更済み（updatedAt !== addedAt）だが所属シリーズは metadataLocked = false
     await db.volumes.put({
       ...vol2Before,
       updatedAt: vol2Before.addedAt + 5_000,
@@ -678,7 +680,7 @@ describe("DefaultDriveSyncEngine", () => {
 
     clock += 60_000;
 
-    // 1. vol1: 未手動編集＆未ロック -> リネーム + MD5 変更 -> 再パース追従 + 旧 ZipIndexCache 削除 + 表紙リセット + updatedAt 不変
+    // 1. vol1: 未ロック -> リネーム + MD5 変更 -> 再パース追従 + 旧 ZipIndexCache 削除 + 表紙リセット + updatedAt 不変
     mockClient.upsertItem({
       id: "mock-file-vol1",
       name: "[尾田栄一郎] 新シリーズ名 第05巻.cbz",
@@ -689,7 +691,7 @@ describe("DefaultDriveSyncEngine", () => {
       modifiedTime: clock,
       trashed: false,
     });
-    // 2. vol2: 手動編集済み -> リネームされても seriesId・volumeNumber・volumeLabel を維持し物理情報のみ更新
+    // 2. vol2: 表紙設定変更済み（updatedAt !== addedAt）かつ未ロック -> リネーム追従し updatedAt 非汚染を維持 (R1-03)
     mockClient.upsertItem({
       id: "mock-file-vol2",
       name: "[別作者] 別タイトル 第99巻.zip",
@@ -732,12 +734,12 @@ describe("DefaultDriveSyncEngine", () => {
     const series1After = (await ctx.seriesRepo.getById(series1Before.id))!;
     expect(series1After.updatedAt).toBe(series1Before.updatedAt);
 
-    // vol2（手動編集済み）検証: seriesId/volumeNumber/volumeLabel 維持、rawFileName 更新
+    // vol2（表紙設定変更済み・未ロック）検証: seriesId/volumeNumber/volumeLabel も追従し updatedAt は非汚染 (R1-03)
     const vol2After =
       (await ctx.volumesRepo.getByDriveFileId("mock-file-vol2"))!;
-    expect(vol2After.seriesId).toBe(vol2Before.seriesId);
-    expect(vol2After.volumeNumber).toBe(vol2Before.volumeNumber);
-    expect(vol2After.volumeLabel).toBe(vol2Before.volumeLabel);
+    expect(vol2After.seriesId).not.toBe(vol2Before.seriesId);
+    expect(vol2After.volumeNumber).toBe(99);
+    expect(vol2After.volumeLabel).toBe("第99巻");
     expect(vol2After.rawFileName).toBe("[別作者] 別タイトル 第99巻.zip");
     expect(vol2After.updatedAt).toBe(vol2Before.addedAt + 5_000);
 
@@ -1544,12 +1546,208 @@ describe("DefaultDriveSyncEngine", () => {
     expect(keptLockedVol.volumeNumber).toBe(99);
     expect(keptLockedVol.volumeLabel).toBe("第99巻");
 
-    // 手動編集済み巻（volume.updatedAt !== volume.addedAt）は再解析されず保護される
-    const keptManualVol =
+    // 表紙設定変更済み巻（volume.updatedAt !== volume.addedAt）でも未ロックシリーズなら forceFullScan で再解析追従し updatedAt 非汚染を維持 (R1-03)
+    const reparsedCoverEditedVol =
       (await ctx.volumesRepo.getByDriveFileId("reparse-manual-vol"))!;
-    expect(keptManualVol.seriesId).toBe(manualSeriesId);
-    expect(keptManualVol.volumeNumber).toBe(77);
-    expect(keptManualVol.volumeLabel).toBe("第77巻");
-    expect(keptManualVol.updatedAt).toBe(7_000);
+    expect(reparsedCoverEditedVol.seriesId).not.toBe(manualSeriesId);
+    expect(reparsedCoverEditedVol.volumeNumber).toBe(1);
+    expect(reparsedCoverEditedVol.volumeLabel).toBe("第01巻");
+    expect(reparsedCoverEditedVol.updatedAt).toBe(7_000);
+  });
+
+  it("再名寄せで別シリーズへ移動した際にreadingProgress.lastReadAt・空になった旧シリーズのlastReadAtとseriesCollectionsをupdatedAt非汚染で引き継ぐこと (R1-14)", async () => {
+    let clock = 10_000;
+    const now = () => clock;
+    const mockClient = new MockDriveSyncClient({
+      items: [
+        {
+          id: "root-inherit",
+          name: "Comics",
+          mimeType: GOOGLE_DRIVE_FOLDER_MIME_TYPE,
+          parents: [],
+          size: null,
+          md5Checksum: null,
+          modifiedTime: clock,
+          trashed: false,
+        },
+        {
+          id: "file-a1",
+          name: "旧作A 第01巻.cbz",
+          mimeType: "application/zip",
+          parents: ["root-inherit"],
+          size: 1000,
+          md5Checksum: "md5-a1",
+          modifiedTime: clock,
+          trashed: false,
+        },
+        {
+          id: "file-a2",
+          name: "旧作A 第02巻.cbz",
+          mimeType: "application/zip",
+          parents: ["root-inherit"],
+          size: 1000,
+          md5Checksum: "md5-a2",
+          modifiedTime: clock,
+          trashed: false,
+        },
+        {
+          id: "file-b1",
+          name: "移動先B 第01巻.cbz",
+          mimeType: "application/zip",
+          parents: ["root-inherit"],
+          size: 1000,
+          md5Checksum: "md5-b1",
+          modifiedTime: clock,
+          trashed: false,
+        },
+      ],
+    });
+    const driveSyncRootsRepo = new DexieDriveSyncRootsRepository(db, { now });
+    const driveSyncMetaRepo = new DexieDriveSyncMetaRepository(db);
+    const seriesRepo = new DexieSeriesRepository(db, { now });
+    const volumesRepo = new DexieVolumesRepository(db, { now });
+    const zipIndexCacheRepo = new DexieZipIndexCacheRepository(db, { now });
+    const readingProgressRepo = new DexieReadingProgressRepository(db, { now });
+    const collectionsRepo = new DexieCollectionsRepository(db, { now });
+
+    const engine = new DefaultDriveSyncEngine({
+      driveSyncClient: mockClient,
+      driveSyncRootsRepo,
+      driveSyncMetaRepo,
+      seriesRepo,
+      volumesRepo,
+      zipIndexCacheRepo,
+      readingProgressRepo,
+      collectionsRepo,
+      now,
+    });
+
+    await driveSyncRootsRepo.upsertRoot({
+      folderId: "root-inherit",
+      folderName: "Comics",
+    });
+    await engine.sync();
+
+    const volA1 = (await volumesRepo.getByDriveFileId("file-a1"))!;
+    const volB1 = (await volumesRepo.getByDriveFileId("file-b1"))!;
+    const oldSeriesId = volA1.seriesId;
+    const targetSeriesId = volB1.seriesId;
+    const targetSeriesBefore = (await seriesRepo.getById(targetSeriesId))!;
+
+    // 旧シリーズに手動コレクション2件、移動先シリーズにうち1件を事前登録（重複引き継ぎ防止確認）
+    const col1 = await collectionsRepo.createManualCollection("お気に入り");
+    const col2 = await collectionsRepo.createManualCollection("名作");
+    await collectionsRepo.setSeriesCollections(oldSeriesId, [col1.id, col2.id]);
+    await collectionsRepo.setSeriesCollections(targetSeriesId, [col1.id]);
+
+    // 旧シリーズの lastReadAt = 25_000、volA1 の進捗 = 20_000
+    await seriesRepo.updateLastReadAt(oldSeriesId, 25_000);
+    clock = 20_000;
+    await readingProgressRepo.put({
+      targetKey: `vol:${volA1.id}`,
+      volumeId: volA1.id,
+      currentPageIndex: 5,
+      totalPageCount: 20,
+      readStatus: "reading",
+      spreadPageOffset: 0,
+    });
+
+    // 1. volA1 のみ 移動先B へリネーム移動（旧シリーズにはまだ volA2 が残る）
+    clock = 30_000;
+    mockClient.upsertItem({
+      id: "file-a1",
+      name: "移動先B 第02巻.cbz",
+      mimeType: "application/zip",
+      parents: ["root-inherit"],
+      size: 1000,
+      md5Checksum: "md5-a1",
+      modifiedTime: clock,
+      trashed: false,
+    });
+    await engine.sync();
+
+    // 旧シリーズにまだ有効巻が残るため、移動巻の progress (20_000) のみ引き継ぎ・コレクション未移行・updatedAt 非汚染
+    const targetAfterFirstMove = (await seriesRepo.getById(targetSeriesId))!;
+    expect(targetAfterFirstMove.lastReadAt).toBe(20_000);
+    expect(targetAfterFirstMove.updatedAt).toBe(targetSeriesBefore.updatedAt);
+    expect(
+      await collectionsRepo.listCollectionIdsBySeriesId(targetSeriesId),
+    ).toEqual([col1.id]);
+
+    // 2. volA2 も 移動先B へリネーム移動（旧シリーズが非ゴミ箱巻 0 冊になる。volA2 進捗 22_000 < oldSeries 25_000 -> 25_000 採用）
+    const volA2 = (await volumesRepo.getByDriveFileId("file-a2"))!;
+    clock = 22_000;
+    await readingProgressRepo.put({
+      targetKey: `vol:${volA2.id}`,
+      volumeId: volA2.id,
+      currentPageIndex: 1,
+      totalPageCount: 10,
+      readStatus: "reading",
+      spreadPageOffset: 0,
+    });
+    clock = 40_000;
+    mockClient.upsertItem({
+      id: "file-a2",
+      name: "移動先B 第03巻.cbz",
+      mimeType: "application/zip",
+      parents: ["root-inherit"],
+      size: 1000,
+      md5Checksum: "md5-a2",
+      modifiedTime: clock,
+      trashed: false,
+    });
+    await engine.sync();
+
+    // 旧シリーズが空になったため、oldSeries.lastReadAt (25_000) と col2 が重複なしで引き継がれ、updatedAt 非汚染
+    const targetAfterSecondMove = (await seriesRepo.getById(targetSeriesId))!;
+    expect(targetAfterSecondMove.lastReadAt).toBe(25_000);
+    expect(targetAfterSecondMove.updatedAt).toBe(targetSeriesBefore.updatedAt);
+    const targetColIds =
+      await collectionsRepo.listCollectionIdsBySeriesId(targetSeriesId);
+    expect(new Set(targetColIds)).toEqual(new Set([col1.id, col2.id]));
+    expect(targetColIds).toHaveLength(2);
+
+    // 3. 移動先シリーズが既にさらに新しい lastReadAt (50_000) を持つ場合はダウングレードしない
+    //    （volC1 進捗 18_000 > oldSeries 15_000 の分岐も併せて検証）
+    await seriesRepo.updateLastReadAt(targetSeriesId, 50_000);
+    clock = 60_000;
+    mockClient.upsertItem({
+      id: "file-c1",
+      name: "旧作C 第01巻.cbz",
+      mimeType: "application/zip",
+      parents: ["root-inherit"],
+      size: 1000,
+      md5Checksum: "md5-c1",
+      modifiedTime: clock,
+      trashed: false,
+    });
+    await engine.sync();
+    const volC1 = (await volumesRepo.getByDriveFileId("file-c1"))!;
+    await seriesRepo.updateLastReadAt(volC1.seriesId, 15_000);
+    clock = 18_000;
+    await readingProgressRepo.put({
+      targetKey: `vol:${volC1.id}`,
+      volumeId: volC1.id,
+      currentPageIndex: 1,
+      totalPageCount: 10,
+      readStatus: "reading",
+      spreadPageOffset: 0,
+    });
+    // col1 のみ既に targetSeriesId にあるため追加不要ケースも検証
+    await collectionsRepo.setSeriesCollections(volC1.seriesId, [col1.id]);
+
+    clock = 70_000;
+    mockClient.upsertItem({
+      id: "file-c1",
+      name: "移動先B 第04巻.cbz",
+      mimeType: "application/zip",
+      parents: ["root-inherit"],
+      size: 1000,
+      md5Checksum: "md5-c1",
+      modifiedTime: clock,
+      trashed: false,
+    });
+    await engine.sync();
+    expect((await seriesRepo.getById(targetSeriesId))?.lastReadAt).toBe(50_000);
   });
 });

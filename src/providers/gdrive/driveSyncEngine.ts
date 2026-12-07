@@ -1,5 +1,7 @@
+import type { CollectionsRepository } from "../../storage/repositories/collectionsRepository";
 import type { DriveSyncMetaRepository } from "../../storage/repositories/driveSyncMetaRepository";
 import type { DriveSyncRootsRepository } from "../../storage/repositories/driveSyncRootsRepository";
+import type { ReadingProgressRepository } from "../../storage/repositories/readingProgressRepository";
 import type { SeriesRepository } from "../../storage/repositories/seriesRepository";
 import type { VolumesRepository } from "../../storage/repositories/volumesRepository";
 import type { ZipIndexCacheRepository } from "../../storage/repositories/zipIndexCacheRepository";
@@ -30,6 +32,8 @@ export interface DefaultDriveSyncEngineOptions {
   readonly seriesRepo: SeriesRepository;
   readonly volumesRepo: VolumesRepository;
   readonly zipIndexCacheRepo: ZipIndexCacheRepository;
+  readonly readingProgressRepo?: ReadingProgressRepository;
+  readonly collectionsRepo?: CollectionsRepository;
   readonly now?: () => number;
   readonly maxParentBatchSize?: number;
   readonly maxAncestorDepth?: number;
@@ -61,6 +65,8 @@ export class DefaultDriveSyncEngine implements DriveSyncEngine {
   private readonly seriesRepo: SeriesRepository;
   private readonly volumesRepo: VolumesRepository;
   private readonly zipIndexCacheRepo: ZipIndexCacheRepository;
+  private readonly readingProgressRepo?: ReadingProgressRepository;
+  private readonly collectionsRepo?: CollectionsRepository;
   private readonly now: () => number;
   private readonly maxParentBatchSize: number;
   private readonly maxAncestorDepth: number;
@@ -73,6 +79,8 @@ export class DefaultDriveSyncEngine implements DriveSyncEngine {
     this.seriesRepo = options.seriesRepo;
     this.volumesRepo = options.volumesRepo;
     this.zipIndexCacheRepo = options.zipIndexCacheRepo;
+    this.readingProgressRepo = options.readingProgressRepo;
+    this.collectionsRepo = options.collectionsRepo;
     this.now = options.now ?? Date.now;
     this.maxParentBatchSize =
       options.maxParentBatchSize ?? DEFAULT_MAX_PARENT_BATCH_SIZE;
@@ -197,14 +205,13 @@ export class DefaultDriveSyncEngine implements DriveSyncEngine {
     let seriesId = existing.seriesId;
     let volumeNumber = existing.volumeNumber;
     let volumeLabel = existing.volumeLabel;
+    let previousSeriesLastReadAt: number | null = null;
+    let nextSeriesLastReadAt: number | null = null;
 
     const nameOrParentChanged =
       existing.rawFileName !== file.name ||
       existing.parentFolderId !== parentFolderId;
-    if (
-      (nameOrParentChanged || reparseExisting) &&
-      existing.updatedAt === existing.addedAt
-    ) {
+    if (nameOrParentChanged || reparseExisting) {
       const currentSeries = await this.seriesRepo.getById(existing.seriesId);
       if (currentSeries === null || !currentSeries.metadataLocked) {
         const parsed = parseMangaFilename({
@@ -221,6 +228,8 @@ export class DefaultDriveSyncEngine implements DriveSyncEngine {
         seriesId = nextSeries.id;
         volumeNumber = parsed.volumeNumber;
         volumeLabel = parsed.volumeLabel;
+        previousSeriesLastReadAt = currentSeries?.lastReadAt ?? null;
+        nextSeriesLastReadAt = nextSeries.lastReadAt;
       }
     }
 
@@ -237,11 +246,88 @@ export class DefaultDriveSyncEngine implements DriveSyncEngine {
       driveModifiedTime: file.modifiedTime,
       isTrashed: 0,
     });
+
+    if (seriesId !== existing.seriesId) {
+      await this.inheritSeriesStateOnReassignment({
+        movedVolumeId: existing.id,
+        oldSeriesId: existing.seriesId,
+        oldSeriesLastReadAt: previousSeriesLastReadAt,
+        nextSeriesId: seriesId,
+        nextSeriesLastReadAt,
+      });
+    }
+
     if (upsertResult.invalidatedCacheKey !== null) {
       await this.zipIndexCacheRepo.delete(upsertResult.invalidatedCacheKey);
       return { invalidatedCache: true };
     }
     return { invalidatedCache: false };
+  }
+
+  private async inheritSeriesStateOnReassignment(params: {
+    readonly movedVolumeId: string;
+    readonly oldSeriesId: string;
+    readonly oldSeriesLastReadAt: number | null;
+    readonly nextSeriesId: string;
+    readonly nextSeriesLastReadAt: number | null;
+  }): Promise<void> {
+    const remainingOldVolumes = await this.volumesRepo.listBySeriesId(
+      params.oldSeriesId,
+    );
+    const oldSeriesHasActiveVolumes = remainingOldVolumes.some(
+      (volume) => volume.isTrashed === 0,
+    );
+
+    let candidateLastReadAt: number | null = null;
+    if (this.readingProgressRepo !== undefined) {
+      const progress = await this.readingProgressRepo.get(
+        `vol:${params.movedVolumeId}`,
+      );
+      if (progress !== null) {
+        candidateLastReadAt = progress.lastReadAt;
+      }
+    }
+    if (
+      !oldSeriesHasActiveVolumes &&
+      params.oldSeriesLastReadAt !== null &&
+      (candidateLastReadAt === null ||
+        params.oldSeriesLastReadAt > candidateLastReadAt)
+    ) {
+      candidateLastReadAt = params.oldSeriesLastReadAt;
+    }
+
+    if (
+      candidateLastReadAt !== null &&
+      (params.nextSeriesLastReadAt === null ||
+        candidateLastReadAt > params.nextSeriesLastReadAt)
+    ) {
+      await this.seriesRepo.updateLastReadAt(
+        params.nextSeriesId,
+        candidateLastReadAt,
+      );
+    }
+
+    if (!oldSeriesHasActiveVolumes && this.collectionsRepo !== undefined) {
+      const oldCollectionIds =
+        await this.collectionsRepo.listCollectionIdsBySeriesId(
+          params.oldSeriesId,
+        );
+      if (oldCollectionIds.length > 0) {
+        const nextCollectionIds =
+          await this.collectionsRepo.listCollectionIdsBySeriesId(
+            params.nextSeriesId,
+          );
+        const mergedCollectionIds = [
+          ...new Set([...nextCollectionIds, ...oldCollectionIds]),
+        ];
+        if (mergedCollectionIds.length > nextCollectionIds.length) {
+          await this.collectionsRepo.setSeriesCollections(
+            params.nextSeriesId,
+            mergedCollectionIds,
+          );
+        }
+      }
+    }
   }
 
   private async executeFullScan(

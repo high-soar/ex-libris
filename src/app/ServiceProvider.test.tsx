@@ -52,6 +52,7 @@ import type {
   MetadataEnrichmentScheduler,
   MetadataProviderClient,
 } from "../providers/metadata/types";
+import { useSecretModeStore } from "../shared/bookshelf/secretModeStore";
 import {
   resetCoverExtractionState,
   useCoverExtractionStateStore,
@@ -834,6 +835,8 @@ describe("ServiceProvider", () => {
       isLastSyncedAtLoaded: true,
       completedSyncCount: 3,
     });
+    useSecretModeStore.getState().setSecretVisible(true);
+    expect(useSecretModeStore.getState().isSecretVisible).toBe(true);
     expect(await db.syncMeta.count()).toBe(1);
     const mockSyncResetSpy = vi.spyOn(
       window.__exLibrisServices!.mockDriveSyncClient!,
@@ -892,6 +895,7 @@ describe("ServiceProvider", () => {
       isLastSyncedAtLoaded: false,
       completedSyncCount: 0,
     });
+    expect(useSecretModeStore.getState().isSecretVisible).toBe(false);
   });
 
   it("shouldExposeResetTestDbがネイティブ実機および通常本番ブラウザではfalse、非ネイティブかつDEV/test/WebDriverではtrueを返すこと (R1-12)", () => {

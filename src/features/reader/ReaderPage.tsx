@@ -2011,6 +2011,16 @@ export function ReaderPage({
     return null;
   }
 
+  if (
+    initialSnapshot === undefined &&
+    !isSecretVisible &&
+    isSecretVolumeRef.current
+  ) {
+    return (
+      <div data-testid="reader-page" className="h-screen w-screen bg-black" />
+    );
+  }
+
   const slotLayout = computeViewportSlotLayout({
     currentPageIndex,
     totalPages,

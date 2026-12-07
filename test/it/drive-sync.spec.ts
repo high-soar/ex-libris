@@ -1029,7 +1029,7 @@ test.describe("SCN-04: 指定フォルダDriveスキャン・changes.list差分�
     expect(pageErrors).toEqual([]);
   });
 
-  test("(6) SCR-04強制フルスキャン実行時に未編集・未ロック既存巻と衝突未編集シリーズがupdatedAt非汚染で再解析・再名寄せされ、metadataLocked・手動編集済み巻が保護される (#151)", async ({
+  test("(6) SCR-04強制フルスキャン実行時に未ロック既存巻(表紙設定変更済み含む)と衝突未編集シリーズがupdatedAt非汚染で再解析・再名寄せ・lastReadAt/手動棚引き継ぎされ、metadataLockedが保護される (#151, R1-03, R1-14)", async ({
     page,
   }) => {
     const pageErrors = trackPageErrors(page);
@@ -1104,7 +1104,10 @@ test.describe("SCN-04: 指定フォルダDriveスキャン・changes.list差分�
         req.onerror = () => reject(req.error);
         req.onsuccess = () => {
           const idb = req.result;
-          const tx = idb.transaction(["series", "volumes"], "readwrite");
+          const tx = idb.transaction(
+            ["series", "volumes", "collections", "seriesCollections"],
+            "readwrite",
+          );
           tx.oncomplete = () => {
             idb.close();
             resolve();
@@ -1116,6 +1119,8 @@ test.describe("SCN-04: 指定フォルダDriveスキャン・changes.list差分�
 
           const seriesStore = tx.objectStore("series");
           const volumesStore = tx.objectStore("volumes");
+          const collectionsStore = tx.objectStore("collections");
+          const membershipsStore = tx.objectStore("seriesCollections");
 
           // A) 同一キー衝突する未編集・未ロックシリーズ (3x3_Eyes, not_found -> 3x3 Eyes, pending)
           seriesStore.put({
@@ -1163,6 +1168,7 @@ test.describe("SCN-04: 指定フォルダDriveスキャン・changes.list差分�
           });
 
           // B) 旧表記で別シリーズになっていた未編集・未ロック巻 -> 新シリーズ "そらのおとしもの" へ再名寄せ
+          //    R1-14: 既存 lastReadAt と手動コレクション所属が移動先へ引き継がれることも結合検証
           seriesStore.put({
             id: "series-legacy-sora",
             title: "_[水無月すう]そらのおとしもの (完)",
@@ -1180,7 +1186,25 @@ test.describe("SCN-04: 指定フォルダDriveスキャン・changes.list差分�
             metadataLocked: false,
             representativeVolumeId: null,
             readerPresetJson: null,
-            lastReadAt: null,
+            lastReadAt: baseTime + 50_000,
+            addedAt: baseTime,
+            updatedAt: baseTime,
+            deletedAt: null,
+          });
+          collectionsStore.put({
+            id: "col-reparse-fav",
+            name: "再名寄せ引き継ぎ棚",
+            kind: "manual",
+            smartFilterJson: null,
+            sortOrder: 0,
+            createdAt: baseTime,
+            updatedAt: baseTime,
+            deletedAt: null,
+          });
+          membershipsStore.put({
+            id: "col-reparse-fav:series-legacy-sora",
+            collectionId: "col-reparse-fav",
+            seriesId: "series-legacy-sora",
             addedAt: baseTime,
             updatedAt: baseTime,
             deletedAt: null,
@@ -1322,6 +1346,11 @@ test.describe("SCN-04: 指定フォルダDriveスキャン・changes.list差分�
         : null;
       const legacySoraVolumes =
         await services.volumesRepo!.listBySeriesId("series-legacy-sora");
+      const soraNewCollectionIds = seriesSoraNew
+        ? await services.collectionsRepo!.listCollectionIdsBySeriesId(
+            seriesSoraNew.id,
+          )
+        : [];
 
       const seriesLocked = await services.seriesRepo!.getById("series-locked");
       const volLocked =
@@ -1337,6 +1366,7 @@ test.describe("SCN-04: 指定フォルダDriveスキャン・changes.list差分�
         volSora,
         seriesSoraNew,
         legacySoraVolumes,
+        soraNewCollectionIds,
         seriesLocked,
         volLocked,
         seriesManual,
@@ -1355,9 +1385,14 @@ test.describe("SCN-04: 指定フォルダDriveスキャン・changes.list差分�
     expect(afterForceScan.vol3x3?.updatedAt).toBe(seeded.baseTime + 100);
 
     // B) 未編集・未ロック既存巻の再名寄せ: 新シリーズ "そらのおとしもの" へ移動・updatedAt 非汚染・旧シリーズ 0 巻化
+    //    R1-14: lastReadAt ＆ 手動コレクション所属が移動先シリーズへ引き継がれること
     expect(afterForceScan.seriesSoraNew?.id).not.toBe("series-legacy-sora");
     expect(afterForceScan.seriesSoraNew?.title).toBe("そらのおとしもの");
     expect(afterForceScan.seriesSoraNew?.authors).toEqual(["水無月すう"]);
+    expect(afterForceScan.seriesSoraNew?.lastReadAt).toBe(
+      seeded.baseTime + 50_000,
+    );
+    expect(afterForceScan.soraNewCollectionIds).toContain("col-reparse-fav");
     expect(afterForceScan.volSora?.volumeNumber).toBe(1);
     expect(afterForceScan.volSora?.volumeLabel).toBe("第01巻");
     expect(afterForceScan.volSora?.updatedAt).toBe(seeded.baseTime + 200);
@@ -1371,11 +1406,12 @@ test.describe("SCN-04: 指定フォルダDriveスキャン・changes.list差分�
     expect(afterForceScan.volLocked?.volumeLabel).toBe("ロック保護ラベル");
     expect(afterForceScan.volLocked?.updatedAt).toBe(seeded.baseTime + 300);
 
-    // D) 手動編集済み巻 (updatedAt > addedAt) は再解析されず保護される
-    expect(afterForceScan.seriesManual?.title).toBe("手動編集対象_旧表記");
+    // D) R1-03 (AC-GD-12): 表紙設定変更等で updatedAt > addedAt となった未ロック巻 (metadataLocked: false) は
+    //    再解析・リネーム追従対象となり、updatedAt は非汚染で保持されること
+    expect(afterForceScan.seriesManual?.title).toBe("手動編集対象 旧表記");
     expect(afterForceScan.volManual?.seriesId).toBe("series-manual");
-    expect(afterForceScan.volManual?.volumeNumber).toBe(99);
-    expect(afterForceScan.volManual?.volumeLabel).toBe("手動カスタム巻ラベル");
+    expect(afterForceScan.volManual?.volumeNumber).toBe(1);
+    expect(afterForceScan.volManual?.volumeLabel).toBe("第01巻");
     expect(afterForceScan.volManual?.updatedAt).toBe(seeded.baseTime + 999);
 
     expect(pageErrors).toEqual([]);

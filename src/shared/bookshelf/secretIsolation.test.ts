@@ -189,6 +189,11 @@ describe("secretIsolation", () => {
       name: "通常＋シークレット混在棚",
       kind: "manual",
     });
+    const manualNormalHidden = makeCollection({
+      id: "col-manual-normal-hidden",
+      name: "無効通常館・全巻ゴミ箱化手動棚",
+      kind: "manual",
+    });
 
     const collections = [
       smartAll,
@@ -199,16 +204,18 @@ describe("secretIsolation", () => {
       manualNoEntry,
       manualSecretOnly,
       manualMixed,
+      manualNormalHidden,
     ];
 
     const membershipMap = new Map<string, ReadonlySet<string>>([
       ["col-manual-empty", new Set()],
       ["col-manual-secret-only", new Set(["series-secret-1"])],
       ["col-manual-mixed", new Set(["series-secret-1", "series-normal-1"])],
+      ["col-manual-normal-hidden", new Set(["series-normal-disabled"])],
     ]);
 
-    const allEnabledRootIds = new Set(["root-normal", "root-secret"]);
     const secretRootIds = new Set(["root-secret"]);
+    const secretSeriesIds = new Set(["series-secret-1"]);
     const visibleSeriesIds = new Set(["series-normal-1"]);
 
     // 表示 ON 時は全コレクションをそのまま返す
@@ -216,20 +223,32 @@ describe("secretIsolation", () => {
       filterCollectionsForVisibility({
         collections,
         membershipMap,
-        allEnabledRootIds,
         secretRootIds,
+        secretSeriesIds,
         visibleSeriesIds,
         isSecretVisible: true,
       }).map((c) => c.id),
     ).toEqual(collections.map((c) => c.id));
 
-    // 表示 OFF 時は smartSecret と manualSecretOnly のみ除外される
+    // シークレット館が存在しない（secretRootIds が空）ときは表示 OFF でも全件即返却する (R1-06)
     expect(
       filterCollectionsForVisibility({
         collections,
         membershipMap,
-        allEnabledRootIds,
+        secretRootIds: new Set(),
+        secretSeriesIds: new Set(),
+        visibleSeriesIds,
+        isSecretVisible: false,
+      }).map((c) => c.id),
+    ).toEqual(collections.map((c) => c.id));
+
+    // 表示 OFF 時は smartSecret と manualSecretOnly のみ除外され、通常館一時無効化/ゴミ箱化の通常手動棚は保持される (R1-06)
+    expect(
+      filterCollectionsForVisibility({
+        collections,
+        membershipMap,
         secretRootIds,
+        secretSeriesIds,
         visibleSeriesIds,
         isSecretVisible: false,
       }).map((c) => c.id),
@@ -240,6 +259,7 @@ describe("secretIsolation", () => {
       "col-manual-empty",
       "col-manual-no-entry",
       "col-manual-mixed",
+      "col-manual-normal-hidden",
     ]);
   });
 

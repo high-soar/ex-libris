@@ -238,6 +238,7 @@ export class CoverExtractionSchedulerCore implements CoverExtractionScheduler {
   private pendingCount = 0;
   private errorCount = 0;
   private activeVolumeId: string | null = null;
+  private activeVolumeSeriesId: string | null = null;
   private phase: CoverExtractionPhase = "idle";
   private lastNetworkCompletedAt: number | null = null;
 
@@ -505,19 +506,25 @@ export class CoverExtractionSchedulerCore implements CoverExtractionScheduler {
       }
 
       const nextVolumeId = this.takeNextVolumeId();
-      if (nextVolumeId === undefined) {
+      const nextVolume =
+        nextVolumeId !== undefined
+          ? this.pendingVolumesById.get(nextVolumeId)
+          : undefined;
+      if (nextVolume === undefined) {
         break;
       }
-      this.activeVolumeId = nextVolumeId;
+      this.activeVolumeId = nextVolume.id;
+      this.activeVolumeSeriesId = nextVolume.seriesId;
       this.phase = "running";
       this.emitProgress();
 
       let backoffMs: number | null;
       try {
-        backoffMs = await this.processVolume(nextVolumeId, epoch);
+        backoffMs = await this.processVolume(nextVolume.id, epoch);
       } finally {
-        if (this.activeVolumeId === nextVolumeId) {
+        if (this.activeVolumeId === nextVolume.id) {
           this.activeVolumeId = null;
+          this.activeVolumeSeriesId = null;
         }
       }
 
@@ -548,8 +555,7 @@ export class CoverExtractionSchedulerCore implements CoverExtractionScheduler {
   ): Promise<EncodeCoverWebpResult> {
     const targetEntry = entries[volume.coverPageIndex];
     if (targetEntry === undefined) {
-      throw new ZipArchiveError(
-        "CORRUPT_ZIP",
+      throw new Error(
         `coverPageIndex(${volume.coverPageIndex})がアーカイブのページ数(${entries.length})を超過しています`,
       );
     }
@@ -909,9 +915,7 @@ export class CoverExtractionSchedulerCore implements CoverExtractionScheduler {
       this.activeVolumeId !== null &&
       !nextPendingMap.has(this.activeVolumeId)
     ) {
-      this.schedulerEpoch += 1;
-      this.abortActiveOperation();
-      this.activeVolumeId = null;
+      this.interruptActiveVolume();
     } else if (this.phase === "backoff") {
       this.schedulerEpoch += 1;
       this.abortActiveOperation();
@@ -937,6 +941,13 @@ export class CoverExtractionSchedulerCore implements CoverExtractionScheduler {
     }
     this.emitProgress();
     this.ensureLoopRunning();
+  }
+
+  private interruptActiveVolume(): void {
+    this.schedulerEpoch += 1;
+    this.abortActiveOperation();
+    this.activeVolumeId = null;
+    this.activeVolumeSeriesId = null;
   }
 
   syncQueue(): Promise<void> {
@@ -1037,6 +1048,12 @@ export class CoverExtractionSchedulerCore implements CoverExtractionScheduler {
     if (this.disposed) {
       return 0;
     }
+    if (
+      this.activeVolumeId !== null &&
+      this.activeVolumeSeriesId === seriesId
+    ) {
+      this.interruptActiveVolume();
+    }
     let resetVolumes: readonly VolumeRecord[];
     try {
       const enabledRootIds = await this.loadEnabledRootIds();
@@ -1063,13 +1080,38 @@ export class CoverExtractionSchedulerCore implements CoverExtractionScheduler {
     }
     const targetIds = new Set(volumes.map((volume) => volume.id));
     if (this.activeVolumeId !== null && targetIds.has(this.activeVolumeId)) {
-      this.schedulerEpoch += 1;
-      this.abortActiveOperation();
-      this.activeVolumeId = null;
+      this.interruptActiveVolume();
     }
 
     this.emitPendingReset(volumes);
     await this.syncQueue();
+
+    for (const volume of volumes) {
+      if (this.pendingVolumesById.has(volume.id)) {
+        continue;
+      }
+      try {
+        const latest = await this.deps.volumesRepo.getById(volume.id);
+        if (
+          latest !== null &&
+          (latest.coverStatus === "ready" || latest.coverStatus === "error")
+        ) {
+          this.emitVolumeUpdated({
+            volumeId: latest.id,
+            seriesId: latest.seriesId,
+            coverStatus: latest.coverStatus,
+            coverBlob: latest.coverBlob,
+            coverUpdatedAt: latest.coverUpdatedAt,
+          });
+        }
+      } catch (error) {
+        this.logger.error(
+          "cover",
+          `表紙状態の再確認に失敗しました: volumeId=${volume.id}`,
+          formatErrorDetail(error),
+        );
+      }
+    }
   }
 
   getSnapshot(): CoverExtractionProgressSnapshot {
@@ -1120,6 +1162,7 @@ export class CoverExtractionSchedulerCore implements CoverExtractionScheduler {
     this.pendingCount = 0;
     this.errorCount = 0;
     this.activeVolumeId = null;
+    this.activeVolumeSeriesId = null;
     this.phase = "idle";
     this.lastNetworkCompletedAt = null;
     this.emitProgress();

@@ -12,6 +12,7 @@ import {
   BookshelfPage,
   type BookshelfPageInitialSnapshot,
 } from "./features/bookshelf/BookshelfPage";
+import { useBookshelfUiStateStore } from "./features/bookshelf/bookshelfUiStateStore";
 import type { DriveSetupBannerState } from "./features/bookshelf/DriveSetupBanner";
 import { ReaderPage } from "./features/reader/ReaderPage";
 import { SeriesDetailPage } from "./features/series-detail/SeriesDetailPage";
@@ -89,6 +90,24 @@ function AppShell({
 
   useEffect(() => {
     diagnosticLogger.info("app", "ExLibris shell initialized");
+  }, []);
+
+  useEffect(() => {
+    return useSecretModeStore.subscribe((state, prevState) => {
+      if (!prevState.isSecretVisible || state.isSecretVisible) {
+        return;
+      }
+      const uiState = useBookshelfUiStateStore.getState();
+      if (
+        routeNameRef.current !== "bookshelf" ||
+        uiState.viewMode.kind === "all-filtered"
+      ) {
+        uiState.setSelectedCollectionId(null);
+        uiState.returnToEntrance();
+        return;
+      }
+      uiState.resetSearchFilters();
+    });
   }, []);
 
   useEffect(() => {

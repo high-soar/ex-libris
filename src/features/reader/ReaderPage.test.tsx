@@ -5913,11 +5913,18 @@ describe("ReaderPage", () => {
     );
     progressPut.mockClear();
     updateLastReadAt.mockClear();
+    canvasSpy.mockClear();
+    hudSpy.mockClear();
+    shaderSheetSpy.mockClear();
 
     act(() => {
       useSecretModeStore.getState().hideSecretMode();
     });
 
+    expect(screen.getByTestId("reader-page")).toBeInTheDocument();
+    expect(canvasSpy).not.toHaveBeenCalled();
+    expect(hudSpy).not.toHaveBeenCalled();
+    expect(shaderSheetSpy).not.toHaveBeenCalled();
     expect(progressPut).toHaveBeenCalledTimes(1);
     expect(updateLastReadAt).toHaveBeenCalledTimes(1);
     expect(bitmap.close).toHaveBeenCalledTimes(1);

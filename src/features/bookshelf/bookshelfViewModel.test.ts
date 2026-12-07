@@ -1046,4 +1046,62 @@ describe("bookshelfViewModel", () => {
     expect(fallbackGates[0]?.seriesCount).toBe(1);
     expect(fallbackGates[0]?.volumeCount).toBe(0);
   });
+
+  it("buildBookshelfSeriesItemsは可視巻のprogress.lastReadAt最大値からlastReadAtを算出し、シークレット巻除外時はseries.lastReadAtへ漏洩フォールバックしないこと (R1-14)", () => {
+    const sMixedRead = createSeries("s-mixed-read", {
+      title: "混在読書中",
+      lastReadAt: 9_999,
+    });
+    const sMixedUnread = createSeries("s-mixed-unread", {
+      title: "混在通常未読",
+      lastReadAt: 8_888,
+    });
+    const sAllVisibleFallback = createSeries("s-all-visible", {
+      title: "全巻可視フォールバック",
+      lastReadAt: 7_777,
+    });
+
+    const items = buildBookshelfSeriesItems({
+      seriesList: [sMixedRead, sMixedUnread, sAllVisibleFallback],
+      visibleVolumes: [
+        createVolume("v-mr-1", "s-mixed-read", { volumeNumber: 1 }),
+        createVolume("v-mr-2", "s-mixed-read", { volumeNumber: 2 }),
+        createVolume("v-mr-3", "s-mixed-read", { volumeNumber: 3 }),
+        createVolume("v-mu-1", "s-mixed-unread", { volumeNumber: 1 }),
+        createVolume("v-av-1", "s-all-visible", { volumeNumber: 1 }),
+      ],
+      progressByVolumeId: new Map([
+        [
+          "v-mr-1",
+          createProgress("v-mr-1", {
+            readStatus: "completed",
+            lastReadAt: 3_000,
+          }),
+        ],
+        [
+          "v-mr-2",
+          createProgress("v-mr-2", {
+            readStatus: "reading",
+            lastReadAt: 5_000,
+          }),
+        ],
+        [
+          "v-mr-3",
+          createProgress("v-mr-3", {
+            readStatus: "completed",
+            lastReadAt: 4_000,
+          }),
+        ],
+      ]),
+      hiddenVolumeSeriesIds: new Set(["s-mixed-read", "s-mixed-unread"]),
+    });
+
+    const byId = new Map(items.map((item) => [item.seriesId, item]));
+    // 可視巻の progress.lastReadAt 最大値 (5_000) を採用し、シークレット巻の 9_999 は漏洩しない
+    expect(byId.get("s-mixed-read")?.lastReadAt).toBe(5_000);
+    // 通常巻が未読かつシークレット巻が除外されている場合は null（8_888 は漏洩しない）
+    expect(byId.get("s-mixed-unread")?.lastReadAt).toBeNull();
+    // 除外巻がないシリーズで progress 0 件の場合は後方互換で series.lastReadAt を参照する
+    expect(byId.get("s-all-visible")?.lastReadAt).toBe(7_777);
+  });
 });

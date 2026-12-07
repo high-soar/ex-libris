@@ -48,6 +48,7 @@ import type {
   MetadataEnrichmentScheduler,
   MetadataProviderClient,
 } from "../providers/metadata/types";
+import { resetSecretModeState } from "../shared/bookshelf/secretModeStore";
 import {
   resetCoverExtractionState,
   useCoverExtractionStateStore,
@@ -301,6 +302,7 @@ function buildGlobalServicesState(
       resetMetadataEnrichmentState();
       resetBookshelfUiState();
       resetDriveSyncState();
+      resetSecretModeState();
       params.mockGoogleAuthAdapter?.reset();
       params.mockDriveFolderClient?.reset();
       params.mockDriveSyncClient?.reset();
@@ -726,6 +728,8 @@ export function ServiceProvider({
         seriesRepo: resolvedSeriesRepo,
         volumesRepo: resolvedVolumesRepo,
         zipIndexCacheRepo: resolvedZipIndexCacheRepo,
+        readingProgressRepo: resolvedReadingProgressRepo,
+        collectionsRepo: resolvedCollectionsRepo,
       }),
     [
       resolvedDriveSyncClient,
@@ -734,6 +738,8 @@ export function ServiceProvider({
       resolvedSeriesRepo,
       resolvedVolumesRepo,
       resolvedZipIndexCacheRepo,
+      resolvedReadingProgressRepo,
+      resolvedCollectionsRepo,
     ],
   );
   const resolvedDriveSyncEngine = useStableService(

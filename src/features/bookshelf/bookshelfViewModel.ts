@@ -75,6 +75,7 @@ export interface BuildBookshelfSeriesItemsInput {
   readonly seriesList: readonly SeriesRecord[];
   readonly visibleVolumes: readonly VolumeRecord[];
   readonly progressByVolumeId: ReadonlyMap<string, ReadingProgressRecord>;
+  readonly hiddenVolumeSeriesIds?: ReadonlySet<string>;
 }
 
 export interface SeriesDetailVolumeItem {
@@ -236,6 +237,7 @@ export function buildBookshelfSeriesItems(
     let completedCount = 0;
     let hasReading = false;
     let latestVolumeAddedAt = sortedVolumes[0].addedAt;
+    let latestVisibleReadAt: number | null = null;
     const rootFolderIdSet = new Set<string>();
     const volumeCountByRootFolderId: Record<string, number> = {};
     for (const volume of sortedVolumes) {
@@ -245,13 +247,28 @@ export function buildBookshelfSeriesItems(
       if (volume.addedAt > latestVolumeAddedAt) {
         latestVolumeAddedAt = volume.addedAt;
       }
-      const status = input.progressByVolumeId.get(volume.id)?.readStatus;
-      if (status === "completed") {
-        completedCount += 1;
-      } else if (status === "reading") {
-        hasReading = true;
+      const progress = input.progressByVolumeId.get(volume.id);
+      if (progress !== undefined) {
+        if (
+          latestVisibleReadAt === null ||
+          progress.lastReadAt > latestVisibleReadAt
+        ) {
+          latestVisibleReadAt = progress.lastReadAt;
+        }
+        if (progress.readStatus === "completed") {
+          completedCount += 1;
+        } else if (progress.readStatus === "reading") {
+          hasReading = true;
+        }
       }
     }
+
+    const lastReadAt =
+      latestVisibleReadAt !== null
+        ? latestVisibleReadAt
+        : input.hiddenVolumeSeriesIds?.has(series.id)
+          ? null
+          : series.lastReadAt;
 
     const readStatus: ReadStatus =
       completedCount === sortedVolumes.length
@@ -291,7 +308,7 @@ export function buildBookshelfSeriesItems(
       volumeCount: sortedVolumes.length,
       completedCount,
       readStatus,
-      lastReadAt: series.lastReadAt,
+      lastReadAt,
       latestVolumeAddedAt,
       seriesAddedAt: series.addedAt,
       representativeVolume,
