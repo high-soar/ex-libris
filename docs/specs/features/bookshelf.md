@@ -75,6 +75,7 @@ related_tests:
   - src/features/bookshelf/VirtualBookShelfTiers.test.tsx
   - src/features/bookshelf/bookshelfUiStateStore.test.ts
   - src/features/bookshelf/bookshelfViewModel.test.ts
+  - src/features/bookshelf/useSecretLongPress.test.ts
   - src/features/reader/localReaderSessionStore.test.ts
   - src/shared/bookshelf/bookshelfSearchEngine.test.ts
   - src/shared/bookshelf/collectionFilterCodec.test.ts
