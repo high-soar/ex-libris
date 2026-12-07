@@ -1,7 +1,7 @@
 export const VIRTUAL_SHELF_OVERSCAN_TIERS = 2;
 export const BOOK_SHELF_TABLET_WIDTH_PX = 480;
-export const BOOK_SHELF_COMPACT_LANDSCAPE_FOUR_COL_WIDTH_PX = 480;
-export const BOOK_SHELF_COMPACT_LANDSCAPE_FIVE_COL_WIDTH_PX = 520;
+export const BOOK_SHELF_COMPACT_LANDSCAPE_FOUR_COL_WIDTH_PX = 400;
+export const BOOK_SHELF_COMPACT_LANDSCAPE_FIVE_COL_WIDTH_PX = 480;
 export const BOOK_SHELF_WIDE_WIDTH_PX = 720;
 export const COMPACT_LANDSCAPE_MEDIA_QUERY =
   "(orientation: landscape) and (max-height: 500px)";
@@ -95,11 +95,14 @@ export function resolveBookShelfColumns(
   if (containerWidthPx >= BOOK_SHELF_WIDE_WIDTH_PX) {
     return 5;
   }
-  if (
-    isCompactLandscape &&
-    containerWidthPx >= BOOK_SHELF_COMPACT_LANDSCAPE_FIVE_COL_WIDTH_PX
-  ) {
-    return 5;
+  if (isCompactLandscape) {
+    if (containerWidthPx >= BOOK_SHELF_COMPACT_LANDSCAPE_FIVE_COL_WIDTH_PX) {
+      return 5;
+    }
+    if (containerWidthPx >= BOOK_SHELF_COMPACT_LANDSCAPE_FOUR_COL_WIDTH_PX) {
+      return 4;
+    }
+    return 3;
   }
   if (containerWidthPx >= BOOK_SHELF_TABLET_WIDTH_PX) {
     return 4;
