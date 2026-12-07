@@ -1323,24 +1323,39 @@ describe("SettingsPage", () => {
 
     // toggle / remove のアンマウント後 reject 無視
     const rejectToggle = createDeferred<DriveSyncRootRecord | null>();
-    const rejectRemove = createDeferred<void>();
-    const repoStale2 = createMockSyncRootsRepo({
+    const repoStaleToggle = createMockSyncRootsRepo({
       listActive: vi.fn(async () => [createSampleRoot()]),
       setEnabled: vi.fn(() => rejectToggle.promise),
-      removeRoot: vi.fn(() => rejectRemove.promise),
     });
     const { unmount: uStaleToggle } = await renderSettings({
       authBridge,
-      syncRootsRepo: repoStale2,
+      syncRootsRepo: repoStaleToggle,
       folderClient,
     });
     act(() => {
       void getSyncRootsProps().onToggleRootEnabled("folder-comics", false);
-      void getSyncRootsProps().onRemoveRoot("folder-comics");
     });
     uStaleToggle();
     await act(async () => {
       rejectToggle.reject(new Error("late toggle err"));
+      await flushMicrotasks();
+    });
+
+    const rejectRemove = createDeferred<void>();
+    const repoStaleRemove = createMockSyncRootsRepo({
+      listActive: vi.fn(async () => [createSampleRoot()]),
+      removeRoot: vi.fn(() => rejectRemove.promise),
+    });
+    const { unmount: uStaleRemove } = await renderSettings({
+      authBridge,
+      syncRootsRepo: repoStaleRemove,
+      folderClient,
+    });
+    act(() => {
+      void getSyncRootsProps().onRemoveRoot("folder-comics");
+    });
+    uStaleRemove();
+    await act(async () => {
       rejectRemove.reject(new Error("late remove err"));
       await flushMicrotasks();
     });
@@ -2179,59 +2194,70 @@ describe("SettingsPage", () => {
     act(() => {
       useDriveSyncStateStore.setState({ phase: "idle" });
     });
-    const staleDeferred1 = createDeferred<DriveSyncRootRecord | null>();
-    const staleDeferred2 = createDeferred<DriveSyncRootRecord | null>();
-    const staleListDeferred = createDeferred<readonly DriveSyncRootRecord[]>();
-    setMetadataFetchEnabledMock
-      .mockImplementationOnce(() => staleDeferred1.promise)
-      .mockImplementationOnce(() => staleDeferred2.promise);
-    listActiveMock.mockImplementationOnce(() => staleListDeferred.promise);
+    const lockDeferred = createDeferred<DriveSyncRootRecord | null>();
+    const listDeferred = createDeferred<readonly DriveSyncRootRecord[]>();
+    setMetadataFetchEnabledMock.mockImplementationOnce(
+      () => lockDeferred.promise,
+    );
+    listActiveMock.mockImplementationOnce(() => listDeferred.promise);
 
     act(() => {
       getSyncRootsProps().onToggleRootMetadataFetch("folder-a", true);
     });
-    // 後続変更を先に発火して staleDeferred1 を古い世代にする
+    // 排他ロック中の後続変更はガードされる
+    const callCountBeforeGuard = setMetadataFetchEnabledMock.mock.calls.length;
     act(() => {
       getSyncRootsProps().onToggleRootMetadataFetch("folder-b", true);
     });
-    // staleDeferred1 が resolve / reject されても無視されること
+    expect(setMetadataFetchEnabledMock).toHaveBeenCalledTimes(
+      callCountBeforeGuard,
+    );
+
+    // setMetadataFetchEnabled 解決後に listActive 待ちでアンマウントしても安全
     await act(async () => {
-      staleDeferred1.resolve(initialRoots[0]);
-      await flushMicrotasks();
-    });
-    // staleDeferred2 を resolve して listActive 待ちに入り、そのまま unmount
-    await act(async () => {
-      staleDeferred2.resolve(updatedRoots[1]);
+      lockDeferred.resolve(initialRoots[0]);
       await flushMicrotasks();
     });
     unmount();
     await act(async () => {
-      staleListDeferred.resolve(updatedRoots);
+      listDeferred.resolve(updatedRoots);
       await flushMicrotasks();
     });
 
-    // 5. reject 側での stale ガード確認
-    const staleErrDeferred = createDeferred<DriveSyncRootRecord | null>();
-    const freshSuccessDeferred = createDeferred<DriveSyncRootRecord | null>();
-    const raceRepo = createMockSyncRootsRepo({
+    // 5. setMetadataFetchEnabled の解決前/拒否前アンマウント耐性確認
+    const unmountResolveDeferred = createDeferred<DriveSyncRootRecord | null>();
+    const repoUnmountResolve = createMockSyncRootsRepo({
       listActive: vi.fn(async () => initialRoots),
-      setMetadataFetchEnabled: vi
-        .fn()
-        .mockImplementationOnce(() => staleErrDeferred.promise)
-        .mockImplementationOnce(() => freshSuccessDeferred.promise),
+      setMetadataFetchEnabled: vi.fn(() => unmountResolveDeferred.promise),
     });
-    await renderSettings({ syncRootsRepo: raceRepo });
+    const { unmount: unmountResolve } = await renderSettings({
+      syncRootsRepo: repoUnmountResolve,
+    });
     act(() => {
       getSyncRootsProps().onToggleRootMetadataFetch("folder-a", false);
-      getSyncRootsProps().onToggleRootMetadataFetch("folder-b", true);
     });
+    unmountResolve();
     await act(async () => {
-      staleErrDeferred.reject(new Error("stale failure"));
-      freshSuccessDeferred.resolve(initialRoots[1]);
-      await flushMicrotasks();
+      unmountResolveDeferred.resolve(initialRoots[0]);
       await flushMicrotasks();
     });
-    expect(getSyncRootsProps().errorMessage).toBeNull();
+
+    const unmountRejectDeferred = createDeferred<DriveSyncRootRecord | null>();
+    const repoUnmountReject = createMockSyncRootsRepo({
+      listActive: vi.fn(async () => initialRoots),
+      setMetadataFetchEnabled: vi.fn(() => unmountRejectDeferred.promise),
+    });
+    const { unmount: unmountReject } = await renderSettings({
+      syncRootsRepo: repoUnmountReject,
+    });
+    act(() => {
+      getSyncRootsProps().onToggleRootMetadataFetch("folder-a", false);
+    });
+    unmountReject();
+    await act(async () => {
+      unmountRejectDeferred.reject(new Error("late metadata failure"));
+      await flushMicrotasks();
+    });
   });
 
   it("MetadataProviderSectionへinitialSnapshot・初期読込・保存・削除・isBackBlocked(優先度1)・異常系を正しく配線すること (AC-ST-06, AC-ST-10, AC-MD-08, AC-MD-09)", async () => {
@@ -2862,7 +2888,12 @@ describe("SettingsPage", () => {
       updatedAt: 1_730_000_999_000,
     };
     await act(async () => {
+      vi.mocked(syncRootsRepo.listActive).mockResolvedValueOnce([
+        updatedRootA,
+        rootB,
+      ]);
       updateDeferred.resolve(updatedRootA);
+      await flushMicrotasks();
       await flushMicrotasks();
     });
 
@@ -3176,13 +3207,16 @@ describe("SettingsPage", () => {
     });
     expect(setSecretMock).toHaveBeenCalledTimes(1);
 
+    const rootASecretOn: DriveSyncRootRecord = {
+      ...rootA,
+      isSecret: 1,
+      metadataFetchEnabled: 0,
+      updatedAt: 2000,
+    };
+    listActiveMock.mockResolvedValueOnce([rootASecretOn, rootB]);
     await act(async () => {
-      setSecretDeferred.resolve({
-        ...rootA,
-        isSecret: 1,
-        metadataFetchEnabled: 0,
-        updatedAt: 2000,
-      });
+      setSecretDeferred.resolve(rootASecretOn);
+      await flushMicrotasks();
       await flushMicrotasks();
     });
     expect(getSyncRootsProps().isSavingSyncRoot).toBe(false);
@@ -3224,32 +3258,34 @@ describe("SettingsPage", () => {
 
     // 6. folder-a を OFF に戻しても folder-b が残るため isSecretVisible は維持、
     //    さらに folder-b を削除して全ルートからシークレット館が 0 件になると hideSecretMode() で OFF へ戻る
-    setSecretMock.mockResolvedValueOnce({
+    const rootASecretOff: DriveSyncRootRecord = {
       ...rootA,
       isSecret: 0,
       metadataFetchEnabled: 0,
       updatedAt: 3000,
-    });
+    };
+    setSecretMock.mockResolvedValueOnce(rootASecretOff);
+    listActiveMock.mockResolvedValueOnce([rootASecretOff, rootB]);
     await act(async () => {
       await getSyncRootsProps().onToggleRootSecret?.("folder-a", false);
     });
     expect(useSecretModeStore.getState().isSecretVisible).toBe(true);
 
-    listActiveMock.mockResolvedValueOnce([
-      { ...rootA, isSecret: 0, metadataFetchEnabled: 0, updatedAt: 3000 },
-    ]);
+    listActiveMock.mockResolvedValueOnce([rootASecretOff]);
     await act(async () => {
       await getSyncRootsProps().onRemoveRoot("folder-b");
     });
     expect(useSecretModeStore.getState().isSecretVisible).toBe(false);
 
     // 7. 最後のシークレット館を setSecret(false) で OFF にした場合も hideSecretMode() で OFF へ戻る
-    setSecretMock.mockResolvedValueOnce({
+    const rootASecretOnAgain: DriveSyncRootRecord = {
       ...rootA,
       isSecret: 1,
       metadataFetchEnabled: 0,
       updatedAt: 4000,
-    });
+    };
+    setSecretMock.mockResolvedValueOnce(rootASecretOnAgain);
+    listActiveMock.mockResolvedValueOnce([rootASecretOnAgain]);
     await act(async () => {
       await getSyncRootsProps().onToggleRootSecret?.("folder-a", true);
     });
@@ -3258,12 +3294,14 @@ describe("SettingsPage", () => {
     });
     expect(useSecretModeStore.getState().isSecretVisible).toBe(true);
 
-    setSecretMock.mockResolvedValueOnce({
+    const rootASecretOffFinal: DriveSyncRootRecord = {
       ...rootA,
       isSecret: 0,
       metadataFetchEnabled: 0,
       updatedAt: 5000,
-    });
+    };
+    setSecretMock.mockResolvedValueOnce(rootASecretOffFinal);
+    listActiveMock.mockResolvedValueOnce([rootASecretOffFinal]);
     await act(async () => {
       await getSyncRootsProps().onToggleRootSecret?.("folder-a", false);
     });
@@ -3405,7 +3443,9 @@ describe("SettingsPage", () => {
     expect(enrichmentScheduler.syncQueue).toHaveBeenCalledTimes(2);
 
     // 3. handleRemoveRoot 実行中も排他ロックし、完了時に listActive・syncBackgroundQueues・0件時 hideSecretMode を確実に実行
-    useSecretModeStore.getState().setSecretVisible(true);
+    act(() => {
+      useSecretModeStore.getState().setSecretVisible(true);
+    });
     const afterRemoveRoots = [afterMetaRoots[0]];
     listActiveMock.mockResolvedValueOnce(afterRemoveRoots);
     act(() => {
@@ -3455,6 +3495,66 @@ describe("SettingsPage", () => {
     });
     expect(getSyncRootsProps().roots).toEqual(authoritativeWingRoots);
 
+    // 5. handleToggleRootSecret / handleUpdateWingSettings の listActive() 待機中アンマウント耐性
+    const secretListDeferred = createDeferred<readonly DriveSyncRootRecord[]>();
+    listActiveMock.mockImplementationOnce(() => secretListDeferred.promise);
+    act(() => {
+      void getSyncRootsProps().onToggleRootSecret?.("folder-a", false);
+    });
+    await act(async () => {
+      await flushMicrotasks();
+    });
     unmount();
+    await act(async () => {
+      secretListDeferred.resolve(authoritativeWingRoots);
+      await flushMicrotasks();
+    });
+
+    const wingListDeferred = createDeferred<readonly DriveSyncRootRecord[]>();
+    const repoWingUnmount = createMockSyncRootsRepo({
+      listActive: vi
+        .fn<DriveSyncRootsRepository["listActive"]>()
+        .mockResolvedValueOnce([rootA])
+        .mockImplementationOnce(() => wingListDeferred.promise),
+      updateWingSettings: vi.fn(async () => ({
+        ...rootA,
+        displayName: "アンマウント中",
+      })),
+    });
+    const { unmount: unmountWing } = await renderSettings({
+      syncRootsRepo: repoWingUnmount,
+    });
+    act(() => {
+      void getSyncRootsProps().onSaveWingSettings?.("folder-a", {
+        displayName: "アンマウント中",
+        iconPreset: "archive",
+        themePreset: "amber",
+      });
+    });
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    unmountWing();
+    await act(async () => {
+      wingListDeferred.resolve([rootA]);
+      await flushMicrotasks();
+    });
+
+    const toggleUnmountDeferred = createDeferred<DriveSyncRootRecord | null>();
+    const repoToggleUnmount = createMockSyncRootsRepo({
+      listActive: vi.fn(async () => [rootA]),
+      setEnabled: vi.fn(() => toggleUnmountDeferred.promise),
+    });
+    const { unmount: unmountToggle } = await renderSettings({
+      syncRootsRepo: repoToggleUnmount,
+    });
+    act(() => {
+      void getSyncRootsProps().onToggleRootEnabled("folder-a", false);
+    });
+    unmountToggle();
+    await act(async () => {
+      toggleUnmountDeferred.resolve({ ...rootA, enabled: 0 });
+      await flushMicrotasks();
+    });
   });
 });

@@ -222,7 +222,7 @@ export function SettingsPage({
   const [isSavingWingSettings, setIsSavingWingSettings] = useState<boolean>(
     initialSnapshot?.isSavingWingSettings ?? false,
   );
-  const [isSavingSecretRoot, setIsSavingSecretRoot] = useState<boolean>(false);
+  const [isMutatingSyncRoot, setIsMutatingSyncRoot] = useState<boolean>(false);
   const [editingWingFolderId, setEditingWingFolderId] = useState<string | null>(
     initialSnapshot?.editingWingFolderId ?? null,
   );
@@ -342,7 +342,7 @@ export function SettingsPage({
     isSubmittingRoot ||
     isPickerSaving ||
     isSavingWingSettings ||
-    isSavingSecretRoot;
+    isMutatingSyncRoot;
   const isBackBlocked =
     isAuthBusy || isSavingSyncRoot || isSavingMetadataSettings;
 
@@ -756,8 +756,9 @@ export function SettingsPage({
       if (isSyncingRef.current || isSavingSyncRootRef.current) {
         return;
       }
+      isSavingSyncRootRef.current = true;
+      setIsMutatingSyncRoot(true);
       rootsMutationSeqRef.current += 1;
-      const mutationSeq = rootsMutationSeqRef.current;
       const previousRoots = syncRootsRef.current;
 
       setSyncRoots((prev) =>
@@ -771,26 +772,17 @@ export function SettingsPage({
 
       try {
         await driveSyncRootsRepo.setEnabled(folderId, nextEnabled);
-        if (
-          !isMountedRef.current ||
-          rootsMutationSeqRef.current !== mutationSeq
-        ) {
+        if (!isMountedRef.current) {
           return;
         }
         const nextRoots = await driveSyncRootsRepo.listActive();
-        if (
-          !isMountedRef.current ||
-          rootsMutationSeqRef.current !== mutationSeq
-        ) {
+        if (!isMountedRef.current) {
           return;
         }
         setSyncRoots(nextRoots);
         syncBackgroundQueues();
       } catch (error: unknown) {
-        if (
-          !isMountedRef.current ||
-          rootsMutationSeqRef.current !== mutationSeq
-        ) {
+        if (!isMountedRef.current) {
           return;
         }
         setSyncRoots(previousRoots);
@@ -802,7 +794,12 @@ export function SettingsPage({
         setSyncRootsErrorMessage(
           "ルートフォルダの有効状態更新に失敗しました。",
         );
-        syncDiagnosticsFromLogger();
+      } finally {
+        if (isMountedRef.current) {
+          isSavingSyncRootRef.current = false;
+          setIsMutatingSyncRoot(false);
+          syncDiagnosticsFromLogger();
+        }
       }
     },
     [
@@ -818,8 +815,9 @@ export function SettingsPage({
       if (isSyncingRef.current || isSavingSyncRootRef.current) {
         return;
       }
+      isSavingSyncRootRef.current = true;
+      setIsMutatingSyncRoot(true);
       rootsMutationSeqRef.current += 1;
-      const mutationSeq = rootsMutationSeqRef.current;
       const previousRoots = syncRootsRef.current;
 
       setSyncRoots((prev) =>
@@ -833,26 +831,17 @@ export function SettingsPage({
 
       try {
         await driveSyncRootsRepo.setMetadataFetchEnabled(folderId, nextEnabled);
-        if (
-          !isMountedRef.current ||
-          rootsMutationSeqRef.current !== mutationSeq
-        ) {
+        if (!isMountedRef.current) {
           return;
         }
         const nextRoots = await driveSyncRootsRepo.listActive();
-        if (
-          !isMountedRef.current ||
-          rootsMutationSeqRef.current !== mutationSeq
-        ) {
+        if (!isMountedRef.current) {
           return;
         }
         setSyncRoots(nextRoots);
         void metadataEnrichmentScheduler.syncQueue();
       } catch (error: unknown) {
-        if (
-          !isMountedRef.current ||
-          rootsMutationSeqRef.current !== mutationSeq
-        ) {
+        if (!isMountedRef.current) {
           return;
         }
         setSyncRoots(previousRoots);
@@ -864,7 +853,12 @@ export function SettingsPage({
         setSyncRootsErrorMessage(
           "ルートフォルダの書誌連携設定更新に失敗しました。",
         );
-        syncDiagnosticsFromLogger();
+      } finally {
+        if (isMountedRef.current) {
+          isSavingSyncRootRef.current = false;
+          setIsMutatingSyncRoot(false);
+          syncDiagnosticsFromLogger();
+        }
       }
     },
     [
@@ -881,7 +875,7 @@ export function SettingsPage({
         return;
       }
       isSavingSyncRootRef.current = true;
-      setIsSavingSecretRoot(true);
+      setIsMutatingSyncRoot(true);
       rootsMutationSeqRef.current += 1;
       const previousRoots = syncRootsRef.current;
 
@@ -918,9 +912,10 @@ export function SettingsPage({
           );
           return;
         }
-        const nextRoots = previousRoots.map((root) =>
-          root.folderId === folderId ? updated : root,
-        );
+        const nextRoots = await driveSyncRootsRepo.listActive();
+        if (!isMountedRef.current) {
+          return;
+        }
         setSyncRoots(nextRoots);
         void metadataEnrichmentScheduler.syncQueue();
         if (!hasAnySecretRoot(nextRoots)) {
@@ -942,7 +937,7 @@ export function SettingsPage({
       } finally {
         if (isMountedRef.current) {
           isSavingSyncRootRef.current = false;
-          setIsSavingSecretRoot(false);
+          setIsMutatingSyncRoot(false);
           syncDiagnosticsFromLogger();
         }
       }
@@ -1008,9 +1003,11 @@ export function SettingsPage({
           );
           return;
         }
-        setSyncRoots((prev) =>
-          prev.map((root) => (root.folderId === folderId ? updated : root)),
-        );
+        const nextRoots = await driveSyncRootsRepo.listActive();
+        if (!isMountedRef.current) {
+          return;
+        }
+        setSyncRoots(nextRoots);
         setEditingWingFolderId(null);
       } catch (error: unknown) {
         if (!isMountedRef.current) {
@@ -1039,8 +1036,9 @@ export function SettingsPage({
       if (isSyncingRef.current || isSavingSyncRootRef.current) {
         return;
       }
+      isSavingSyncRootRef.current = true;
+      setIsMutatingSyncRoot(true);
       rootsMutationSeqRef.current += 1;
-      const mutationSeq = rootsMutationSeqRef.current;
       const previousRoots = syncRootsRef.current;
 
       setSyncRoots((prev) => prev.filter((root) => root.folderId !== folderId));
@@ -1048,17 +1046,11 @@ export function SettingsPage({
 
       try {
         await driveSyncRootsRepo.removeRoot(folderId);
-        if (
-          !isMountedRef.current ||
-          rootsMutationSeqRef.current !== mutationSeq
-        ) {
+        if (!isMountedRef.current) {
           return;
         }
         const nextRoots = await driveSyncRootsRepo.listActive();
-        if (
-          !isMountedRef.current ||
-          rootsMutationSeqRef.current !== mutationSeq
-        ) {
+        if (!isMountedRef.current) {
           return;
         }
         setSyncRoots(nextRoots);
@@ -1068,10 +1060,7 @@ export function SettingsPage({
           hideSecretMode();
         }
       } catch (error: unknown) {
-        if (
-          !isMountedRef.current ||
-          rootsMutationSeqRef.current !== mutationSeq
-        ) {
+        if (!isMountedRef.current) {
           return;
         }
         setSyncRoots(previousRoots);
@@ -1081,7 +1070,12 @@ export function SettingsPage({
           formatErrorMessage(error),
         );
         setSyncRootsErrorMessage("ルートフォルダの削除に失敗しました。");
-        syncDiagnosticsFromLogger();
+      } finally {
+        if (isMountedRef.current) {
+          isSavingSyncRootRef.current = false;
+          setIsMutatingSyncRoot(false);
+          syncDiagnosticsFromLogger();
+        }
       }
     },
     [
