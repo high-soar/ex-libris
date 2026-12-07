@@ -3973,4 +3973,163 @@ describe("SeriesDetailPage", () => {
     });
     unmount2();
   });
+
+  it("通常作品詳細画面でisSecretVisibleがtrue→falseへ遷移した再読込pending中にmanualCollectionsを同期クリアしシークレット専用手動棚の残存表示を防ぐこと (PR#263-P2-3)", async () => {
+    const normalRoot = createRoot({
+      folderId: "root-normal",
+      enabled: 1,
+      isSecret: 0,
+    });
+    const secretRoot = createRoot({
+      folderId: "root-secret",
+      enabled: 1,
+      isSecret: 1,
+    });
+    const normalSeries = createSeries({ id: "series-normal", title: "通常作" });
+    const normalVol = createVolume({
+      id: "vol-normal-1",
+      seriesId: "series-normal",
+      rootFolderId: "root-normal",
+    });
+    const secretVol = createVolume({
+      id: "vol-secret-1",
+      seriesId: "series-secret",
+      rootFolderId: "root-secret",
+    });
+    const normalManualCol: CollectionRecord = {
+      id: "col-normal",
+      name: "通常棚",
+      kind: "manual",
+      smartFilterJson: null,
+      sortOrder: 0,
+      createdAt: 1,
+      updatedAt: 1,
+      deletedAt: null,
+    };
+    const secretManualCol: CollectionRecord = {
+      id: "col-secret-only",
+      name: "秘密専用手動棚",
+      kind: "manual",
+      smartFilterJson: null,
+      sortOrder: 1,
+      createdAt: 2,
+      updatedAt: 2,
+      deletedAt: null,
+    };
+
+    let resolveNextRoots:
+      ((roots: readonly DriveSyncRootRecord[]) => void) | null = null;
+    const listActiveRootsMock = vi
+      .fn<() => Promise<readonly DriveSyncRootRecord[]>>()
+      .mockResolvedValue([normalRoot, secretRoot]);
+
+    useSecretModeStore.getState().setSecretVisible(true);
+
+    const services = createMockServices({
+      driveSyncRootsRepo: {
+        listActive: listActiveRootsMock,
+        countEnabled: vi.fn().mockResolvedValue(2),
+        upsertRoot: vi.fn(),
+        updateWingSettings: vi.fn(),
+        setEnabled: vi.fn(),
+        setMetadataFetchEnabled: vi.fn(),
+        setSecret: vi.fn(),
+        removeRoot: vi.fn(),
+      },
+      seriesRepo: createMockSeriesRepository({
+        getById: vi.fn().mockResolvedValue(normalSeries),
+        listActive: vi.fn().mockResolvedValue([normalSeries]),
+      }),
+      volumesRepo: createMockVolumesRepository({
+        listBySeriesId: vi.fn().mockResolvedValue([normalVol]),
+        listVisibleByEnabledRoots: vi
+          .fn()
+          .mockImplementation(async (rootIds: ReadonlySet<string>) =>
+            [normalVol, secretVol].filter((volume) =>
+              rootIds.has(volume.rootFolderId),
+            ),
+          ),
+      }),
+      collectionsRepo: createMockCollectionsRepository({
+        listActiveCollections: vi
+          .fn()
+          .mockResolvedValue([normalManualCol, secretManualCol]),
+        listActiveMemberships: vi.fn().mockResolvedValue([
+          {
+            id: "col-normal:series-normal",
+            collectionId: "col-normal",
+            seriesId: "series-normal",
+            addedAt: 1,
+            updatedAt: 1,
+            deletedAt: null,
+          },
+          {
+            id: "col-secret-only:series-secret",
+            collectionId: "col-secret-only",
+            seriesId: "series-secret",
+            addedAt: 2,
+            updatedAt: 2,
+            deletedAt: null,
+          },
+        ]),
+        listCollectionIdsBySeriesId: vi.fn().mockResolvedValue(["col-normal"]),
+      }),
+    });
+    const router = createMockRouter();
+
+    const { unmount } = render(
+      <ServiceContext.Provider value={services}>
+        <RouterContext.Provider value={router}>
+          <SeriesDetailPage seriesId="series-normal" />
+        </RouterContext.Provider>
+      </ServiceContext.Provider>,
+    );
+
+    await waitFor(() => expect(summarySpy).toHaveBeenCalled());
+    // ON 時は通常棚＋秘密専用手動棚の両方が渡されている
+    expect(
+      collectionsModalSpy.mock.calls
+        .at(-1)![0]
+        .manualCollections.map((c) => c.id),
+    ).toEqual(["col-normal", "col-secret-only"]);
+
+    // 再読込を pending Promise にして ON→OFF 切替
+    listActiveRootsMock.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveNextRoots = resolve;
+        }),
+    );
+
+    act(() => {
+      useSecretModeStore.getState().hideSecretMode();
+    });
+
+    // pending 中にモーダルを再オープンしてもシークレット専用手動棚が残存していないこと
+    act(() => {
+      summarySpy.mock.calls.at(-1)![0].onOpenCollections?.();
+    });
+    expect(collectionsModalSpy.mock.calls.at(-1)![0].isOpen).toBe(true);
+    expect(
+      collectionsModalSpy.mock.calls
+        .at(-1)![0]
+        .manualCollections.map((c) => c.id),
+    ).toEqual([]);
+
+    // 再読込完了後は通常棚のみが復元されること
+    await act(async () => {
+      resolveNextRoots?.([normalRoot, secretRoot]);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    await waitFor(() =>
+      expect(
+        collectionsModalSpy.mock.calls
+          .at(-1)![0]
+          .manualCollections.map((c) => c.id),
+      ).toEqual(["col-normal"]),
+    );
+
+    unmount();
+  });
 });

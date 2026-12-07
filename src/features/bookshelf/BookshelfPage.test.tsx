@@ -6961,4 +6961,261 @@ describe("BookshelfPage", () => {
 
     unmount();
   });
+
+  it("シークレット館滞在中にisSecretVisibleがtrue→falseへ遷移した初回同期レンダー時点で空の館ビューを描画せずエントランスへフォールバックすること (PR#263-P2-1)", async () => {
+    const normalRoot: DriveSyncRootRecord = {
+      folderId: "root-normal",
+      folderName: "通常館",
+      displayName: null,
+      iconPreset: "manga",
+      themePreset: "amber",
+      enabled: 1,
+      metadataFetchEnabled: 1,
+      isSecret: 0,
+      addedAt: 1,
+      updatedAt: 1,
+      deletedAt: null,
+    };
+    const secretRoot: DriveSyncRootRecord = {
+      folderId: "root-secret",
+      folderName: "秘密館",
+      displayName: null,
+      iconPreset: "archive",
+      themePreset: "violet",
+      enabled: 1,
+      metadataFetchEnabled: 0,
+      isSecret: 1,
+      addedAt: 2,
+      updatedAt: 2,
+      deletedAt: null,
+    };
+    const normalSeries = createSampleSeriesRecord({
+      id: "series-normal",
+      title: "通常作品",
+    });
+    const secretSeries = createSampleSeriesRecord({
+      id: "series-secret",
+      title: "秘密作品",
+    });
+    const normalVol = createSampleVolumeRecord({
+      id: "vol-normal-1",
+      seriesId: "series-normal",
+      rootFolderId: "root-normal",
+    });
+    const secretVol = createSampleVolumeRecord({
+      id: "vol-secret-1",
+      seriesId: "series-secret",
+      rootFolderId: "root-secret",
+    });
+
+    const listActiveRootsMock = vi.fn<
+      () => Promise<readonly DriveSyncRootRecord[]>
+    >(async () => [normalRoot, secretRoot]);
+
+    useSecretModeStore.getState().setSecretVisible(true);
+    useBookshelfUiStateStore.getState().enterWing("root-secret");
+
+    const { unmount } = await renderAndFlush(
+      <TestServiceProvider
+        driveSyncRootsRepo={createMockDriveSyncRootsRepo({
+          listActive: listActiveRootsMock,
+        })}
+        seriesRepo={createMockSeriesRepo({
+          listActive: vi.fn(async () => [normalSeries, secretSeries]),
+        })}
+        volumesRepo={createMockVolumesRepo({
+          listVisibleByEnabledRoots: vi.fn(async (rootIds) =>
+            [normalVol, secretVol].filter((volume) =>
+              rootIds.has(volume.rootFolderId),
+            ),
+          ),
+        })}
+      >
+        <RouterProvider initialPath="/">
+          <BookshelfPage initialDriveSetupState={{ kind: "ready" }} />
+        </RouterProvider>
+      </TestServiceProvider>,
+    );
+
+    // ON 状態ではシークレット館内に滞在している
+    expect(getLatestBreadcrumbProps().wingName).toBe("秘密館");
+
+    // 切替前のスパイ履歴をクリアし、次回の再読込を pending Promise にする
+    breadcrumbSpy.mockClear();
+    headerSpy.mockClear();
+    wingGateListSpy.mockClear();
+    listActiveRootsMock.mockImplementationOnce(() => new Promise(() => {}));
+
+    act(() => {
+      useSecretModeStore.getState().hideSecretMode();
+    });
+
+    // 初回同期レンダー（useEffect 実行前）を含め、1 フレームもシークレット館ビュー（folderId フォールバック含む）を描画しない
+    expect(breadcrumbSpy).not.toHaveBeenCalled();
+    expect(
+      headerSpy.mock.calls.every(
+        ([props]) => props.showEntranceButton === false,
+      ),
+    ).toBe(true);
+    expect(wingGateListSpy).toHaveBeenCalled();
+    expect(
+      getLatestWingGateListProps().items.map((item) => item.folderId),
+    ).toEqual(["root-normal"]);
+
+    unmount();
+  });
+
+  it("シークレット表示ONの初期読込でも無効化シークレット館(enabled=0,isSecret=1)の巻を登録しON→OFF直後のpending/失敗時に当該手動棚を同期除外すること (PR#263-P2-2)", async () => {
+    const normalRoot: DriveSyncRootRecord = {
+      folderId: "root-normal",
+      folderName: "通常館",
+      displayName: null,
+      iconPreset: "manga",
+      themePreset: "amber",
+      enabled: 1,
+      metadataFetchEnabled: 1,
+      isSecret: 0,
+      addedAt: 1,
+      updatedAt: 1,
+      deletedAt: null,
+    };
+    const disabledSecretRoot: DriveSyncRootRecord = {
+      folderId: "root-secret-disabled",
+      folderName: "無効化秘密館",
+      displayName: null,
+      iconPreset: "archive",
+      themePreset: "violet",
+      enabled: 0,
+      metadataFetchEnabled: 0,
+      isSecret: 1,
+      addedAt: 2,
+      updatedAt: 2,
+      deletedAt: null,
+    };
+    const normalSeries = createSampleSeriesRecord({
+      id: "series-normal",
+      title: "通常作品",
+    });
+    const disabledSecretSeries = createSampleSeriesRecord({
+      id: "series-secret-disabled",
+      title: "無効化秘密作品",
+    });
+    const normalVol = createSampleVolumeRecord({
+      id: "vol-normal-1",
+      seriesId: "series-normal",
+      rootFolderId: "root-normal",
+    });
+    const disabledSecretVol = createSampleVolumeRecord({
+      id: "vol-secret-disabled-1",
+      seriesId: "series-secret-disabled",
+      rootFolderId: "root-secret-disabled",
+    });
+    const normalCollection: CollectionRecord = {
+      id: "col-normal",
+      name: "通常棚",
+      kind: "manual",
+      smartFilterJson: null,
+      sortOrder: 0,
+      createdAt: 1,
+      updatedAt: 1,
+      deletedAt: null,
+    };
+    const disabledSecretManualCollection: CollectionRecord = {
+      id: "col-disabled-secret-manual",
+      name: "無効化秘密館の手動棚",
+      kind: "manual",
+      smartFilterJson: null,
+      sortOrder: 1,
+      createdAt: 2,
+      updatedAt: 2,
+      deletedAt: null,
+    };
+
+    let rejectNextReload: ((reason?: unknown) => void) | null = null;
+    const listActiveRootsMock = vi.fn<
+      () => Promise<readonly DriveSyncRootRecord[]>
+    >(async () => [normalRoot, disabledSecretRoot]);
+
+    useSecretModeStore.getState().setSecretVisible(true);
+
+    const { unmount } = await renderAndFlush(
+      <TestServiceProvider
+        driveSyncRootsRepo={createMockDriveSyncRootsRepo({
+          listActive: listActiveRootsMock,
+        })}
+        seriesRepo={createMockSeriesRepo({
+          listActive: vi.fn(async () => [normalSeries, disabledSecretSeries]),
+        })}
+        volumesRepo={createMockVolumesRepo({
+          listVisibleByEnabledRoots: vi.fn(async (rootIds) =>
+            [normalVol, disabledSecretVol].filter((volume) =>
+              rootIds.has(volume.rootFolderId),
+            ),
+          ),
+        })}
+        collectionsRepo={createMockCollectionsRepo({
+          listActiveCollections: vi.fn(async () => [
+            normalCollection,
+            disabledSecretManualCollection,
+          ]),
+          listActiveMemberships: vi.fn(async () => [
+            {
+              id: "col-normal::series-normal",
+              collectionId: "col-normal",
+              seriesId: "series-normal",
+              addedAt: 1,
+              updatedAt: 1,
+              deletedAt: null,
+            },
+            {
+              id: "col-disabled-secret-manual::series-secret-disabled",
+              collectionId: "col-disabled-secret-manual",
+              seriesId: "series-secret-disabled",
+              addedAt: 2,
+              updatedAt: 2,
+              deletedAt: null,
+            },
+          ]),
+        })}
+      >
+        <RouterProvider initialPath="/">
+          <BookshelfPage initialDriveSetupState={{ kind: "ready" }} />
+        </RouterProvider>
+      </TestServiceProvider>,
+    );
+
+    // ON 状態では無効化秘密館の手動棚も見えている
+    expect(
+      getLatestCollectionManagerProps().items.map((item) => item.collection.id),
+    ).toEqual(["col-normal", "col-disabled-secret-manual"]);
+
+    // 次回の listActive を pending Promise にして OFF 切替
+    listActiveRootsMock.mockImplementationOnce(
+      () =>
+        new Promise((_resolve, reject) => {
+          rejectNextReload = reject;
+        }),
+    );
+
+    act(() => {
+      useSecretModeStore.getState().hideSecretMode();
+    });
+
+    // pending 中も無効化シークレット館に紐づく手動棚が同期除外されること
+    expect(
+      getLatestCollectionManagerProps().items.map((item) => item.collection.id),
+    ).toEqual(["col-normal"]);
+
+    // reject 後も復活しないこと
+    await act(async () => {
+      rejectNextReload?.(new Error("reload failed"));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(
+      getLatestCollectionManagerProps().items.map((item) => item.collection.id),
+    ).toEqual(["col-normal"]);
+
+    unmount();
+  });
 });

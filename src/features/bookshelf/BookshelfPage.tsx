@@ -632,9 +632,16 @@ export function BookshelfPage({
     seriesItems,
   ]);
 
-  const activeViewMode =
+  const rawActiveViewMode =
     snapshotViewMode ??
     (hasSnapshot ? INITIAL_BOOKSHELF_VIEW_MODE : storeViewMode);
+  const activeViewMode =
+    !hasSnapshot &&
+    !isSecretVisible &&
+    rawActiveViewMode.kind === "wing" &&
+    secretRootIdsRef.current.has(rawActiveViewMode.rootFolderId)
+      ? INITIAL_BOOKSHELF_VIEW_MODE
+      : rawActiveViewMode;
   const activeWingNavigation =
     snapshotWingNavigation ??
     (hasSnapshot ? INITIAL_WING_LIBRARY_NAVIGATION : storeWingNavigation);
@@ -1296,18 +1303,24 @@ export function BookshelfPage({
             themePreset: root.themePreset,
             isSecret: root.isSecret === 1,
           }));
-        const shouldLoadSecretVolumes =
-          !isSecretVisible && secretRootIds.size > 0;
+        const disabledSecretRootIds = new Set(
+          activeRootRecords
+            .filter((root) => root.isSecret === 1 && root.enabled === 0)
+            .map((root) => root.folderId),
+        );
+        const extraSecretRootIds = isSecretVisible
+          ? disabledSecretRootIds
+          : secretRootIds;
         const [
           visibleVolumes,
-          secretVolumes,
+          extraSecretVolumes,
           seriesList,
           activeCollections,
           activeMemberships,
         ] = await Promise.all([
           volumesRepo.listVisibleByEnabledRoots(visibleRootIds),
-          shouldLoadSecretVolumes
-            ? volumesRepo.listVisibleByEnabledRoots(secretRootIds)
+          extraSecretRootIds.size > 0
+            ? volumesRepo.listVisibleByEnabledRoots(extraSecretRootIds)
             : Promise.resolve([]),
           seriesRepo.listActive(),
           collectionsRepo.listActiveCollections(),
@@ -1324,10 +1337,13 @@ export function BookshelfPage({
           visibleVolumes.map((volume) => volume.seriesId),
         );
         const loadedSecretVolumes = isSecretVisible
-          ? visibleVolumes.filter((volume) =>
-              secretRootIds.has(volume.rootFolderId),
-            )
-          : secretVolumes;
+          ? [
+              ...visibleVolumes.filter((volume) =>
+                secretRootIds.has(volume.rootFolderId),
+              ),
+              ...extraSecretVolumes,
+            ]
+          : extraSecretVolumes;
         const secretSeriesIds = new Set(
           loadedSecretVolumes.map((volume) => volume.seriesId),
         );

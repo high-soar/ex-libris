@@ -547,6 +547,7 @@ export function SeriesDetailPage({
       return;
     }
     setIsCollectionsModalOpen(false);
+    setManualCollections([]);
     coverTotalPagesEpochRef.current += 1;
     setEditingCoverVolumeId(null);
     setEditingCoverKnownTotalPages(null);
