@@ -1,16 +1,6 @@
-import {
-  type MouseEvent,
-  type PointerEvent,
-  type ReactNode,
-  type RefObject,
-  useCallback,
-  useEffect,
-  useRef,
-} from "react";
+import { type ReactNode, type RefObject, useEffect, useRef } from "react";
 import { APP_NAME } from "../../shared/constants/app";
-import { SECRET_LONG_PRESS_MS } from "./BookshelfHeader";
-
-const SECRET_LONG_PRESS_MOVE_TOLERANCE_PX = 20;
+import { useSecretLongPress } from "./useSecretLongPress";
 
 export interface LibraryLandscapeSidebarStackItem {
   readonly id: string;
@@ -120,67 +110,10 @@ export function LibraryLandscapeSidebar({
   const isWingL2 = activeL1Title !== undefined && activeL2Title !== undefined;
 
   const itemRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
-  const longPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const startPointRef = useRef<{ x: number; y: number } | null>(null);
-
-  const cancelLongPress = useCallback(() => {
-    if (longPressTimerRef.current !== null) {
-      clearTimeout(longPressTimerRef.current);
-      longPressTimerRef.current = null;
-    }
-    startPointRef.current = null;
-  }, []);
-
-  useEffect(() => cancelLongPress, [cancelLongPress]);
-
-  const handleBrandPointerDown = useCallback(
-    (event: PointerEvent<HTMLDivElement>) => {
-      if (!canToggleSecretMode || onToggleSecretMode === undefined) {
-        return;
-      }
-      cancelLongPress();
-      startPointRef.current = { x: event.clientX, y: event.clientY };
-      longPressTimerRef.current = setTimeout(() => {
-        longPressTimerRef.current = null;
-        startPointRef.current = null;
-        onToggleSecretMode();
-      }, SECRET_LONG_PRESS_MS);
-    },
-    [canToggleSecretMode, cancelLongPress, onToggleSecretMode],
-  );
-
-  const handleBrandPointerMove = useCallback(
-    (event: PointerEvent<HTMLDivElement>) => {
-      if (startPointRef.current === null) {
-        return;
-      }
-      const dx = event.clientX - startPointRef.current.x;
-      const dy = event.clientY - startPointRef.current.y;
-      if (Math.hypot(dx, dy) > SECRET_LONG_PRESS_MOVE_TOLERANCE_PX) {
-        cancelLongPress();
-      }
-    },
-    [cancelLongPress],
-  );
-
-  const handleBrandPointerLeave = useCallback(
-    (event: PointerEvent<HTMLDivElement>) => {
-      if (event.pointerType === "touch") {
-        return;
-      }
-      cancelLongPress();
-    },
-    [cancelLongPress],
-  );
-
-  const handleBrandContextMenu = useCallback(
-    (event: MouseEvent<HTMLDivElement>) => {
-      if (canToggleSecretMode) {
-        event.preventDefault();
-      }
-    },
-    [canToggleSecretMode],
-  );
+  const brandLongPressHandlers = useSecretLongPress({
+    enabled: canToggleSecretMode,
+    onTrigger: onToggleSecretMode,
+  });
 
   useEffect(() => {
     const activeButton = itemRefs.current.get(activeStackId);
@@ -213,12 +146,7 @@ export function LibraryLandscapeSidebar({
           data-testid="header-brand-trigger"
           className="flex min-w-0 touch-none select-none items-center gap-1.5"
           style={{ WebkitTouchCallout: "none", WebkitUserSelect: "none" }}
-          onPointerDown={handleBrandPointerDown}
-          onPointerMove={handleBrandPointerMove}
-          onPointerUp={cancelLongPress}
-          onPointerCancel={cancelLongPress}
-          onPointerLeave={handleBrandPointerLeave}
-          onContextMenu={handleBrandContextMenu}
+          {...brandLongPressHandlers}
         >
           <span
             aria-hidden="true"
