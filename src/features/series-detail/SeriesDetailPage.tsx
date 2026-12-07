@@ -18,7 +18,7 @@ import type {
 import { buildMembershipSeriesMap } from "../../shared/bookshelf/collectionEvaluation";
 import {
   filterCollectionsForVisibility,
-  hasEnabledSecretRoot,
+  hasAnySecretRoot,
   isSeriesSecretOnly,
   resolveVisibleRootIds,
 } from "../../shared/bookshelf/secretIsolation";
@@ -91,6 +91,19 @@ function resolveWingThemePreset(
   return matchedRoot?.themePreset ?? DEFAULT_WING_THEME_PRESET;
 }
 
+function updateViewModelSeries(
+  prev: SeriesDetailViewModel | null,
+  series: SeriesRecord,
+): SeriesDetailViewModel | null {
+  if (prev === null) {
+    return prev;
+  }
+  return {
+    ...prev,
+    series,
+  };
+}
+
 export function SeriesDetailPage({
   seriesId,
   initialSnapshot,
@@ -144,15 +157,49 @@ export function SeriesDetailPage({
   const searchEpochRef = useRef<number>(0);
   const coverTotalPagesEpochRef = useRef<number>(0);
   const enabledRootIdsRef = useRef<ReadonlySet<string> | null>(null);
+  const secretRootIdsRef = useRef<ReadonlySet<string>>(new Set());
   const isSecretOnlyRef = useRef<boolean>(false);
+  const hasObservedSecretVisibleRef = useRef<boolean>(isSecretVisible);
   const prevSecretVisibleRef = useRef<boolean>(isSecretVisible);
 
   const [isSettled, setIsSettled] = useState<boolean>(
     hasSnapshot ? initialSnapshot.kind !== "loading" : false,
   );
-  const [viewModel, setViewModel] = useState<SeriesDetailViewModel | null>(
+  const [rawViewModel, setViewModel] = useState<SeriesDetailViewModel | null>(
     readySnapshot?.viewModel ?? null,
   );
+  const viewModel = useMemo<SeriesDetailViewModel | null>(() => {
+    if (
+      rawViewModel === null ||
+      hasSnapshot ||
+      isSecretVisible ||
+      secretRootIdsRef.current.size === 0
+    ) {
+      return rawViewModel;
+    }
+    const secretRootIds = secretRootIdsRef.current;
+    const filteredVolumes = rawViewModel.volumes.filter(
+      (item) => !secretRootIds.has(item.volume.rootFolderId),
+    );
+    if (filteredVolumes.length === rawViewModel.volumes.length) {
+      return rawViewModel;
+    }
+    const visibleRootIds = new Set(
+      filteredVolumes.map((item) => item.volume.rootFolderId),
+    );
+    const progressByVolumeId = new Map<string, ReadingProgressRecord>();
+    for (const item of filteredVolumes) {
+      if (item.progress !== null) {
+        progressByVolumeId.set(item.volume.id, item.progress);
+      }
+    }
+    return buildSeriesDetailViewModel({
+      series: rawViewModel.series,
+      volumes: filteredVolumes.map((item) => item.volume),
+      enabledRootIds: visibleRootIds,
+      progressByVolumeId,
+    });
+  }, [hasSnapshot, isSecretVisible, rawViewModel]);
   const [wingThemePreset, setWingThemePreset] = useState<WingThemePreset>(
     readySnapshot?.wingThemePreset ?? DEFAULT_WING_THEME_PRESET,
   );
@@ -470,15 +517,7 @@ export function SeriesDetailPage({
     });
   }, [hasSnapshot, metadataEnrichmentScheduler, seriesId]);
 
-  useEffect(() => {
-    if (hasSnapshot) {
-      return;
-    }
-    const wasVisible = prevSecretVisibleRef.current;
-    prevSecretVisibleRef.current = isSecretVisible;
-    if (!wasVisible || isSecretVisible || !isSecretOnlyRef.current) {
-      return;
-    }
+  const evictSecretOnlySeries = useCallback(() => {
     searchEpochRef.current += 1;
     searchAbortRef.current?.abort();
     searchAbortRef.current = null;
@@ -489,9 +528,34 @@ export function SeriesDetailPage({
     setIsCollectionsModalOpen(false);
     coverTotalPagesEpochRef.current += 1;
     setEditingCoverVolumeId(null);
+    setEditingCoverKnownTotalPages(null);
+    setCoverSettingsError(null);
     useBookshelfUiStateStore.getState().returnToEntrance();
     replace("/");
-  }, [hasSnapshot, isSecretVisible, replace]);
+  }, [replace]);
+
+  useEffect(() => {
+    if (hasSnapshot) {
+      return;
+    }
+    if (isSecretVisible) {
+      hasObservedSecretVisibleRef.current = true;
+    }
+    const wasVisible = prevSecretVisibleRef.current;
+    prevSecretVisibleRef.current = isSecretVisible;
+    if (!wasVisible || isSecretVisible) {
+      return;
+    }
+    setIsCollectionsModalOpen(false);
+    coverTotalPagesEpochRef.current += 1;
+    setEditingCoverVolumeId(null);
+    setEditingCoverKnownTotalPages(null);
+    setCoverSettingsError(null);
+    if (!isSecretOnlyRef.current) {
+      return;
+    }
+    evictSecretOnlySeries();
+  }, [evictSecretOnlySeries, hasSnapshot, isSecretVisible]);
 
   useEffect(() => {
     if (hasSnapshot) {
@@ -514,7 +578,34 @@ export function SeriesDetailPage({
         const activeSeries =
           rawSeries !== null && rawSeries.deletedAt === null ? rawSeries : null;
         const visibleRootIds = resolveVisibleRootIds(roots, isSecretVisible);
-        isSecretOnlyRef.current = isSeriesSecretOnly(rawVolumes, roots);
+        const secretRootIds = new Set(
+          roots
+            .filter((root) => root.isSecret === 1)
+            .map((root) => root.folderId),
+        );
+        secretRootIdsRef.current = secretRootIds;
+        const isSecretOnly = isSeriesSecretOnly(rawVolumes, roots);
+        isSecretOnlyRef.current = isSecretOnly;
+
+        const isLoadActiveAfterSecretCheck = (): boolean => {
+          if (isCancelled) {
+            return false;
+          }
+          if (
+            isSecretOnly &&
+            hasObservedSecretVisibleRef.current &&
+            !useSecretModeStore.getState().isSecretVisible
+          ) {
+            evictSecretOnlySeries();
+            return false;
+          }
+          return true;
+        };
+
+        if (!isLoadActiveAfterSecretCheck()) {
+          return;
+        }
+
         const visibleVolumeIds = new Set(
           rawVolumes
             .filter(
@@ -532,12 +623,7 @@ export function SeriesDetailPage({
         let nextAssignedCollectionIds: readonly string[] = [];
         if (activeSeries !== null && visibleVolumeIds.size > 0) {
           const shouldFilterSecretManualCollections =
-            !isSecretVisible && hasEnabledSecretRoot(roots);
-          const secretRootIds = new Set(
-            roots
-              .filter((root) => root.enabled === 1 && root.isSecret === 1)
-              .map((root) => root.folderId),
-          );
+            !isSecretVisible && hasAnySecretRoot(roots);
           const [
             progressMap,
             activeCollections,
@@ -559,7 +645,7 @@ export function SeriesDetailPage({
               ? collectionsRepo.listActiveMemberships()
               : Promise.resolve([]),
           ]);
-          if (isCancelled) {
+          if (!isLoadActiveAfterSecretCheck()) {
             return;
           }
           progressByVolumeId = progressMap;
@@ -630,6 +716,7 @@ export function SeriesDetailPage({
     seriesId,
     completedSyncCount,
     isSecretVisible,
+    evictSecretOnlySeries,
     seriesRepo,
     volumesRepo,
     collectionsRepo,
@@ -902,7 +989,10 @@ export function SeriesDetailPage({
               updatedVolumes.map((volume) => [volume.id, volume]),
             );
             setViewModel((prev) => {
-              const nextVolumes = prev!.volumes.map((item) => {
+              if (prev === null) {
+                return prev;
+              }
+              const nextVolumes = prev.volumes.map((item) => {
                 const updated = updatedVolumeById.get(item.volume.id);
                 return updated === undefined
                   ? item
@@ -911,11 +1001,11 @@ export function SeriesDetailPage({
               const nextVolumeRecords = nextVolumes.map((item) => item.volume);
               const nextRepresentativeVolume =
                 resolveRepresentativeVolumeNonEmpty(
-                  prev!.series,
+                  prev.series,
                   nextVolumeRecords as [VolumeRecord, ...VolumeRecord[]],
                 );
               return {
-                ...prev!,
+                ...prev,
                 representativeVolume: nextRepresentativeVolume,
                 volumes: nextVolumes,
               };
@@ -935,14 +1025,17 @@ export function SeriesDetailPage({
           }
           if (updatedSeries !== null) {
             setViewModel((prev) => {
-              const volumeRecords = prev!.volumes.map((item) => item.volume);
+              if (prev === null) {
+                return prev;
+              }
+              const volumeRecords = prev.volumes.map((item) => item.volume);
               const nextRepresentativeVolume =
                 resolveRepresentativeVolumeNonEmpty(
                   updatedSeries,
                   volumeRecords as [VolumeRecord, ...VolumeRecord[]],
                 );
               return {
-                ...prev!,
+                ...prev,
                 series: updatedSeries,
                 representativeVolume: nextRepresentativeVolume,
               };
@@ -1200,7 +1293,7 @@ export function SeriesDetailPage({
           return;
         }
         if (updatedSeries !== null) {
-          setViewModel((prev) => ({ ...prev!, series: updatedSeries }));
+          setViewModel((prev) => updateViewModelSeries(prev, updatedSeries));
         }
         void metadataEnrichmentScheduler.syncQueue();
         setIsSearchModalOpen(false);
@@ -1244,7 +1337,7 @@ export function SeriesDetailPage({
           return;
         }
         if (updatedSeries !== null) {
-          setViewModel((prev) => ({ ...prev!, series: updatedSeries }));
+          setViewModel((prev) => updateViewModelSeries(prev, updatedSeries));
         }
         void metadataEnrichmentScheduler.syncQueue();
         setIsEditModalOpen(false);
@@ -1285,10 +1378,12 @@ export function SeriesDetailPage({
     isTogglingLockRef.current = true;
     setIsTogglingLock(true);
     setMetadataActionError(null);
-    setViewModel((prev) => ({
-      ...prev!,
-      series: { ...prev!.series, metadataLocked: nextLocked },
-    }));
+    setViewModel((prev) =>
+      updateViewModelSeries(prev, {
+        ...previousSeries,
+        metadataLocked: nextLocked,
+      }),
+    );
 
     try {
       const updatedSeries = await seriesRepo.setMetadataLocked(
@@ -1298,16 +1393,15 @@ export function SeriesDetailPage({
       if (!isMountedRef.current) {
         return;
       }
-      setViewModel((prev) => ({
-        ...prev!,
-        series: updatedSeries ?? previousSeries,
-      }));
+      setViewModel((prev) =>
+        updateViewModelSeries(prev, updatedSeries ?? previousSeries),
+      );
       void metadataEnrichmentScheduler.syncQueue();
     } catch (error: unknown) {
       if (!isMountedRef.current) {
         return;
       }
-      setViewModel((prev) => ({ ...prev!, series: previousSeries }));
+      setViewModel((prev) => updateViewModelSeries(prev, previousSeries));
       diagnosticLogger.warn(
         "series-detail",
         "書誌ロック状態の更新に失敗しました",
@@ -1321,6 +1415,20 @@ export function SeriesDetailPage({
       }
     }
   }, [metadataEnrichmentScheduler, seriesId, seriesRepo]);
+
+  if (
+    !hasSnapshot &&
+    !isSecretVisible &&
+    hasObservedSecretVisibleRef.current &&
+    isSecretOnlyRef.current
+  ) {
+    return (
+      <div
+        data-testid="series-detail-page"
+        className="min-h-screen bg-slate-950 text-slate-100"
+      />
+    );
+  }
 
   return (
     <div

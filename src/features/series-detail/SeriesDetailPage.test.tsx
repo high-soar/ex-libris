@@ -3713,6 +3713,30 @@ describe("SeriesDetailPage", () => {
             ),
           ),
       }),
+      readingProgressRepo: {
+        get: vi.fn().mockResolvedValue(null),
+        put: vi.fn().mockResolvedValue(undefined),
+        delete: vi.fn().mockResolvedValue(undefined),
+        listByVolumeIds: vi.fn().mockResolvedValue(
+          new Map([
+            [
+              "vol-normal-1",
+              {
+                targetKey: "vol:vol-normal-1",
+                volumeId: "vol-normal-1",
+                currentPageIndex: 3,
+                totalPageCount: 20,
+                readStatus: "reading" as const,
+                spreadPageOffset: 0 as const,
+                lastReadAt: 100,
+                updatedAt: 100,
+              },
+            ],
+          ]),
+        ),
+        listRecentLocal: vi.fn().mockResolvedValue([]),
+        clearLocal: vi.fn().mockResolvedValue(undefined),
+      },
     });
     const router = createMockRouter();
 
@@ -3870,11 +3894,14 @@ describe("SeriesDetailPage", () => {
         .at(-1)![0]
         .onOpenVolumeCoverSettings?.("vol-r1-12-1");
     });
-    const savePromise = coverSettingsModalSpy.mock.calls.at(-1)![0].onSubmit({
-      coverCropMode: "right-half",
-      coverPageIndex: 1,
-      applyToSeries: false,
-      setAsRepresentative: true,
+    let savePromise: void | Promise<void>;
+    act(() => {
+      savePromise = coverSettingsModalSpy.mock.calls.at(-1)![0].onSubmit({
+        coverCropMode: "right-half",
+        coverPageIndex: 1,
+        applyToSeries: false,
+        setAsRepresentative: true,
+      });
     });
 
     // 再読込失敗を起こして viewModel を null にする
