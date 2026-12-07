@@ -71,6 +71,7 @@ related_tests:
   - test/it/bookshelf-collections.spec.ts
   - test/it/library-entrance.spec.ts
   - test/it/library-kinetic-bookcase.spec.ts
+  - test/it/secret-wing-isolation.spec.ts
 ---
 
 # ストレージ連携・設定画面仕様書（`SCR-04`: Settings）

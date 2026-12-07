@@ -96,6 +96,7 @@ related_tests:
   - test/it/library-entrance.spec.ts
   - test/it/library-kinetic-bookcase.spec.ts
   - test/it/library-virtual-shelf-warp.spec.ts
+  - test/it/secret-wing-isolation.spec.ts
 ---
 
 # ExLibris 全体要件定義・機能一覧・ミニMilestoneロードマップ

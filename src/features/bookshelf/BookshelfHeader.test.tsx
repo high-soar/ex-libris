@@ -172,23 +172,24 @@ describe("BookshelfHeader", () => {
     );
   });
 
-  it("canToggleSecretMode=trueのとき左側ブランド領域の800ms長押しでonToggleSecretModeを1回発火しcontextmenuを抑止すること (AC-BS-39)", () => {
+  it("canToggleSecretMode=trueのとき左側ブランド領域の800ms長押し（20px以内移動・タッチ時pointerleave継続含む）でonToggleSecretModeを発火しcontextmenuとタッチ操作を抑止すること (AC-BS-39)", () => {
     vi.useFakeTimers();
     const dispatchPointer = (
       target: HTMLElement,
-      type: "pointerdown" | "pointermove",
+      type: "pointerdown" | "pointermove" | "pointerleave",
       clientX: number,
       clientY: number,
+      pointerType: "mouse" | "touch" = "mouse",
     ) => {
-      fireEvent(
-        target,
-        new MouseEvent(type, {
-          bubbles: true,
-          cancelable: true,
-          clientX,
-          clientY,
-        }),
-      );
+      const domEventType = type === "pointerleave" ? "pointerout" : type;
+      const event = new MouseEvent(domEventType, {
+        bubbles: true,
+        cancelable: true,
+        clientX,
+        clientY,
+      });
+      Object.defineProperty(event, "pointerType", { value: pointerType });
+      fireEvent(target, event);
     };
     try {
       const onToggleSecretMode = vi.fn();
@@ -200,7 +201,7 @@ describe("BookshelfHeader", () => {
       );
 
       const trigger = screen.getByTestId("header-brand-trigger");
-      expect(trigger).toHaveClass("select-none");
+      expect(trigger).toHaveClass("touch-none", "select-none");
 
       const contextMenuEvent = new MouseEvent("contextmenu", {
         bubbles: true,
@@ -209,9 +210,11 @@ describe("BookshelfHeader", () => {
       trigger.dispatchEvent(contextMenuEvent);
       expect(contextMenuEvent.defaultPrevented).toBe(true);
 
-      dispatchPointer(trigger, "pointerdown", 20, 20);
-      // 10px以内の微移動はキャンセルされない
-      dispatchPointer(trigger, "pointermove", 25, 25);
+      dispatchPointer(trigger, "pointerdown", 20, 20, "touch");
+      // 20px以内の微移動（ちょうど20px）はキャンセルされない
+      dispatchPointer(trigger, "pointermove", 40, 20, "touch");
+      // タッチ時は狭幅ターゲットから指の腹が外れて pointerleave が発火してもキャンセルされない
+      dispatchPointer(trigger, "pointerleave", 40, 50, "touch");
       act(() => {
         vi.advanceTimersByTime(SECRET_LONG_PRESS_MS - 1);
       });
@@ -223,7 +226,7 @@ describe("BookshelfHeader", () => {
       expect(onToggleSecretMode).toHaveBeenCalledTimes(1);
 
       // 発火後のpointerMoveやpointerUpでエラーや二重発火が起きないこと
-      dispatchPointer(trigger, "pointermove", 100, 100);
+      dispatchPointer(trigger, "pointermove", 100, 100, "touch");
       fireEvent.pointerUp(trigger);
       expect(onToggleSecretMode).toHaveBeenCalledTimes(1);
     } finally {
@@ -231,23 +234,24 @@ describe("BookshelfHeader", () => {
     }
   });
 
-  it("10px超移動・pointerUp・pointerCancel・pointerLeave・アンマウント時に長押しタイマーがキャンセルされ、無効時やコールバック未指定時は無反応であること (AC-BS-39)", () => {
+  it("20px超移動・pointerUp・pointerCancel・マウス時pointerLeave・アンマウント時に長押しタイマーがキャンセルされ、無効時やコールバック未指定時は無反応であること (AC-BS-39)", () => {
     vi.useFakeTimers();
     const dispatchPointer = (
       target: HTMLElement,
-      type: "pointerdown" | "pointermove",
+      type: "pointerdown" | "pointermove" | "pointerleave",
       clientX: number,
       clientY: number,
+      pointerType: "mouse" | "touch" = "mouse",
     ) => {
-      fireEvent(
-        target,
-        new MouseEvent(type, {
-          bubbles: true,
-          cancelable: true,
-          clientX,
-          clientY,
-        }),
-      );
+      const domEventType = type === "pointerleave" ? "pointerout" : type;
+      const event = new MouseEvent(domEventType, {
+        bubbles: true,
+        cancelable: true,
+        clientX,
+        clientY,
+      });
+      Object.defineProperty(event, "pointerType", { value: pointerType });
+      fireEvent(target, event);
     };
     try {
       const onToggleSecretMode = vi.fn();
@@ -297,9 +301,9 @@ describe("BookshelfHeader", () => {
       );
       const trigger = screen.getByTestId("header-brand-trigger");
 
-      // 10px超移動
+      // 20px超移動（21px）
       dispatchPointer(trigger, "pointerdown", 10, 10);
-      dispatchPointer(trigger, "pointermove", 25, 10);
+      dispatchPointer(trigger, "pointermove", 31, 10);
       act(() => {
         vi.advanceTimersByTime(SECRET_LONG_PRESS_MS);
       });
@@ -324,9 +328,9 @@ describe("BookshelfHeader", () => {
       });
       expect(onToggleSecretMode).not.toHaveBeenCalled();
 
-      // pointerLeave
-      dispatchPointer(trigger, "pointerdown", 10, 10);
-      fireEvent.pointerLeave(trigger);
+      // マウス時 pointerLeave
+      dispatchPointer(trigger, "pointerdown", 10, 10, "mouse");
+      dispatchPointer(trigger, "pointerleave", 10, 10, "mouse");
       act(() => {
         vi.advanceTimersByTime(SECRET_LONG_PRESS_MS);
       });

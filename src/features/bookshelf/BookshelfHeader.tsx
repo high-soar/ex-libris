@@ -10,7 +10,7 @@ import {
 import { APP_NAME } from "../../shared/constants/app";
 
 export const SECRET_LONG_PRESS_MS = 800;
-const SECRET_LONG_PRESS_MOVE_TOLERANCE_PX = 10;
+const SECRET_LONG_PRESS_MOVE_TOLERANCE_PX = 20;
 
 export interface BookshelfHeaderProps {
   readonly showEntranceButton?: boolean;
@@ -129,6 +129,16 @@ export function BookshelfHeader({
     [cancelLongPress],
   );
 
+  const handleBrandPointerLeave = useCallback(
+    (event: PointerEvent<HTMLDivElement>) => {
+      if (event.pointerType === "touch") {
+        return;
+      }
+      cancelLongPress();
+    },
+    [cancelLongPress],
+  );
+
   const handleBrandContextMenu = useCallback(
     (event: MouseEvent<HTMLDivElement>) => {
       if (canToggleSecretMode) {
@@ -149,12 +159,13 @@ export function BookshelfHeader({
     >
       <div
         data-testid="header-brand-trigger"
-        className="flex min-w-0 select-none items-center gap-2 sm:gap-2.5"
+        className="flex min-w-0 touch-none select-none items-center gap-2 sm:gap-2.5"
+        style={{ WebkitTouchCallout: "none", WebkitUserSelect: "none" }}
         onPointerDown={handleBrandPointerDown}
         onPointerMove={handleBrandPointerMove}
         onPointerUp={cancelLongPress}
         onPointerCancel={cancelLongPress}
-        onPointerLeave={cancelLongPress}
+        onPointerLeave={handleBrandPointerLeave}
         onContextMenu={handleBrandContextMenu}
       >
         <span
