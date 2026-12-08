@@ -32,6 +32,9 @@ export interface ReaderHudOverlayProps {
   readonly onToggleSpreadPageOffset?: () => void;
   readonly onToggleReadingDirection?: () => void;
   readonly shaderModified?: boolean;
+  readonly isTempSpreadActive?: boolean;
+  readonly isPrevDisabled?: boolean;
+  readonly isNextDisabled?: boolean;
   readonly onOpenShaderSheet?: () => void;
   readonly onCommitSeek?: (targetPageIndex: number) => void;
 }

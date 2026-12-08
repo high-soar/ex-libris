@@ -1,7 +1,7 @@
 import { composeStories } from "@storybook/react";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { ReaderHudOverlay } from "./ReaderHudOverlay";
 import * as stories from "./ReaderHudOverlay.stories";
 
@@ -13,10 +13,17 @@ const {
   OpenSpreadLtrOffsetOn,
   OpenForcedSingleLtr,
   OpenWithShaderModified,
+  OpenTempSpread,
+  OpenSplitHalf,
   Closed,
 } = composeStories(stories);
 
 describe("ReaderHudOverlay", () => {
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
   it("OpenFirstPageストーリーで先頭ページHUD・3段下部レイアウト・右開き順序・シークバー初期状態を検証する (AC-RD-04, AC-RD-11, AC-RD-13, AC-RD-14)", () => {
     render(<OpenFirstPage />);
 
@@ -27,9 +34,12 @@ describe("ReaderHudOverlay", () => {
 
     expect(screen.getByTestId("reader-back-button")).toHaveTextContent("戻る");
     expect(topBar).toHaveTextContent("sample-comic-vol01.cbz");
+    expect(
+      screen.queryByTestId("reader-temp-spread-badge"),
+    ).not.toBeInTheDocument();
 
     const shaderButton = screen.getByTestId("reader-shader-button");
-    expect(shaderButton).toHaveTextContent("画質補正");
+    expect(shaderButton).toHaveTextContent("表示・画質");
     expect(shaderButton).toHaveAttribute("data-shader-modified", "false");
     expect(shaderButton).toHaveClass("touch-manipulation", "border-slate-700");
 
@@ -83,6 +93,7 @@ describe("ReaderHudOverlay", () => {
     expect(seekbar.parentElement).toBe(seekRow);
     expect(nextButton.parentElement).toBe(navRow);
     expect(spreadModeButton.parentElement).toBe(controlsRow);
+    expect(controlsRow.querySelectorAll("button")).toHaveLength(3);
 
     const rows = Array.from(bottomBar.children);
     expect(rows).toEqual([seekRow, navRow, controlsRow]);
@@ -120,7 +131,7 @@ describe("ReaderHudOverlay", () => {
     expect(screen.getByTestId("reader-prev-button")).toBeEnabled();
   });
 
-  it("OpenSpreadRtlおよびOpenWithShaderModifiedストーリーで自動見開き表示・最終見開き無効化・画質補正ボタン強調表示を検証する (AC-RD-04, AC-RD-11, AC-RD-13)", async () => {
+  it("OpenSpreadRtlおよびOpenWithShaderModifiedストーリーで自動見開き表示・最終見開き無効化・表示・画質ボタン強調表示を検証する (AC-RD-04, AC-RD-11, AC-RD-13)", async () => {
     const user = userEvent.setup();
     const { unmount } = render(<OpenSpreadRtl />);
 
@@ -165,14 +176,63 @@ describe("ReaderHudOverlay", () => {
     expect(screen.getByTestId("reader-prev-button")).toBeEnabled();
     unmountLastSpread();
 
-    // 画質補正適用中はインディゴ強調表示となり押下で onOpenShaderSheet が呼ばれる
+    // 表示・画質設定変更あり時はインディゴ強調表示となり押下で onOpenShaderSheet が呼ばれる
     const onOpenShaderSheet = vi.fn();
     render(<OpenWithShaderModified onOpenShaderSheet={onOpenShaderSheet} />);
     const shaderButton = screen.getByTestId("reader-shader-button");
+    expect(shaderButton).toHaveTextContent("表示・画質");
     expect(shaderButton).toHaveAttribute("data-shader-modified", "true");
     expect(shaderButton).toHaveClass("border-indigo-400", "bg-indigo-500/30");
     await user.click(shaderButton);
     expect(onOpenShaderSheet).toHaveBeenCalledTimes(1);
+  });
+
+  it("OpenTempSpread・OpenSplitHalfストーリーおよび明示isPrevDisabled/isNextDisabledオーバーライドを検証する (AC-RD-22, AC-RD-23)", () => {
+    const { unmount: unmountTempSpread } = render(<OpenTempSpread />);
+    const tempBadge = screen.getByTestId("reader-temp-spread-badge");
+    expect(tempBadge).toBeVisible();
+    expect(tempBadge).toHaveTextContent("一時見開き中");
+    expect(screen.getByTestId("reader-page-indicator")).toHaveTextContent(
+      "1-2 / 24",
+    );
+    expect(screen.getByTestId("reader-offset-toggle-button")).toBeEnabled();
+    expect(
+      screen.getByTestId("reader-hud-controls-row").querySelectorAll("button"),
+    ).toHaveLength(3);
+    unmountTempSpread();
+
+    const { unmount: unmountSplitHalf } = render(<OpenSplitHalf />);
+    expect(
+      screen.queryByTestId("reader-temp-spread-badge"),
+    ).not.toBeInTheDocument();
+    expect(screen.getByTestId("reader-page-indicator")).toHaveTextContent(
+      "5 (1/2) / 24",
+    );
+    expect(screen.getByTestId("reader-offset-toggle-button")).toBeDisabled();
+    expect(screen.getByTestId("reader-shader-button")).toHaveAttribute(
+      "data-shader-modified",
+      "true",
+    );
+    unmountSplitHalf();
+
+    // 先頭ページ半裁2/2想定で isPrevDisabled=false 明示時は「前へ」有効、最終ページ半裁1/2想定で isNextDisabled=false 明示時は「次へ」有効
+    const { unmount: unmountOverrideEnable } = render(
+      <OpenFirstPage
+        currentPageIndex={0}
+        maxDisplayedPageIndex={23}
+        totalPages={24}
+        isPrevDisabled={false}
+        isNextDisabled={false}
+      />,
+    );
+    expect(screen.getByTestId("reader-prev-button")).toBeEnabled();
+    expect(screen.getByTestId("reader-next-button")).toBeEnabled();
+    unmountOverrideEnable();
+
+    // 中間ページでも明示 true 指定時は無効化されること
+    render(<OpenMiddlePage isPrevDisabled={true} isNextDisabled={true} />);
+    expect(screen.getByTestId("reader-prev-button")).toBeDisabled();
+    expect(screen.getByTestId("reader-next-button")).toBeDisabled();
   });
 
   it("OpenSpreadLtrOffsetOnおよびOpenForcedSingleLtrストーリーで左開き順序反転・ltrシークバー・1ページずらしON・全表示モードラベルを検証する (AC-RD-04, AC-RD-11, AC-RD-14)", () => {
@@ -275,13 +335,14 @@ describe("ReaderHudOverlay", () => {
     );
     unmountZero();
 
-    // totalPages=1 では有効表示が見開きでも 1ページずらし・シークバーともに無効
+    // totalPages=1 では有効表示が見開きまたは一時見開きでも 1ページずらし・シークバーともに無効
     const { unmount: unmountOne } = render(
       <OpenSpreadRtl
         totalPages={1}
         currentPageIndex={0}
         maxDisplayedPageIndex={0}
         pageIndicatorText={undefined}
+        isTempSpreadActive={true}
       />,
     );
     expect(screen.getByTestId("reader-page-indicator")).toHaveTextContent(
@@ -307,6 +368,12 @@ describe("ReaderHudOverlay", () => {
     );
     expect(screen.getByTestId("reader-page-indicator")).toHaveTextContent(
       "1 / 10",
+    );
+    expect(
+      screen.queryByTestId("reader-temp-spread-badge"),
+    ).not.toBeInTheDocument();
+    expect(screen.getByTestId("reader-shader-button")).toHaveTextContent(
+      "表示・画質",
     );
     expect(screen.getByTestId("reader-shader-button")).toHaveAttribute(
       "data-shader-modified",
