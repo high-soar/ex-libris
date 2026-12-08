@@ -63,6 +63,25 @@ export interface ZipPageEntry {
   readonly crc32: number;
 }
 
+export interface CropEdgeInsets {
+  /** 各辺のトリミング比率（0.00 〜 ENGINE_BUDGETS.AUTO_CROP_MAX_EDGE_RATIO = 0.15） */
+  readonly left: number;
+  readonly right: number;
+  readonly top: number;
+  readonly bottom: number;
+}
+
+export interface PageCropMetrics {
+  /** 外周の断裁黒影＋白余白トリミング比率（単ページ中央表示用） */
+  readonly outer: CropEdgeInsets;
+  /** 外周の断裁黒影のみトリミング比率（2枚見開きノド側保護用） */
+  readonly darkOnly: CropEdgeInsets;
+  /** 横長見開き半裁時の左半面（[0, 0.5]）外周トリミング比率 */
+  readonly leftHalfOuter?: CropEdgeInsets;
+  /** 横長見開き半裁時の右半面（[0.5, 1.0]）外周トリミング比率 */
+  readonly rightHalfOuter?: CropEdgeInsets;
+}
+
 export type DecodedPageFrame =
   | {
       readonly status: "ready";
@@ -72,6 +91,8 @@ export type DecodedPageFrame =
       readonly height: number;
       /** Transferable Object として所有権ごと UI スレッドへ Zero-Copy 転送される */
       readonly bitmap: ImageBitmap;
+      /** DecodeWorkerCore 側で縮小解析された余白・黒影トリミングメトリクス */
+      readonly cropMetrics?: PageCropMetrics;
     }
   | {
       readonly status: "error";
@@ -139,5 +160,6 @@ export interface DecodeWorkerApi {
     bitmap: ImageBitmap;
     width: number;
     height: number;
+    readonly cropMetrics?: PageCropMetrics;
   }>;
 }

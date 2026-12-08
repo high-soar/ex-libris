@@ -1,4 +1,8 @@
-import type { DecodeWorkerApi, ZipCompressionMethod } from "../types";
+import type {
+  DecodeWorkerApi,
+  PageCropMetrics,
+  ZipCompressionMethod,
+} from "../types";
 import {
   computeMaxDecompressedBytes,
   decompressZipSlice,
@@ -6,8 +10,32 @@ import {
 } from "../zip/decompressSlice";
 import { ZipArchiveError } from "../zip/errors";
 
+export interface DecodeCropCanvas2DContextLike {
+  drawImage(
+    image: ImageBitmap,
+    dx: number,
+    dy: number,
+    dw: number,
+    dh: number,
+  ): void;
+  getImageData(
+    sx: number,
+    sy: number,
+    sw: number,
+    sh: number,
+  ): {
+    readonly data: Uint8ClampedArray | Uint8Array;
+  };
+}
+
+export interface DecodeOffscreenCanvasLike {
+  getContext(contextId: "2d"): DecodeCropCanvas2DContextLike | null;
+}
+
 export interface DecodeWorkerDeps extends DecompressZipSliceDeps {
   readonly createImageBitmap?: (blob: Blob) => Promise<ImageBitmap>;
+  readonly createOffscreenCanvas?:
+    ((width: number, height: number) => DecodeOffscreenCanvasLike) | null;
 }
 
 export class DecodeWorkerCore implements DecodeWorkerApi {
@@ -30,6 +58,7 @@ export class DecodeWorkerCore implements DecodeWorkerApi {
     bitmap: ImageBitmap;
     width: number;
     height: number;
+    readonly cropMetrics?: PageCropMetrics;
   }> {
     try {
       const rawBytes = await decompressZipSlice(

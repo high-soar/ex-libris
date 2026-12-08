@@ -1,4 +1,8 @@
-import type { DecodeWorkerApi, ZipCompressionMethod } from "../types";
+import type {
+  DecodeWorkerApi,
+  PageCropMetrics,
+  ZipCompressionMethod,
+} from "../types";
 import { ZipArchiveError } from "../zip/errors";
 
 export interface DecodeWorkerHandle {
@@ -11,6 +15,7 @@ interface DecodeSliceResult {
   bitmap: ImageBitmap;
   width: number;
   height: number;
+  readonly cropMetrics?: PageCropMetrics;
 }
 
 interface WorkerSlot {
