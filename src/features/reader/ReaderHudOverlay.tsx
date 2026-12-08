@@ -186,6 +186,9 @@ export function ReaderHudOverlay({
   onToggleSpreadPageOffset,
   onToggleReadingDirection,
   shaderModified = false,
+  isTempSpreadActive = false,
+  isPrevDisabled,
+  isNextDisabled,
   onOpenShaderSheet,
   onCommitSeek,
 }: ReaderHudOverlayProps): ReactNode {
@@ -210,10 +213,12 @@ export function ReaderHudOverlay({
     return null;
   }
 
-  const isPrevDisabled = totalPages === 0 || currentPageIndex <= 0;
-  const isNextDisabled =
-    totalPages === 0 ||
-    (maxDisplayedPageIndex ?? currentPageIndex) >= totalPages - 1;
+  const resolvedPrevDisabled =
+    isPrevDisabled ?? (totalPages === 0 || currentPageIndex <= 0);
+  const resolvedNextDisabled =
+    isNextDisabled ??
+    (totalPages === 0 ||
+      (maxDisplayedPageIndex ?? currentPageIndex) >= totalPages - 1);
   const isSeekPreview = seekPreviewIndex !== null;
   const indicatorText = formatHudIndicatorText({
     seekPreviewIndex,
@@ -223,7 +228,8 @@ export function ReaderHudOverlay({
   });
   const activeSeekIndex = seekPreviewIndex ?? clampedCurrentPageIndex;
   const isOffsetToggleDisabled =
-    totalPages <= 1 || effectiveSpreadMode === "single";
+    totalPages <= 1 ||
+    (effectiveSpreadMode === "single" && !isTempSpreadActive);
   const isOffsetActive = spreadPageOffset === 1;
   const spreadModeLabel = getSpreadModeLabel(spreadMode, effectiveSpreadMode);
   const isRtl = readingDirection === "rtl";
@@ -234,7 +240,7 @@ export function ReaderHudOverlay({
       key="next"
       type="button"
       data-testid="reader-next-button"
-      disabled={isNextDisabled}
+      disabled={resolvedNextDisabled}
       onClick={onNextPage}
       className={NAV_BUTTON_CLASS}
     >
@@ -247,7 +253,7 @@ export function ReaderHudOverlay({
       key="prev"
       type="button"
       data-testid="reader-prev-button"
-      disabled={isPrevDisabled}
+      disabled={resolvedPrevDisabled}
       onClick={onPrevPage}
       className={NAV_BUTTON_CLASS}
     >
@@ -293,6 +299,14 @@ export function ReaderHudOverlay({
         >
           {fileName}
         </p>
+        {isTempSpreadActive && (
+          <span
+            data-testid="reader-temp-spread-badge"
+            className="shrink-0 whitespace-nowrap rounded-full border border-amber-400/60 bg-amber-500/20 px-2 py-0.5 text-[11px] font-medium text-amber-200"
+          >
+            一時見開き中
+          </span>
+        )}
         <button
           type="button"
           data-testid="reader-shader-button"
@@ -304,7 +318,7 @@ export function ReaderHudOverlay({
               : DEFAULT_BUTTON_COLOR_CLASS
           }`}
         >
-          画質補正
+          表示・画質
         </button>
       </header>
 
