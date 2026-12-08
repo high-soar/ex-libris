@@ -26,6 +26,9 @@ const {
   EnrichedWithLongSynopsis,
   LockedMetadata,
   MetadataActionError,
+  WithReaderPreset,
+  SavingReaderPreset,
+  ReaderPresetActionError,
 } = composeStories(stories);
 
 describe("SeriesSummaryCard", () => {
@@ -360,5 +363,93 @@ describe("SeriesSummaryCard", () => {
       />,
     );
     expect(screen.getByTestId("series-open-collections-button")).toBeDisabled();
+  });
+
+  it("作品別リーダー設定サマリ＆リセット行（有効時表示・未設定/破損時非表示・保存中保護・エラー表示）が仕様通り動作する (AC-SD-21)", () => {
+    const onResetReaderPreset = vi.fn();
+
+    // 1. Reading (readerPresetJson=null) 時はセクション非表示
+    const { unmount: unmountReading } = render(<Reading />);
+    expect(screen.queryByTestId("series-reader-preset-section")).toBeNull();
+    unmountReading();
+
+    // 2. 破損 JSON 時もセクション非表示
+    const { unmount: unmountCorrupt } = render(
+      <SeriesSummaryCard
+        series={{
+          ...Reading.args.series!,
+          readerPresetJson: "{broken-json",
+        }}
+        representativeVolume={Reading.args.representativeVolume!}
+        volumeCount={Reading.args.volumeCount!}
+        completedCount={Reading.args.completedCount!}
+        quickLaunch={Reading.args.quickLaunch!}
+        onQuickRead={vi.fn()}
+        onOpenMetadataSearch={vi.fn()}
+        onOpenMetadataEdit={vi.fn()}
+        onToggleMetadataLock={vi.fn()}
+      />,
+    );
+    expect(screen.queryByTestId("series-reader-preset-section")).toBeNull();
+    unmountCorrupt();
+
+    // 3. WithReaderPreset ストーリー: サマリ文とリセットボタン表示＆クリック発火
+    const { unmount: unmountPreset } = render(
+      <WithReaderPreset onResetReaderPreset={onResetReaderPreset} />,
+    );
+    expect(
+      screen.getByTestId("series-reader-preset-section"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByTestId("series-reader-preset-summary"),
+    ).toHaveTextContent("左開き・単ページ・半裁ON・余白カットON・画質調整あり");
+    const resetBtn = screen.getByTestId("series-reset-reader-preset-button");
+    expect(resetBtn).toHaveTextContent("作品設定をリセット");
+    expect(resetBtn).toBeEnabled();
+    expect(screen.queryByTestId("series-reader-preset-error")).toBeNull();
+
+    fireEvent.click(resetBtn);
+    expect(onResetReaderPreset).toHaveBeenCalledTimes(1);
+    unmountPreset();
+
+    // 4. SavingReaderPreset ストーリー: リセットボタン＋アクション行4ボタンすべてが disabled 保護される
+    const { unmount: unmountSaving } = render(<SavingReaderPreset />);
+    expect(
+      screen.getByTestId("series-reset-reader-preset-button"),
+    ).toBeDisabled();
+    expect(screen.getByTestId("series-open-collections-button")).toBeDisabled();
+    expect(
+      screen.getByTestId("series-open-metadata-search-button"),
+    ).toBeDisabled();
+    expect(
+      screen.getByTestId("series-open-metadata-edit-button"),
+    ).toBeDisabled();
+    expect(
+      screen.getByTestId("series-toggle-metadata-lock-button"),
+    ).toBeDisabled();
+    unmountSaving();
+
+    // 5. ReaderPresetActionError ストーリー: role="alert" エラー表示、空文字時は非表示
+    const { unmount: unmountError } = render(<ReaderPresetActionError />);
+    const presetError = screen.getByTestId("series-reader-preset-error");
+    expect(presetError).toHaveAttribute("role", "alert");
+    expect(presetError).toHaveTextContent(
+      "作品別リーダー設定のリセットに失敗しました。",
+    );
+    unmountError();
+
+    // 6. isSavingMetadata / isSavingCollections 中もリセットボタンは disabled、空文字エラーは非表示
+    const { rerender } = render(
+      <WithReaderPreset isSavingMetadata={true} readerPresetActionError="" />,
+    );
+    expect(
+      screen.getByTestId("series-reset-reader-preset-button"),
+    ).toBeDisabled();
+    expect(screen.queryByTestId("series-reader-preset-error")).toBeNull();
+
+    rerender(<WithReaderPreset isSavingCollections={true} />);
+    expect(
+      screen.getByTestId("series-reset-reader-preset-button"),
+    ).toBeDisabled();
   });
 });

@@ -24,7 +24,9 @@ export interface SeriesSummaryCardProps {
   readonly assignedCollections?: readonly CollectionRecord[];
   readonly isSavingMetadata?: boolean;
   readonly isSavingCollections?: boolean;
+  readonly isSavingReaderPreset?: boolean;
   readonly metadataActionError?: string | null;
+  readonly readerPresetActionError?: string | null;
   readonly collectionsButtonRef?: RefObject<HTMLButtonElement | null>;
   readonly openSearchButtonRef?: RefObject<HTMLButtonElement | null>;
   readonly openEditButtonRef?: RefObject<HTMLButtonElement | null>;
@@ -33,6 +35,7 @@ export interface SeriesSummaryCardProps {
   readonly onOpenMetadataSearch: () => void;
   readonly onOpenMetadataEdit: () => void;
   readonly onToggleMetadataLock: () => void;
+  readonly onResetReaderPreset?: () => void;
 }
 
 function collectExternalSourceLabels(externalIds: SeriesExternalIds): string[] {

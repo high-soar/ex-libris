@@ -1,4 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/react";
+import { serializeReaderSettingsV2 } from "../../shared/reader/readerSettings";
 import type {
   CollectionRecord,
   SeriesRecord,
@@ -101,11 +102,25 @@ const meta: Meta<typeof SeriesSummaryCard> = {
     onOpenMetadataSearch: () => {},
     onOpenMetadataEdit: () => {},
     onToggleMetadataLock: () => {},
+    onResetReaderPreset: () => {},
   },
 };
 
 export default meta;
 type Story = StoryObj<typeof SeriesSummaryCard>;
+
+const SAMPLE_READER_PRESET_JSON = serializeReaderSettingsV2({
+  readingDirection: "ltr",
+  spreadMode: "single",
+  splitSpreadPages: true,
+  autoCrop: true,
+  shader: {
+    sharpness: 0.35,
+    whitePoint: 0.94,
+    blackPoint: 0.04,
+    gamma: 0.9,
+  },
+});
 
 /** 読書中の作品サマリ表示（続きを読む CTA ＆ 取得済み書誌メタデータ ＆ 所属コレクション） */
 export const Reading: Story = {
@@ -219,6 +234,71 @@ export const MetadataActionError: Story = {
     volumeCount: 14,
     completedCount: 1,
     metadataActionError: "書誌ロック状態の更新に失敗しました。",
+    quickLaunch: {
+      volume: SECOND_VOLUME,
+      kind: "continue",
+      bookshelfLabel: "続きを読む (第02巻)",
+      seriesDetailLabel: "続きを読む（第02巻）",
+    },
+  },
+};
+
+/** 作品別リーダー設定が保存済みのサマリ＆リセットボタン表示状態 */
+export const WithReaderPreset: Story = {
+  name: "作品別リーダー設定あり",
+  args: {
+    series: {
+      ...BASE_SERIES,
+      readerPresetJson: SAMPLE_READER_PRESET_JSON,
+    },
+    representativeVolume: {
+      ...SAMPLE_VOLUME,
+      coverStatus: "ready",
+    },
+    volumeCount: 14,
+    completedCount: 1,
+    quickLaunch: {
+      volume: SECOND_VOLUME,
+      kind: "continue",
+      bookshelfLabel: "続きを読む (第02巻)",
+      seriesDetailLabel: "続きを読む（第02巻）",
+    },
+  },
+};
+
+/** 作品別リーダー設定リセット保存中の非活性保護状態 */
+export const SavingReaderPreset: Story = {
+  name: "作品設定リセット保存中",
+  args: {
+    series: {
+      ...BASE_SERIES,
+      readerPresetJson: SAMPLE_READER_PRESET_JSON,
+    },
+    representativeVolume: SAMPLE_VOLUME,
+    volumeCount: 14,
+    completedCount: 1,
+    isSavingReaderPreset: true,
+    quickLaunch: {
+      volume: SECOND_VOLUME,
+      kind: "continue",
+      bookshelfLabel: "続きを読む (第02巻)",
+      seriesDetailLabel: "続きを読む（第02巻）",
+    },
+  },
+};
+
+/** 作品別リーダー設定のリセットに失敗した際のエラー通知状態 */
+export const ReaderPresetActionError: Story = {
+  name: "作品設定リセットエラー通知",
+  args: {
+    series: {
+      ...BASE_SERIES,
+      readerPresetJson: SAMPLE_READER_PRESET_JSON,
+    },
+    representativeVolume: SAMPLE_VOLUME,
+    volumeCount: 14,
+    completedCount: 1,
+    readerPresetActionError: "作品別リーダー設定のリセットに失敗しました。",
     quickLaunch: {
       volume: SECOND_VOLUME,
       kind: "continue",
