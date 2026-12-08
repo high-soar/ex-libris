@@ -344,7 +344,7 @@ test.describe("SCN-14: 表示レイアウト拡張・半裁・ワンタップ一
       "一時見開き",
     );
 
-    // 全体既定を LTR / 単ページ / 半裁OFF / オートクロップON / シェーダー変更へ設定
+    // 全体既定を LTR / 単ページ / 半裁ON / オートクロップON / シェーダー変更へ設定
     await page.getByTestId("settings-reader-direction-ltr").click();
     await expect(diagram).toHaveAttribute("data-reading-direction", "ltr");
     await expect(page.getByTestId("tap-zone-left")).toContainText("← 前へ");
@@ -353,7 +353,7 @@ test.describe("SCN-14: 表示レイアウト拡張・半裁・ワンタップ一
     await page.getByTestId("settings-reader-spread-single").click();
     await setTogglePressed(
       page.getByTestId("settings-reader-split-spread-toggle"),
-      false,
+      true,
     );
     await setTogglePressed(
       page.getByTestId("settings-reader-auto-crop-toggle"),
@@ -413,7 +413,7 @@ test.describe("SCN-14: 表示レイアウト拡張・半裁・ワンタップ一
       version: 2,
       readingDirection: "ltr",
       spreadMode: "single",
-      splitSpreadPages: false,
+      splitSpreadPages: true,
       autoCrop: true,
       shader: {
         sharpness: 0.35,
@@ -442,7 +442,7 @@ test.describe("SCN-14: 表示レイアウト拡張・半裁・ワンタップ一
     ).toHaveAttribute("aria-pressed", "true");
     await expect(
       page.getByTestId("settings-reader-split-spread-toggle"),
-    ).toHaveAttribute("aria-pressed", "false");
+    ).toHaveAttribute("aria-pressed", "true");
     await expect(
       page.getByTestId("settings-reader-auto-crop-toggle"),
     ).toHaveAttribute("aria-pressed", "true");
@@ -452,6 +452,18 @@ test.describe("SCN-14: 表示レイアウト拡張・半裁・ワンタップ一
     await expect(
       page.getByTestId("reader-default-settings-section"),
     ).toContainText(/シャープネス\s*0\.35/);
+    await expect(
+      page.getByTestId("settings-reader-white-point-slider"),
+    ).toHaveValue("0.95");
+    await expect(
+      page.getByTestId("reader-default-settings-section"),
+    ).toContainText(/白レベル（黄ばみ除去）\s*0\.95/);
+    await expect(
+      page.getByTestId("settings-reader-black-point-slider"),
+    ).toHaveValue("0.05");
+    await expect(
+      page.getByTestId("reader-default-settings-section"),
+    ).toContainText(/黒レベル（裏写り除去）\s*0\.05/);
     await expect(page.getByTestId("settings-reader-gamma-slider")).toHaveValue(
       "1.15",
     );
@@ -459,11 +471,51 @@ test.describe("SCN-14: 表示レイアウト拡張・半裁・ワンタップ一
       page.getByTestId("reader-default-settings-section"),
     ).toContainText(/ガンマ補正\s*1\.15/);
 
+    // 「初期値に戻す」ボタンでフォーム状態のみシステム初期値へ戻る（未保存時は DB 非上書き）
+    await page.getByTestId("settings-reader-reset-button").click();
+    await expect(page.getByTestId("reader-tap-zone-diagram")).toHaveAttribute(
+      "data-reading-direction",
+      "rtl",
+    );
+    await expect(
+      page.getByTestId("settings-reader-direction-rtl"),
+    ).toHaveAttribute("aria-pressed", "true");
+    await expect(
+      page.getByTestId("settings-reader-spread-auto"),
+    ).toHaveAttribute("aria-pressed", "true");
+    await expect(
+      page.getByTestId("settings-reader-split-spread-toggle"),
+    ).toHaveAttribute("aria-pressed", "false");
+    await expect(
+      page.getByTestId("settings-reader-auto-crop-toggle"),
+    ).toHaveAttribute("aria-pressed", "false");
+    await expect(
+      page.getByTestId("settings-reader-sharpness-slider"),
+    ).toHaveValue("0");
+    await expect(
+      page.getByTestId("settings-reader-white-point-slider"),
+    ).toHaveValue("1");
+    await expect(
+      page.getByTestId("settings-reader-black-point-slider"),
+    ).toHaveValue("0");
+    await expect(page.getByTestId("settings-reader-gamma-slider")).toHaveValue(
+      "1",
+    );
+    await page.reload();
+    await waitForServicesReady(page);
+    await expect(
+      page.getByTestId("settings-reader-direction-ltr"),
+    ).toHaveAttribute("aria-pressed", "true");
+
     // 本棚へ戻りローカル一時ZIPで全体既定が自動適用されること
     await page.getByTestId("settings-back-button").click();
     await openLocalArchive(page, portraitArchive, "default-applied.cbz");
     const localCanvas = page.getByTestId("reader-canvas");
     await expect(localCanvas).toHaveAttribute("data-auto-crop", "true");
+    await expect(localCanvas).toHaveAttribute(
+      "data-shader-params",
+      "0.35,0.95,0.05,1.15",
+    );
     await openShaderSheet(page);
     await expect(page.getByTestId("reader-settings-source-badge")).toHaveText(
       "全体既定",
@@ -476,7 +528,7 @@ test.describe("SCN-14: 表示レイアウト拡張・半裁・ワンタップ一
     ).toHaveAttribute("aria-pressed", "true");
     await expect(
       page.getByTestId("reader-sheet-split-spread-toggle"),
-    ).toHaveAttribute("aria-pressed", "false");
+    ).toHaveAttribute("aria-pressed", "true");
     await expect(
       page.getByTestId("reader-sheet-auto-crop-toggle"),
     ).toHaveAttribute("aria-pressed", "true");
@@ -499,6 +551,10 @@ test.describe("SCN-14: 表示レイアウト拡張・半裁・ワンタップ一
     await expect(driveCanvas).toBeVisible();
     await expect(driveCanvas).toHaveAttribute("data-webgl-status", "ready");
     await expect(driveCanvas).toHaveAttribute("data-auto-crop", "true");
+    await expect(driveCanvas).toHaveAttribute(
+      "data-shader-params",
+      "0.35,0.95,0.05,1.15",
+    );
     await openShaderSheet(page);
     await expect(page.getByTestId("reader-settings-source-badge")).toHaveText(
       "全体既定",
@@ -509,6 +565,9 @@ test.describe("SCN-14: 表示レイアウト拡張・半裁・ワンタップ一
     await expect(
       page.getByTestId("reader-sheet-spread-single"),
     ).toHaveAttribute("aria-pressed", "true");
+    await expect(
+      page.getByTestId("reader-sheet-split-spread-toggle"),
+    ).toHaveAttribute("aria-pressed", "true");
 
     expect(pageErrors).toEqual([]);
   });
@@ -516,6 +575,7 @@ test.describe("SCN-14: 表示レイアウト拡張・半裁・ワンタップ一
   test("SCN-14 ②: 横長見開き半裁の2ステップ送りと最終頁読了判定、およびワンタップ一時見開きトグルと自動解除", async ({
     page,
   }) => {
+    test.setTimeout(60_000);
     const pageErrors = trackPageErrors(page);
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.goto("/");
@@ -525,7 +585,7 @@ test.describe("SCN-14: 表示レイアウト拡張・半裁・ワンタップ一
     const mixedArchive = buildFramedMixedSpreadAndSplitArchive();
     await openLocalArchive(page, mixedArchive, "mixed-split-temp-spread.cbz");
 
-    // 明確に単ページ＋半裁ON＋RTL＋クロップOFFで検証
+    // 明確に単ページ＋半裁ON＋RTL＋クロップOFFで検証し、再オープン時自然適用のため全体既定にも保存
     await openShaderSheet(page);
     await page.getByTestId("reader-sheet-direction-rtl").click();
     await page.getByTestId("reader-sheet-spread-single").click();
@@ -536,6 +596,10 @@ test.describe("SCN-14: 表示レイアウト拡張・半裁・ワンタップ一
     await setTogglePressed(
       page.getByTestId("reader-sheet-auto-crop-toggle"),
       false,
+    );
+    await page.getByTestId("shader-save-default-button").click();
+    await expect(page.getByTestId("shader-save-status")).toContainText(
+      "デフォルト設定を保存しました",
     );
     await closeShaderSheet(page);
 
@@ -631,6 +695,19 @@ test.describe("SCN-14: 表示レイアウト拡張・半裁・ワンタップ一
       })
       .toBe("completed");
 
+    // TR-08 で SCR-01 へ戻り、同一ローカルアーカイブを再オープンすると保存位置の 1/2 (7 (1/2) / 7) へレジューム着地すること
+    await page.getByTestId("reader-back-button").click();
+    await expect(page.getByTestId("local-zip-file-input")).toBeAttached();
+    await openLocalArchive(page, mixedArchive, "mixed-split-temp-spread.cbz");
+    await ensureHudOpen(page);
+    await expect(indicator).toHaveText("7 (1/2) / 7");
+    await expect(canvas).toHaveAttribute("data-rendered-page", "6");
+    await expect(canvas).toHaveAttribute(
+      "data-rendered-uv-rects",
+      /^center:6=0\.500,0\.000,1\.000,1\.000$/,
+    );
+    await expect(page.getByTestId("reader-next-button")).toBeEnabled();
+
     // ページ0(表紙)へ戻り、ワンタップ一時見開きを検証
     const seekbar = page.getByTestId("reader-seekbar");
     await seekbar.evaluate((el) => {
@@ -698,15 +775,30 @@ test.describe("SCN-14: 表示レイアウト拡張・半裁・ワンタップ一
     await expect(page.getByTestId("reader-temp-spread-badge")).toHaveCount(0);
     await expect(canvas).toHaveAttribute(
       "data-rendered-uv-rects",
-      /^center:\d+=0\.000,0\.000,0\.500,1\.000$/,
+      /^center:4=0\.500,0\.000,1\.000,1\.000$/,
     );
+
+    // 一時見開き ON の状態で reader-prev-button 押下 -> 自動解除され前頁(4 (2/2) / 7)へ着地すること
+    await ensureHudClosed(page);
+    await tapInteractionRatio(surface, 0.5, 0.85);
+    await expect(canvas).toHaveAttribute(
+      "data-rendered-uv-rects",
+      /^center:4=0\.000,0\.000,1\.000,1\.000$/,
+    );
+    await ensureHudOpen(page);
+    await expect(page.getByTestId("reader-temp-spread-badge")).toHaveText(
+      "一時見開き中",
+    );
+    await page.getByTestId("reader-prev-button").click();
+    await expect(indicator).toHaveText("4 (2/2) / 7");
+    await expect(page.getByTestId("reader-temp-spread-badge")).toHaveCount(0);
 
     // 一時見開き ON からのシーク操作で自動解除されること
     await ensureHudClosed(page);
     await tapInteractionRatio(surface, 0.5, 0.85);
     await expect(canvas).toHaveAttribute(
       "data-rendered-uv-rects",
-      /^center:\d+=0\.000,0\.000,1\.000,1\.000$/,
+      /^center:3=0\.000,0\.000,1\.000,1\.000$/,
     );
     await ensureHudOpen(page);
     await seekbar.evaluate((el) => {
@@ -715,17 +807,28 @@ test.describe("SCN-14: 表示レイアウト拡張・半裁・ワンタップ一
         HTMLInputElement.prototype,
         "value",
       )?.set;
-      setter?.call(input, "2");
+      setter?.call(input, "0");
       input.dispatchEvent(new Event("input", { bubbles: true }));
       input.dispatchEvent(new PointerEvent("pointerup", { bubbles: true }));
     });
-    await expect(indicator).toHaveText("3 / 7");
+    await expect(indicator).toHaveText("1 / 7");
     await expect(page.getByTestId("reader-temp-spread-badge")).toHaveCount(0);
 
-    // 常時見開き表示中の中央下部タップは HUD 開閉 (toggle-hud) になること
+    // 一時見開き ON のまま実効表示モードを「見開き (spread)」へ切り替えると一時見開きが自動解除されること
+    await ensureHudClosed(page);
+    await tapInteractionRatio(surface, 0.5, 0.85);
+    await expect(canvas).toHaveAttribute("data-rendered-pages", "0,1");
+    await ensureHudOpen(page);
+    await expect(page.getByTestId("reader-temp-spread-badge")).toHaveText(
+      "一時見開き中",
+    );
     await openShaderSheet(page);
     await page.getByTestId("reader-sheet-spread-spread").click();
     await closeShaderSheet(page);
+    await ensureHudOpen(page);
+    await expect(page.getByTestId("reader-temp-spread-badge")).toHaveCount(0);
+
+    // 常時見開き表示中の中央下部タップは HUD 開閉 (toggle-hud) になること
     await ensureHudClosed(page);
     await tapInteractionRatio(surface, 0.5, 0.85);
     await expect(page.getByTestId("reader-hud-top")).toBeVisible();
@@ -781,12 +884,22 @@ test.describe("SCN-14: 表示レイアウト拡張・半裁・ワンタップ一
 
     // 全ページを事前ウォームしておき、その後の autoCrop 切替で追加 Range 通信が 0 であることを厳密検証する
     await ensureHudOpen(page);
-    for (let step = 0; step < 9; step += 1) {
-      await page.getByTestId("reader-next-button").click();
-    }
-    await expect(page.getByTestId("reader-page-indicator")).toHaveText(
+    const indicator = page.getByTestId("reader-page-indicator");
+    const expectedWarmIndicators = [
+      "2 / 7",
+      "3 / 7",
+      "4 (1/2) / 7",
+      "4 (2/2) / 7",
+      "5 (1/2) / 7",
+      "5 (2/2) / 7",
+      "6 / 7",
+      "7 (1/2) / 7",
       "7 (2/2) / 7",
-    );
+    ];
+    for (const expectedIndicator of expectedWarmIndicators) {
+      await page.getByTestId("reader-next-button").click();
+      await expect(indicator).toHaveText(expectedIndicator);
+    }
     await expect(canvas).toHaveAttribute("data-rendered-page", "6");
     const seekbar = page.getByTestId("reader-seekbar");
     await seekbar.evaluate((el) => {
@@ -799,7 +912,7 @@ test.describe("SCN-14: 表示レイアウト拡張・半裁・ワンタップ一
       input.dispatchEvent(new Event("input", { bubbles: true }));
       input.dispatchEvent(new PointerEvent("pointerup", { bubbles: true }));
     });
-    await expect(page.getByTestId("reader-page-indicator")).toHaveText("1 / 7");
+    await expect(indicator).toHaveText("1 / 7");
     await expect(canvas).toHaveAttribute("data-rendered-page", "0");
 
     // 1. 単ページ (Page 0 Red) での 15% 上限ガード + 即時反映 + Range/Epoch 不変
@@ -821,6 +934,7 @@ test.describe("SCN-14: 表示レイアウト拡張・半裁・ワンタップ一
     const epochBeforeCropToggle = await canvas.getAttribute(
       "data-rendered-epoch",
     );
+    expect(epochBeforeCropToggle).not.toBeNull();
     const requestCountBeforeCropToggle = rangeRequests.length;
 
     await openShaderSheet(page);
@@ -890,6 +1004,8 @@ test.describe("SCN-14: 表示レイアウト拡張・半裁・ワンタップ一
     );
 
     // オートクロップ OFF へ戻すと即座にノド端が黒影 [10,10,10] に戻る（Epoch & Range 不変）
+    const epochBeforeOff = await canvas.getAttribute("data-rendered-epoch");
+    expect(epochBeforeOff).not.toBeNull();
     const requestCountBeforeOff = rangeRequests.length;
     await openShaderSheet(page);
     await setTogglePressed(
@@ -899,12 +1015,13 @@ test.describe("SCN-14: 表示レイアウト拡張・半裁・ワンタップ一
     await closeShaderSheet(page);
     await ensureHudClosed(page);
 
+    await expect(canvas).toHaveAttribute("data-auto-crop", "false");
     await expect(canvas).toHaveAttribute(
       "data-rendered-uv-rects",
       /^left:2=0\.000,0\.000,1\.000,1\.000;right:1=0\.000,0\.000,1\.000,1\.000$/,
     );
     expect(await canvas.getAttribute("data-rendered-epoch")).toBe(
-      epochBeforeCropToggle,
+      epochBeforeOff,
     );
     expect(rangeRequests.length).toBe(requestCountBeforeOff);
     expectRgbNear(
@@ -916,12 +1033,12 @@ test.describe("SCN-14: 表示レイアウト拡張・半裁・ワンタップ一
       [10, 10, 10],
     );
 
-    // 3. 横長半裁ページ (Page 3: rightHalf / leftHalf) の半面外周クロップ検証
+    // 3. 横長半裁ページ (Page 3: rightHalf / leftHalf) の半面外周クロップと実ピクセル変化検証
     await openShaderSheet(page);
     await page.getByTestId("reader-sheet-spread-single").click();
     await setTogglePressed(
       page.getByTestId("reader-sheet-auto-crop-toggle"),
-      true,
+      false,
     );
     await closeShaderSheet(page);
     await ensureHudOpen(page);
@@ -931,18 +1048,59 @@ test.describe("SCN-14: 表示レイアウト拡張・半裁・ワンタップ一
     await expect(page.getByTestId("reader-page-indicator")).toHaveText(
       "4 (1/2) / 7",
     );
+    await ensureHudClosed(page);
+    await expect(canvas).toHaveAttribute(
+      "data-rendered-uv-rects",
+      /^center:\d+=0\.500,0\.000,1\.000,1\.000$/,
+    );
+    expectRgbNear(
+      await sampleCanvasRgbAtRatio(canvas, 0.5, 0.01),
+      [10, 10, 10],
+    );
+    expectRgbNear(
+      await sampleCanvasRgbAtRatio(canvas, 0.5, 0.99),
+      [10, 10, 10],
+    );
+
+    // 半裁表示のまま autoCrop ON へ切り替えると上端余白が除去(Orange)・下端15%ガード(White)へ即時変化
+    await openShaderSheet(page);
+    await setTogglePressed(
+      page.getByTestId("reader-sheet-auto-crop-toggle"),
+      true,
+    );
+    await closeShaderSheet(page);
+    await ensureHudClosed(page);
+    await expect(canvas).toHaveAttribute("data-auto-crop", "true");
     await expect(canvas).toHaveAttribute(
       "data-rendered-uv-rects",
       /^center:\d+=0\.535,0\.095,0\.940,0\.850$/,
     );
+    expectRgbNear(
+      await sampleCanvasRgbAtRatio(canvas, 0.5, 0.02),
+      [230, 140, 30],
+    );
+    expectRgbNear(
+      await sampleCanvasRgbAtRatio(canvas, 0.5, 0.99),
+      [250, 250, 250],
+    );
 
+    await ensureHudOpen(page);
     await page.getByTestId("reader-next-button").click(); // 4 (2/2) / 7
     await expect(page.getByTestId("reader-page-indicator")).toHaveText(
       "4 (2/2) / 7",
     );
+    await ensureHudClosed(page);
     await expect(canvas).toHaveAttribute(
       "data-rendered-uv-rects",
       /^center:\d+=0\.060,0\.095,0\.465,0\.850$/,
+    );
+    expectRgbNear(
+      await sampleCanvasRgbAtRatio(canvas, 0.5, 0.02),
+      [40, 190, 210],
+    );
+    expectRgbNear(
+      await sampleCanvasRgbAtRatio(canvas, 0.5, 0.99),
+      [250, 250, 250],
     );
 
     expect(pageErrors).toEqual([]);
@@ -1096,7 +1254,7 @@ test.describe("SCN-14: 表示レイアウト拡張・半裁・ワンタップ一
       page.getByTestId("reader-save-series-preset-button"),
     ).toBeDisabled();
 
-    // 保存中は Escape / バックドロップ / ハードウェア戻るキーでもシートやページが閉じないこと
+    // 保存中は Escape / バックドロップ / ハードウェア戻るキー / popstate でもシートやページが閉じないこと
     await page.keyboard.press("Escape");
     await page
       .getByTestId("reader-shader-backdrop")
@@ -1104,8 +1262,15 @@ test.describe("SCN-14: 表示レイアウト拡張・半裁・ワンタップ一
     await page.evaluate(async () => {
       const bridge = window.__exLibrisServices?.appBridge as
         { readonly triggerBackButton?: () => Promise<void> | void } | undefined;
-      await bridge?.triggerBackButton?.();
+      if (typeof bridge?.triggerBackButton !== "function") {
+        throw new Error("appBridge.triggerBackButton is missing");
+      }
+      await bridge.triggerBackButton();
     });
+    const urlBeforeBackBlock = page.url();
+    await page.goBack();
+    await expect(page).toHaveURL(/\/read\/volume\//);
+    await expect(page).toHaveURL(urlBeforeBackBlock);
     await expect(page.getByTestId("reader-shader-sheet")).toBeVisible();
 
     await page.evaluate(() => {
@@ -1138,9 +1303,9 @@ test.describe("SCN-14: 表示レイアウト拡張・半裁・ワンタップ一
     await expect(
       page.getByTestId("series-reader-preset-section"),
     ).toBeVisible();
-    await expect(
-      page.getByTestId("series-reader-preset-summary"),
-    ).toContainText("見開き");
+    await expect(page.getByTestId("series-reader-preset-summary")).toHaveText(
+      "右開き・見開き・半裁ON・余白カットON・画質調整あり",
+    );
 
     await page
       .getByTestId("series-volume-item")

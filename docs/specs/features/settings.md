@@ -65,6 +65,7 @@ related_tests:
   - src/shared/ui/useModalFocusTrap.test.ts
   - src/storage/repositories/driveSyncRootsRepository.test.ts
   - src/storage/repositories/metadataSettingsRepository.test.ts
+  - src/storage/repositories/readerSettingsRepository.test.ts
   - test/vrt/vrt.spec.ts
   - test/it/smoke.spec.ts
   - test/it/settings-oauth.spec.ts
