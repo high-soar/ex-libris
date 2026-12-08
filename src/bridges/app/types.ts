@@ -18,4 +18,5 @@ export interface AppBridge {
   addBackButtonListener(listener: BackButtonListener): () => void;
   addAppStateChangeListener(listener: AppStateChangeListener): () => void;
   minimizeApp(): Promise<void>;
+  setScreenPrivacyEnabled(enabled: boolean): Promise<void>;
 }

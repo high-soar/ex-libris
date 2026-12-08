@@ -1071,4 +1071,152 @@ describe("App", () => {
     );
     unmountBookshelf();
   });
+
+  it("AppShellがシークレットON時にsetScreenPrivacyEnabled(true)を即座に呼び出し、フォアグラウンド手動OFF時は即座に解除、バックグラウンド自動OFF時は復帰後まで保護を維持すること (AC-BS-40)", () => {
+    const bridge = new MockAppBridge();
+    const setPrivacySpy = vi.spyOn(bridge, "setScreenPrivacyEnabled");
+    const originalVisibilityDescriptor = Object.getOwnPropertyDescriptor(
+      document,
+      "visibilityState",
+    );
+
+    try {
+      Object.defineProperty(document, "visibilityState", {
+        configurable: true,
+        get: () => "visible",
+      });
+
+      const { unmount } = render(<App initialPath="/" appBridge={bridge} />);
+      setPrivacySpy.mockClear();
+
+      // 1. シークレット ON -> 即座に setScreenPrivacyEnabled(true)
+      act(() => {
+        useSecretModeStore.getState().setSecretVisible(true);
+      });
+      expect(setPrivacySpy).toHaveBeenCalledTimes(1);
+      expect(setPrivacySpy).toHaveBeenLastCalledWith(true);
+      expect(bridge.isScreenPrivacyEnabled).toBe(true);
+
+      // 同一値再設定時は冗長呼び出ししない
+      act(() => {
+        useSecretModeStore.getState().setSecretVisible(true);
+      });
+      expect(setPrivacySpy).toHaveBeenCalledTimes(1);
+
+      // 2. フォアグラウンドでの手動 OFF -> 即座に setScreenPrivacyEnabled(false)
+      act(() => {
+        useSecretModeStore.getState().hideSecretMode();
+      });
+      expect(setPrivacySpy).toHaveBeenCalledTimes(2);
+      expect(setPrivacySpy).toHaveBeenLastCalledWith(false);
+      expect(bridge.isScreenPrivacyEnabled).toBe(false);
+
+      // 3. appStateChange(isActive: false) によるバックグラウンド自動 OFF ->
+      //    バックグラウンド中は解除せず true 維持、isActive: true 復帰後に false 解除
+      setPrivacySpy.mockClear();
+      act(() => {
+        useSecretModeStore.getState().setSecretVisible(true);
+      });
+      expect(setPrivacySpy).toHaveBeenCalledTimes(1);
+      expect(bridge.isScreenPrivacyEnabled).toBe(true);
+
+      act(() => {
+        void bridge.emitAppStateChange(false);
+      });
+      expect(useSecretModeStore.getState().isSecretVisible).toBe(false);
+      expect(setPrivacySpy).toHaveBeenCalledTimes(1);
+      expect(bridge.isScreenPrivacyEnabled).toBe(true);
+
+      act(() => {
+        void bridge.emitAppStateChange(true);
+      });
+      expect(setPrivacySpy).toHaveBeenCalledTimes(2);
+      expect(setPrivacySpy).toHaveBeenLastCalledWith(false);
+      expect(bridge.isScreenPrivacyEnabled).toBe(false);
+
+      // 4. visibilitychange(hidden) によるバックグラウンド自動 OFF ->
+      //    hidden 中は解除せず true 維持（hidden 中の isActive: true 先着でも維持）、
+      //    visibilitychange(visible) 復帰後に false 解除
+      setPrivacySpy.mockClear();
+      act(() => {
+        useSecretModeStore.getState().setSecretVisible(true);
+      });
+      expect(setPrivacySpy).toHaveBeenCalledTimes(1);
+      expect(bridge.isScreenPrivacyEnabled).toBe(true);
+
+      Object.defineProperty(document, "visibilityState", {
+        configurable: true,
+        get: () => "hidden",
+      });
+      act(() => {
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+      expect(useSecretModeStore.getState().isSecretVisible).toBe(false);
+      expect(setPrivacySpy).toHaveBeenCalledTimes(1);
+      expect(bridge.isScreenPrivacyEnabled).toBe(true);
+
+      // hidden のまま appStateChange(isActive: true) が先着しても解除しない
+      act(() => {
+        void bridge.emitAppStateChange(true);
+      });
+      expect(setPrivacySpy).toHaveBeenCalledTimes(1);
+      expect(bridge.isScreenPrivacyEnabled).toBe(true);
+
+      // visible 復帰後に false 解除される
+      Object.defineProperty(document, "visibilityState", {
+        configurable: true,
+        get: () => "visible",
+      });
+      act(() => {
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+      expect(setPrivacySpy).toHaveBeenCalledTimes(2);
+      expect(setPrivacySpy).toHaveBeenLastCalledWith(false);
+      expect(bridge.isScreenPrivacyEnabled).toBe(false);
+
+      unmount();
+    } finally {
+      if (originalVisibilityDescriptor !== undefined) {
+        Object.defineProperty(
+          document,
+          "visibilityState",
+          originalVisibilityDescriptor,
+        );
+      } else {
+        delete (document as unknown as Record<string, unknown>).visibilityState;
+      }
+    }
+  });
+
+  it("setScreenPrivacyEnabledが拒否されても未処理Promise拒否を発生させないこと", async () => {
+    const bridge = new MockAppBridge();
+    vi.spyOn(bridge, "setScreenPrivacyEnabled").mockRejectedValue(
+      new Error("screen privacy failed"),
+    );
+
+    const unhandledRejections: unknown[] = [];
+    const onUnhandled = (reason: unknown) => {
+      unhandledRejections.push(reason);
+    };
+    process.on("unhandledRejection", onUnhandled);
+
+    try {
+      const { unmount } = render(<App initialPath="/" appBridge={bridge} />);
+      await act(async () => {
+        useSecretModeStore.getState().setSecretVisible(true);
+        await flushMicrotasks();
+      });
+      await act(async () => {
+        useSecretModeStore.getState().hideSecretMode();
+        await flushMicrotasks();
+      });
+
+      expect(bridge.setScreenPrivacyEnabled).toHaveBeenCalledWith(true);
+      expect(bridge.setScreenPrivacyEnabled).toHaveBeenCalledWith(false);
+      expect(unhandledRejections).toEqual([]);
+      unmount();
+    } finally {
+      process.off("unhandledRejection", onUnhandled);
+    }
+  });
 });

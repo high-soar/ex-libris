@@ -70,6 +70,7 @@ function AppShell({
   isBackBlockedRef.current = isBackBlocked;
   const backRef = useRef(back);
   backRef.current = back;
+  const isAppForegroundRef = useRef(document.visibilityState !== "hidden");
 
   useLayoutEffect(() => {
     if (route.name === "reader-local" || route.name === "reader-volume") {
@@ -111,18 +112,51 @@ function AppShell({
   }, []);
 
   useEffect(() => {
+    const syncScreenPrivacy = (isSecretVisible: boolean) => {
+      if (isSecretVisible) {
+        void appBridge.setScreenPrivacyEnabled(true).catch(() => {});
+        return;
+      }
+      if (isAppForegroundRef.current && document.visibilityState !== "hidden") {
+        void appBridge.setScreenPrivacyEnabled(false).catch(() => {});
+      }
+    };
+
+    syncScreenPrivacy(useSecretModeStore.getState().isSecretVisible);
+
+    const unsubscribeSecretPrivacy = useSecretModeStore.subscribe(
+      (state, prevState) => {
+        if (state.isSecretVisible === prevState.isSecretVisible) {
+          return;
+        }
+        syncScreenPrivacy(state.isSecretVisible);
+      },
+    );
+
     const unsubscribeAppState = appBridge.addAppStateChangeListener((event) => {
+      isAppForegroundRef.current = event.isActive;
       if (!event.isActive) {
         useSecretModeStore.getState().hideSecretMode();
+        return;
+      }
+      if (!useSecretModeStore.getState().isSecretVisible) {
+        syncScreenPrivacy(false);
       }
     });
     const handleVisibilityChange = () => {
-      if (document.visibilityState === "hidden") {
+      const isVisible = document.visibilityState !== "hidden";
+      isAppForegroundRef.current = isVisible;
+      if (!isVisible) {
         useSecretModeStore.getState().hideSecretMode();
+        return;
+      }
+      if (!useSecretModeStore.getState().isSecretVisible) {
+        syncScreenPrivacy(false);
       }
     };
     document.addEventListener("visibilitychange", handleVisibilityChange);
     return () => {
+      unsubscribeSecretPrivacy();
       unsubscribeAppState();
       document.removeEventListener("visibilitychange", handleVisibilityChange);
     };

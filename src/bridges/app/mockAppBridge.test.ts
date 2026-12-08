@@ -87,4 +87,23 @@ describe("MockAppBridge", () => {
 
     unsubSecond();
   });
+
+  it("setScreenPrivacyEnabledで状態と呼び出し履歴を記録しresetで初期化すること", async () => {
+    const bridge = new MockAppBridge();
+
+    expect(bridge.isScreenPrivacyEnabled).toBe(false);
+    expect(bridge.getScreenPrivacyCallHistory()).toEqual([]);
+
+    await bridge.setScreenPrivacyEnabled(true);
+    expect(bridge.isScreenPrivacyEnabled).toBe(true);
+    expect(bridge.getScreenPrivacyCallHistory()).toEqual([true]);
+
+    await bridge.setScreenPrivacyEnabled(false);
+    expect(bridge.isScreenPrivacyEnabled).toBe(false);
+    expect(bridge.getScreenPrivacyCallHistory()).toEqual([true, false]);
+
+    bridge.reset();
+    expect(bridge.isScreenPrivacyEnabled).toBe(false);
+    expect(bridge.getScreenPrivacyCallHistory()).toEqual([]);
+  });
 });

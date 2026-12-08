@@ -3,7 +3,7 @@ type: spec-architecture
 title: "4層＋マルチスレッドアーキテクチャと共通インターフェース契約"
 description: "Streaming & Provider・Engine Worker・Storage・Viewer & Bridge の4層責務境界、Zero-Copy 転送、メモリ予算定数、および TypeScript コア契約の正本"
 status: "Approved"
-updated: "2026-12-04"
+updated: "2026-12-08"
 tags:
   [
     architecture,
@@ -531,6 +531,20 @@ export interface PageDimensions {
   - Android ネイティブ環境では `GoogleAuthPlugin.java`（Play Services `Identity.getAuthorizationClient` ＋ `SharedPreferences` 連携フラグによる起動時サイレント復元・オフライン時の設定保持保護）、Web / Vitest / Storybook / Playwright IT では `MockGoogleAuthAdapter` へ自動フォールバックし、`NFR-05` のゼロコンフィグ動作を保証する。
   - アクセストークン有効期限の残り **5 分未満**（取得後 55 分経過時点）、または Google Drive API から **`401 Unauthorized`** が返却された際、複数の並列 Range リクエストやフォルダ参照が一斉または時差到着で重複リフレッシュ・新トークン破棄を起こさないよう、**`failedToken` 比較ガード（Compare-and-Refresh：既に別トークンへ更新済みなら `clearToken` をスキップして現トークンを即返却）＋ Single-Flight Promise（進行中の更新 Promise を共有）＋ 世代カウンタ `authEpoch`（`signOut` / 新規 `signIn` 時の古い更新結果破棄）** で 1 回だけネイティブ側 `clearToken` ＋ 再取得を実行する。
   - 通常時の Worker 内 `GoogleDriveRangeReader` は `CoordinatorCore` 保持の `accessToken` で IPC ゼロで通信し、未保持または `401` 発生時のみ `Comlink.proxy` 経由の `CoordinatorHostCallbacks.refreshAccessToken({ forceRefresh: true, failedToken })` を呼び出して新トークンを取得・`updateAccessToken()` 配信した上で 1 回だけ透過リトライする（通信異常ログも `reportDiagnostic` 経由で Main Thread `diagnosticLogger` へ `[REDACTED]` マスク付きで転送する）。
+
+### 4.3 シークレット表示時の Android ネイティブ画面保護契約（`ScreenPrivacyPlugin` / `FLAG_SECURE`）
+
+- **目的**: シークレット館表示 ON 中にユーザーが Android OS タスクスイッチャー（アプリ履歴）へ切り替えた際、JS 側の `appStateChange(isActive=false)` 自動退避より先に OS が直前フレームのサムネイルを撮影しシークレット画面が露出することを防止する。
+- **ネイティブプラグイン契約（`android/app/src/main/java/com/highsoar/exlibris/ScreenPrivacyPlugin.java`）**:
+  - `MainActivity.onCreate` で `registerPlugin(ScreenPrivacyPlugin.class)` として登録し、`@PluginMethod public void setEnabled(PluginCall call)` を公開する。
+  - `Activity.runOnUiThread` 内で `Window` に対し、`enabled === true` 時は `WindowManager.LayoutParams.FLAG_SECURE` を付与、`enabled === false` 時は `FLAG_SECURE` を解除する。併せて API 33（`Build.VERSION_CODES.TIRAMISU`）以上では `activity.setRecentsScreenshotEnabled(!enabled)` を連動させる。
+- **TypeScript Bridge 契約（`src/bridges/app/`）**:
+  - `AppBridge` に `setScreenPrivacyEnabled(enabled: boolean): Promise<void>` を定義する。
+  - `CapacitorAppBridge` は `Capacitor.isNativePlatform() === true` のときのみ `registerPlugin("ScreenPrivacyPlugin").setEnabled({ enabled })` を呼び出し、非ネイティブ環境では no-op で解決する。テスト環境では `MockAppBridge` が `isScreenPrivacyEnabled` 状態および呼び出し履歴を記録する。
+- **`AppShell` ライフサイクル連動契約（バックグラウンド解除レース防止）**:
+  - `isSecretVisible === true` となった時点で即座に `appBridge.setScreenPrivacyEnabled(true)` を呼び出して保護を有効化する。
+  - `isSecretVisible === false` となった際は、**アプリがフォアグラウンド表示中（`isAppForegroundRef.current === true && document.visibilityState !== "hidden"`）の手動 OFF 時のみ**即座に `setScreenPrivacyEnabled(false)` を呼び出す。
+  - バックグラウンド遷移（`appStateChange(isActive=false)` または `visibilitychange(hidden)`）で自動 OFF となった際は、OS タスクスイッチャー撮影との競合を防ぐため **バックグラウンド中は `setScreenPrivacyEnabled(false)` を呼ばず `FLAG_SECURE` を維持** し、次回フォアグラウンド復帰時（`appStateChange(isActive=true)` または `visibilitychange(visible)` かつ `document.visibilityState !== "hidden"` かつ `!isSecretVisible`）に `setScreenPrivacyEnabled(false)` を呼び出して通常時のスクリーンショット操作性を復元する。
 
 ---
 

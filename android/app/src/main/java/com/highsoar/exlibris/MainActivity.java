@@ -12,6 +12,7 @@ public class MainActivity extends BridgeActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         registerPlugin(GoogleAuthPlugin.class);
+        registerPlugin(ScreenPrivacyPlugin.class);
         super.onCreate(savedInstanceState);
 
         Window window = getWindow();

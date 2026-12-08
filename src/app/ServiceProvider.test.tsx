@@ -422,11 +422,13 @@ describe("ServiceProvider", () => {
       addBackButtonListener: vi.fn(() => () => {}),
       addAppStateChangeListener: vi.fn(() => () => {}),
       minimizeApp: vi.fn(async () => {}),
+      setScreenPrivacyEnabled: vi.fn(async () => {}),
     };
     const customBridge2: AppBridge = {
       addBackButtonListener: vi.fn(() => () => {}),
       addAppStateChangeListener: vi.fn(() => () => {}),
       minimizeApp: vi.fn(async () => {}),
+      setScreenPrivacyEnabled: vi.fn(async () => {}),
     };
     const customFactory = vi.fn((): CoordinatorSessionHandle => ({
       api: {} as CoordinatorWorkerApi,
