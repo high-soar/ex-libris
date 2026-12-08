@@ -50,6 +50,12 @@ interface SliderConfig {
   readonly label: string;
 }
 
+interface ChoiceOption<T extends string> {
+  readonly value: T;
+  readonly testId: string;
+  readonly label: string;
+}
+
 const SLIDER_CONFIGS: readonly SliderConfig[] = [
   {
     key: "sharpness",
@@ -73,6 +79,17 @@ const SLIDER_CONFIGS: readonly SliderConfig[] = [
   },
 ];
 
+const DIRECTION_OPTIONS: readonly ChoiceOption<ReadingDirection>[] = [
+  { value: "rtl", testId: "reader-sheet-direction-rtl", label: "右開き" },
+  { value: "ltr", testId: "reader-sheet-direction-ltr", label: "左開き" },
+];
+
+const SPREAD_MODE_OPTIONS: readonly ChoiceOption<SpreadMode>[] = [
+  { value: "auto", testId: "reader-sheet-spread-auto", label: "自動" },
+  { value: "spread", testId: "reader-sheet-spread-spread", label: "見開き" },
+  { value: "single", testId: "reader-sheet-spread-single", label: "単ページ" },
+];
+
 const SETTINGS_SOURCE_META: Record<
   ReaderSettingsSource,
   { readonly label: string; readonly className: string }
@@ -94,6 +111,8 @@ const SETTINGS_SOURCE_META: Record<
 const SECONDARY_BUTTON_CLASS =
   "touch-manipulation rounded-lg border border-slate-700 bg-slate-800 text-xs font-medium text-slate-200 transition-colors hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-40 sm:text-sm";
 
+const CHOICE_BUTTON_BASE_CLASS =
+  "touch-manipulation rounded-lg border text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40";
 const CHOICE_ACTIVE_CLASS =
   "border-indigo-400 bg-indigo-500/30 text-indigo-100 hover:bg-indigo-500/40";
 const CHOICE_IDLE_CLASS =
@@ -101,6 +120,40 @@ const CHOICE_IDLE_CLASS =
 
 function stopEventPropagation(event: SyntheticEvent<HTMLElement>): void {
   event.stopPropagation();
+}
+
+function resolveChoiceClass(isActive: boolean): string {
+  return isActive ? CHOICE_ACTIVE_CLASS : CHOICE_IDLE_CLASS;
+}
+
+function ToggleSettingButton({
+  testId,
+  label,
+  isEnabled,
+  disabled,
+  onToggle,
+}: {
+  readonly testId: string;
+  readonly label: string;
+  readonly isEnabled: boolean;
+  readonly disabled: boolean;
+  readonly onToggle?: () => void;
+}): ReactNode {
+  return (
+    <button
+      type="button"
+      data-testid={testId}
+      aria-pressed={isEnabled}
+      disabled={disabled}
+      onClick={onToggle}
+      className={`${CHOICE_BUTTON_BASE_CLASS} flex items-center justify-between gap-2 px-3 py-2 text-left ${resolveChoiceClass(isEnabled)}`}
+    >
+      <span>{label}</span>
+      <span className="shrink-0 font-mono text-[11px]">
+        {isEnabled ? "ON" : "OFF"}
+      </span>
+    </button>
+  );
 }
 
 function SaveStatusMessage({
@@ -233,34 +286,19 @@ export function ReaderShaderSheet({
                 綴じ方向
               </span>
               <div className="grid grid-cols-2 gap-1.5">
-                <button
-                  type="button"
-                  data-testid="reader-sheet-direction-rtl"
-                  aria-pressed={readingDirection === "rtl"}
-                  disabled={isSavingSettings}
-                  onClick={() => onChangeReadingDirection?.("rtl")}
-                  className={`touch-manipulation rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
-                    readingDirection === "rtl"
-                      ? CHOICE_ACTIVE_CLASS
-                      : CHOICE_IDLE_CLASS
-                  }`}
-                >
-                  右開き
-                </button>
-                <button
-                  type="button"
-                  data-testid="reader-sheet-direction-ltr"
-                  aria-pressed={readingDirection === "ltr"}
-                  disabled={isSavingSettings}
-                  onClick={() => onChangeReadingDirection?.("ltr")}
-                  className={`touch-manipulation rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
-                    readingDirection === "ltr"
-                      ? CHOICE_ACTIVE_CLASS
-                      : CHOICE_IDLE_CLASS
-                  }`}
-                >
-                  左開き
-                </button>
+                {DIRECTION_OPTIONS.map((option) => (
+                  <button
+                    key={option.value}
+                    type="button"
+                    data-testid={option.testId}
+                    aria-pressed={readingDirection === option.value}
+                    disabled={isSavingSettings}
+                    onClick={() => onChangeReadingDirection?.(option.value)}
+                    className={`${CHOICE_BUTTON_BASE_CLASS} px-2.5 py-1.5 ${resolveChoiceClass(readingDirection === option.value)}`}
+                  >
+                    {option.label}
+                  </button>
+                ))}
               </div>
             </div>
 
@@ -269,84 +307,38 @@ export function ReaderShaderSheet({
                 見開きモード
               </span>
               <div className="grid grid-cols-3 gap-1.5">
-                <button
-                  type="button"
-                  data-testid="reader-sheet-spread-auto"
-                  aria-pressed={spreadMode === "auto"}
-                  disabled={isSavingSettings}
-                  onClick={() => onChangeSpreadMode?.("auto")}
-                  className={`touch-manipulation rounded-lg border px-2 py-1.5 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
-                    spreadMode === "auto"
-                      ? CHOICE_ACTIVE_CLASS
-                      : CHOICE_IDLE_CLASS
-                  }`}
-                >
-                  自動
-                </button>
-                <button
-                  type="button"
-                  data-testid="reader-sheet-spread-spread"
-                  aria-pressed={spreadMode === "spread"}
-                  disabled={isSavingSettings}
-                  onClick={() => onChangeSpreadMode?.("spread")}
-                  className={`touch-manipulation rounded-lg border px-2 py-1.5 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
-                    spreadMode === "spread"
-                      ? CHOICE_ACTIVE_CLASS
-                      : CHOICE_IDLE_CLASS
-                  }`}
-                >
-                  見開き
-                </button>
-                <button
-                  type="button"
-                  data-testid="reader-sheet-spread-single"
-                  aria-pressed={spreadMode === "single"}
-                  disabled={isSavingSettings}
-                  onClick={() => onChangeSpreadMode?.("single")}
-                  className={`touch-manipulation rounded-lg border px-2 py-1.5 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
-                    spreadMode === "single"
-                      ? CHOICE_ACTIVE_CLASS
-                      : CHOICE_IDLE_CLASS
-                  }`}
-                >
-                  単ページ
-                </button>
+                {SPREAD_MODE_OPTIONS.map((option) => (
+                  <button
+                    key={option.value}
+                    type="button"
+                    data-testid={option.testId}
+                    aria-pressed={spreadMode === option.value}
+                    disabled={isSavingSettings}
+                    onClick={() => onChangeSpreadMode?.(option.value)}
+                    className={`${CHOICE_BUTTON_BASE_CLASS} px-2 py-1.5 ${resolveChoiceClass(spreadMode === option.value)}`}
+                  >
+                    {option.label}
+                  </button>
+                ))}
               </div>
             </div>
           </div>
 
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-            <button
-              type="button"
-              data-testid="reader-sheet-split-spread-toggle"
-              aria-pressed={splitSpreadPages}
+            <ToggleSettingButton
+              testId="reader-sheet-split-spread-toggle"
+              label="見開きスキャン単ページ分割（半裁）"
+              isEnabled={splitSpreadPages}
               disabled={isSavingSettings}
-              onClick={onToggleSplitSpreadPages}
-              className={`touch-manipulation flex items-center justify-between gap-2 rounded-lg border px-3 py-2 text-left text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
-                splitSpreadPages ? CHOICE_ACTIVE_CLASS : CHOICE_IDLE_CLASS
-              }`}
-            >
-              <span>見開きスキャン単ページ分割（半裁）</span>
-              <span className="shrink-0 font-mono text-[11px]">
-                {splitSpreadPages ? "ON" : "OFF"}
-              </span>
-            </button>
-
-            <button
-              type="button"
-              data-testid="reader-sheet-auto-crop-toggle"
-              aria-pressed={autoCrop}
+              onToggle={onToggleSplitSpreadPages}
+            />
+            <ToggleSettingButton
+              testId="reader-sheet-auto-crop-toggle"
+              label="オートクロップ（余白カット）"
+              isEnabled={autoCrop}
               disabled={isSavingSettings}
-              onClick={onToggleAutoCrop}
-              className={`touch-manipulation flex items-center justify-between gap-2 rounded-lg border px-3 py-2 text-left text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
-                autoCrop ? CHOICE_ACTIVE_CLASS : CHOICE_IDLE_CLASS
-              }`}
-            >
-              <span>オートクロップ（余白カット）</span>
-              <span className="shrink-0 font-mono text-[11px]">
-                {autoCrop ? "ON" : "OFF"}
-              </span>
-            </button>
+              onToggle={onToggleAutoCrop}
+            />
           </div>
         </div>
 
