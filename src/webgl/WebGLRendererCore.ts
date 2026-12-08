@@ -96,6 +96,17 @@ interface SlotDrawJob {
   readonly rect: NdcRect;
 }
 
+interface TileDrawParams {
+  readonly scaleX: number;
+  readonly scaleY: number;
+  readonly offsetX: number;
+  readonly offsetY: number;
+  readonly uvScaleX: number;
+  readonly uvScaleY: number;
+  readonly uvOffsetX: number;
+  readonly uvOffsetY: number;
+}
+
 const DEFAULT_MAX_TEXTURE_SIZE = 4096;
 const MAX_SPLIT_TILES = 16;
 const UV_INTERSECTION_EPSILON = 1e-9;
@@ -421,6 +432,76 @@ function computeCombinedSpreadRects(
   };
 }
 
+function computeTileDrawParams(
+  tile: TileTexture,
+  rect: NdcRect,
+  uvRect: NormalizedUvRect,
+  slotWidth: number,
+  slotHeight: number,
+  uvSpanU: number,
+  uvSpanV: number,
+): TileDrawParams | null {
+  const interU0 = Math.max(uvRect.uMin, tile.xFrac);
+  const interU1 = Math.min(uvRect.uMax, tile.xFrac + tile.wFrac);
+  const interV0 = Math.max(uvRect.vMin, tile.yFrac);
+  const interV1 = Math.min(uvRect.vMax, tile.yFrac + tile.hFrac);
+  if (
+    interU1 - interU0 <= UV_INTERSECTION_EPSILON ||
+    interV1 - interV0 <= UV_INTERSECTION_EPSILON
+  ) {
+    return null;
+  }
+
+  const relU0 = (interU0 - uvRect.uMin) / uvSpanU;
+  const relU1 = (interU1 - uvRect.uMin) / uvSpanU;
+  const relV0 = (interV0 - uvRect.vMin) / uvSpanV;
+  const relV1 = (interV1 - uvRect.vMin) / uvSpanV;
+
+  const tileXMin = rect.xMin + relU0 * slotWidth;
+  const tileXMax = rect.xMin + relU1 * slotWidth;
+  const tileYMax = rect.yMax - relV0 * slotHeight;
+  const tileYMin = rect.yMax - relV1 * slotHeight;
+
+  const localU0 = (interU0 - tile.xFrac) / tile.wFrac;
+  const localU1 = (interU1 - tile.xFrac) / tile.wFrac;
+  const localV0 = (interV0 - tile.yFrac) / tile.hFrac;
+  const localV1 = (interV1 - tile.yFrac) / tile.hFrac;
+
+  return {
+    scaleX: (tileXMax - tileXMin) / 2,
+    scaleY: (tileYMax - tileYMin) / 2,
+    offsetX: (tileXMin + tileXMax) / 2,
+    offsetY: (tileYMin + tileYMax) / 2,
+    uvScaleX: localU1 - localU0,
+    uvScaleY: localV1 - localV0,
+    uvOffsetX: localU0,
+    uvOffsetY: localV0,
+  };
+}
+
+function buildAlignedSlotDrawJob(
+  slot: ViewportSlot,
+  frame: ReadyPageFrame,
+  vpWidth: number,
+  vpHeight: number,
+  autoCrop: boolean,
+  forceCentered = false,
+): SlotDrawJob {
+  const uvRect = resolveSlotUvRect(slot, frame.cropMetrics, autoCrop);
+  const dims = computeEffectiveDimensions(frame, uvRect);
+  const rect =
+    forceCentered || slot.position === "center"
+      ? computeCenteredSlotRect(dims.width, dims.height, vpWidth, vpHeight)
+      : computeHalfScreenSlotRect(
+          dims.width,
+          dims.height,
+          vpWidth,
+          vpHeight,
+          slot.position,
+        );
+  return { slot, frame, uvRect, rect };
+}
+
 function resolveSlotDrawJobs(
   slots: readonly RenderSlotFrame[],
   vpWidth: number,
@@ -432,23 +513,15 @@ function resolveSlotDrawJobs(
     if (!isReadyFrame(entry.frame)) {
       return [];
     }
-    const uvRect = resolveSlotUvRect(
-      entry.slot,
-      entry.frame.cropMetrics,
-      autoCrop,
-    );
-    const dims = computeEffectiveDimensions(entry.frame, uvRect);
-    const rect =
-      entry.slot.position === "center"
-        ? computeCenteredSlotRect(dims.width, dims.height, vpWidth, vpHeight)
-        : computeHalfScreenSlotRect(
-            dims.width,
-            dims.height,
-            vpWidth,
-            vpHeight,
-            entry.slot.position,
-          );
-    return [{ slot: entry.slot, frame: entry.frame, uvRect, rect }];
+    return [
+      buildAlignedSlotDrawJob(
+        entry.slot,
+        entry.frame,
+        vpWidth,
+        vpHeight,
+        autoCrop,
+      ),
+    ];
   }
 
   const leftEntry = slots.find((item) => item.slot.position === "left");
@@ -474,80 +547,44 @@ function resolveSlotDrawJobs(
         vpWidth,
         vpHeight,
       );
+      const leftJob: SlotDrawJob = {
+        slot: leftEntry.slot,
+        frame: leftReady,
+        uvRect: leftUvRect,
+        rect: rects.left,
+      };
+      const rightJob: SlotDrawJob = {
+        slot: rightEntry.slot,
+        frame: rightReady,
+        uvRect: rightUvRect,
+        rect: rects.right,
+      };
       return slots.indexOf(leftEntry) <= slots.indexOf(rightEntry)
-        ? [
-            {
-              slot: leftEntry.slot,
-              frame: leftReady,
-              uvRect: leftUvRect,
-              rect: rects.left,
-            },
-            {
-              slot: rightEntry.slot,
-              frame: rightReady,
-              uvRect: rightUvRect,
-              rect: rects.right,
-            },
-          ]
-        : [
-            {
-              slot: rightEntry.slot,
-              frame: rightReady,
-              uvRect: rightUvRect,
-              rect: rects.right,
-            },
-            {
-              slot: leftEntry.slot,
-              frame: leftReady,
-              uvRect: leftUvRect,
-              rect: rects.left,
-            },
-          ];
+        ? [leftJob, rightJob]
+        : [rightJob, leftJob];
     }
 
     if (leftReady !== null) {
-      const leftUvRect = resolveSlotUvRect(
-        leftEntry.slot,
-        leftReady.cropMetrics,
-        autoCrop,
-      );
-      const dims = computeEffectiveDimensions(leftReady, leftUvRect);
       return [
-        {
-          slot: leftEntry.slot,
-          frame: leftReady,
-          uvRect: leftUvRect,
-          rect: computeHalfScreenSlotRect(
-            dims.width,
-            dims.height,
-            vpWidth,
-            vpHeight,
-            "left",
-          ),
-        },
+        buildAlignedSlotDrawJob(
+          leftEntry.slot,
+          leftReady,
+          vpWidth,
+          vpHeight,
+          autoCrop,
+        ),
       ];
     }
 
     if (rightReady !== null) {
-      const rightUvRect = resolveSlotUvRect(
-        rightEntry.slot,
-        rightReady.cropMetrics,
-        autoCrop,
-      );
-      const dims = computeEffectiveDimensions(rightReady, rightUvRect);
       return [
-        {
-          slot: rightEntry.slot,
-          frame: rightReady,
-          uvRect: rightUvRect,
-          rect: computeHalfScreenSlotRect(
-            dims.width,
-            dims.height,
-            vpWidth,
-            vpHeight,
-            "right",
-          ),
-        },
+        buildAlignedSlotDrawJob(
+          rightEntry.slot,
+          rightReady,
+          vpWidth,
+          vpHeight,
+          autoCrop,
+        ),
       ];
     }
 
@@ -558,20 +595,15 @@ function resolveSlotDrawJobs(
   if (firstReady === undefined) {
     return [];
   }
-  const readyFrame = firstReady.frame as ReadyPageFrame;
-  const uvRect = resolveSlotUvRect(
-    firstReady.slot,
-    readyFrame.cropMetrics,
-    autoCrop,
-  );
-  const dims = computeEffectiveDimensions(readyFrame, uvRect);
   return [
-    {
-      slot: firstReady.slot,
-      frame: readyFrame,
-      uvRect,
-      rect: computeCenteredSlotRect(dims.width, dims.height, vpWidth, vpHeight),
-    },
+    buildAlignedSlotDrawJob(
+      firstReady.slot,
+      firstReady.frame as ReadyPageFrame,
+      vpWidth,
+      vpHeight,
+      autoCrop,
+      true,
+    ),
   ];
 }
 
@@ -829,46 +861,40 @@ export class WebGLRendererCore {
     const uvSpanV = uvRect.vMax - uvRect.vMin;
 
     for (const tile of tiles) {
-      const interU0 = Math.max(uvRect.uMin, tile.xFrac);
-      const interU1 = Math.min(uvRect.uMax, tile.xFrac + tile.wFrac);
-      const interV0 = Math.max(uvRect.vMin, tile.yFrac);
-      const interV1 = Math.min(uvRect.vMax, tile.yFrac + tile.hFrac);
-      if (
-        interU1 - interU0 <= UV_INTERSECTION_EPSILON ||
-        interV1 - interV0 <= UV_INTERSECTION_EPSILON
-      ) {
+      const drawParams = computeTileDrawParams(
+        tile,
+        rect,
+        uvRect,
+        slotWidth,
+        slotHeight,
+        uvSpanU,
+        uvSpanV,
+      );
+      if (drawParams === null) {
         continue;
       }
 
-      const relU0 = (interU0 - uvRect.uMin) / uvSpanU;
-      const relU1 = (interU1 - uvRect.uMin) / uvSpanU;
-      const relV0 = (interV0 - uvRect.vMin) / uvSpanV;
-      const relV1 = (interV1 - uvRect.vMin) / uvSpanV;
-
-      const tileXMin = rect.xMin + relU0 * slotWidth;
-      const tileXMax = rect.xMin + relU1 * slotWidth;
-      const tileYMax = rect.yMax - relV0 * slotHeight;
-      const tileYMin = rect.yMax - relV1 * slotHeight;
-
-      const scaleX = (tileXMax - tileXMin) / 2;
-      const scaleY = (tileYMax - tileYMin) / 2;
-      const offsetX = (tileXMin + tileXMax) / 2;
-      const offsetY = (tileYMin + tileYMax) / 2;
-
-      const localU0 = (interU0 - tile.xFrac) / tile.wFrac;
-      const localU1 = (interU1 - tile.xFrac) / tile.wFrac;
-      const localV0 = (interV0 - tile.yFrac) / tile.hFrac;
-      const localV1 = (interV1 - tile.yFrac) / tile.hFrac;
-
       this.gl.bindTexture(this.gl.TEXTURE_2D, tile.texture);
-      this.gl.uniform2f(pipeline.scaleLoc, scaleX, scaleY);
-      this.gl.uniform2f(pipeline.offsetLoc, offsetX, offsetY);
+      this.gl.uniform2f(
+        pipeline.scaleLoc,
+        drawParams.scaleX,
+        drawParams.scaleY,
+      );
+      this.gl.uniform2f(
+        pipeline.offsetLoc,
+        drawParams.offsetX,
+        drawParams.offsetY,
+      );
       this.gl.uniform2f(
         pipeline.uvScaleLoc,
-        localU1 - localU0,
-        localV1 - localV0,
+        drawParams.uvScaleX,
+        drawParams.uvScaleY,
       );
-      this.gl.uniform2f(pipeline.uvOffsetLoc, localU0, localV0);
+      this.gl.uniform2f(
+        pipeline.uvOffsetLoc,
+        drawParams.uvOffsetX,
+        drawParams.uvOffsetY,
+      );
       this.gl.drawArrays(this.gl.TRIANGLE_STRIP, 0, 4);
     }
   }

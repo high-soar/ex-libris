@@ -1271,6 +1271,17 @@ describe("ReaderCanvas", () => {
       expect.closeTo(0.1, 5),
     );
 
+    // 同一 autoCrop 値での再レンダーでは再描画を発生させない
+    mocks.drawArrays.mockClear();
+    rerender(
+      <ReaderCanvas
+        slots={normalSlots}
+        autoCrop={true}
+        getWebGL2Context={() => gl}
+      />,
+    );
+    expect(mocks.drawArrays).not.toHaveBeenCalled();
+
     // webglcontextlost 中の autoCrop 変更も setAutoCrop と data-auto-crop を同期し、復帰描画へ反映する
     act(() => {
       canvas.dispatchEvent(new Event("webglcontextlost", { cancelable: true }));
