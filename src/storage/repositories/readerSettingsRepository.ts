@@ -53,19 +53,23 @@ export class DexieReaderSettingsRepository implements ReaderSettingsRepository {
     return parsed;
   }
 
+  private async writeSettings(
+    settings: ReaderSettings,
+  ): Promise<ReaderSettings> {
+    const normalized = normalizeReaderSettings(settings);
+    await this.database.syncMeta.put({
+      key: DEFAULT_READER_SETTINGS_META_KEY,
+      value: serializeReaderSettingsV2(normalized),
+    });
+    return normalized;
+  }
+
   getDefaultSettings(): Promise<ReaderSettings> {
     return this.enqueue(() => this.readStoredSettingsOrFallback());
   }
 
   saveDefaultSettings(settings: ReaderSettings): Promise<ReaderSettings> {
-    return this.enqueue(async () => {
-      const normalized = normalizeReaderSettings(settings);
-      await this.database.syncMeta.put({
-        key: DEFAULT_READER_SETTINGS_META_KEY,
-        value: serializeReaderSettingsV2(normalized),
-      });
-      return normalized;
-    });
+    return this.enqueue(() => this.writeSettings(settings));
   }
 
   getShaderDefaults(): Promise<ShaderCorrectionParams> {
@@ -81,13 +85,9 @@ export class DexieReaderSettingsRepository implements ReaderSettingsRepository {
     return this.enqueue(async () => {
       const normalizedShader = normalizeShaderCorrectionParams(params);
       const current = await this.readStoredSettingsOrFallback();
-      const updated: ReaderSettings = {
+      await this.writeSettings({
         ...current,
         shader: normalizedShader,
-      };
-      await this.database.syncMeta.put({
-        key: DEFAULT_READER_SETTINGS_META_KEY,
-        value: serializeReaderSettingsV2(updated),
       });
       return normalizedShader;
     });
