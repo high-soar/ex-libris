@@ -395,6 +395,28 @@ async function emitAppBridgeBackground(page: Page): Promise<void> {
   });
 }
 
+async function emitAppBridgeForeground(page: Page): Promise<void> {
+  await page.evaluate(async () => {
+    const bridge = window.__exLibrisServices?.appBridge as
+      MockAppBridge | undefined;
+    if (!bridge || typeof bridge.emitAppStateChange !== "function") {
+      throw new Error("MockAppBridge.emitAppStateChange is not available");
+    }
+    await bridge.emitAppStateChange(true);
+  });
+}
+
+async function readScreenPrivacyEnabled(page: Page): Promise<boolean> {
+  return page.evaluate(() => {
+    const bridge = window.__exLibrisServices?.appBridge as
+      MockAppBridge | undefined;
+    if (!bridge || typeof bridge.isScreenPrivacyEnabled !== "boolean") {
+      throw new Error("MockAppBridge.isScreenPrivacyEnabled is not available");
+    }
+    return bridge.isScreenPrivacyEnabled;
+  });
+}
+
 async function openMyShelvesL1(page: Page): Promise<void> {
   await page
     .locator('[data-testid="quick-rail-item"][data-stack-id="my-shelves"]')
@@ -1439,9 +1461,11 @@ test.describe("SCN-13: シークレット館隔離表示・ロゴ長押しステ
     await expect(page.getByTestId("bookshelf-search-modal")).toHaveCount(0);
 
     // 5. MockAppBridge.emitAppStateChange(false)（Capacitor実機バックグラウンド経路相当）による
-    //    検索モーダル即時クローズ（＋下書きクリア）
+    //    検索モーダル即時クローズ（＋下書きクリア）＆ FLAG_SECURE 相当の保護維持・フォアグラウンド復帰後解除
+    expect(await readScreenPrivacyEnabled(page)).toBe(false);
     await longPressBrandTrigger(page, true);
     await expect(page.getByTestId("secret-mode-banner")).toBeVisible();
+    expect(await readScreenPrivacyEnabled(page)).toBe(true);
     await page.getByTestId("header-search-button").click();
     await expect(page.getByTestId("bookshelf-search-modal")).toBeVisible();
     await page.getByTestId("bookshelf-search-input").fill("秘匿下書きクエリ");
@@ -1451,6 +1475,11 @@ test.describe("SCN-13: シークレット館隔離表示・ロゴ長押しステ
     await expect(page.getByTestId("bookshelf-search-modal")).toHaveCount(0);
     await expect(page.getByTestId("secret-mode-banner")).toHaveCount(0);
     await expect(page.getByTestId("library-entrance-view")).toBeVisible();
+    // OS タスクスイッチャー撮影保護のためバックグラウンド中は true を維持し、復帰後に false 解除
+    expect(await readScreenPrivacyEnabled(page)).toBe(true);
+    await emitAppBridgeForeground(page);
+    expect(await readScreenPrivacyEnabled(page)).toBe(false);
+
     await page.getByTestId("header-search-button").click();
     await expect(page.getByTestId("bookshelf-search-input")).toHaveValue("");
     await page.keyboard.press("Escape");
@@ -1459,6 +1488,7 @@ test.describe("SCN-13: シークレット館隔離表示・ロゴ長押しステ
     // 6. MockAppBridge.emitAppStateChange(false) による CollectionManagerModal 即時クローズ＆ L0 退避
     await longPressBrandTrigger(page, true);
     await expect(page.getByTestId("secret-mode-banner")).toBeVisible();
+    expect(await readScreenPrivacyEnabled(page)).toBe(true);
     await enterWingFromEntrance(page, "root-secret");
     await openMyShelvesL1(page);
     await page.getByTestId("bookshelf-manage-collections-button").click();
@@ -1469,11 +1499,15 @@ test.describe("SCN-13: シークレット館隔離表示・ロゴ長押しステ
     await expect(page.getByTestId("collection-manager-modal")).toHaveCount(0);
     await expect(page.getByTestId("secret-mode-banner")).toHaveCount(0);
     await expect(page.getByTestId("library-entrance-view")).toBeVisible();
+    expect(await readScreenPrivacyEnabled(page)).toBe(true);
+    await emitAppBridgeForeground(page);
+    expect(await readScreenPrivacyEnabled(page)).toBe(false);
 
     // 7. MockAppBridge.emitAppStateChange(false) によるシークレット詳細からの退避が replace であり
     //    page.goBack() でシークレット URL に戻らないこと
     await longPressBrandTrigger(page, true);
     await expect(page.getByTestId("secret-mode-banner")).toBeVisible();
+    expect(await readScreenPrivacyEnabled(page)).toBe(true);
     await enterWingFromEntrance(page, "root-secret");
     await openDetailFromShelfTile(
       page,
@@ -1488,6 +1522,9 @@ test.describe("SCN-13: シークレット館隔離表示・ロゴ長押しステ
     await expect(page).toHaveURL(/\/$/);
     await expect(page.getByTestId("library-entrance-view")).toBeVisible();
     await expect(page.getByTestId("secret-mode-banner")).toHaveCount(0);
+    expect(await readScreenPrivacyEnabled(page)).toBe(true);
+    await emitAppBridgeForeground(page);
+    expect(await readScreenPrivacyEnabled(page)).toBe(false);
 
     await page.goBack();
     await expect(page).not.toHaveURL(/\/series\/s-secret/);
