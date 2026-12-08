@@ -1,9 +1,18 @@
 import { App } from "@capacitor/app";
+import { Capacitor, registerPlugin } from "@capacitor/core";
 import type {
   AppBridge,
   AppStateChangeListener,
   BackButtonListener,
 } from "./types";
+
+interface ScreenPrivacyPluginApi {
+  setEnabled(options: { readonly enabled: boolean }): Promise<void>;
+}
+
+const ScreenPrivacyPlugin = registerPlugin<ScreenPrivacyPluginApi>(
+  "ScreenPrivacyPlugin",
+);
 
 export class CapacitorAppBridge implements AppBridge {
   addBackButtonListener(listener: BackButtonListener): () => void {
@@ -54,7 +63,10 @@ export class CapacitorAppBridge implements AppBridge {
     await App.minimizeApp();
   }
 
-  async setScreenPrivacyEnabled(_enabled: boolean): Promise<void> {
-    // Red phase stub
+  async setScreenPrivacyEnabled(enabled: boolean): Promise<void> {
+    if (!Capacitor.isNativePlatform()) {
+      return;
+    }
+    await ScreenPrivacyPlugin.setEnabled({ enabled });
   }
 }

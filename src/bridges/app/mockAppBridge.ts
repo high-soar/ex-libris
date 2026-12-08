@@ -12,6 +12,7 @@ export class MockAppBridge implements AppBridge {
   minimizeAppCalled = false;
   private minimizeAppCount = 0;
   isScreenPrivacyEnabled = false;
+  private screenPrivacyCallHistory: boolean[] = [];
 
   addBackButtonListener(listener: BackButtonListener): () => void {
     this.listeners.add(listener);
@@ -42,12 +43,13 @@ export class MockAppBridge implements AppBridge {
     this.minimizeAppCount += 1;
   }
 
-  async setScreenPrivacyEnabled(_enabled: boolean): Promise<void> {
-    // Red phase stub
+  async setScreenPrivacyEnabled(enabled: boolean): Promise<void> {
+    this.isScreenPrivacyEnabled = enabled;
+    this.screenPrivacyCallHistory.push(enabled);
   }
 
   getScreenPrivacyCallHistory(): readonly boolean[] {
-    return [];
+    return [...this.screenPrivacyCallHistory];
   }
 
   getMinimizeAppCallCount(): number {
@@ -73,5 +75,7 @@ export class MockAppBridge implements AppBridge {
     this.appStateChangeListeners.clear();
     this.minimizeAppCalled = false;
     this.minimizeAppCount = 0;
+    this.isScreenPrivacyEnabled = false;
+    this.screenPrivacyCallHistory = [];
   }
 }
