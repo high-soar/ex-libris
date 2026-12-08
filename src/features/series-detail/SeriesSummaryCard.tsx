@@ -10,6 +10,7 @@ import type {
   SeriesRecord,
   VolumeRecord,
 } from "../../storage/types";
+import type { ReaderSettings } from "../../webgl/types";
 import type { QuickLaunchTarget } from "../bookshelf/bookshelfViewModel";
 import {
   METADATA_PROVIDER_LABELS,
@@ -54,6 +55,58 @@ function collectExternalSourceLabels(externalIds: SeriesExternalIds): string[] {
     labels.push(METADATA_PROVIDER_LABELS["google-books"]);
   }
   return labels;
+}
+
+function SeriesReaderPresetSection({
+  preset,
+  isResetDisabled,
+  errorMessage,
+  onReset,
+}: {
+  readonly preset: ReaderSettings;
+  readonly isResetDisabled: boolean;
+  readonly errorMessage: string | null;
+  readonly onReset?: () => void;
+}): ReactNode {
+  const hasError = errorMessage !== null && errorMessage.length > 0;
+  return (
+    <div
+      data-testid="series-reader-preset-section"
+      className="mt-3 rounded-xl border border-indigo-500/30 bg-slate-950/60 px-3 py-2.5"
+    >
+      <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+        <div className="min-w-0">
+          <span className="text-[11px] font-semibold text-indigo-300">
+            作品別リーダー設定
+          </span>
+          <p
+            data-testid="series-reader-preset-summary"
+            className="mt-0.5 break-words text-xs text-slate-200"
+          >
+            {formatReaderSettingsSummary(preset)}
+          </p>
+        </div>
+        <button
+          type="button"
+          data-testid="series-reset-reader-preset-button"
+          disabled={isResetDisabled}
+          onClick={onReset}
+          className="shrink-0 touch-manipulation rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 transition-colors hover:border-rose-500/50 hover:bg-rose-950/50 hover:text-rose-200 disabled:cursor-not-allowed disabled:opacity-40"
+        >
+          作品設定をリセット
+        </button>
+      </div>
+      {hasError && (
+        <p
+          role="alert"
+          data-testid="series-reader-preset-error"
+          className="mt-2 rounded-lg border border-rose-500/40 bg-rose-950/50 px-3 py-2 text-xs font-medium text-rose-300"
+        >
+          {errorMessage}
+        </p>
+      )}
+    </div>
+  );
 }
 
 export function SeriesSummaryCard({
@@ -105,8 +158,9 @@ export function SeriesSummaryCard({
       : trimmedSynopsis;
   const hasMetadataActionError =
     metadataActionError !== null && metadataActionError.length > 0;
-  const hasReaderPresetActionError =
-    readerPresetActionError !== null && readerPresetActionError.length > 0;
+  const isMetadataActionDisabled = isSavingMetadata || isSavingReaderPreset;
+  const isCollectionOrPresetDisabled =
+    isMetadataActionDisabled || isSavingCollections;
 
   return (
     <section
@@ -271,46 +325,12 @@ export function SeriesSummaryCard({
           )}
 
           {parsedReaderPreset !== null && (
-            <div
-              data-testid="series-reader-preset-section"
-              className="mt-3 rounded-xl border border-indigo-500/30 bg-slate-950/60 px-3 py-2.5"
-            >
-              <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-                <div className="min-w-0">
-                  <span className="text-[11px] font-semibold text-indigo-300">
-                    作品別リーダー設定
-                  </span>
-                  <p
-                    data-testid="series-reader-preset-summary"
-                    className="mt-0.5 break-words text-xs text-slate-200"
-                  >
-                    {formatReaderSettingsSummary(parsedReaderPreset)}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  data-testid="series-reset-reader-preset-button"
-                  disabled={
-                    isSavingMetadata ||
-                    isSavingCollections ||
-                    isSavingReaderPreset
-                  }
-                  onClick={onResetReaderPreset}
-                  className="shrink-0 touch-manipulation rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 transition-colors hover:border-rose-500/50 hover:bg-rose-950/50 hover:text-rose-200 disabled:cursor-not-allowed disabled:opacity-40"
-                >
-                  作品設定をリセット
-                </button>
-              </div>
-              {hasReaderPresetActionError && (
-                <p
-                  role="alert"
-                  data-testid="series-reader-preset-error"
-                  className="mt-2 rounded-lg border border-rose-500/40 bg-rose-950/50 px-3 py-2 text-xs font-medium text-rose-300"
-                >
-                  {readerPresetActionError}
-                </p>
-              )}
-            </div>
+            <SeriesReaderPresetSection
+              preset={parsedReaderPreset}
+              isResetDisabled={isCollectionOrPresetDisabled}
+              errorMessage={readerPresetActionError}
+              onReset={onResetReaderPreset}
+            />
           )}
 
           <div className="mt-4 flex flex-wrap items-center gap-2">
@@ -326,9 +346,7 @@ export function SeriesSummaryCard({
               ref={collectionsButtonRef}
               type="button"
               data-testid="series-open-collections-button"
-              disabled={
-                isSavingMetadata || isSavingCollections || isSavingReaderPreset
-              }
+              disabled={isCollectionOrPresetDisabled}
               onClick={onOpenCollections}
               className="touch-manipulation rounded-xl border border-emerald-500/40 bg-emerald-500/15 px-3.5 py-2.5 text-xs font-medium text-emerald-200 transition-colors hover:bg-emerald-500/25 disabled:cursor-not-allowed disabled:opacity-40 sm:text-sm"
             >
@@ -338,7 +356,7 @@ export function SeriesSummaryCard({
               ref={openSearchButtonRef}
               type="button"
               data-testid="series-open-metadata-search-button"
-              disabled={isSavingMetadata || isSavingReaderPreset}
+              disabled={isMetadataActionDisabled}
               onClick={onOpenMetadataSearch}
               className="touch-manipulation rounded-xl border border-slate-700 bg-slate-800 px-3.5 py-2.5 text-xs font-medium text-slate-200 transition-colors hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-40 sm:text-sm"
             >
@@ -348,7 +366,7 @@ export function SeriesSummaryCard({
               ref={openEditButtonRef}
               type="button"
               data-testid="series-open-metadata-edit-button"
-              disabled={isSavingMetadata || isSavingReaderPreset}
+              disabled={isMetadataActionDisabled}
               onClick={onOpenMetadataEdit}
               className="touch-manipulation rounded-xl border border-slate-700 bg-slate-800 px-3.5 py-2.5 text-xs font-medium text-slate-200 transition-colors hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-40 sm:text-sm"
             >
@@ -358,7 +376,7 @@ export function SeriesSummaryCard({
               type="button"
               data-testid="series-toggle-metadata-lock-button"
               aria-pressed={series.metadataLocked}
-              disabled={isSavingMetadata || isSavingReaderPreset}
+              disabled={isMetadataActionDisabled}
               onClick={onToggleMetadataLock}
               className={`touch-manipulation rounded-xl border px-3.5 py-2.5 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40 sm:text-sm ${
                 series.metadataLocked
