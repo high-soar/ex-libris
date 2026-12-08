@@ -298,6 +298,12 @@ export function SeriesDetailPage({
   const [metadataActionError, setMetadataActionError] = useState<string | null>(
     readySnapshot?.metadataActionError ?? null,
   );
+  const [isSavingReaderPreset, setIsSavingReaderPreset] = useState<boolean>(
+    readySnapshot?.isSavingReaderPreset ?? false,
+  );
+  const [readerPresetActionError, setReaderPresetActionError] = useState<
+    string | null
+  >(readySnapshot?.readerPresetActionError ?? null);
 
   const editingCoverVolumeItem = useMemo(() => {
     if (editingCoverVolumeId === null || viewModel === null) {
@@ -323,7 +329,10 @@ export function SeriesDetailPage({
   const isSavingMetadata =
     isApplyingCandidate || isSavingEdit || isTogglingLock;
   const isBackBlocked =
-    isSavingMetadata || isSavingCollections || isSavingCoverSettings;
+    isSavingMetadata ||
+    isSavingCollections ||
+    isSavingCoverSettings ||
+    isSavingReaderPreset;
 
   const assignedCollections = useMemo(() => {
     const idSet = new Set(assignedCollectionIds);
@@ -360,6 +369,8 @@ export function SeriesDetailPage({
   isTogglingLockRef.current = isTogglingLock;
   const isSavingMetadataRef = useRef<boolean>(isSavingMetadata);
   isSavingMetadataRef.current = isSavingMetadata;
+  const isSavingReaderPresetRef = useRef<boolean>(isSavingReaderPreset);
+  isSavingReaderPresetRef.current = isSavingReaderPreset;
   const isBackBlockedRef = useRef<boolean>(isBackBlocked);
   isBackBlockedRef.current = isBackBlocked;
 
@@ -1369,6 +1380,7 @@ export function SeriesDetailPage({
     if (
       isTogglingLockRef.current ||
       isSavingMetadataRef.current ||
+      isSavingReaderPresetRef.current ||
       current === null
     ) {
       return;
@@ -1416,6 +1428,56 @@ export function SeriesDetailPage({
       }
     }
   }, [metadataEnrichmentScheduler, seriesId, seriesRepo]);
+
+  const handleResetReaderPreset = useCallback(async () => {
+    if (
+      isSavingReaderPresetRef.current ||
+      isBackBlockedRef.current ||
+      viewModelRef.current === null
+    ) {
+      return;
+    }
+
+    isSavingReaderPresetRef.current = true;
+    setIsSavingReaderPreset(true);
+    setReaderPresetActionError(null);
+
+    try {
+      const updatedSeries = await seriesRepo.setReaderPreset(seriesId, null);
+      if (!isMountedRef.current) {
+        return;
+      }
+      if (updatedSeries === null) {
+        diagnosticLogger.warn(
+          "series-detail",
+          "作品別リーダー設定のリセット対象作品が見つかりませんでした",
+          seriesId,
+        );
+        setReaderPresetActionError(
+          "作品別リーダー設定のリセットに失敗しました。",
+        );
+        return;
+      }
+      setViewModel((prev) => updateViewModelSeries(prev, updatedSeries));
+    } catch (error: unknown) {
+      if (!isMountedRef.current) {
+        return;
+      }
+      diagnosticLogger.warn(
+        "series-detail",
+        "作品別リーダー設定のリセットに失敗しました",
+        formatErrorMessage(error),
+      );
+      setReaderPresetActionError(
+        "作品別リーダー設定のリセットに失敗しました。",
+      );
+    } finally {
+      if (isMountedRef.current) {
+        isSavingReaderPresetRef.current = false;
+        setIsSavingReaderPreset(false);
+      }
+    }
+  }, [seriesId, seriesRepo]);
 
   if (
     !hasSnapshot &&
@@ -1472,7 +1534,9 @@ export function SeriesDetailPage({
                 assignedCollections={assignedCollections}
                 isSavingMetadata={isSavingMetadata}
                 isSavingCollections={isSavingCollections}
+                isSavingReaderPreset={isSavingReaderPreset}
                 metadataActionError={metadataActionError}
+                readerPresetActionError={readerPresetActionError}
                 collectionsButtonRef={collectionsButtonRef}
                 openSearchButtonRef={openSearchButtonRef}
                 openEditButtonRef={openEditButtonRef}
@@ -1482,6 +1546,9 @@ export function SeriesDetailPage({
                 onOpenMetadataEdit={handleOpenMetadataEdit}
                 onToggleMetadataLock={() => {
                   void handleToggleMetadataLock();
+                }}
+                onResetReaderPreset={() => {
+                  void handleResetReaderPreset();
                 }}
               />
               <SeriesVolumeListSection
