@@ -3,7 +3,7 @@ type: guideline
 title: "テスト・実装規律の正本（SSOT）"
 description: "ExLibrisの4層テスト体系（Streaming Engine / Metadata Provider / Dexie Storage / WebGL2 Viewer & Bridge）、TDDコミット規約、1対1 Story/UT、親子分離、C0/C1 100%、VRT、およびKaizen再発防止ルールの正本。"
 status: "Approved"
-updated: "2026-12-06"
+updated: "2026-12-08"
 tags:
   [
     testing,
@@ -119,6 +119,8 @@ flowchart TB
   - Dexie スキーマ定義（バージョンアップ・マイグレーション含む）→ 型定義 → Repository → Store/Hook → Container/Page → View → Storybook/UT/IT の全層伝播を確認する。
 - **LWW 同期タイムスタンプ保護規律**:
   - `appDataFolder` 端末間バックアップ・同期の競合調停用 `updatedAt` は、ユーザーの明示的な書誌編集・コレクション変更時のみ更新し、表紙 WebP 抽出や `ZipIndexCache` 保存などの定常バックグラウンド処理で更新してはならない。
+- **エンティティ再名寄せ・ID 付け替え時の従属状態引き継ぎ規律**:
+  - ファイル名再パースやリネーム等で巻の所属 `seriesId` が移動する処理では、`lastReadAt`・手動コレクション所属等の従属状態引き継ぎ（`updatedAt` 非汚染）を UT/IT で検証し、ビューモデルの `lastReadAt` は現在可視な巻の進捗から決定論的に算出する（`v0.5` Step 2 Kaizen）。
 
 ### 2.4 WebGL2 Viewer, UI & Bridge Layer（生WebGL2描画・L1キャッシュ・UI・Bridge層）
 
@@ -135,7 +137,8 @@ flowchart TB
   - 子コンポーネントのマウント `useEffect` から通知され得る致命的エラー状態（WebGL2 初期化失敗等）は親の非同期初期化リセット対象から分離し、`initialSnapshot` なしの通常マウント経路で子スパイが同期 `onFatalError` を発火してワーカー未起動かつエラー維持となることを UT で検証する。
   - オープン直後の非同期デフォルト設定取得（例: `getShaderDefaults()`）の反映ガードはページ遷移・回転で更新される `openEpoch` ではなく同一ランタイム／アーカイブセッション生存判定（`isCurrentRuntime`）へ結合し、早期操作でのデフォルト適用落ちを防ぐ（`R1-01`）。
   - 履歴遷移（`pushState` / `popstate`）を伴う画面終了契約（`TR-08` 等）は、UI ボタン/`Escape` だけでなく Playwright IT で `page.goBack()` → `page.goForward()` を検証し、`StrictMode` 再マウントと React 19 `popstate` 親先行アンマウント双方で正しく解放されることを UT/IT で保証する。
-
+- **シークレット／プライバシー表示切替の 3 層検証規律**:
+  - 非同期再読込を伴う秘匿切替（ON→OFF）では「pending 中の同期レンダーマスク」「再読込 reject 時の残留防止」「ページ非マウント時のストア一元安全化」を UT で必須検証し、Android OS タスクスイッチャーのサムネイル保護は JS マスクだけでなくネイティブ `FLAG_SECURE`（バックグラウンド中維持・フォアグラウンド復帰後解除）で担保する（`v0.5` Step 2 Kaizen）。
 - **PCレス実機検証用アプリ内診断ログ（`src/diagnostics/`）の機密マスク検証義務**:
   - `adb logcat` を使わない Remote Agent 運用に備え、OAuth・Drive API・WebGL2 `MAX_TEXTURE_SIZE`・Worker 例外を記録するオンメモリリングバッファとクリップボード1タップコピーを提供する。`Bearer` トークンや API キー等の機密文字列が必ずマスク（`[REDACTED]`）されること、上限件数超過時に古いエントリが破棄されることを単体テストで 100% 検証する。
 
