@@ -107,6 +107,34 @@ function clampPageIndex(pageIndex: number, totalPages: number): number {
   return Math.min(totalPages - 1, Math.max(0, Math.floor(pageIndex)));
 }
 
+function isTempSpreadInSingleMode(
+  effectiveSpreadMode: EffectiveSpreadMode,
+  isTempSpreadActive?: boolean,
+): boolean {
+  return effectiveSpreadMode === "single" && isTempSpreadActive === true;
+}
+
+function isTwoPageWindowMode(
+  effectiveSpreadMode: EffectiveSpreadMode,
+  isTempSpreadActive?: boolean,
+): boolean {
+  return effectiveSpreadMode === "spread" || isTempSpreadActive === true;
+}
+
+function isSplitAllowedInSingleMode(
+  totalPages: number,
+  effectiveSpreadMode: EffectiveSpreadMode,
+  splitSpreadPages: boolean,
+  isTempSpreadActive?: boolean,
+): boolean {
+  return (
+    totalPages > 0 &&
+    effectiveSpreadMode === "single" &&
+    splitSpreadPages &&
+    isTempSpreadActive !== true
+  );
+}
+
 function shouldUseSingleSlot(
   basePageIndex: number,
   totalPages: number,
@@ -115,8 +143,10 @@ function shouldUseSingleSlot(
   knownDimensions?: ReadonlyMap<number, PageDimensions>,
   isTempSpreadActive: boolean = false,
 ): boolean {
-  const tempSpreadActive =
-    effectiveSpreadMode === "single" && isTempSpreadActive;
+  const tempSpreadActive = isTempSpreadInSingleMode(
+    effectiveSpreadMode,
+    isTempSpreadActive,
+  );
   if (effectiveSpreadMode === "single" && !tempSpreadActive) {
     return true;
   }
@@ -289,10 +319,8 @@ export function buildSpreadProtectedWindow(
   }
 
   const { first, last } = bounds;
-  const isTwoPageWindow =
-    effectiveSpreadMode === "spread" || isTempSpreadActive === true;
   const rawCandidates =
-    isTwoPageWindow && last > first
+    isTwoPageWindowMode(effectiveSpreadMode, isTempSpreadActive) && last > first
       ? [first - 1, first, last, last + 1, last + 2]
       : [first - 1, first, first + 1, first + 2];
 
@@ -313,9 +341,10 @@ export function buildSpreadNeighborTargets(
   }
 
   const { first, last } = bounds;
-  const isTwoPageWindow =
-    effectiveSpreadMode === "spread" || isTempSpreadActive === true;
-  const rawCandidates = isTwoPageWindow
+  const rawCandidates = isTwoPageWindowMode(
+    effectiveSpreadMode,
+    isTempSpreadActive,
+  )
     ? [last + 1, last + 2, first - 1]
     : [first + 1, first + 2, first - 1];
 
@@ -524,15 +553,34 @@ export function isSplitActiveForPage(params: SplitActiveCheckParams): boolean {
     knownDimensions,
   } = params;
   if (
-    totalPages <= 0 ||
-    effectiveSpreadMode !== "single" ||
-    !splitSpreadPages ||
-    isTempSpreadActive === true
+    !isSplitAllowedInSingleMode(
+      totalPages,
+      effectiveSpreadMode,
+      splitSpreadPages,
+      isTempSpreadActive,
+    )
   ) {
     return false;
   }
   const base = clampPageIndex(pageIndex, totalPages);
   return isSplitSpreadEligible(knownDimensions?.get(base));
+}
+
+function createNavigationTransition(
+  nextPageIndex: number,
+  options: {
+    readonly nextSplitHalfStep?: SplitHalfStep;
+    readonly pendingSplitHalfLanding?: SplitHalfPendingLanding;
+    readonly pushSpreadHistoryPageIndex?: number | null;
+  } = {},
+): ReaderNavigationTransition {
+  return {
+    nextPageIndex,
+    nextSplitHalfStep: options.nextSplitHalfStep ?? 0,
+    pendingSplitHalfLanding: options.pendingSplitHalfLanding ?? null,
+    nextIsTempSpreadActive: false,
+    pushSpreadHistoryPageIndex: options.pushSpreadHistoryPageIndex ?? null,
+  };
 }
 
 export function computeNextReaderNavigation(
@@ -561,13 +609,7 @@ export function computeNextReaderNavigation(
     knownDimensions,
   });
   if (splitActive && (splitHalfStep ?? 0) === 0) {
-    return {
-      nextPageIndex: base,
-      nextSplitHalfStep: 1,
-      pendingSplitHalfLanding: null,
-      nextIsTempSpreadActive: false,
-      pushSpreadHistoryPageIndex: null,
-    };
+    return createNavigationTransition(base, { nextSplitHalfStep: 1 });
   }
 
   const displayedPages = getCandidateFetchPages({
@@ -583,13 +625,9 @@ export function computeNextReaderNavigation(
     return null;
   }
 
-  return {
-    nextPageIndex: maxDisplayed + 1,
-    nextSplitHalfStep: 0,
-    pendingSplitHalfLanding: null,
-    nextIsTempSpreadActive: false,
+  return createNavigationTransition(maxDisplayed + 1, {
     pushSpreadHistoryPageIndex: effectiveSpreadMode === "spread" ? base : null,
-  };
+  });
 }
 
 export function computePrevReaderNavigation(
@@ -619,13 +657,7 @@ export function computePrevReaderNavigation(
     knownDimensions,
   });
   if (splitActive && (splitHalfStep ?? 0) === 1) {
-    return {
-      nextPageIndex: base,
-      nextSplitHalfStep: 0,
-      pendingSplitHalfLanding: null,
-      nextIsTempSpreadActive: false,
-      pushSpreadHistoryPageIndex: null,
-    };
+    return createNavigationTransition(base);
   }
   if (base <= 0) {
     return null;
@@ -640,42 +672,22 @@ export function computePrevReaderNavigation(
             spreadPageOffset,
             knownDimensions,
           );
-    return {
-      nextPageIndex: targetIndex,
-      nextSplitHalfStep: 0,
-      pendingSplitHalfLanding: null,
-      nextIsTempSpreadActive: false,
-      pushSpreadHistoryPageIndex: null,
-    };
+    return createNavigationTransition(targetIndex);
   }
 
   const targetIndex = base - 1;
   if (splitSpreadPages !== true) {
-    return {
-      nextPageIndex: targetIndex,
-      nextSplitHalfStep: 0,
-      pendingSplitHalfLanding: null,
-      nextIsTempSpreadActive: false,
-      pushSpreadHistoryPageIndex: null,
-    };
+    return createNavigationTransition(targetIndex);
   }
   const prevDims = knownDimensions?.get(targetIndex);
   if (prevDims === undefined) {
-    return {
-      nextPageIndex: targetIndex,
-      nextSplitHalfStep: 0,
+    return createNavigationTransition(targetIndex, {
       pendingSplitHalfLanding: "second",
-      nextIsTempSpreadActive: false,
-      pushSpreadHistoryPageIndex: null,
-    };
+    });
   }
-  return {
-    nextPageIndex: targetIndex,
+  return createNavigationTransition(targetIndex, {
     nextSplitHalfStep: isSplitSpreadEligible(prevDims) ? 1 : 0,
-    pendingSplitHalfLanding: null,
-    nextIsTempSpreadActive: false,
-    pushSpreadHistoryPageIndex: null,
-  };
+  });
 }
 
 export function resolvePendingSplitHalfLanding(
@@ -694,10 +706,12 @@ export function resolvePendingSplitHalfLanding(
     return null;
   }
   if (
-    totalPages <= 0 ||
-    effectiveSpreadMode !== "single" ||
-    !splitSpreadPages ||
-    isTempSpreadActive === true
+    !isSplitAllowedInSingleMode(
+      totalPages,
+      effectiveSpreadMode,
+      splitSpreadPages,
+      isTempSpreadActive,
+    )
   ) {
     return {
       resolvedSplitHalfStep: 0,
@@ -753,7 +767,7 @@ export function computeConfirmedMaxDisplayedPageIndex(
   const isTwoPageEligible =
     (effectiveSpreadMode === "spread" &&
       !(base === 0 && spreadPageOffset === 0)) ||
-    (effectiveSpreadMode === "single" && isTempSpreadActive === true);
+    isTempSpreadInSingleMode(effectiveSpreadMode, isTempSpreadActive);
   if (
     isTwoPageEligible &&
     base + 1 < totalPages &&
