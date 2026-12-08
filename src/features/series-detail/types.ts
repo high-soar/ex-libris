@@ -58,4 +58,6 @@ export type SeriesDetailPageInitialSnapshot =
       readonly coverSettingsModalState?: SeriesDetailCoverSettingsModalSnapshot;
       readonly isSavingMetadata?: boolean;
       readonly metadataActionError?: string | null;
+      readonly isSavingReaderPreset?: boolean;
+      readonly readerPresetActionError?: string | null;
     };

@@ -67,6 +67,7 @@ import {
   useBookshelfUiStateStore,
 } from "../bookshelf/bookshelfUiStateStore";
 import type { ZipPageEntry } from "../../engine/types";
+import { serializeReaderSettingsV2 } from "../../shared/reader/readerSettings";
 import type { ZipIndexCacheRepository } from "../../storage/repositories/zipIndexCacheRepository";
 import * as MetadataSearchModalModule from "./MetadataSearchModal";
 import * as SeriesCollectionsModalModule from "./SeriesCollectionsModal";
@@ -89,6 +90,8 @@ const {
   CollectionsModalOpen,
   CoverEditMode,
   VolumeCoverSettingsModalOpen,
+  WithReaderPreset,
+  ReaderPresetResetError,
 } = composeStories(stories);
 
 function createSeries(overrides: Partial<SeriesRecord> = {}): SeriesRecord {
@@ -4132,5 +4135,264 @@ describe("SeriesDetailPage", () => {
     );
 
     unmount();
+  });
+
+  it("作品別リーダー設定サマリのStorybook決定論描画とリセット実行・優先度1ブロック・失敗時維持＆alert・アンマウント耐性を検証する (AC-SD-06, AC-SD-21)", async () => {
+    // 1. Story 描画（WithReaderPreset / ReaderPresetResetError / isSavingReaderPreset スナップショット）
+    const { unmount: unmountWithPreset } = render(<WithReaderPreset />);
+    expect(summarySpy).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        series: expect.objectContaining({
+          readerPresetJson: expect.any(String),
+        }),
+        isSavingReaderPreset: false,
+        readerPresetActionError: null,
+        onResetReaderPreset: expect.any(Function),
+      }),
+      undefined,
+    );
+    expect(headerSpy).toHaveBeenLastCalledWith(
+      expect.objectContaining({ isBackBlocked: false }),
+      undefined,
+    );
+    unmountWithPreset();
+
+    const { unmount: unmountErrorStory } = render(<ReaderPresetResetError />);
+    expect(summarySpy).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        readerPresetActionError: "作品別リーダー設定のリセットに失敗しました。",
+      }),
+      undefined,
+    );
+    unmountErrorStory();
+
+    const baseReadySnapshot = WithReaderPreset.args.initialSnapshot;
+    if (baseReadySnapshot?.kind !== "ready") {
+      throw new Error("WithReaderPreset snapshot must be ready");
+    }
+    const { unmount: unmountSavingSnapshot } = render(
+      <WithReaderPreset
+        initialSnapshot={{
+          ...baseReadySnapshot,
+          isSavingReaderPreset: true,
+        }}
+      />,
+    );
+    expect(summarySpy).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        isSavingReaderPreset: true,
+      }),
+      undefined,
+    );
+    expect(headerSpy).toHaveBeenLastCalledWith(
+      expect.objectContaining({ isBackBlocked: true }),
+      undefined,
+    );
+    unmountSavingSnapshot();
+
+    // 2. 実サービス統合: リセット成功（優先度1ブロック・インプレース更新）・null返却・例外時ロールバック＆warn・再試行クリア・アンマウント耐性
+    const presetJson = serializeReaderSettingsV2({
+      readingDirection: "ltr",
+      spreadMode: "single",
+      splitSpreadPages: true,
+      autoCrop: true,
+      shader: {
+        sharpness: 0.4,
+        whitePoint: 0.95,
+        blackPoint: 0.05,
+        gamma: 0.9,
+      },
+    });
+    const seriesWithPreset = createSeries({
+      id: "series-1",
+      readerPresetJson: presetJson,
+    });
+    const resetSeries: SeriesRecord = {
+      ...seriesWithPreset,
+      readerPresetJson: null,
+      updatedAt: 1_730_005_000_000,
+    };
+
+    let resolveReset!: (val: SeriesRecord | null) => void;
+    let rejectReset!: (err: unknown) => void;
+    const setReaderPresetMock = vi
+      .fn<SeriesRepository["setReaderPreset"]>()
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveReset = resolve;
+          }),
+      )
+      .mockResolvedValueOnce(null)
+      .mockRejectedValueOnce(new Error("IndexedDB preset reset failed"))
+      .mockResolvedValueOnce(resetSeries);
+
+    const services = createMockServices({
+      seriesRepo: createMockSeriesRepository({
+        getById: vi.fn().mockResolvedValue(seriesWithPreset),
+        setReaderPreset: setReaderPresetMock,
+      }),
+    });
+    const router = createMockRouter();
+
+    summarySpy.mockClear();
+    const { unmount } = render(
+      <ServiceContext.Provider value={services}>
+        <RouterContext.Provider value={router}>
+          <SeriesDetailPage seriesId="series-1" />
+        </RouterContext.Provider>
+      </ServiceContext.Provider>,
+    );
+    await waitFor(() => expect(summarySpy).toHaveBeenCalled());
+
+    // 保存開始 -> isSavingReaderPreset=true, isBackBlocked=true、再押下・モーダルオープン・ロック切替を抑止
+    act(() => {
+      summarySpy.mock.calls.at(-1)![0].onResetReaderPreset?.();
+    });
+    expect(summarySpy).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        isSavingReaderPreset: true,
+        readerPresetActionError: null,
+      }),
+      undefined,
+    );
+    expect(headerSpy).toHaveBeenLastCalledWith(
+      expect.objectContaining({ isBackBlocked: true }),
+      undefined,
+    );
+    expect(router.setBackBlocked).toHaveBeenLastCalledWith(true);
+
+    act(() => {
+      summarySpy.mock.calls.at(-1)![0].onResetReaderPreset?.();
+      summarySpy.mock.calls.at(-1)![0].onOpenMetadataSearch();
+      summarySpy.mock.calls.at(-1)![0].onOpenMetadataEdit();
+      summarySpy.mock.calls.at(-1)![0].onOpenCollections?.();
+      summarySpy.mock.calls.at(-1)![0].onToggleMetadataLock();
+    });
+    expect(setReaderPresetMock).toHaveBeenCalledTimes(1);
+    expect(services.seriesRepo.setMetadataLocked).not.toHaveBeenCalled();
+
+    // リセット成功 -> viewModel.series インプレース更新（readerPresetJson: null）＋ ブロック解除
+    await act(async () => {
+      resolveReset(resetSeries);
+      await Promise.resolve();
+    });
+    expect(setReaderPresetMock).toHaveBeenCalledWith("series-1", null);
+    expect(summarySpy).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        series: resetSeries,
+        isSavingReaderPreset: false,
+        readerPresetActionError: null,
+      }),
+      undefined,
+    );
+    expect(router.setBackBlocked).toHaveBeenLastCalledWith(false);
+
+    // null 返却時は直前状態維持 ＋ error 設定 ＋ diagnosticLogger.warn 記録
+    await act(async () => {
+      summarySpy.mock.calls.at(-1)![0].onResetReaderPreset?.();
+      await Promise.resolve();
+    });
+    expect(summarySpy.mock.calls.at(-1)![0].series).toBe(resetSeries);
+    expect(summarySpy.mock.calls.at(-1)![0].readerPresetActionError).toContain(
+      "リセットに失敗しました",
+    );
+    expect(diagnosticLogger.getEntries()).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          level: "warn",
+          scope: "series-detail",
+        }),
+      ]),
+    );
+
+    // 例外発生時は直前状態維持 ＋ error 設定 ＋ diagnosticLogger.warn 記録
+    diagnosticLogger.clear();
+    await act(async () => {
+      summarySpy.mock.calls.at(-1)![0].onResetReaderPreset?.();
+      await Promise.resolve();
+    });
+    expect(summarySpy.mock.calls.at(-1)![0].series).toBe(resetSeries);
+    expect(summarySpy.mock.calls.at(-1)![0].readerPresetActionError).toContain(
+      "リセットに失敗しました",
+    );
+    expect(diagnosticLogger.getEntries()).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          level: "warn",
+          scope: "series-detail",
+          detail: "IndexedDB preset reset failed",
+        }),
+      ]),
+    );
+
+    // 再試行でエラーがクリアされて成功すること
+    await act(async () => {
+      summarySpy.mock.calls.at(-1)![0].onResetReaderPreset?.();
+      await Promise.resolve();
+    });
+    expect(summarySpy.mock.calls.at(-1)![0].readerPresetActionError).toBeNull();
+    unmount();
+
+    // 3. 完了前アンマウント耐性（resolve / reject 両分岐）
+    const unmountResolveServices = createMockServices({
+      seriesRepo: createMockSeriesRepository({
+        getById: vi.fn().mockResolvedValue(seriesWithPreset),
+        setReaderPreset: vi.fn(
+          () =>
+            new Promise<SeriesRecord | null>((res) => {
+              resolveReset = res;
+            }),
+        ),
+      }),
+    });
+    summarySpy.mockClear();
+    const { unmount: unmountResolve } = render(
+      <ServiceContext.Provider value={unmountResolveServices}>
+        <RouterContext.Provider value={router}>
+          <SeriesDetailPage seriesId="series-1" />
+        </RouterContext.Provider>
+      </ServiceContext.Provider>,
+    );
+    await waitFor(() => expect(summarySpy).toHaveBeenCalled());
+    act(() => {
+      summarySpy.mock.calls.at(-1)![0].onResetReaderPreset?.();
+    });
+    unmountResolve();
+    await act(async () => {
+      resolveReset(resetSeries);
+      await Promise.resolve();
+    });
+
+    const unmountRejectServices = createMockServices({
+      seriesRepo: createMockSeriesRepository({
+        getById: vi.fn().mockResolvedValue(seriesWithPreset),
+        setReaderPreset: vi.fn(
+          () =>
+            new Promise<SeriesRecord | null>((_res, rej) => {
+              rejectReset = rej;
+            }),
+        ),
+      }),
+    });
+    diagnosticLogger.clear();
+    summarySpy.mockClear();
+    const { unmount: unmountReject } = render(
+      <ServiceContext.Provider value={unmountRejectServices}>
+        <RouterContext.Provider value={router}>
+          <SeriesDetailPage seriesId="series-1" />
+        </RouterContext.Provider>
+      </ServiceContext.Provider>,
+    );
+    await waitFor(() => expect(summarySpy).toHaveBeenCalled());
+    act(() => {
+      summarySpy.mock.calls.at(-1)![0].onResetReaderPreset?.();
+    });
+    unmountReject();
+    await act(async () => {
+      rejectReset(new Error("late preset reset error"));
+      await Promise.resolve();
+    });
+    expect(diagnosticLogger.getEntries()).toEqual([]);
   });
 });
