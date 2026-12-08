@@ -911,7 +911,6 @@ describe("spreadLayout", () => {
           spreadPageOffset: 0,
           knownDimensions: dims,
           splitSpreadPages: true,
-          splitHalfStep: 0,
         }),
       ).toBe(true);
       expect(
@@ -1039,7 +1038,6 @@ describe("spreadLayout", () => {
           spreadPageOffset: 0,
           knownDimensions: dims,
           splitSpreadPages: true,
-          splitHalfStep: 0,
         }),
       ).toBeNull();
 
@@ -1268,6 +1266,16 @@ describe("spreadLayout", () => {
           spreadPageOffset: 0,
           knownDimensions: wideEnd,
           splitSpreadPages: true,
+        }),
+      ).toBe("reading");
+      expect(
+        resolveReadingProgressStatus({
+          currentPageIndex: 9,
+          totalPages: 10,
+          effectiveSpreadMode: "single",
+          spreadPageOffset: 0,
+          knownDimensions: wideEnd,
+          splitSpreadPages: true,
           splitHalfStep: 0,
         }),
       ).toBe("reading");
@@ -1317,7 +1325,7 @@ describe("spreadLayout", () => {
         }),
       ).toBe("completed");
 
-      // 次頁(9)が未知または横長なら 8 まで確認 -> reading
+      // 次頁(9)が未知・不正・横長なら 8 まで確認 -> reading
       expect(
         computeConfirmedMaxDisplayedPageIndex({
           currentPageIndex: 8,
@@ -1334,10 +1342,46 @@ describe("spreadLayout", () => {
           totalPages: 10,
           effectiveSpreadMode: "single",
           spreadPageOffset: 0,
+          knownDimensions: new Map([
+            [8, { width: 0, height: 1200 }],
+            [9, { width: 800, height: 1200 }],
+          ]),
+          isTempSpreadActive: true,
+        }),
+      ).toBe(8);
+      expect(
+        computeConfirmedMaxDisplayedPageIndex({
+          currentPageIndex: 8,
+          totalPages: 10,
+          effectiveSpreadMode: "single",
+          spreadPageOffset: 0,
+          knownDimensions: new Map([
+            [8, { width: 800, height: 0 }],
+            [9, { width: 800, height: 1200 }],
+          ]),
+          isTempSpreadActive: true,
+        }),
+      ).toBe(8);
+      expect(
+        computeConfirmedMaxDisplayedPageIndex({
+          currentPageIndex: 8,
+          totalPages: 10,
+          effectiveSpreadMode: "single",
+          spreadPageOffset: 0,
           knownDimensions: wideEnd,
           isTempSpreadActive: true,
         }),
       ).toBe(8);
+      expect(
+        resolveReadingProgressStatus({
+          currentPageIndex: 8,
+          totalPages: 10,
+          effectiveSpreadMode: "single",
+          spreadPageOffset: 0,
+          knownDimensions: wideEnd,
+          isTempSpreadActive: true,
+        }),
+      ).toBe("reading");
 
       // 通常見開きで offset=0 表紙単独(page 0, total 2)はペア確認しない
       expect(
