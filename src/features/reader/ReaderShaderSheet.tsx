@@ -4,12 +4,17 @@ import {
   type SyntheticEvent,
   useRef,
 } from "react";
+import type { ReaderSettingsSource } from "../../shared/reader/readerSettings";
 import { useModalFocusTrap } from "../../shared/ui/useModalFocusTrap";
 import {
   SHADER_PARAM_RANGES,
   normalizeShaderCorrectionParams,
 } from "../../webgl/shaderParams";
-import type { ShaderCorrectionParams } from "../../webgl/types";
+import type {
+  ReadingDirection,
+  ShaderCorrectionParams,
+  SpreadMode,
+} from "../../webgl/types";
 
 export type ShaderSaveStatus = "idle" | "saved" | "error";
 
@@ -17,7 +22,22 @@ export interface ReaderShaderSheetProps {
   readonly isOpen: boolean;
   readonly shaderParams: ShaderCorrectionParams;
   readonly saveStatus?: ShaderSaveStatus;
+  readonly saveStatusMessage?: string | null;
+  readonly readingDirection?: ReadingDirection;
+  readonly spreadMode?: SpreadMode;
+  readonly splitSpreadPages?: boolean;
+  readonly autoCrop?: boolean;
+  readonly settingsSource?: ReaderSettingsSource;
+  readonly hasSeriesPreset?: boolean;
+  readonly canSaveSeriesPreset?: boolean;
+  readonly isSavingSettings?: boolean;
   readonly onChangeShaderParams: (next: ShaderCorrectionParams) => void;
+  readonly onChangeReadingDirection?: (next: ReadingDirection) => void;
+  readonly onChangeSpreadMode?: (next: SpreadMode) => void;
+  readonly onToggleSplitSpreadPages?: () => void;
+  readonly onToggleAutoCrop?: () => void;
+  readonly onSaveSeriesPreset?: () => void;
+  readonly onClearSeriesPreset?: () => void;
   readonly onReset: () => void;
   readonly onSaveDefault: () => void;
   readonly onClose: () => void;

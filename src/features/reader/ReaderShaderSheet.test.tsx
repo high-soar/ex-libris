@@ -1,7 +1,16 @@
 import { composeStories } from "@storybook/react";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it, vi } from "vitest";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  type MockInstance,
+  vi,
+} from "vitest";
+import * as ReaderTapZoneDiagramModule from "../../shared/reader/ReaderTapZoneDiagram";
 import {
   DEFAULT_SHADER_CORRECTION_PARAMS,
   SHADER_PARAM_RANGES,
@@ -9,20 +18,43 @@ import {
 import { ReaderShaderSheet } from "./ReaderShaderSheet";
 import * as stories from "./ReaderShaderSheet.stories";
 
-const { Default, CustomAdjusted, SavedFeedback, SaveErrorFeedback, Closed } =
-  composeStories(stories);
+const {
+  Default,
+  CustomAdjusted,
+  SavedFeedback,
+  SaveErrorFeedback,
+  SeriesPresetActive,
+  SavingLocked,
+  Closed,
+} = composeStories(stories);
 
 describe("ReaderShaderSheet", () => {
-  it("Closedストーリーではバックドロップ・シート本体とも描画しないこと (AC-RD-13)", () => {
+  let tapZoneDiagramSpy: MockInstance<
+    typeof ReaderTapZoneDiagramModule.ReaderTapZoneDiagram
+  >;
+
+  beforeEach(() => {
+    tapZoneDiagramSpy = vi
+      .spyOn(ReaderTapZoneDiagramModule, "ReaderTapZoneDiagram")
+      .mockImplementation(() => null);
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
+  it("Closedストーリーではバックドロップ・シート本体とも描画しないこと (AC-RD-13, AC-RD-25)", () => {
     render(<Closed />);
 
     expect(
       screen.queryByTestId("reader-shader-backdrop"),
     ).not.toBeInTheDocument();
     expect(screen.queryByTestId("reader-shader-sheet")).not.toBeInTheDocument();
+    expect(tapZoneDiagramSpy).not.toHaveBeenCalled();
   });
 
-  it("Defaultストーリーで透明バックドロップ・アクセシブルなダイアログ・4スライダー・操作ボタンを描画すること (AC-RD-13)", () => {
+  it("Defaultストーリーで表示・画質設定ダイアログ・適用元バッジ・表示4項目・4スライダー・TapZoneDiagram埋込・操作ボタンを描画すること (AC-RD-13, AC-RD-25)", () => {
     render(<Default />);
 
     const backdrop = screen.getByTestId("reader-shader-backdrop");
@@ -32,11 +64,46 @@ describe("ReaderShaderSheet", () => {
     const sheet = screen.getByTestId("reader-shader-sheet");
     expect(sheet).toHaveAttribute("role", "dialog");
     expect(sheet).toHaveAttribute("aria-modal", "true");
-    expect(sheet).toHaveAttribute("aria-label", "画質補正");
+    expect(sheet).toHaveAttribute("aria-label", "表示・画質設定");
     expect(sheet).toHaveStyle({
       paddingBottom: "calc(1rem + env(safe-area-inset-bottom, 0px))",
     });
     expect(sheet.style.paddingBottom).toContain("safe-area-inset-bottom");
+    expect(screen.getByRole("heading", { level: 2 })).toHaveTextContent(
+      "表示・画質設定",
+    );
+
+    expect(
+      screen.getByTestId("reader-settings-source-badge"),
+    ).toHaveTextContent("初期値");
+
+    expect(screen.getByTestId("reader-sheet-direction-rtl")).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    expect(screen.getByTestId("reader-sheet-direction-ltr")).toHaveAttribute(
+      "aria-pressed",
+      "false",
+    );
+    expect(screen.getByTestId("reader-sheet-spread-auto")).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    expect(screen.getByTestId("reader-sheet-spread-spread")).toHaveAttribute(
+      "aria-pressed",
+      "false",
+    );
+    expect(screen.getByTestId("reader-sheet-spread-single")).toHaveAttribute(
+      "aria-pressed",
+      "false",
+    );
+    expect(
+      screen.getByTestId("reader-sheet-split-spread-toggle"),
+    ).toHaveAttribute("aria-pressed", "false");
+    expect(screen.getByTestId("reader-sheet-auto-crop-toggle")).toHaveAttribute(
+      "aria-pressed",
+      "false",
+    );
 
     const sliderSpecs = [
       {
@@ -80,12 +147,24 @@ describe("ReaderShaderSheet", () => {
       );
     }
 
+    expect(tapZoneDiagramSpy).toHaveBeenCalledWith(
+      { readingDirection: "rtl" },
+      undefined,
+    );
+
+    expect(
+      screen.queryByTestId("reader-save-series-preset-button"),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByTestId("reader-clear-series-preset-button"),
+    ).not.toBeInTheDocument();
+
     const resetButton = screen.getByTestId("shader-reset-button");
     const saveButton = screen.getByTestId("shader-save-default-button");
     const closeButton = screen.getByTestId("shader-sheet-close-button");
-    expect(resetButton).toHaveTextContent("リセット");
+    expect(resetButton).toHaveTextContent("初期値リセット");
     expect(resetButton).toHaveClass("touch-manipulation");
-    expect(saveButton).toHaveTextContent("デフォルト保存");
+    expect(saveButton).toHaveTextContent("全体既定に保存");
     expect(saveButton).toHaveClass("touch-manipulation");
     expect(closeButton).toHaveTextContent("閉じる");
     expect(closeButton).toHaveClass("touch-manipulation");
@@ -93,7 +172,7 @@ describe("ReaderShaderSheet", () => {
     expect(screen.queryByTestId("shader-save-status")).not.toBeInTheDocument();
   });
 
-  it("CustomAdjusted・SavedFeedback・SaveErrorFeedbackストーリーとsaveStatus省略時を正しく描画すること (AC-RD-13)", () => {
+  it("CustomAdjusted・SavedFeedback・SaveErrorFeedback・カスタムメッセージ・任意Props省略互換を描画すること (AC-RD-13, AC-RD-25)", () => {
     const { unmount: unmountAdjusted } = render(<CustomAdjusted />);
     expect(screen.getByTestId("shader-sharpness-slider")).toHaveValue("0.45");
     expect(
@@ -114,6 +193,9 @@ describe("ReaderShaderSheet", () => {
     unmountAdjusted();
 
     const { unmount: unmountSaved } = render(<SavedFeedback />);
+    expect(
+      screen.getByTestId("reader-settings-source-badge"),
+    ).toHaveTextContent("全体既定");
     const savedStatus = screen.getByTestId("shader-save-status");
     expect(savedStatus).toHaveAttribute("role", "status");
     expect(savedStatus).toHaveTextContent("デフォルト設定を保存しました");
@@ -125,7 +207,18 @@ describe("ReaderShaderSheet", () => {
     expect(errorStatus).toHaveTextContent("デフォルト設定の保存に失敗しました");
     unmountError();
 
-    // saveStatus 省略時はデフォルト "idle" として非表示
+    const { unmount: unmountCustomError } = render(
+      <Default
+        saveStatus="error"
+        saveStatusMessage="作品設定の保存に失敗しました"
+      />,
+    );
+    const customError = screen.getByTestId("shader-save-status");
+    expect(customError).toHaveAttribute("role", "alert");
+    expect(customError).toHaveTextContent("作品設定の保存に失敗しました");
+    unmountCustomError();
+
+    // 既存呼び出し互換: 新設任意Propsをすべて省略しても初期値で安全に描画・操作できること
     render(
       <ReaderShaderSheet
         isOpen={true}
@@ -136,11 +229,119 @@ describe("ReaderShaderSheet", () => {
         onClose={vi.fn()}
       />,
     );
+    expect(
+      screen.getByTestId("reader-settings-source-badge"),
+    ).toHaveTextContent("初期値");
     expect(screen.queryByTestId("shader-save-status")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("reader-sheet-direction-ltr"));
+    fireEvent.click(screen.getByTestId("reader-sheet-spread-single"));
+    fireEvent.click(screen.getByTestId("reader-sheet-split-spread-toggle"));
+    fireEvent.click(screen.getByTestId("reader-sheet-auto-crop-toggle"));
   });
 
-  it("4本のスライダー操作で正規化済みパラメータを渡してonChangeShaderParamsが呼ばれること (AC-RD-13)", () => {
+  it("SeriesPresetActive・canSaveSeriesPreset差分・SavingLockedで作品プリセット操作と保存中ロックが動作すること (AC-RD-25)", async () => {
+    const user = userEvent.setup();
+    const onSaveSeriesPreset = vi.fn();
+    const onClearSeriesPreset = vi.fn();
+
+    const { unmount: unmountSeries } = render(
+      <SeriesPresetActive
+        onSaveSeriesPreset={onSaveSeriesPreset}
+        onClearSeriesPreset={onClearSeriesPreset}
+      />,
+    );
+    expect(
+      screen.getByTestId("reader-settings-source-badge"),
+    ).toHaveTextContent("作品別設定");
+    expect(screen.getByTestId("reader-sheet-direction-ltr")).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    expect(screen.getByTestId("reader-sheet-spread-single")).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    expect(
+      screen.getByTestId("reader-sheet-split-spread-toggle"),
+    ).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByTestId("reader-sheet-auto-crop-toggle")).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    expect(tapZoneDiagramSpy).toHaveBeenLastCalledWith(
+      { readingDirection: "ltr" },
+      undefined,
+    );
+
+    const saveSeriesBtn = screen.getByTestId(
+      "reader-save-series-preset-button",
+    );
+    const clearSeriesBtn = screen.getByTestId(
+      "reader-clear-series-preset-button",
+    );
+    expect(saveSeriesBtn).toHaveTextContent("この作品に保存");
+    expect(clearSeriesBtn).toHaveTextContent("作品設定を解除");
+
+    await user.click(saveSeriesBtn);
+    await user.click(clearSeriesBtn);
+    expect(onSaveSeriesPreset).toHaveBeenCalledTimes(1);
+    expect(onClearSeriesPreset).toHaveBeenCalledTimes(1);
+    unmountSeries();
+
+    // canSaveSeriesPreset=true かつ hasSeriesPreset=false 時は解除ボタン非表示
+    const { unmount: unmountNoPreset } = render(
+      <Default canSaveSeriesPreset={true} hasSeriesPreset={false} />,
+    );
+    expect(
+      screen.getByTestId("reader-save-series-preset-button"),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByTestId("reader-clear-series-preset-button"),
+    ).not.toBeInTheDocument();
+    unmountNoPreset();
+
+    // SavingLocked: 保存中は全コントロール・ボタンを無効化し、バックドロップクリックでも onClose を呼ばない
+    const onCloseLocked = vi.fn();
+    render(<SavingLocked onClose={onCloseLocked} />);
+
+    expect(screen.getByTestId("shader-save-status")).toHaveTextContent(
+      "この作品の設定を保存しました",
+    );
+    expect(screen.getByTestId("shader-sheet-close-button")).toBeDisabled();
+    expect(screen.getByTestId("reader-sheet-direction-rtl")).toBeDisabled();
+    expect(screen.getByTestId("reader-sheet-direction-ltr")).toBeDisabled();
+    expect(screen.getByTestId("reader-sheet-spread-auto")).toBeDisabled();
+    expect(screen.getByTestId("reader-sheet-spread-spread")).toBeDisabled();
+    expect(screen.getByTestId("reader-sheet-spread-single")).toBeDisabled();
+    expect(
+      screen.getByTestId("reader-sheet-split-spread-toggle"),
+    ).toBeDisabled();
+    expect(screen.getByTestId("reader-sheet-auto-crop-toggle")).toBeDisabled();
+    expect(screen.getByTestId("shader-sharpness-slider")).toBeDisabled();
+    expect(screen.getByTestId("shader-white-point-slider")).toBeDisabled();
+    expect(screen.getByTestId("shader-black-point-slider")).toBeDisabled();
+    expect(screen.getByTestId("shader-gamma-slider")).toBeDisabled();
+    expect(
+      screen.getByTestId("reader-save-series-preset-button"),
+    ).toBeDisabled();
+    expect(
+      screen.getByTestId("reader-clear-series-preset-button"),
+    ).toBeDisabled();
+    expect(screen.getByTestId("shader-reset-button")).toBeDisabled();
+    expect(screen.getByTestId("shader-save-default-button")).toBeDisabled();
+
+    fireEvent.click(screen.getByTestId("reader-shader-backdrop"));
+    expect(onCloseLocked).not.toHaveBeenCalled();
+  });
+
+  it("表示4項目と4本のスライダー操作で各コールバックが正しく呼ばれること (AC-RD-13, AC-RD-25)", async () => {
+    const user = userEvent.setup();
     const onChangeShaderParams = vi.fn();
+    const onChangeReadingDirection = vi.fn();
+    const onChangeSpreadMode = vi.fn();
+    const onToggleSplitSpreadPages = vi.fn();
+    const onToggleAutoCrop = vi.fn();
+
     render(
       <CustomAdjusted
         shaderParams={{
@@ -150,8 +351,29 @@ describe("ReaderShaderSheet", () => {
           gamma: 1.0,
         }}
         onChangeShaderParams={onChangeShaderParams}
+        onChangeReadingDirection={onChangeReadingDirection}
+        onChangeSpreadMode={onChangeSpreadMode}
+        onToggleSplitSpreadPages={onToggleSplitSpreadPages}
+        onToggleAutoCrop={onToggleAutoCrop}
       />,
     );
+
+    await user.click(screen.getByTestId("reader-sheet-direction-rtl"));
+    await user.click(screen.getByTestId("reader-sheet-direction-ltr"));
+    expect(onChangeReadingDirection).toHaveBeenNthCalledWith(1, "rtl");
+    expect(onChangeReadingDirection).toHaveBeenNthCalledWith(2, "ltr");
+
+    await user.click(screen.getByTestId("reader-sheet-spread-auto"));
+    await user.click(screen.getByTestId("reader-sheet-spread-spread"));
+    await user.click(screen.getByTestId("reader-sheet-spread-single"));
+    expect(onChangeSpreadMode).toHaveBeenNthCalledWith(1, "auto");
+    expect(onChangeSpreadMode).toHaveBeenNthCalledWith(2, "spread");
+    expect(onChangeSpreadMode).toHaveBeenNthCalledWith(3, "single");
+
+    await user.click(screen.getByTestId("reader-sheet-split-spread-toggle"));
+    await user.click(screen.getByTestId("reader-sheet-auto-crop-toggle"));
+    expect(onToggleSplitSpreadPages).toHaveBeenCalledTimes(1);
+    expect(onToggleAutoCrop).toHaveBeenCalledTimes(1);
 
     fireEvent.change(screen.getByTestId("shader-sharpness-slider"), {
       target: { value: "0.65" },
@@ -194,7 +416,7 @@ describe("ReaderShaderSheet", () => {
     });
   });
 
-  it("リセット・デフォルト保存・閉じるボタンおよびバックドロップクリックで対応コールバックが呼ばれ、ポインター/クリックイベントが親タップ領域へ伝播しないこと (AC-RD-13)", async () => {
+  it("リセット・全体既定保存・閉じるボタンおよびバックドロップクリックで対応コールバックが呼ばれ、ポインター/クリックイベントが親タップ領域へ伝播しないこと (AC-RD-13, AC-RD-25)", async () => {
     const user = userEvent.setup();
     const onReset = vi.fn();
     const onSaveDefault = vi.fn();
