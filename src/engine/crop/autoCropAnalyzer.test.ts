@@ -141,14 +141,14 @@ describe("autoCropAnalyzer", () => {
   it("暗影(lum<=48 92%以上・a===0白扱い)のみ検知時はdarkOnlyとouterを同一比率で算出しパディング減算しないこと (AC-ENG-17)", () => {
     // 100x100 本文灰色(lum=128)
     const buf = createSolidRgba(100, 100, { r: 128, g: 128, b: 128 });
-    // 上辺5行: 92pxが暗影(lum=48) + 8pxが灰色 -> 92% >= 92%
-    fillRect(buf, 100, 100, 0, 0, 92, 5, { r: 48, g: 48, b: 48 });
-    // 6行目: 91pxが暗影 + 9pxが灰色 -> 91% < 92% で停止
-    fillRect(buf, 100, 100, 0, 5, 91, 1, { r: 48, g: 48, b: 48 });
     // 左辺4列: 100%暗影
     fillRect(buf, 100, 100, 0, 0, 4, 100, { r: 20, g: 20, b: 20 });
     // 右辺20列: 100%暗影 (上限 0.15 でクランプされる)
     fillRect(buf, 100, 100, 80, 0, 20, 100, { r: 0, g: 0, b: 0 });
+    // 上辺5行: x=0..71 + x=80..99 = 92pxが暗影(lum=48) + 8px(x=72..79)が灰色 -> 92% >= 92%
+    fillRect(buf, 100, 100, 4, 0, 68, 5, { r: 48, g: 48, b: 48 });
+    // 6行目: x=0..70 + x=80..99 = 91pxが暗影 + 9px(x=71..79)が灰色 -> 91% < 92% で停止
+    fillRect(buf, 100, 100, 4, 5, 67, 1, { r: 48, g: 48, b: 48 });
     // 下辺2列: 透過(a===0, RGB=0,0,0)は白扱いなので暗影にならない
     fillRect(buf, 100, 100, 0, 98, 100, 2, { r: 0, g: 0, b: 0, a: 0 });
 
@@ -231,5 +231,18 @@ describe("autoCropAnalyzer", () => {
     const onePxMetrics = analyzePageCropMetrics(onePxWide, 1, 10, 1200, 1000);
     expect(onePxMetrics.leftHalfOuter).toBeUndefined();
     expect(onePxMetrics.rightHalfOuter).toBeUndefined();
+
+    // 98%以上は余白判定・97%以下で停止する境界確認
+    const thresholdBuf = createSolidRgba(100, 50, { r: 120, g: 120, b: 120 });
+    fillRect(thresholdBuf, 100, 50, 0, 0, 98, 4, { r: 255, g: 255, b: 255 });
+    fillRect(thresholdBuf, 100, 50, 0, 4, 97, 1, { r: 255, g: 255, b: 255 });
+    const thresholdMetrics = analyzePageCropMetrics(
+      thresholdBuf,
+      100,
+      50,
+      800,
+      1000,
+    );
+    expect(thresholdMetrics.outer.top).toBeCloseTo(4 / 50 - 0.005, 6);
   });
 });

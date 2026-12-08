@@ -1,3 +1,5 @@
+import { ENGINE_BUDGETS } from "../constants";
+import { analyzePageCropMetrics } from "../crop/autoCropAnalyzer";
 import type {
   DecodeWorkerApi,
   PageCropMetrics,
@@ -40,14 +42,66 @@ export interface DecodeWorkerDeps extends DecompressZipSliceDeps {
 
 export class DecodeWorkerCore implements DecodeWorkerApi {
   private readonly decodeBitmap: (blob: Blob) => Promise<ImageBitmap>;
+  private readonly createOffscreenCanvas?: (
+    width: number,
+    height: number,
+  ) => DecodeOffscreenCanvasLike;
   private readonly decompressDeps: DecompressZipSliceDeps;
 
   constructor(deps: DecodeWorkerDeps = {}) {
     this.decodeBitmap =
       deps.createImageBitmap ?? ((blob) => createImageBitmap(blob));
+    this.createOffscreenCanvas =
+      deps.createOffscreenCanvas !== undefined
+        ? (deps.createOffscreenCanvas ?? undefined)
+        : typeof OffscreenCanvas !== "undefined"
+          ? (width, height) => new OffscreenCanvas(width, height)
+          : undefined;
     this.decompressDeps = {
       createDecompressionStream: deps.createDecompressionStream,
     };
+  }
+
+  private analyzeBitmapCropMetrics(
+    bitmap: ImageBitmap,
+  ): PageCropMetrics | undefined {
+    if (this.createOffscreenCanvas === undefined) {
+      return undefined;
+    }
+    if (
+      !Number.isFinite(bitmap.width) ||
+      !Number.isFinite(bitmap.height) ||
+      bitmap.width <= 0 ||
+      bitmap.height <= 0
+    ) {
+      return undefined;
+    }
+
+    try {
+      const longEdge = Math.max(bitmap.width, bitmap.height);
+      const scale =
+        longEdge > ENGINE_BUDGETS.AUTO_CROP_MAX_ANALYSIS_EDGE_PX
+          ? ENGINE_BUDGETS.AUTO_CROP_MAX_ANALYSIS_EDGE_PX / longEdge
+          : 1;
+      const sampleWidth = Math.max(1, Math.round(bitmap.width * scale));
+      const sampleHeight = Math.max(1, Math.round(bitmap.height * scale));
+      const canvas = this.createOffscreenCanvas(sampleWidth, sampleHeight);
+      const ctx = canvas.getContext("2d");
+      if (ctx === null) {
+        return undefined;
+      }
+      ctx.drawImage(bitmap, 0, 0, sampleWidth, sampleHeight);
+      const imageData = ctx.getImageData(0, 0, sampleWidth, sampleHeight);
+      return analyzePageCropMetrics(
+        imageData.data,
+        sampleWidth,
+        sampleHeight,
+        bitmap.width,
+        bitmap.height,
+      );
+    } catch {
+      return undefined;
+    }
   }
 
   async decodePageSlice(
@@ -73,11 +127,13 @@ export class DecodeWorkerCore implements DecodeWorkerApi {
       );
       const blob = new Blob([rawBytes as Uint8Array<ArrayBuffer>]);
       const bitmap = await this.decodeBitmap(blob);
+      const cropMetrics = this.analyzeBitmapCropMetrics(bitmap);
 
       return {
         bitmap,
         width: bitmap.width,
         height: bitmap.height,
+        ...(cropMetrics !== undefined ? { cropMetrics } : {}),
       };
     } catch (error) {
       throw new ZipArchiveError(
