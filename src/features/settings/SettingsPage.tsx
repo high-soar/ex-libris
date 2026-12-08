@@ -94,6 +94,17 @@ function formatErrorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+function reportSettingsWarning(
+  logger: DiagnosticLogger,
+  logMessage: string,
+  error: unknown,
+  setError: (message: string) => void,
+  uiMessage: string,
+): void {
+  logger.warn("settings", logMessage, formatErrorMessage(error));
+  setError(uiMessage);
+}
+
 function formatDriveErrorMessage(error: unknown): string {
   return error instanceof DriveApiError
     ? DRIVE_ERROR_MESSAGES[error.code]
@@ -563,12 +574,11 @@ export function SettingsPage({
         ) {
           return;
         }
-        logger.warn(
-          "settings",
+        reportSettingsWarning(
+          logger,
           "リーダー既定設定の読み込みに失敗しました",
-          formatErrorMessage(error),
-        );
-        setReaderSettingsErrorMessage(
+          error,
+          setReaderSettingsErrorMessage,
           "リーダー既定設定の読み込みに失敗しました。",
         );
         syncDiagnosticsFromLogger();
@@ -1473,7 +1483,7 @@ export function SettingsPage({
     }
   }, [logger, metadataSettingsRepo, syncDiagnosticsFromLogger]);
 
-  const handleChangeReaderDefaultSettings = useCallback(
+  const applyLocalReaderDefaultSettings = useCallback(
     (next: ReaderSettings) => {
       if (isSavingReaderSettingsRef.current) {
         return;
@@ -1486,15 +1496,16 @@ export function SettingsPage({
     [],
   );
 
+  const handleChangeReaderDefaultSettings = useCallback(
+    (next: ReaderSettings) => {
+      applyLocalReaderDefaultSettings(next);
+    },
+    [applyLocalReaderDefaultSettings],
+  );
+
   const handleResetReaderDefaultSettings = useCallback(() => {
-    if (isSavingReaderSettingsRef.current) {
-      return;
-    }
-    readerSettingsMutationSeqRef.current += 1;
-    setReaderDefaultSettings(DEFAULT_READER_SETTINGS);
-    setReaderSettingsFeedbackMessage(null);
-    setReaderSettingsErrorMessage(null);
-  }, []);
+    applyLocalReaderDefaultSettings(DEFAULT_READER_SETTINGS);
+  }, [applyLocalReaderDefaultSettings]);
 
   const handleSaveReaderDefaultSettings = useCallback(async () => {
     if (isSavingReaderSettingsRef.current) {
@@ -1522,12 +1533,13 @@ export function SettingsPage({
       if (!isMountedRef.current) {
         return;
       }
-      logger.warn(
-        "settings",
+      reportSettingsWarning(
+        logger,
         "リーダー既定設定の保存に失敗しました",
-        formatErrorMessage(error),
+        error,
+        setReaderSettingsErrorMessage,
+        "リーダー既定設定の保存に失敗しました。",
       );
-      setReaderSettingsErrorMessage("リーダー既定設定の保存に失敗しました。");
     } finally {
       if (isMountedRef.current) {
         isSavingReaderSettingsRef.current = false;
