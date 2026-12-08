@@ -168,6 +168,33 @@ function useSeekbarDrag(input: {
   };
 }
 
+function resolveHudNavigationState(input: {
+  readonly totalPages: number;
+  readonly currentPageIndex: number;
+  readonly maxDisplayedPageIndex?: number;
+  readonly effectiveSpreadMode: EffectiveSpreadMode;
+  readonly isTempSpreadActive: boolean;
+  readonly isPrevDisabled?: boolean;
+  readonly isNextDisabled?: boolean;
+}) {
+  const prevDisabled =
+    input.isPrevDisabled ??
+    (input.totalPages === 0 || input.currentPageIndex <= 0);
+  const nextDisabled =
+    input.isNextDisabled ??
+    (input.totalPages === 0 ||
+      (input.maxDisplayedPageIndex ?? input.currentPageIndex) >=
+        input.totalPages - 1);
+  const offsetToggleDisabled =
+    input.totalPages <= 1 ||
+    (input.effectiveSpreadMode === "single" && !input.isTempSpreadActive);
+  return {
+    prevDisabled,
+    nextDisabled,
+    offsetToggleDisabled,
+  };
+}
+
 export function ReaderHudOverlay({
   isOpen,
   fileName,
@@ -213,12 +240,19 @@ export function ReaderHudOverlay({
     return null;
   }
 
-  const resolvedPrevDisabled =
-    isPrevDisabled ?? (totalPages === 0 || currentPageIndex <= 0);
-  const resolvedNextDisabled =
-    isNextDisabled ??
-    (totalPages === 0 ||
-      (maxDisplayedPageIndex ?? currentPageIndex) >= totalPages - 1);
+  const {
+    prevDisabled: resolvedPrevDisabled,
+    nextDisabled: resolvedNextDisabled,
+    offsetToggleDisabled: isOffsetToggleDisabled,
+  } = resolveHudNavigationState({
+    totalPages,
+    currentPageIndex,
+    maxDisplayedPageIndex,
+    effectiveSpreadMode,
+    isTempSpreadActive,
+    isPrevDisabled,
+    isNextDisabled,
+  });
   const isSeekPreview = seekPreviewIndex !== null;
   const indicatorText = formatHudIndicatorText({
     seekPreviewIndex,
@@ -227,9 +261,6 @@ export function ReaderHudOverlay({
     pageIndicatorText,
   });
   const activeSeekIndex = seekPreviewIndex ?? clampedCurrentPageIndex;
-  const isOffsetToggleDisabled =
-    totalPages <= 1 ||
-    (effectiveSpreadMode === "single" && !isTempSpreadActive);
   const isOffsetActive = spreadPageOffset === 1;
   const spreadModeLabel = getSpreadModeLabel(spreadMode, effectiveSpreadMode);
   const isRtl = readingDirection === "rtl";
