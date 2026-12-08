@@ -743,6 +743,50 @@ export function ReaderPage({
     };
   }, [isSavingSettings, setBackBlocked]);
 
+  const clearSheetFeedback = useCallback(() => {
+    setShaderSaveStatus("idle");
+    setSaveStatusMessage(null);
+  }, []);
+
+  const resetSplitStepState = useCallback(() => {
+    splitHalfStepRef.current = 0;
+    setSplitHalfStep(0);
+    pendingSplitHalfLandingRef.current = null;
+  }, []);
+
+  const normalizeStateForEffectiveSpreadChange = useCallback(
+    (nextEffective: EffectiveSpreadMode) => {
+      if (nextEffective === "single") {
+        spreadHistoryRef.current = [];
+      } else {
+        isTempSpreadActiveRef.current = false;
+        setIsTempSpreadActive(false);
+        resetSplitStepState();
+      }
+    },
+    [resetSplitStepState],
+  );
+
+  const runExclusiveSettingsSave = useCallback(
+    async (task: () => Promise<void>): Promise<void> => {
+      if (isSavingSettingsRef.current) {
+        return;
+      }
+      hasManualPresetActionRef.current = true;
+      isSavingSettingsRef.current = true;
+      setIsSavingSettings(true);
+      try {
+        await task();
+      } finally {
+        isSavingSettingsRef.current = false;
+        if (isMountedRef.current) {
+          setIsSavingSettings(false);
+        }
+      }
+    },
+    [],
+  );
+
   const canNavigatePages = useCallback((): boolean => {
     return (
       webglFatalErrorRef.current === null &&
@@ -911,11 +955,10 @@ export function ReaderPage({
 
   const handleOpenShaderSheet = useCallback(() => {
     setIsHudOpen(false);
-    setShaderSaveStatus("idle");
-    setSaveStatusMessage(null);
+    clearSheetFeedback();
     isShaderSheetOpenRef.current = true;
     setIsShaderSheetOpen(true);
-  }, []);
+  }, [clearSheetFeedback]);
 
   useEffect(() => {
     onRegisterExit?.(handleExitRequest);
@@ -960,9 +1003,7 @@ export function ReaderPage({
       setKnownDimensions(new Map());
       setFramesByPage({});
       spreadHistoryRef.current = [];
-      splitHalfStepRef.current = 0;
-      setSplitHalfStep(0);
-      pendingSplitHalfLandingRef.current = null;
+      resetSplitStepState();
       isOpeningRef.current = true;
       setIsOpening(true);
 
@@ -1041,7 +1082,12 @@ export function ReaderPage({
         );
       }
     },
-    [applyOpenedArchiveAnchor, reportArchiveError, zipIndexCacheRepo],
+    [
+      applyOpenedArchiveAnchor,
+      reportArchiveError,
+      resetSplitStepState,
+      zipIndexCacheRepo,
+    ],
   );
 
   const fetchAndStorePages = useCallback(
@@ -1360,23 +1406,13 @@ export function ReaderPage({
       effectiveSpreadModeRef.current = nextEffective;
 
       if (nextEffective !== prevEffective) {
-        if (nextEffective === "single") {
-          spreadHistoryRef.current = [];
-        } else {
-          isTempSpreadActiveRef.current = false;
-          setIsTempSpreadActive(false);
-          splitHalfStepRef.current = 0;
-          setSplitHalfStep(0);
-          pendingSplitHalfLandingRef.current = null;
-        }
+        normalizeStateForEffectiveSpreadChange(nextEffective);
       }
       if (
         !normalized.splitSpreadPages ||
         normalized.readingDirection !== prevDirection
       ) {
-        splitHalfStepRef.current = 0;
-        setSplitHalfStep(0);
-        pendingSplitHalfLandingRef.current = null;
+        resetSplitStepState();
       }
 
       const shouldResync =
@@ -1392,19 +1428,22 @@ export function ReaderPage({
         );
       }
     },
-    [resyncCurrentWindow],
+    [
+      normalizeStateForEffectiveSpreadChange,
+      resetSplitStepState,
+      resyncCurrentWindow,
+    ],
   );
 
   const handleChangeShaderParams = useCallback(
     (next: ShaderCorrectionParams) => {
       modifiedFieldsRef.current.add("shader");
-      setShaderSaveStatus("idle");
-      setSaveStatusMessage(null);
+      clearSheetFeedback();
       const normalized = normalizeShaderCorrectionParams(next);
       shaderParamsRef.current = normalized;
       setShaderParams(normalized);
     },
-    [],
+    [clearSheetFeedback],
   );
 
   const applyReadingDirection = useCallback(
@@ -1413,22 +1452,18 @@ export function ReaderPage({
         return;
       }
       modifiedFieldsRef.current.add("readingDirection");
-      setShaderSaveStatus("idle");
-      setSaveStatusMessage(null);
+      clearSheetFeedback();
       readingDirectionRef.current = nextDirection;
       setReadingDirection(nextDirection);
-      splitHalfStepRef.current = 0;
-      setSplitHalfStep(0);
-      pendingSplitHalfLandingRef.current = null;
+      resetSplitStepState();
     },
-    [],
+    [clearSheetFeedback, resetSplitStepState],
   );
 
   const applySpreadMode = useCallback(
     (nextMode: SpreadMode) => {
       modifiedFieldsRef.current.add("spreadMode");
-      setShaderSaveStatus("idle");
-      setSaveStatusMessage(null);
+      clearSheetFeedback();
       const prevEffective = effectiveSpreadModeRef.current;
       const nextEffective = resolveEffectiveSpreadMode(
         nextMode,
@@ -1439,15 +1474,7 @@ export function ReaderPage({
       setSpreadMode(nextMode);
       if (nextEffective !== prevEffective) {
         effectiveSpreadModeRef.current = nextEffective;
-        if (nextEffective === "single") {
-          spreadHistoryRef.current = [];
-        } else {
-          isTempSpreadActiveRef.current = false;
-          setIsTempSpreadActive(false);
-          splitHalfStepRef.current = 0;
-          setSplitHalfStep(0);
-          pendingSplitHalfLandingRef.current = null;
-        }
+        normalizeStateForEffectiveSpreadChange(nextEffective);
         resyncCurrentWindow(
           currentPageIndexRef.current,
           nextEffective,
@@ -1455,29 +1482,29 @@ export function ReaderPage({
         );
       }
     },
-    [resyncCurrentWindow],
+    [
+      clearSheetFeedback,
+      normalizeStateForEffectiveSpreadChange,
+      resyncCurrentWindow,
+    ],
   );
 
   const handleToggleSplitSpreadPages = useCallback(() => {
     modifiedFieldsRef.current.add("splitSpreadPages");
-    setShaderSaveStatus("idle");
-    setSaveStatusMessage(null);
+    clearSheetFeedback();
     const next = !splitSpreadPagesRef.current;
     splitSpreadPagesRef.current = next;
     setSplitSpreadPages(next);
-    splitHalfStepRef.current = 0;
-    setSplitHalfStep(0);
-    pendingSplitHalfLandingRef.current = null;
-  }, []);
+    resetSplitStepState();
+  }, [clearSheetFeedback, resetSplitStepState]);
 
   const handleToggleAutoCrop = useCallback(() => {
     modifiedFieldsRef.current.add("autoCrop");
-    setShaderSaveStatus("idle");
-    setSaveStatusMessage(null);
+    clearSheetFeedback();
     const next = !autoCropRef.current;
     autoCropRef.current = next;
     setAutoCrop(next);
-  }, []);
+  }, [clearSheetFeedback]);
 
   const handleResetReaderSettings = useCallback(() => {
     modifiedFieldsRef.current.add("readingDirection");
@@ -1485,172 +1512,152 @@ export function ReaderPage({
     modifiedFieldsRef.current.add("splitSpreadPages");
     modifiedFieldsRef.current.add("autoCrop");
     modifiedFieldsRef.current.add("shader");
-    setShaderSaveStatus("idle");
-    setSaveStatusMessage(null);
+    clearSheetFeedback();
     applySessionReaderSettings(DEFAULT_READER_SETTINGS, false);
-  }, [applySessionReaderSettings]);
+  }, [applySessionReaderSettings, clearSheetFeedback]);
 
   const handleSaveDefaultSettings = useCallback(async () => {
-    if (isSavingSettingsRef.current) {
-      return;
-    }
-    hasManualPresetActionRef.current = true;
-    isSavingSettingsRef.current = true;
-    setIsSavingSettings(true);
-    try {
-      const saved = await readerSettingsRepo.saveDefaultSettings(
-        buildCurrentReaderSettings(),
-      );
-      if (!isMountedRef.current) {
-        return;
+    await runExclusiveSettingsSave(async () => {
+      try {
+        const saved = await readerSettingsRepo.saveDefaultSettings(
+          buildCurrentReaderSettings(),
+        );
+        if (!isMountedRef.current) {
+          return;
+        }
+        applySessionReaderSettings(saved, false);
+        if (!hasSeriesPresetRef.current) {
+          const nextSource = resolveEffectiveReaderSettings({
+            isLocal: false,
+            seriesPresetJson: null,
+            defaultSettings: saved,
+          }).source;
+          setSettingsSource(nextSource);
+        }
+        setShaderSaveStatus("saved");
+        setSaveStatusMessage(null);
+      } catch (error) {
+        if (!isMountedRef.current) {
+          return;
+        }
+        diagnosticLogger.warn(
+          "reader",
+          "表示・画質デフォルト設定の保存に失敗しました",
+          formatErrorMessage(error),
+        );
+        setShaderSaveStatus("error");
+        setSaveStatusMessage(null);
       }
-      applySessionReaderSettings(saved, false);
-      if (!hasSeriesPresetRef.current) {
-        const nextSource = resolveEffectiveReaderSettings({
-          isLocal: false,
-          seriesPresetJson: null,
-          defaultSettings: saved,
-        }).source;
-        setSettingsSource(nextSource);
-      }
-      setShaderSaveStatus("saved");
-      setSaveStatusMessage(null);
-    } catch (error) {
-      if (!isMountedRef.current) {
-        return;
-      }
-      diagnosticLogger.warn(
-        "reader",
-        "表示・画質デフォルト設定の保存に失敗しました",
-        formatErrorMessage(error),
-      );
-      setShaderSaveStatus("error");
-      setSaveStatusMessage(null);
-    } finally {
-      isSavingSettingsRef.current = false;
-      if (isMountedRef.current) {
-        setIsSavingSettings(false);
-      }
-    }
+    });
   }, [
     applySessionReaderSettings,
     buildCurrentReaderSettings,
     readerSettingsRepo,
+    runExclusiveSettingsSave,
   ]);
 
   const handleSaveSeriesPreset = useCallback(async () => {
     const seriesId = activeSeriesIdRef.current;
-    if (seriesId === null || isSavingSettingsRef.current) {
+    if (seriesId === null) {
       return;
     }
-    hasManualPresetActionRef.current = true;
-    isSavingSettingsRef.current = true;
-    setIsSavingSettings(true);
-    try {
-      const updatedSeries = await seriesRepo.setReaderPreset(
-        seriesId,
-        buildCurrentReaderSettings(),
-      );
-      if (!isMountedRef.current) {
-        return;
-      }
-      if (updatedSeries === null) {
+    await runExclusiveSettingsSave(async () => {
+      try {
+        const updatedSeries = await seriesRepo.setReaderPreset(
+          seriesId,
+          buildCurrentReaderSettings(),
+        );
+        if (!isMountedRef.current) {
+          return;
+        }
+        if (updatedSeries === null) {
+          diagnosticLogger.warn(
+            "reader",
+            "作品別表示設定の保存に失敗しました",
+            `series not found: ${seriesId}`,
+          );
+          setShaderSaveStatus("error");
+          setSaveStatusMessage("作品別設定の保存に失敗しました");
+          return;
+        }
+        hasSeriesPresetRef.current = true;
+        setHasSeriesPreset(true);
+        setSettingsSource("series");
+        setShaderSaveStatus("saved");
+        setSaveStatusMessage("作品別設定を保存しました");
+      } catch (error) {
+        if (!isMountedRef.current) {
+          return;
+        }
         diagnosticLogger.warn(
           "reader",
           "作品別表示設定の保存に失敗しました",
-          `series not found: ${seriesId}`,
+          formatErrorMessage(error),
         );
         setShaderSaveStatus("error");
         setSaveStatusMessage("作品別設定の保存に失敗しました");
-        return;
       }
-      hasSeriesPresetRef.current = true;
-      setHasSeriesPreset(true);
-      setSettingsSource("series");
-      setShaderSaveStatus("saved");
-      setSaveStatusMessage("作品別設定を保存しました");
-    } catch (error) {
-      if (!isMountedRef.current) {
-        return;
-      }
-      diagnosticLogger.warn(
-        "reader",
-        "作品別表示設定の保存に失敗しました",
-        formatErrorMessage(error),
-      );
-      setShaderSaveStatus("error");
-      setSaveStatusMessage("作品別設定の保存に失敗しました");
-    } finally {
-      isSavingSettingsRef.current = false;
-      if (isMountedRef.current) {
-        setIsSavingSettings(false);
-      }
-    }
-  }, [buildCurrentReaderSettings, seriesRepo]);
+    });
+  }, [buildCurrentReaderSettings, runExclusiveSettingsSave, seriesRepo]);
 
   const handleClearSeriesPreset = useCallback(async () => {
     const seriesId = activeSeriesIdRef.current;
-    if (
-      seriesId === null ||
-      !hasSeriesPresetRef.current ||
-      isSavingSettingsRef.current
-    ) {
+    if (seriesId === null || !hasSeriesPresetRef.current) {
       return;
     }
-    hasManualPresetActionRef.current = true;
-    isSavingSettingsRef.current = true;
-    setIsSavingSettings(true);
-    try {
-      const updatedSeries = await seriesRepo.setReaderPreset(seriesId, null);
-      if (!isMountedRef.current) {
-        return;
-      }
-      if (updatedSeries === null) {
+    await runExclusiveSettingsSave(async () => {
+      try {
+        const updatedSeries = await seriesRepo.setReaderPreset(seriesId, null);
+        if (!isMountedRef.current) {
+          return;
+        }
+        if (updatedSeries === null) {
+          diagnosticLogger.warn(
+            "reader",
+            "作品別表示設定の解除に失敗しました",
+            `series not found: ${seriesId}`,
+          );
+          setShaderSaveStatus("error");
+          setSaveStatusMessage("作品別設定の解除に失敗しました");
+          return;
+        }
+        const defaultSettings = await readDefaultSettingsSafely(
+          readerSettingsRepo,
+          () => isMountedRef.current,
+        );
+        if (!isMountedRef.current) {
+          return;
+        }
+        const resolved = resolveEffectiveReaderSettings({
+          isLocal: false,
+          seriesPresetJson: null,
+          defaultSettings,
+        });
+        hasSeriesPresetRef.current = false;
+        setHasSeriesPreset(false);
+        setSettingsSource(resolved.source);
+        applySessionReaderSettings(resolved.settings, false);
+        setShaderSaveStatus("saved");
+        setSaveStatusMessage("作品別設定を解除しました");
+      } catch (error) {
+        if (!isMountedRef.current) {
+          return;
+        }
         diagnosticLogger.warn(
           "reader",
           "作品別表示設定の解除に失敗しました",
-          `series not found: ${seriesId}`,
+          formatErrorMessage(error),
         );
         setShaderSaveStatus("error");
         setSaveStatusMessage("作品別設定の解除に失敗しました");
-        return;
       }
-      const defaultSettings = await readDefaultSettingsSafely(
-        readerSettingsRepo,
-        () => isMountedRef.current,
-      );
-      if (!isMountedRef.current) {
-        return;
-      }
-      const resolved = resolveEffectiveReaderSettings({
-        isLocal: false,
-        seriesPresetJson: null,
-        defaultSettings,
-      });
-      hasSeriesPresetRef.current = false;
-      setHasSeriesPreset(false);
-      setSettingsSource(resolved.source);
-      applySessionReaderSettings(resolved.settings, false);
-      setShaderSaveStatus("saved");
-      setSaveStatusMessage("作品別設定を解除しました");
-    } catch (error) {
-      if (!isMountedRef.current) {
-        return;
-      }
-      diagnosticLogger.warn(
-        "reader",
-        "作品別表示設定の解除に失敗しました",
-        formatErrorMessage(error),
-      );
-      setShaderSaveStatus("error");
-      setSaveStatusMessage("作品別設定の解除に失敗しました");
-    } finally {
-      isSavingSettingsRef.current = false;
-      if (isMountedRef.current) {
-        setIsSavingSettings(false);
-      }
-    }
-  }, [applySessionReaderSettings, readerSettingsRepo, seriesRepo]);
+    });
+  }, [
+    applySessionReaderSettings,
+    readerSettingsRepo,
+    runExclusiveSettingsSave,
+    seriesRepo,
+  ]);
 
   useEffect(() => {
     if (!hasActiveReaderTarget || initialSnapshot?.viewportSize !== undefined) {
@@ -1678,15 +1685,7 @@ export function ReaderPage({
       );
       if (nextEffective !== prevEffective) {
         effectiveSpreadModeRef.current = nextEffective;
-        if (nextEffective === "single") {
-          spreadHistoryRef.current = [];
-        } else {
-          isTempSpreadActiveRef.current = false;
-          setIsTempSpreadActive(false);
-          splitHalfStepRef.current = 0;
-          setSplitHalfStep(0);
-          pendingSplitHalfLandingRef.current = null;
-        }
+        normalizeStateForEffectiveSpreadChange(nextEffective);
         resyncCurrentWindow(
           currentPageIndexRef.current,
           nextEffective,
@@ -1717,6 +1716,7 @@ export function ReaderPage({
   }, [
     hasActiveReaderTarget,
     initialSnapshot?.viewportSize,
+    normalizeStateForEffectiveSpreadChange,
     resyncCurrentWindow,
   ]);
 
@@ -1754,8 +1754,7 @@ export function ReaderPage({
     isSecretVolumeRef.current = false;
     isShaderSheetOpenRef.current = false;
     setIsShaderSheetOpen(false);
-    setShaderSaveStatus("idle");
-    setSaveStatusMessage(null);
+    clearSheetFeedback();
     isSavingSettingsRef.current = false;
     setIsSavingSettings(false);
     activeSeriesIdRef.current = null;
@@ -1782,9 +1781,7 @@ export function ReaderPage({
       viewportSizeRef.current.width,
       viewportSizeRef.current.height,
     );
-    splitHalfStepRef.current = 0;
-    setSplitHalfStep(0);
-    pendingSplitHalfLandingRef.current = null;
+    resetSplitStepState();
     isTempSpreadActiveRef.current = false;
     setIsTempSpreadActive(false);
     spreadHistoryRef.current = [];
@@ -2090,6 +2087,7 @@ export function ReaderPage({
     initialSnapshot,
     applyOpenedArchiveAnchor,
     applySessionReaderSettings,
+    clearSheetFeedback,
     createCoordinatorSession,
     zipIndexCacheRepo,
     readingProgressRepo,
@@ -2103,6 +2101,7 @@ export function ReaderPage({
     releaseRuntime,
     replace,
     reportArchiveError,
+    resetSplitStepState,
   ]);
 
   useEffect(() => {
@@ -2292,16 +2291,19 @@ export function ReaderPage({
       isTempSpreadActiveRef.current,
     );
     spreadHistoryRef.current = [];
-    splitHalfStepRef.current = 0;
-    setSplitHalfStep(0);
-    pendingSplitHalfLandingRef.current = null;
+    resetSplitStepState();
     spreadPageOffsetRef.current = nextOffset;
     setSpreadPageOffset(nextOffset);
     currentPageIndexRef.current = nextAnchor;
     setCurrentPageIndex(nextAnchor);
     persistCurrentProgress();
     resyncCurrentWindow(nextAnchor, effectiveSpreadModeRef.current, nextOffset);
-  }, [canNavigatePages, persistCurrentProgress, resyncCurrentWindow]);
+  }, [
+    canNavigatePages,
+    persistCurrentProgress,
+    resetSplitStepState,
+    resyncCurrentWindow,
+  ]);
 
   const handleCommitSeek = useCallback(
     (targetIndex: number) => {
