@@ -47,6 +47,7 @@ const injectedCustomBridge = {
   addBackButtonListener: () => () => {},
   addAppStateChangeListener: () => () => {},
   minimizeApp: async () => {},
+  setScreenPrivacyEnabled: async () => {},
 };
 const injectedCreateCoordinatorSession = () => ({
   api: {} as CoordinatorWorkerApi,

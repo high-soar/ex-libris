@@ -6,8 +6,25 @@ const mockAppPlugin = vi.hoisted(() => ({
   minimizeApp: vi.fn(),
 }));
 
+const mockScreenPrivacyPlugin = vi.hoisted(() => ({
+  setEnabled: vi.fn(),
+}));
+
+const mockCapacitor = vi.hoisted(() => ({
+  isNativePlatform: vi.fn(() => true),
+}));
+
+const mockRegisterPlugin = vi.hoisted(() =>
+  vi.fn(() => mockScreenPrivacyPlugin),
+);
+
 vi.mock("@capacitor/app", () => ({
   App: mockAppPlugin,
+}));
+
+vi.mock("@capacitor/core", () => ({
+  Capacitor: mockCapacitor,
+  registerPlugin: mockRegisterPlugin,
 }));
 
 import { CapacitorAppBridge } from "./capacitorAppBridge";
@@ -22,6 +39,9 @@ describe("CapacitorAppBridge", () => {
   beforeEach(() => {
     mockAppPlugin.addListener.mockReset();
     mockAppPlugin.minimizeApp.mockReset();
+    mockScreenPrivacyPlugin.setEnabled.mockReset();
+    mockCapacitor.isNativePlatform.mockReset();
+    mockCapacitor.isNativePlatform.mockReturnValue(true);
   });
 
   it("backButtonリスナーを登録し、イベント通知および重複解除耐性付きの解除が動作すること", async () => {
@@ -227,5 +247,28 @@ describe("CapacitorAppBridge", () => {
     } finally {
       process.off("unhandledRejection", onUnhandled);
     }
+  });
+
+  it("setScreenPrivacyEnabledはネイティブ環境でScreenPrivacyPlugin.setEnabledを呼び出し、非ネイティブ環境ではノーオペとなること", async () => {
+    mockScreenPrivacyPlugin.setEnabled.mockResolvedValue(undefined);
+    const bridge = new CapacitorAppBridge();
+
+    expect(mockRegisterPlugin).toHaveBeenCalledWith("ScreenPrivacyPlugin");
+
+    mockCapacitor.isNativePlatform.mockReturnValue(true);
+    await bridge.setScreenPrivacyEnabled(true);
+    await bridge.setScreenPrivacyEnabled(false);
+    expect(mockScreenPrivacyPlugin.setEnabled).toHaveBeenNthCalledWith(1, {
+      enabled: true,
+    });
+    expect(mockScreenPrivacyPlugin.setEnabled).toHaveBeenNthCalledWith(2, {
+      enabled: false,
+    });
+
+    mockScreenPrivacyPlugin.setEnabled.mockClear();
+    mockCapacitor.isNativePlatform.mockReturnValue(false);
+    await bridge.setScreenPrivacyEnabled(true);
+    await bridge.setScreenPrivacyEnabled(false);
+    expect(mockScreenPrivacyPlugin.setEnabled).not.toHaveBeenCalled();
   });
 });

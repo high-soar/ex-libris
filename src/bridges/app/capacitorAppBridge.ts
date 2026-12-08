@@ -53,4 +53,8 @@ export class CapacitorAppBridge implements AppBridge {
   async minimizeApp(): Promise<void> {
     await App.minimizeApp();
   }
+
+  async setScreenPrivacyEnabled(_enabled: boolean): Promise<void> {
+    // Red phase stub
+  }
 }
