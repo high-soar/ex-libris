@@ -70,6 +70,7 @@ import {
   extractReaderError,
   getReaderErrorMessage,
 } from "./readerErrors";
+import type { ReaderSettingsSource } from "../../shared/reader/readerSettings";
 import {
   buildSpreadNeighborTargets,
   buildSpreadPrefetchTargets,
@@ -83,6 +84,7 @@ import {
   resolveDirectionActionForSwipe,
   resolveDirectionActionForTapRatio,
   resolveEffectiveSpreadMode,
+  type SplitHalfStep,
 } from "./spreadLayout";
 
 export interface ReaderPageInitialSnapshot {
@@ -95,6 +97,15 @@ export interface ReaderPageInitialSnapshot {
   readonly readingDirection?: ReadingDirection;
   readonly spreadMode?: SpreadMode;
   readonly spreadPageOffset?: SpreadPageOffset;
+  readonly splitSpreadPages?: boolean;
+  readonly autoCrop?: boolean;
+  readonly splitHalfStep?: SplitHalfStep;
+  readonly isTempSpreadActive?: boolean;
+  readonly settingsSource?: ReaderSettingsSource;
+  readonly hasSeriesPreset?: boolean;
+  readonly canSaveSeriesPreset?: boolean;
+  readonly isSavingSettings?: boolean;
+  readonly saveStatusMessage?: string | null;
   readonly viewportSize?: { readonly width: number; readonly height: number };
   readonly shaderParams?: ShaderCorrectionParams;
   readonly isShaderSheetOpen?: boolean;

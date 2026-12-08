@@ -507,3 +507,109 @@ export const DriveVolumeHudOpen: Story = {
     />
   ),
 };
+
+const TEMP_SPREAD_SPECS: readonly StoryPageSpec[] = [
+  {
+    pageIndex: 0,
+    width: 600,
+    height: 900,
+    label: "表紙 P.1",
+    accentColor: "#f59e0b",
+  },
+  {
+    pageIndex: 1,
+    width: 600,
+    height: 900,
+    label: "P.2",
+    accentColor: "#6366f1",
+  },
+];
+
+/** 見開きスキャン単ページ分割（半裁）有効時の 1/2 表示＋HUD表示状態 */
+export const SplitHalfHudOpen: Story = {
+  name: "半裁表示状態（1/2・単ページ・HUD表示）",
+  args: {
+    initialSnapshot: {
+      totalPages: 24,
+      currentPageIndex: 4,
+      readingDirection: "rtl",
+      spreadMode: "single",
+      spreadPageOffset: 0,
+      splitSpreadPages: true,
+      splitHalfStep: 0,
+      settingsSource: "default",
+      isOpening: false,
+      isHudOpen: true,
+    },
+  },
+  render: (args) => (
+    <StoryPageWithBitmaps
+      specs={LANDSCAPE_SINGLE_SPECS}
+      snapshot={args.initialSnapshot!}
+      pageProps={args}
+    />
+  ),
+};
+
+/** 単ページ表示中の一時見開きON状態（表紙ペア強制組版・一時見開き中バッジ表示） */
+export const TempSpreadHudOpen: Story = {
+  name: "一時見開き状態（単ページ強制ペア・HUD表示）",
+  args: {
+    initialSnapshot: {
+      totalPages: 24,
+      currentPageIndex: 0,
+      readingDirection: "rtl",
+      spreadMode: "single",
+      spreadPageOffset: 0,
+      isTempSpreadActive: true,
+      isOpening: false,
+      isHudOpen: true,
+    },
+  },
+  render: (args) => (
+    <StoryPageWithBitmaps
+      specs={TEMP_SPREAD_SPECS}
+      snapshot={args.initialSnapshot!}
+      pageProps={args}
+    />
+  ),
+};
+
+/** Drive巻で作品別プリセット適用中の「表示・画質設定」ボトムシート表示状態 */
+export const SeriesPresetSheetOpen: Story = {
+  name: "表示・画質設定シート状態（作品別プリセット適用中）",
+  args: {
+    initialSnapshot: {
+      totalPages: 24,
+      currentPageIndex: 1,
+      readingDirection: "ltr",
+      spreadMode: "single",
+      spreadPageOffset: 0,
+      splitSpreadPages: true,
+      autoCrop: true,
+      shaderParams: {
+        sharpness: 0.45,
+        whitePoint: 0.92,
+        blackPoint: 0.08,
+        gamma: 0.85,
+      },
+      settingsSource: "series",
+      hasSeriesPreset: true,
+      canSaveSeriesPreset: true,
+      isSavingSettings: false,
+      isShaderSheetOpen: true,
+      shaderSaveStatus: "saved",
+      saveStatusMessage: "作品別設定を保存しました",
+      displayTitle: "ダンジョン飯 第02巻",
+      isOpening: false,
+      isHudOpen: false,
+    },
+  },
+  render: (args) => (
+    <StoryPageWithBitmaps
+      specs={PORTRAIT_SINGLE_SPECS}
+      snapshot={args.initialSnapshot!}
+      pageProps={args}
+    />
+  ),
+};
