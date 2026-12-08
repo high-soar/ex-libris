@@ -1,5 +1,10 @@
 import { diagnosticLogger } from "../diagnostics/diagnosticLogger";
-import type { DecodedPageFrame, PageCropMetrics } from "../engine/types";
+import { ENGINE_BUDGETS } from "../engine/constants";
+import type {
+  CropEdgeInsets,
+  DecodedPageFrame,
+  PageCropMetrics,
+} from "../engine/types";
 import type { ReadyPageFrame } from "./l1PageCache";
 import {
   DEFAULT_SHADER_CORRECTION_PARAMS,
@@ -9,6 +14,7 @@ import {
 import { FRAGMENT_SHADER_SOURCE, VERTEX_SHADER_SOURCE } from "./shaders";
 import type {
   NormalizedUvRect,
+  PageDimensions,
   RenderSlotFrame,
   ShaderCorrectionParams,
   ViewportSlot,
@@ -54,6 +60,8 @@ interface WebGLPipeline {
   readonly vbo: WebGLBuffer;
   readonly scaleLoc: WebGLUniformLocation;
   readonly offsetLoc: WebGLUniformLocation;
+  readonly uvScaleLoc: WebGLUniformLocation;
+  readonly uvOffsetLoc: WebGLUniformLocation;
   readonly textureLoc: WebGLUniformLocation;
   readonly sharpnessLoc: WebGLUniformLocation;
   readonly whitePointLoc: WebGLUniformLocation;
@@ -84,11 +92,13 @@ interface NdcRect {
 interface SlotDrawJob {
   readonly slot: ViewportSlot;
   readonly frame: ReadyPageFrame;
+  readonly uvRect: NormalizedUvRect;
   readonly rect: NdcRect;
 }
 
 const DEFAULT_MAX_TEXTURE_SIZE = 4096;
 const MAX_SPLIT_TILES = 16;
+const UV_INTERSECTION_EPSILON = 1e-9;
 
 const QUAD_VERTICES = new Float32Array([
   -1, 1, 0, 0, -1, -1, 0, 1, 1, 1, 1, 0, 1, -1, 1, 1,
@@ -208,20 +218,119 @@ export function clampViewportDimensions(
   };
 }
 
-export function resolveSlotUvRect(
-  _slot: ViewportSlot,
-  _cropMetrics: PageCropMetrics | undefined,
-  _autoCrop: boolean,
+function clampAutoCropInset(value: number): number {
+  if (!Number.isFinite(value)) {
+    return 0;
+  }
+  return Math.min(ENGINE_BUDGETS.AUTO_CROP_MAX_EDGE_RATIO, Math.max(0, value));
+}
+
+function applyInsetsToUvRange(
+  baseUMin: number,
+  baseUMax: number,
+  insets: CropEdgeInsets,
 ): NormalizedUvRect {
-  return { uMin: 0, vMin: 0, uMax: 1, vMax: 1 };
+  const spanU = baseUMax - baseUMin;
+  const left = clampAutoCropInset(insets.left);
+  const right = clampAutoCropInset(insets.right);
+  const top = clampAutoCropInset(insets.top);
+  const bottom = clampAutoCropInset(insets.bottom);
+  return {
+    uMin: baseUMin + left * spanU,
+    vMin: top,
+    uMax: baseUMax - right * spanU,
+    vMax: 1 - bottom,
+  };
+}
+
+export function resolveSlotUvRect(
+  slot: ViewportSlot,
+  cropMetrics: PageCropMetrics | undefined,
+  autoCrop: boolean,
+): NormalizedUvRect {
+  const cropHalf = slot.cropHalf ?? "full";
+  const baseUMin = cropHalf === "right" ? 0.5 : 0;
+  const baseUMax = cropHalf === "left" ? 0.5 : 1;
+
+  if (!autoCrop || cropMetrics === undefined) {
+    return {
+      uMin: baseUMin,
+      vMin: 0,
+      uMax: baseUMax,
+      vMax: 1,
+    };
+  }
+
+  if (cropHalf === "left") {
+    if (cropMetrics.leftHalfOuter === undefined) {
+      return { uMin: 0, vMin: 0, uMax: 0.5, vMax: 1 };
+    }
+    return applyInsetsToUvRange(baseUMin, baseUMax, cropMetrics.leftHalfOuter);
+  }
+
+  if (cropHalf === "right") {
+    if (cropMetrics.rightHalfOuter === undefined) {
+      return { uMin: 0.5, vMin: 0, uMax: 1, vMax: 1 };
+    }
+    return applyInsetsToUvRange(baseUMin, baseUMax, cropMetrics.rightHalfOuter);
+  }
+
+  const insets: CropEdgeInsets =
+    slot.position === "left"
+      ? {
+          left: cropMetrics.outer.left,
+          right: cropMetrics.darkOnly.right,
+          top: cropMetrics.outer.top,
+          bottom: cropMetrics.outer.bottom,
+        }
+      : slot.position === "right"
+        ? {
+            left: cropMetrics.darkOnly.left,
+            right: cropMetrics.outer.right,
+            top: cropMetrics.outer.top,
+            bottom: cropMetrics.outer.bottom,
+          }
+        : cropMetrics.outer;
+
+  return applyInsetsToUvRange(baseUMin, baseUMax, insets);
 }
 
 export function formatRenderedUvRectsAttribute(
-  _renderedSlots: readonly ViewportSlot[],
-  _sourceSlots: readonly RenderSlotFrame[],
-  _autoCrop: boolean,
+  renderedSlots: readonly ViewportSlot[],
+  sourceSlots: readonly RenderSlotFrame[],
+  autoCrop: boolean,
 ): string {
-  return "";
+  if (renderedSlots.length === 0) {
+    return "";
+  }
+
+  const frameBySlotKey = new Map<string, ReadyPageFrame>();
+  for (const entry of sourceSlots) {
+    if (isReadyFrame(entry.frame)) {
+      frameBySlotKey.set(
+        `${entry.slot.position}:${entry.slot.pageIndex}`,
+        entry.frame,
+      );
+    }
+  }
+
+  return renderedSlots
+    .map((slot) => {
+      const frame = frameBySlotKey.get(`${slot.position}:${slot.pageIndex}`);
+      const uv = resolveSlotUvRect(slot, frame?.cropMetrics, autoCrop);
+      return `${slot.position}:${slot.pageIndex}=${uv.uMin.toFixed(3)},${uv.vMin.toFixed(3)},${uv.uMax.toFixed(3)},${uv.vMax.toFixed(3)}`;
+    })
+    .join(";");
+}
+
+function computeEffectiveDimensions(
+  frame: ReadyPageFrame,
+  uvRect: NormalizedUvRect,
+): PageDimensions {
+  return {
+    width: frame.width * (uvRect.uMax - uvRect.uMin),
+    height: frame.height * (uvRect.vMax - uvRect.vMin),
+  };
 }
 
 function computeCenteredSlotRect(
@@ -274,18 +383,18 @@ function computeHalfScreenSlotRect(
 }
 
 function computeCombinedSpreadRects(
-  leftFrame: ReadyPageFrame,
-  rightFrame: ReadyPageFrame,
+  leftDims: PageDimensions,
+  rightDims: PageDimensions,
   vpWidth: number,
   vpHeight: number,
 ): { readonly left: NdcRect; readonly right: NdcRect } {
   const normWidthL =
-    isPositiveFinite(leftFrame.width) && isPositiveFinite(leftFrame.height)
-      ? leftFrame.width / leftFrame.height
+    isPositiveFinite(leftDims.width) && isPositiveFinite(leftDims.height)
+      ? leftDims.width / leftDims.height
       : 1;
   const normWidthR =
-    isPositiveFinite(rightFrame.width) && isPositiveFinite(rightFrame.height)
-      ? rightFrame.width / rightFrame.height
+    isPositiveFinite(rightDims.width) && isPositiveFinite(rightDims.height)
+      ? rightDims.width / rightDims.height
       : 1;
   const combinedAspect = normWidthL + normWidthR;
   const [totalScaleX, totalScaleY] = computeAspectFitScale(
@@ -316,28 +425,30 @@ function resolveSlotDrawJobs(
   slots: readonly RenderSlotFrame[],
   vpWidth: number,
   vpHeight: number,
+  autoCrop: boolean,
 ): SlotDrawJob[] {
   if (slots.length === 1) {
     const entry = slots[0];
     if (!isReadyFrame(entry.frame)) {
       return [];
     }
+    const uvRect = resolveSlotUvRect(
+      entry.slot,
+      entry.frame.cropMetrics,
+      autoCrop,
+    );
+    const dims = computeEffectiveDimensions(entry.frame, uvRect);
     const rect =
       entry.slot.position === "center"
-        ? computeCenteredSlotRect(
-            entry.frame.width,
-            entry.frame.height,
-            vpWidth,
-            vpHeight,
-          )
+        ? computeCenteredSlotRect(dims.width, dims.height, vpWidth, vpHeight)
         : computeHalfScreenSlotRect(
-            entry.frame.width,
-            entry.frame.height,
+            dims.width,
+            dims.height,
             vpWidth,
             vpHeight,
             entry.slot.position,
           );
-    return [{ slot: entry.slot, frame: entry.frame, rect }];
+    return [{ slot: entry.slot, frame: entry.frame, uvRect, rect }];
   }
 
   const leftEntry = slots.find((item) => item.slot.position === "left");
@@ -347,31 +458,68 @@ function resolveSlotDrawJobs(
     const rightReady = isReadyFrame(rightEntry.frame) ? rightEntry.frame : null;
 
     if (leftReady !== null && rightReady !== null) {
+      const leftUvRect = resolveSlotUvRect(
+        leftEntry.slot,
+        leftReady.cropMetrics,
+        autoCrop,
+      );
+      const rightUvRect = resolveSlotUvRect(
+        rightEntry.slot,
+        rightReady.cropMetrics,
+        autoCrop,
+      );
       const rects = computeCombinedSpreadRects(
-        leftReady,
-        rightReady,
+        computeEffectiveDimensions(leftReady, leftUvRect),
+        computeEffectiveDimensions(rightReady, rightUvRect),
         vpWidth,
         vpHeight,
       );
       return slots.indexOf(leftEntry) <= slots.indexOf(rightEntry)
         ? [
-            { slot: leftEntry.slot, frame: leftReady, rect: rects.left },
-            { slot: rightEntry.slot, frame: rightReady, rect: rects.right },
+            {
+              slot: leftEntry.slot,
+              frame: leftReady,
+              uvRect: leftUvRect,
+              rect: rects.left,
+            },
+            {
+              slot: rightEntry.slot,
+              frame: rightReady,
+              uvRect: rightUvRect,
+              rect: rects.right,
+            },
           ]
         : [
-            { slot: rightEntry.slot, frame: rightReady, rect: rects.right },
-            { slot: leftEntry.slot, frame: leftReady, rect: rects.left },
+            {
+              slot: rightEntry.slot,
+              frame: rightReady,
+              uvRect: rightUvRect,
+              rect: rects.right,
+            },
+            {
+              slot: leftEntry.slot,
+              frame: leftReady,
+              uvRect: leftUvRect,
+              rect: rects.left,
+            },
           ];
     }
 
     if (leftReady !== null) {
+      const leftUvRect = resolveSlotUvRect(
+        leftEntry.slot,
+        leftReady.cropMetrics,
+        autoCrop,
+      );
+      const dims = computeEffectiveDimensions(leftReady, leftUvRect);
       return [
         {
           slot: leftEntry.slot,
           frame: leftReady,
+          uvRect: leftUvRect,
           rect: computeHalfScreenSlotRect(
-            leftReady.width,
-            leftReady.height,
+            dims.width,
+            dims.height,
             vpWidth,
             vpHeight,
             "left",
@@ -381,13 +529,20 @@ function resolveSlotDrawJobs(
     }
 
     if (rightReady !== null) {
+      const rightUvRect = resolveSlotUvRect(
+        rightEntry.slot,
+        rightReady.cropMetrics,
+        autoCrop,
+      );
+      const dims = computeEffectiveDimensions(rightReady, rightUvRect);
       return [
         {
           slot: rightEntry.slot,
           frame: rightReady,
+          uvRect: rightUvRect,
           rect: computeHalfScreenSlotRect(
-            rightReady.width,
-            rightReady.height,
+            dims.width,
+            dims.height,
             vpWidth,
             vpHeight,
             "right",
@@ -404,16 +559,18 @@ function resolveSlotDrawJobs(
     return [];
   }
   const readyFrame = firstReady.frame as ReadyPageFrame;
+  const uvRect = resolveSlotUvRect(
+    firstReady.slot,
+    readyFrame.cropMetrics,
+    autoCrop,
+  );
+  const dims = computeEffectiveDimensions(readyFrame, uvRect);
   return [
     {
       slot: firstReady.slot,
       frame: readyFrame,
-      rect: computeCenteredSlotRect(
-        readyFrame.width,
-        readyFrame.height,
-        vpWidth,
-        vpHeight,
-      ),
+      uvRect,
+      rect: computeCenteredSlotRect(dims.width, dims.height, vpWidth, vpHeight),
     },
   ];
 }
@@ -436,6 +593,7 @@ export class WebGLRendererCore {
   private shaderParams: ShaderCorrectionParams = {
     ...DEFAULT_SHADER_CORRECTION_PARAMS,
   };
+  private autoCrop = false;
 
   constructor(
     gl: WebGL2RenderingContext,
@@ -466,11 +624,15 @@ export class WebGLRendererCore {
   }
 
   getAutoCrop(): boolean {
-    return false;
+    return this.autoCrop;
   }
 
-  setAutoCrop(_enabled: boolean): boolean {
-    return false;
+  setAutoCrop(enabled: boolean): boolean {
+    if (this.autoCrop === enabled) {
+      return false;
+    }
+    this.autoCrop = enabled;
+    return true;
   }
 
   notifyContextLost(): void {
@@ -531,7 +693,12 @@ export class WebGLRendererCore {
       this.viewportWidth > 0 ? this.viewportWidth : this.gl.canvas.width;
     const vpHeight =
       this.viewportHeight > 0 ? this.viewportHeight : this.gl.canvas.height;
-    const drawJobs = resolveSlotDrawJobs(slots, vpWidth, vpHeight);
+    const drawJobs = resolveSlotDrawJobs(
+      slots,
+      vpWidth,
+      vpHeight,
+      this.autoCrop,
+    );
     if (drawJobs.length === 0) {
       return [];
     }
@@ -540,6 +707,7 @@ export class WebGLRendererCore {
       readonly slot: ViewportSlot;
       readonly tiles: readonly TileTexture[];
       readonly rect: NdcRect;
+      readonly uvRect: NormalizedUvRect;
     }> = [];
 
     for (const job of drawJobs) {
@@ -549,6 +717,7 @@ export class WebGLRendererCore {
           slot: job.slot,
           tiles,
           rect: job.rect,
+          uvRect: job.uvRect,
         });
       }
     }
@@ -565,7 +734,12 @@ export class WebGLRendererCore {
 
     const renderedSlots: ViewportSlot[] = [];
     for (const prepared of preparedJobs) {
-      this.drawTilesInRect(this.pipeline, prepared.tiles, prepared.rect);
+      this.drawTilesInRect(
+        this.pipeline,
+        prepared.tiles,
+        prepared.rect,
+        prepared.uvRect,
+      );
       renderedSlots.push(prepared.slot);
     }
 
@@ -647,24 +821,54 @@ export class WebGLRendererCore {
     pipeline: WebGLPipeline,
     tiles: readonly TileTexture[],
     rect: NdcRect,
+    uvRect: NormalizedUvRect,
   ): void {
     const slotWidth = rect.xMax - rect.xMin;
     const slotHeight = rect.yMax - rect.yMin;
+    const uvSpanU = uvRect.uMax - uvRect.uMin;
+    const uvSpanV = uvRect.vMax - uvRect.vMin;
 
     for (const tile of tiles) {
-      const tileXMin = rect.xMin + tile.xFrac * slotWidth;
-      const tileXMax = rect.xMin + (tile.xFrac + tile.wFrac) * slotWidth;
-      const tileYMax = rect.yMax - tile.yFrac * slotHeight;
-      const tileYMin = rect.yMax - (tile.yFrac + tile.hFrac) * slotHeight;
+      const interU0 = Math.max(uvRect.uMin, tile.xFrac);
+      const interU1 = Math.min(uvRect.uMax, tile.xFrac + tile.wFrac);
+      const interV0 = Math.max(uvRect.vMin, tile.yFrac);
+      const interV1 = Math.min(uvRect.vMax, tile.yFrac + tile.hFrac);
+      if (
+        interU1 - interU0 <= UV_INTERSECTION_EPSILON ||
+        interV1 - interV0 <= UV_INTERSECTION_EPSILON
+      ) {
+        continue;
+      }
+
+      const relU0 = (interU0 - uvRect.uMin) / uvSpanU;
+      const relU1 = (interU1 - uvRect.uMin) / uvSpanU;
+      const relV0 = (interV0 - uvRect.vMin) / uvSpanV;
+      const relV1 = (interV1 - uvRect.vMin) / uvSpanV;
+
+      const tileXMin = rect.xMin + relU0 * slotWidth;
+      const tileXMax = rect.xMin + relU1 * slotWidth;
+      const tileYMax = rect.yMax - relV0 * slotHeight;
+      const tileYMin = rect.yMax - relV1 * slotHeight;
 
       const scaleX = (tileXMax - tileXMin) / 2;
       const scaleY = (tileYMax - tileYMin) / 2;
       const offsetX = (tileXMin + tileXMax) / 2;
       const offsetY = (tileYMin + tileYMax) / 2;
 
+      const localU0 = (interU0 - tile.xFrac) / tile.wFrac;
+      const localU1 = (interU1 - tile.xFrac) / tile.wFrac;
+      const localV0 = (interV0 - tile.yFrac) / tile.hFrac;
+      const localV1 = (interV1 - tile.yFrac) / tile.hFrac;
+
       this.gl.bindTexture(this.gl.TEXTURE_2D, tile.texture);
       this.gl.uniform2f(pipeline.scaleLoc, scaleX, scaleY);
       this.gl.uniform2f(pipeline.offsetLoc, offsetX, offsetY);
+      this.gl.uniform2f(
+        pipeline.uvScaleLoc,
+        localU1 - localU0,
+        localV1 - localV0,
+      );
+      this.gl.uniform2f(pipeline.uvOffsetLoc, localU0, localV0);
       this.gl.drawArrays(this.gl.TRIANGLE_STRIP, 0, 4);
     }
   }
@@ -1083,6 +1287,8 @@ export class WebGLRendererCore {
       const texCoordLoc = this.gl.getAttribLocation(program, "a_texCoord");
       const scaleLoc = this.gl.getUniformLocation(program, "u_scale");
       const offsetLoc = this.gl.getUniformLocation(program, "u_offset");
+      const uvScaleLoc = this.gl.getUniformLocation(program, "u_uvScale");
+      const uvOffsetLoc = this.gl.getUniformLocation(program, "u_uvOffset");
       const textureLoc = this.gl.getUniformLocation(program, "u_texture");
       const sharpnessLoc = this.gl.getUniformLocation(program, "u_sharpness");
       const whitePointLoc = this.gl.getUniformLocation(program, "u_whitePoint");
@@ -1093,6 +1299,8 @@ export class WebGLRendererCore {
         texCoordLoc < 0 ||
         scaleLoc === null ||
         offsetLoc === null ||
+        uvScaleLoc === null ||
+        uvOffsetLoc === null ||
         textureLoc === null ||
         sharpnessLoc === null ||
         whitePointLoc === null ||
@@ -1115,6 +1323,8 @@ export class WebGLRendererCore {
         vbo,
         scaleLoc,
         offsetLoc,
+        uvScaleLoc,
+        uvOffsetLoc,
         textureLoc,
         sharpnessLoc,
         whitePointLoc,
