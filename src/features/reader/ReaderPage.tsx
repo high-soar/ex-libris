@@ -73,6 +73,7 @@ import {
 import {
   DEFAULT_READER_SETTINGS,
   type ReaderSettingsSource,
+  type ResolvedReaderSettings,
   isDefaultReaderSettings,
   normalizeReaderSettings,
   resolveEffectiveReaderSettings,
@@ -466,6 +467,49 @@ type ReaderSettingField =
   | "splitSpreadPages"
   | "autoCrop"
   | "shader";
+
+function resolveSourceReaderSettings(
+  activeSource: ActiveReaderSource,
+  defaultSettings: ReaderSettings | null,
+): ResolvedReaderSettings {
+  return resolveEffectiveReaderSettings(
+    activeSource.kind === "gdrive"
+      ? {
+          isLocal: false,
+          seriesPresetJson: activeSource.seriesPresetJson,
+          defaultSettings,
+        }
+      : {
+          isLocal: true,
+          seriesPresetJson: null,
+          defaultSettings,
+        },
+  );
+}
+
+function mergeModifiedReaderSettings(
+  resolvedSettings: ReaderSettings,
+  currentSettings: ReaderSettings,
+  modifiedFields: ReadonlySet<ReaderSettingField>,
+): ReaderSettings {
+  return {
+    readingDirection: modifiedFields.has("readingDirection")
+      ? currentSettings.readingDirection
+      : resolvedSettings.readingDirection,
+    spreadMode: modifiedFields.has("spreadMode")
+      ? currentSettings.spreadMode
+      : resolvedSettings.spreadMode,
+    splitSpreadPages: modifiedFields.has("splitSpreadPages")
+      ? currentSettings.splitSpreadPages
+      : resolvedSettings.splitSpreadPages,
+    autoCrop: modifiedFields.has("autoCrop")
+      ? currentSettings.autoCrop
+      : resolvedSettings.autoCrop,
+    shader: modifiedFields.has("shader")
+      ? currentSettings.shader
+      : resolvedSettings.shader,
+  };
+}
 
 async function readDefaultSettingsSafely(
   repo: ReaderSettingsRepository,
@@ -1815,36 +1859,26 @@ export function ReaderPage({
       const isCurrentAttempt = () =>
         isCurrentRuntime() && epochRef.current === openEpoch;
 
-      const mergeModifiedSettings = (
-        targetSettings: ReaderSettings,
-      ): ReaderSettings => {
-        const modified = modifiedFieldsRef.current;
-        return {
-          readingDirection: modified.has("readingDirection")
-            ? readingDirectionRef.current
-            : targetSettings.readingDirection,
-          spreadMode: modified.has("spreadMode")
-            ? spreadModeRef.current
-            : targetSettings.spreadMode,
-          splitSpreadPages: modified.has("splitSpreadPages")
-            ? splitSpreadPagesRef.current
-            : targetSettings.splitSpreadPages,
-          autoCrop: modified.has("autoCrop")
-            ? autoCropRef.current
-            : targetSettings.autoCrop,
-          shader: modified.has("shader")
-            ? shaderParamsRef.current
-            : targetSettings.shader,
-        };
+      const applyResolvedSourceSettings = (
+        resolved: ResolvedReaderSettings,
+        resyncOnDirectionOrSplitChange: boolean,
+      ) => {
+        hasSeriesPresetRef.current = resolved.hasSeriesPreset;
+        setHasSeriesPreset(resolved.hasSeriesPreset);
+        setSettingsSource(resolved.source);
+        applySessionReaderSettings(
+          mergeModifiedReaderSettings(
+            resolved.settings,
+            buildCurrentReaderSettings(),
+            modifiedFieldsRef.current,
+          ),
+          resyncOnDirectionOrSplitChange,
+        );
       };
 
       const immediateSeriesResolution =
         activeSource.kind === "gdrive"
-          ? resolveEffectiveReaderSettings({
-              isLocal: false,
-              seriesPresetJson: activeSource.seriesPresetJson,
-              defaultSettings: null,
-            })
+          ? resolveSourceReaderSettings(activeSource, null)
           : null;
       const immediateSeriesPreset =
         immediateSeriesResolution?.hasSeriesPreset === true
@@ -1852,13 +1886,7 @@ export function ReaderPage({
           : null;
 
       if (immediateSeriesPreset !== null && !hasManualPresetActionRef.current) {
-        hasSeriesPresetRef.current = true;
-        setHasSeriesPreset(true);
-        setSettingsSource(immediateSeriesPreset.source);
-        applySessionReaderSettings(
-          mergeModifiedSettings(immediateSeriesPreset.settings),
-          false,
-        );
+        applyResolvedSourceSettings(immediateSeriesPreset, false);
       }
 
       const defaultSettingsPromise =
@@ -1875,24 +1903,8 @@ export function ReaderPage({
         ) {
           return;
         }
-        const resolved = resolveEffectiveReaderSettings(
-          activeSource.kind === "gdrive"
-            ? {
-                isLocal: false,
-                seriesPresetJson: activeSource.seriesPresetJson,
-                defaultSettings,
-              }
-            : {
-                isLocal: true,
-                seriesPresetJson: null,
-                defaultSettings,
-              },
-        );
-        hasSeriesPresetRef.current = resolved.hasSeriesPreset;
-        setHasSeriesPreset(resolved.hasSeriesPreset);
-        setSettingsSource(resolved.source);
-        applySessionReaderSettings(
-          mergeModifiedSettings(resolved.settings),
+        applyResolvedSourceSettings(
+          resolveSourceReaderSettings(activeSource, defaultSettings),
           true,
         );
       })();
@@ -2134,6 +2146,7 @@ export function ReaderPage({
     initialSnapshot,
     applyOpenedArchiveAnchor,
     applySessionReaderSettings,
+    buildCurrentReaderSettings,
     clearSheetFeedback,
     createCoordinatorSession,
     zipIndexCacheRepo,
