@@ -3,6 +3,8 @@ import {
   normalizeSeriesTitleKey,
 } from "../../providers/filename/textNormalization";
 import type { MergedMetadataCandidate } from "../../providers/metadata/types";
+import { serializeReaderSettingsV2 } from "../../shared/reader/readerSettings";
+import type { ReaderSettings } from "../../webgl/types";
 import { ExLibrisDatabase, db } from "../db";
 import type {
   PublicationStatus,
@@ -77,6 +79,10 @@ export interface SeriesRepository {
   setRepresentativeVolumeId(
     seriesId: string,
     representativeVolumeId: string | null,
+  ): Promise<SeriesRecord | null>;
+  setReaderPreset(
+    seriesId: string,
+    preset: ReaderSettings | null,
   ): Promise<SeriesRecord | null>;
   resetNotFoundMetadataToPending(
     eligibleSeriesIds: ReadonlySet<string>,
@@ -724,6 +730,44 @@ export class DexieSeriesRepository implements SeriesRepository {
         const updated: SeriesRecord = {
           ...existing,
           representativeVolumeId: normalizedRepId,
+          updatedAt: this.now(),
+        };
+        await this.database.series.put(updated);
+        return updated;
+      });
+    });
+  }
+
+  setReaderPreset(
+    seriesId: string,
+    preset: ReaderSettings | null,
+  ): Promise<SeriesRecord | null> {
+    return this.enqueue(async () => {
+      const normalizedId = seriesId.trim();
+      if (normalizedId.length === 0) {
+        return null;
+      }
+
+      return this.database.transaction("rw", this.database.series, async () => {
+        const existing = await this.findActiveMutableSeries(normalizedId);
+        if (existing === null) {
+          return null;
+        }
+        if (preset === null) {
+          if (existing.readerPresetJson === null) {
+            return existing;
+          }
+          const updated: SeriesRecord = {
+            ...existing,
+            readerPresetJson: null,
+            updatedAt: this.now(),
+          };
+          await this.database.series.put(updated);
+          return updated;
+        }
+        const updated: SeriesRecord = {
+          ...existing,
+          readerPresetJson: serializeReaderSettingsV2(preset),
           updatedAt: this.now(),
         };
         await this.database.series.put(updated);

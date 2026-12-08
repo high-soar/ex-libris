@@ -15,10 +15,15 @@ describe("DecodeWorkerPool", () => {
   });
 
   it("逐次リクエストを2つのWorkerへラウンドロビンでディスパッチすること", async () => {
+    const sampleCropMetrics = {
+      outer: { left: 0.05, right: 0.05, top: 0.04, bottom: 0.04 },
+      darkOnly: { left: 0.01, right: 0.01, top: 0, bottom: 0 },
+    };
     const spy0 = vi.fn(async () => ({
       bitmap: createFakeBitmap(0),
       width: 100,
       height: 200,
+      cropMetrics: sampleCropMetrics,
     }));
     const spy1 = vi.fn(async () => ({
       bitmap: createFakeBitmap(1),
@@ -32,10 +37,12 @@ describe("DecodeWorkerPool", () => {
     ]);
 
     const slice = new Uint8Array([1, 2, 3]);
-    await pool.decodePageSlice(slice, 0);
-    await pool.decodePageSlice(slice, 8, 4096);
+    const res0 = await pool.decodePageSlice(slice, 0);
+    const res1 = await pool.decodePageSlice(slice, 8, 4096);
     await pool.decodePageSlice(slice, 0);
 
+    expect(res0.cropMetrics).toEqual(sampleCropMetrics);
+    expect(res1.cropMetrics).toBeUndefined();
     expect(spy0).toHaveBeenCalledTimes(2);
     expect(spy1).toHaveBeenCalledTimes(1);
     expect(spy0).toHaveBeenCalledWith(slice, 0);

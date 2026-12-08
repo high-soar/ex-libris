@@ -428,6 +428,9 @@ export class CoordinatorCore implements CoordinatorWorkerApi {
         width: decoded.width,
         height: decoded.height,
         bitmap: decoded.bitmap,
+        ...(decoded.cropMetrics !== undefined
+          ? { cropMetrics: decoded.cropMetrics }
+          : {}),
       };
     } catch (error) {
       if (isAbortError(error) || signal.aborted) {

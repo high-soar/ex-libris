@@ -150,4 +150,133 @@ describe("DecodeWorkerCore", () => {
     });
     expect(decodeSpy).not.toHaveBeenCalled();
   });
+
+  it("createOffscreenCanvasで長辺256px以下へ縮小解析してcropMetricsを返し、未対応・nullコンテキスト・非正寸法・例外時は失敗せずundefinedへ安全フォールバックすること (AC-ENG-08, AC-ENG-17)", async () => {
+    const rawImage = new Uint8Array([1, 2, 3, 4]);
+    const makeSpreadRgba = (w: number, h: number) => {
+      const data = new Uint8ClampedArray(w * h * 4).fill(255);
+      for (let y = 10; y < h - 10; y += 1) {
+        for (let x = 20; x < w - 20; x += 1) {
+          const offset = (y * w + x) * 4;
+          data[offset] = 90;
+          data[offset + 1] = 100;
+          data[offset + 2] = 110;
+          data[offset + 3] = 255;
+        }
+      }
+      return data;
+    };
+
+    // 1. 注入 createOffscreenCanvas で長辺 256px に縮小描画し cropMetrics 算出
+    const landscapeBitmap = createFakeBitmap(2000, 1000);
+    const drawImageSpy = vi.fn();
+    const getImageDataSpy = vi.fn(
+      (_sx: number, _sy: number, sw: number, sh: number) => ({
+        data: makeSpreadRgba(sw, sh),
+      }),
+    );
+    const createCanvasSpy = vi.fn(() => ({
+      getContext: vi.fn(() => ({
+        drawImage: drawImageSpy,
+        getImageData: getImageDataSpy,
+      })),
+    }));
+    const coreWithCanvas = new DecodeWorkerCore({
+      createImageBitmap: vi.fn(async () => landscapeBitmap),
+      createOffscreenCanvas: createCanvasSpy,
+    });
+
+    const spreadResult = await coreWithCanvas.decodePageSlice(rawImage, 0);
+    expect(createCanvasSpy).toHaveBeenCalledWith(256, 128);
+    expect(drawImageSpy).toHaveBeenCalledWith(landscapeBitmap, 0, 0, 256, 128);
+    expect(getImageDataSpy).toHaveBeenCalledWith(0, 0, 256, 128);
+    expect(spreadResult.cropMetrics).toBeDefined();
+    expect(spreadResult.cropMetrics!.outer.left).toBeCloseTo(
+      20 / 256 - 0.005,
+      6,
+    );
+    expect(spreadResult.cropMetrics!.leftHalfOuter).toBeDefined();
+    expect(spreadResult.cropMetrics!.rightHalfOuter).toBeDefined();
+
+    // 2. 長辺 <= 256px の画像は拡大せず原寸のまま解析すること
+    const smallBitmap = createFakeBitmap(160, 240);
+    const smallCanvasSpy = vi.fn(() => ({
+      getContext: vi.fn(() => ({
+        drawImage: vi.fn(),
+        getImageData: vi.fn(
+          (_sx: number, _sy: number, sw: number, sh: number) => ({
+            data: makeSpreadRgba(sw, sh),
+          }),
+        ),
+      })),
+    }));
+    const smallCore = new DecodeWorkerCore({
+      createImageBitmap: vi.fn(async () => smallBitmap),
+      createOffscreenCanvas: smallCanvasSpy,
+    });
+    const smallResult = await smallCore.decodePageSlice(rawImage, 0);
+    expect(smallCanvasSpy).toHaveBeenCalledWith(160, 240);
+    expect(smallResult.cropMetrics?.leftHalfOuter).toBeUndefined();
+
+    // 3. globalThis.OffscreenCanvas 既定経路
+    class MockGlobalOffscreenCanvas {
+      readonly width: number;
+      readonly height: number;
+      constructor(width: number, height: number) {
+        this.width = width;
+        this.height = height;
+      }
+      getContext() {
+        return {
+          drawImage: vi.fn(),
+          getImageData: vi.fn(
+            (_sx: number, _sy: number, sw: number, sh: number) => ({
+              data: makeSpreadRgba(sw, sh),
+            }),
+          ),
+        };
+      }
+    }
+    vi.stubGlobal("OffscreenCanvas", MockGlobalOffscreenCanvas);
+    const defaultCanvasCore = new DecodeWorkerCore({
+      createImageBitmap: vi.fn(async () => createFakeBitmap(512, 1024)),
+    });
+    const defaultRes = await defaultCanvasCore.decodePageSlice(rawImage, 0);
+    expect(defaultRes.cropMetrics).toBeDefined();
+
+    // 4. createOffscreenCanvas === null / getContext("2d") === null / 非正寸法 / 例外時はデコード成功のまま cropMetrics: undefined
+    const nullCanvasCore = new DecodeWorkerCore({
+      createImageBitmap: vi.fn(async () => createFakeBitmap(800, 1200)),
+      createOffscreenCanvas: null,
+    });
+    expect(
+      (await nullCanvasCore.decodePageSlice(rawImage, 0)).cropMetrics,
+    ).toBeUndefined();
+
+    const nullCtxCore = new DecodeWorkerCore({
+      createImageBitmap: vi.fn(async () => createFakeBitmap(800, 1200)),
+      createOffscreenCanvas: () => ({ getContext: () => null }),
+    });
+    expect(
+      (await nullCtxCore.decodePageSlice(rawImage, 0)).cropMetrics,
+    ).toBeUndefined();
+
+    const zeroDimCore = new DecodeWorkerCore({
+      createImageBitmap: vi.fn(async () => createFakeBitmap(0, 1200)),
+      createOffscreenCanvas: createCanvasSpy,
+    });
+    const zeroDimResult = await zeroDimCore.decodePageSlice(rawImage, 0);
+    expect(zeroDimResult.width).toBe(0);
+    expect(zeroDimResult.cropMetrics).toBeUndefined();
+
+    const throwingCore = new DecodeWorkerCore({
+      createImageBitmap: vi.fn(async () => createFakeBitmap(800, 1200)),
+      createOffscreenCanvas: () => {
+        throw new Error("OffscreenCanvas failed");
+      },
+    });
+    const throwingResult = await throwingCore.decodePageSlice(rawImage, 0);
+    expect(throwingResult.width).toBe(800);
+    expect(throwingResult.cropMetrics).toBeUndefined();
+  });
 });

@@ -94,10 +94,20 @@ describe("CoordinatorCore", () => {
     const bitmap0 = createFakeBitmap(1000, 1400);
     const bitmap1 = createFakeBitmap(1000, 1400);
 
+    const page0CropMetrics = {
+      outer: { left: 0.05, right: 0.05, top: 0.02, bottom: 0.02 },
+      darkOnly: { left: 0.01, right: 0, top: 0, bottom: 0 },
+    };
+
     const decodePool: DecodeWorkerApi = {
       decodePageSlice: vi
         .fn()
-        .mockResolvedValueOnce({ bitmap: bitmap0, width: 1000, height: 1400 })
+        .mockResolvedValueOnce({
+          bitmap: bitmap0,
+          width: 1000,
+          height: 1400,
+          cropMetrics: page0CropMetrics,
+        })
         .mockResolvedValueOnce({ bitmap: bitmap1, width: 1000, height: 1400 }),
     };
 
@@ -124,6 +134,7 @@ describe("CoordinatorCore", () => {
         width: 1000,
         height: 1400,
         bitmap: bitmap0,
+        cropMetrics: page0CropMetrics,
       },
       {
         status: "ready",
@@ -134,6 +145,7 @@ describe("CoordinatorCore", () => {
         bitmap: bitmap1,
       },
     ]);
+    expect("cropMetrics" in frames[1]!).toBe(false);
   });
 
   it("cachedEntries指定時はfromIndexCache=trueを返しDIファクトリとupdateAccessTokenが連携すること", async () => {

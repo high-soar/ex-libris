@@ -1279,4 +1279,83 @@ describe("DexieSeriesRepository", () => {
       updatedAt: 23_000,
     });
   });
+
+  it("setReaderPresetはアクティブ行のみ対象とし、v2正規化JSON保存およびnull解除のupdatedAt境界を厳守すること (AC-RD-25, AC-SD-21)", async () => {
+    let clock = 30_000;
+    const repo = new DexieSeriesRepository(db, { now: () => clock });
+
+    await db.series.bulkPut([
+      createValidSeries({
+        id: "s-active",
+        title: "プリセット作品",
+        readerPresetJson: null,
+        updatedAt: 10_000,
+      }),
+      createValidSeries({
+        id: "s-deleted",
+        title: "削除済み",
+        deletedAt: 5_000,
+        updatedAt: 5_000,
+      }),
+      createValidSeries({
+        id: "s-corrupt",
+        title: "   ",
+        updatedAt: 4_000,
+      }),
+    ]);
+
+    // 空 ID・未存在・論理削除・破損は null
+    expect(await repo.setReaderPreset("   ", null)).toBeNull();
+    expect(await repo.setReaderPreset("missing", null)).toBeNull();
+    expect(await repo.setReaderPreset("s-deleted", null)).toBeNull();
+    expect(await repo.setReaderPreset("s-corrupt", null)).toBeNull();
+    expect(await db.series.get("s-corrupt")).toBeUndefined();
+
+    // 既に readerPresetJson === null の状態へ null 指定しても updatedAt を変更しない
+    const unchangedNull = await repo.setReaderPreset(" s-active ", null);
+    expect(unchangedNull).toMatchObject({
+      id: "s-active",
+      readerPresetJson: null,
+      updatedAt: 10_000,
+    });
+
+    // 非 null 設定時は v2 JSON 保存 + updatedAt 更新
+    clock = 31_000;
+    const presetUpdated = await repo.setReaderPreset(" s-active ", {
+      readingDirection: "ltr",
+      spreadMode: "single",
+      splitSpreadPages: true,
+      autoCrop: true,
+      shader: {
+        sharpness: 0.354,
+        whitePoint: 0.92,
+        blackPoint: 0.04,
+        gamma: 0.85,
+      },
+    });
+    expect(presetUpdated).not.toBeNull();
+    expect(presetUpdated!.updatedAt).toBe(31_000);
+    expect(JSON.parse(presetUpdated!.readerPresetJson!)).toEqual({
+      version: 2,
+      readingDirection: "ltr",
+      spreadMode: "single",
+      splitSpreadPages: true,
+      autoCrop: true,
+      shader: {
+        sharpness: 0.35,
+        whitePoint: 0.92,
+        blackPoint: 0.04,
+        gamma: 0.85,
+      },
+    });
+
+    // 非 null -> null 解除時は readerPresetJson: null + updatedAt 更新
+    clock = 32_000;
+    const cleared = await repo.setReaderPreset("s-active", null);
+    expect(cleared).toMatchObject({
+      id: "s-active",
+      readerPresetJson: null,
+      updatedAt: 32_000,
+    });
+  });
 });

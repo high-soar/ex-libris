@@ -461,12 +461,34 @@ describe("ServiceProvider", () => {
       clearLocal: vi.fn(async () => {}),
     };
     const customSettingsRepo1: ReaderSettingsRepository = {
+      getDefaultSettings: vi.fn(async () => ({
+        readingDirection: "rtl" as const,
+        spreadMode: "auto" as const,
+        splitSpreadPages: false,
+        autoCrop: false,
+        shader: { ...DEFAULT_SHADER_CORRECTION_PARAMS },
+      })),
+      saveDefaultSettings: vi.fn(async (settings) => ({
+        ...settings,
+        shader: { ...settings.shader },
+      })),
       getShaderDefaults: vi.fn(async () => ({
         ...DEFAULT_SHADER_CORRECTION_PARAMS,
       })),
       saveShaderDefaults: vi.fn(async (params) => ({ ...params })),
     };
     const customSettingsRepo2: ReaderSettingsRepository = {
+      getDefaultSettings: vi.fn(async () => ({
+        readingDirection: "rtl" as const,
+        spreadMode: "auto" as const,
+        splitSpreadPages: false,
+        autoCrop: false,
+        shader: { ...DEFAULT_SHADER_CORRECTION_PARAMS },
+      })),
+      saveDefaultSettings: vi.fn(async (settings) => ({
+        ...settings,
+        shader: { ...settings.shader },
+      })),
       getShaderDefaults: vi.fn(async () => ({
         ...DEFAULT_SHADER_CORRECTION_PARAMS,
       })),
@@ -523,6 +545,7 @@ describe("ServiceProvider", () => {
       updateManualMetadata: vi.fn(async () => null),
       setMetadataLocked: vi.fn(async () => null),
       setRepresentativeVolumeId: vi.fn(async () => null),
+      setReaderPreset: vi.fn(async () => null),
       resetNotFoundMetadataToPending: vi.fn(async () => 0),
     };
     const customSeriesRepo2: SeriesRepository = {

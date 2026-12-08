@@ -1,75 +1,95 @@
 import {
-  DEFAULT_SHADER_CORRECTION_PARAMS,
-  normalizeShaderCorrectionParams,
-} from "../../webgl/shaderParams";
-import type { ShaderCorrectionParams } from "../../webgl/types";
+  DEFAULT_READER_SETTINGS,
+  normalizeReaderSettings,
+  parseStoredReaderSettingsJson,
+  serializeReaderSettingsV2,
+} from "../../shared/reader/readerSettings";
+import { normalizeShaderCorrectionParams } from "../../webgl/shaderParams";
+import type { ReaderSettings, ShaderCorrectionParams } from "../../webgl/types";
 import { ExLibrisDatabase, db } from "../db";
 
 export const DEFAULT_READER_SETTINGS_META_KEY = "defaultReaderSettingsJson";
 
 export interface ReaderSettingsRepository {
+  getDefaultSettings(): Promise<ReaderSettings>;
+  saveDefaultSettings(settings: ReaderSettings): Promise<ReaderSettings>;
   getShaderDefaults(): Promise<ShaderCorrectionParams>;
   saveShaderDefaults(
     params: ShaderCorrectionParams,
   ): Promise<ShaderCorrectionParams>;
 }
 
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 export class DexieReaderSettingsRepository implements ReaderSettingsRepository {
   private readonly database: ExLibrisDatabase;
+  private queue: Promise<void> = Promise.resolve();
 
   constructor(database: ExLibrisDatabase = db) {
     this.database = database;
   }
 
-  private async deleteCorruptedAndFallback(): Promise<ShaderCorrectionParams> {
-    await this.database.syncMeta.delete(DEFAULT_READER_SETTINGS_META_KEY);
-    return { ...DEFAULT_SHADER_CORRECTION_PARAMS };
+  private enqueue<T>(operation: () => Promise<T>): Promise<T> {
+    const run = this.queue.then(operation);
+    this.queue = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
   }
 
-  async getShaderDefaults(): Promise<ShaderCorrectionParams> {
+  private async readStoredSettingsOrFallback(): Promise<ReaderSettings> {
     const record = await this.database.syncMeta.get(
       DEFAULT_READER_SETTINGS_META_KEY,
     );
     if (!record) {
-      return { ...DEFAULT_SHADER_CORRECTION_PARAMS };
+      return normalizeReaderSettings(DEFAULT_READER_SETTINGS);
     }
 
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(record.value);
-    } catch {
-      return this.deleteCorruptedAndFallback();
+    const parsed = parseStoredReaderSettingsJson(record.value);
+    if (parsed === null) {
+      await this.database.syncMeta.delete(DEFAULT_READER_SETTINGS_META_KEY);
+      return normalizeReaderSettings(DEFAULT_READER_SETTINGS);
     }
 
-    if (!isPlainObject(parsed)) {
-      return this.deleteCorruptedAndFallback();
-    }
-
-    if (Object.prototype.hasOwnProperty.call(parsed, "shader")) {
-      if (!isPlainObject(parsed.shader)) {
-        return this.deleteCorruptedAndFallback();
-      }
-      return normalizeShaderCorrectionParams(parsed.shader);
-    }
-
-    return normalizeShaderCorrectionParams(parsed);
+    return parsed;
   }
 
-  async saveShaderDefaults(
-    params: ShaderCorrectionParams,
-  ): Promise<ShaderCorrectionParams> {
-    const normalized = normalizeShaderCorrectionParams(params);
+  private async writeSettings(
+    settings: ReaderSettings,
+  ): Promise<ReaderSettings> {
+    const normalized = normalizeReaderSettings(settings);
     await this.database.syncMeta.put({
       key: DEFAULT_READER_SETTINGS_META_KEY,
-      value: JSON.stringify({
-        version: 1,
-        shader: normalized,
-      }),
+      value: serializeReaderSettingsV2(normalized),
     });
     return normalized;
+  }
+
+  getDefaultSettings(): Promise<ReaderSettings> {
+    return this.enqueue(() => this.readStoredSettingsOrFallback());
+  }
+
+  saveDefaultSettings(settings: ReaderSettings): Promise<ReaderSettings> {
+    return this.enqueue(() => this.writeSettings(settings));
+  }
+
+  getShaderDefaults(): Promise<ShaderCorrectionParams> {
+    return this.enqueue(async () => {
+      const settings = await this.readStoredSettingsOrFallback();
+      return { ...settings.shader };
+    });
+  }
+
+  saveShaderDefaults(
+    params: ShaderCorrectionParams,
+  ): Promise<ShaderCorrectionParams> {
+    return this.enqueue(async () => {
+      const normalizedShader = normalizeShaderCorrectionParams(params);
+      const current = await this.readStoredSettingsOrFallback();
+      await this.writeSettings({
+        ...current,
+        shader: normalizedShader,
+      });
+      return normalizedShader;
+    });
   }
 }

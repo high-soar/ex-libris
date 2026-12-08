@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { diagnosticLogger } from "../diagnostics/diagnosticLogger";
-import { WebGLRendererCore } from "./WebGLRendererCore";
+import {
+  WebGLRendererCore,
+  formatRenderedUvRectsAttribute,
+} from "./WebGLRendererCore";
 import type { ReadyPageFrame } from "./l1PageCache";
 import {
   formatShaderParamsAttribute,
@@ -23,6 +26,7 @@ export interface ReaderCanvasHandle {
 export interface ReaderCanvasProps {
   readonly slots: readonly RenderSlotFrame[];
   readonly shaderParams?: ShaderCorrectionParams;
+  readonly autoCrop?: boolean;
   readonly onRendererReady?: (handle: ReaderCanvasHandle | null) => void;
   readonly onFatalError?: (code: WebGLFatalErrorCode, message: string) => void;
   readonly getWebGL2Context?: (
@@ -34,6 +38,7 @@ interface RenderedState {
   readonly page: string;
   readonly pages: string;
   readonly slots: string;
+  readonly uvRects: string;
   readonly epoch: string;
 }
 
@@ -41,6 +46,7 @@ const EMPTY_RENDERED: RenderedState = {
   page: "",
   pages: "",
   slots: "",
+  uvRects: "",
   epoch: "",
 };
 const DEFAULT_INIT_ERROR_MESSAGE = "WebGL2 描画の初期化に失敗しました";
@@ -95,6 +101,7 @@ function isReadySlotFrame(
 function buildRenderedState(
   renderedSlots: readonly ViewportSlot[],
   sourceSlots: readonly RenderSlotFrame[],
+  autoCrop: boolean,
 ): RenderedState {
   const uniqueSortedPages = Array.from(
     new Set(renderedSlots.map((slot) => slot.pageIndex)),
@@ -116,6 +123,11 @@ function buildRenderedState(
     slots: renderedSlots
       .map((slot) => `${slot.position}:${slot.pageIndex}`)
       .join(","),
+    uvRects: formatRenderedUvRectsAttribute(
+      renderedSlots,
+      sourceSlots,
+      autoCrop,
+    ),
     epoch: String(Math.max(...renderedEpochs)),
   };
 }
@@ -134,6 +146,7 @@ function useNormalizedShaderParams(
 export function ReaderCanvas({
   slots,
   shaderParams,
+  autoCrop = false,
   onRendererReady,
   onFatalError,
   getWebGL2Context,
@@ -146,6 +159,8 @@ export function ReaderCanvas({
   const normalizedShaderParams = useNormalizedShaderParams(shaderParams);
   const shaderParamsRef = useRef(normalizedShaderParams);
   shaderParamsRef.current = normalizedShaderParams;
+  const autoCropRef = useRef(autoCrop);
+  autoCropRef.current = autoCrop;
 
   const slotsRef = useRef(slots);
   slotsRef.current = slots;
@@ -174,8 +189,12 @@ export function ReaderCanvas({
         return;
       }
 
-      const nextState = buildRenderedState(renderedSlots, nextSlots);
-      const nextKey = `${nextState.page}|${nextState.pages}|${nextState.slots}|${nextState.epoch}`;
+      const nextState = buildRenderedState(
+        renderedSlots,
+        nextSlots,
+        renderer.getAutoCrop(),
+      );
+      const nextKey = `${nextState.page}|${nextState.pages}|${nextState.slots}|${nextState.uvRects}|${nextState.epoch}`;
       if (lastRenderedKeyRef.current !== nextKey) {
         lastRenderedKeyRef.current = nextKey;
         setRendered(nextState);
@@ -234,6 +253,7 @@ export function ReaderCanvas({
     }
 
     renderer.setShaderParams(shaderParamsRef.current);
+    renderer.setAutoCrop(autoCropRef.current);
     rendererRef.current = renderer;
     isContextLostRef.current = false;
 
@@ -339,10 +359,11 @@ export function ReaderCanvas({
       return;
     }
     renderer.setShaderParams(normalizedShaderParams);
+    renderer.setAutoCrop(autoCrop);
     if (!isContextLostRef.current) {
       applySlots(renderer, slots);
     }
-  }, [applySlots, normalizedShaderParams, slots]);
+  }, [applySlots, autoCrop, normalizedShaderParams, slots]);
 
   return (
     <canvas
@@ -350,9 +371,11 @@ export function ReaderCanvas({
       data-testid="reader-canvas"
       data-webgl-status={status}
       data-shader-params={formatShaderParamsAttribute(normalizedShaderParams)}
+      data-auto-crop={String(autoCrop)}
       data-rendered-page={rendered.page}
       data-rendered-pages={rendered.pages}
       data-rendered-slots={rendered.slots}
+      data-rendered-uv-rects={rendered.uvRects}
       data-rendered-epoch={rendered.epoch}
       className="block h-full w-full bg-black"
     />

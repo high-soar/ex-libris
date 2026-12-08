@@ -1737,7 +1737,11 @@ test.describe("SCN-02: ローカルZIP/CBZストリーミングリーダー結�
       .poll(async () => readSyncMetaValue(page, "defaultReaderSettingsJson"))
       .toBe(
         JSON.stringify({
-          version: 1,
+          version: 2,
+          readingDirection: "rtl",
+          spreadMode: "auto",
+          splitSpreadPages: false,
+          autoCrop: false,
           shader: {
             sharpness: 0.5,
             whitePoint: 0.85,

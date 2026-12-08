@@ -12,6 +12,10 @@ export interface EngineBudgets {
   readonly COVER_AUTO_SPREAD_ASPECT_RATIO: number;
   readonly COVER_RATE_LIMIT_MAX_RETRIES: number;
   readonly COVER_RATE_LIMIT_BASE_BACKOFF_MS: number;
+  readonly SPLIT_SPREAD_ASPECT_RATIO: number;
+  readonly AUTO_CROP_MAX_ANALYSIS_EDGE_PX: number;
+  readonly AUTO_CROP_MAX_EDGE_RATIO: number;
+  readonly AUTO_CROP_SAFETY_PADDING: number;
 }
 
 export const ENGINE_BUDGETS = {
@@ -28,4 +32,8 @@ export const ENGINE_BUDGETS = {
   COVER_AUTO_SPREAD_ASPECT_RATIO: 1.2,
   COVER_RATE_LIMIT_MAX_RETRIES: 3,
   COVER_RATE_LIMIT_BASE_BACKOFF_MS: 1_000,
+  SPLIT_SPREAD_ASPECT_RATIO: 1.2,
+  AUTO_CROP_MAX_ANALYSIS_EDGE_PX: 256,
+  AUTO_CROP_MAX_EDGE_RATIO: 0.15,
+  AUTO_CROP_SAFETY_PADDING: 0.005,
 } as const satisfies EngineBudgets;

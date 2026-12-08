@@ -1,12 +1,14 @@
 import type { Meta, StoryObj } from "@storybook/react";
 import { useEffect, useRef, useState } from "react";
-import type { DecodedPageFrame } from "../engine/types";
+import type { DecodedPageFrame, PageCropMetrics } from "../engine/types";
 import { ReaderCanvas, type ReaderCanvasProps } from "./ReaderCanvas";
-import type { RenderSlotFrame, SlotPosition } from "./types";
+import type { CropHalfSide, RenderSlotFrame, SlotPosition } from "./types";
 
 interface StorySlotSpec {
   readonly pageIndex: number;
   readonly position: SlotPosition;
+  readonly cropHalf?: CropHalfSide;
+  readonly cropMetrics?: PageCropMetrics;
   readonly width: number;
   readonly height: number;
   readonly epoch: number;
@@ -30,16 +32,72 @@ async function createRealStoryBitmap(
   canvas.height = spec.height;
   const ctx = canvas.getContext("2d");
   if (ctx !== null) {
-    ctx.fillStyle = "#1e293b";
-    ctx.fillRect(0, 0, spec.width, spec.height);
-    ctx.strokeStyle = spec.accentColor;
-    ctx.lineWidth = 16;
-    ctx.strokeRect(24, 24, spec.width - 48, spec.height - 48);
-    ctx.fillStyle = "#f8fafc";
-    ctx.font = `bold ${Math.max(24, Math.floor(spec.width * 0.12))}px sans-serif`;
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    ctx.fillText(spec.label, spec.width / 2, spec.height / 2);
+    if (spec.cropHalf !== undefined && spec.cropHalf !== "full") {
+      const halfWidth = spec.width / 2;
+      ctx.fillStyle = "#0f172a";
+      ctx.fillRect(0, 0, halfWidth, spec.height);
+      ctx.strokeStyle = "#475569";
+      ctx.lineWidth = 12;
+      ctx.strokeRect(20, 20, halfWidth - 40, spec.height - 40);
+      ctx.fillStyle = "#94a3b8";
+      ctx.font = `bold ${Math.max(24, Math.floor(halfWidth * 0.14))}px sans-serif`;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText("LEFT 2/2", halfWidth / 2, spec.height / 2);
+
+      ctx.fillStyle = "#1e293b";
+      ctx.fillRect(halfWidth, 0, halfWidth, spec.height);
+      ctx.strokeStyle = spec.accentColor;
+      ctx.lineWidth = 16;
+      ctx.strokeRect(halfWidth + 20, 20, halfWidth - 40, spec.height - 40);
+      ctx.fillStyle = "#f8fafc";
+      ctx.fillText(spec.label, halfWidth + halfWidth / 2, spec.height / 2);
+    } else if (spec.cropMetrics !== undefined) {
+      const darkX = Math.round(spec.width * spec.cropMetrics.darkOnly.left);
+      const darkY = Math.round(spec.height * spec.cropMetrics.darkOnly.top);
+      const outerX = Math.round(spec.width * spec.cropMetrics.outer.left);
+      const outerY = Math.round(spec.height * spec.cropMetrics.outer.top);
+      ctx.fillStyle = "#09090b";
+      ctx.fillRect(0, 0, spec.width, spec.height);
+      ctx.fillStyle = "#f8fafc";
+      ctx.fillRect(
+        darkX,
+        darkY,
+        spec.width - darkX * 2,
+        spec.height - darkY * 2,
+      );
+      ctx.fillStyle = "#1e293b";
+      ctx.fillRect(
+        outerX,
+        outerY,
+        spec.width - outerX * 2,
+        spec.height - outerY * 2,
+      );
+      ctx.strokeStyle = spec.accentColor;
+      ctx.lineWidth = 16;
+      ctx.strokeRect(
+        outerX + 16,
+        outerY + 16,
+        spec.width - (outerX + 16) * 2,
+        spec.height - (outerY + 16) * 2,
+      );
+      ctx.fillStyle = "#f8fafc";
+      ctx.font = `bold ${Math.max(24, Math.floor(spec.width * 0.12))}px sans-serif`;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(spec.label, spec.width / 2, spec.height / 2);
+    } else {
+      ctx.fillStyle = "#1e293b";
+      ctx.fillRect(0, 0, spec.width, spec.height);
+      ctx.strokeStyle = spec.accentColor;
+      ctx.lineWidth = 16;
+      ctx.strokeRect(24, 24, spec.width - 48, spec.height - 48);
+      ctx.fillStyle = "#f8fafc";
+      ctx.font = `bold ${Math.max(24, Math.floor(spec.width * 0.12))}px sans-serif`;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(spec.label, spec.width / 2, spec.height / 2);
+    }
   }
   return createImageBitmap(canvas);
 }
@@ -57,9 +115,16 @@ function buildSlotsFromBitmaps(
       width: spec.width,
       height: spec.height,
       bitmap,
+      ...(spec.cropMetrics !== undefined
+        ? { cropMetrics: spec.cropMetrics }
+        : {}),
     };
     return {
-      slot: { pageIndex: spec.pageIndex, position: spec.position },
+      slot: {
+        pageIndex: spec.pageIndex,
+        position: spec.position,
+        ...(spec.cropHalf !== undefined ? { cropHalf: spec.cropHalf } : {}),
+      },
       frame,
     };
   });
@@ -262,6 +327,35 @@ const OVERSIZED_SLOT_SPECS: readonly StorySlotSpec[] = [
   },
 ];
 
+const SPLIT_HALF_SLOT_SPECS: readonly StorySlotSpec[] = [
+  {
+    pageIndex: 4,
+    position: "center",
+    cropHalf: "right",
+    width: 1200,
+    height: 800,
+    epoch: 3,
+    label: "RIGHT 1/2",
+    accentColor: "#38bdf8",
+  },
+];
+
+const AUTO_CROP_SLOT_SPECS: readonly StorySlotSpec[] = [
+  {
+    pageIndex: 0,
+    position: "center",
+    width: 800,
+    height: 1200,
+    epoch: 4,
+    label: "CROP",
+    accentColor: "#10b981",
+    cropMetrics: {
+      outer: { left: 0.1, right: 0.1, top: 0.1, bottom: 0.1 },
+      darkOnly: { left: 0.04, right: 0.04, top: 0.04, bottom: 0.04 },
+    },
+  },
+];
+
 const meta: Meta<typeof ReaderCanvas> = {
   title: "WebGL/ReaderCanvas",
   component: ReaderCanvas,
@@ -296,6 +390,29 @@ export const SingleSlot: Story = {
   },
   render: (args) => (
     <StorySlotsCanvas specs={SINGLE_SLOT_SPECS} canvasProps={args} />
+  ),
+};
+
+/** 見開きスキャン画像の右半面のみを UV サブ矩形で半裁表示する状態 */
+export const SplitHalfSlot: Story = {
+  name: "見開き半裁表示状態（右半面）",
+  args: {
+    slots: [],
+  },
+  render: (args) => (
+    <StorySlotsCanvas specs={SPLIT_HALF_SLOT_SPECS} canvasProps={args} />
+  ),
+};
+
+/** オートクロップ有効時に余白・断裁黒影をトリミングして描画する状態 */
+export const WithAutoCrop: Story = {
+  name: "オートクロップ適用状態",
+  args: {
+    slots: [],
+    autoCrop: true,
+  },
+  render: (args) => (
+    <StorySlotsCanvas specs={AUTO_CROP_SLOT_SPECS} canvasProps={args} />
   ),
 };
 

@@ -4,16 +4,26 @@ import {
   buildSpreadNeighborTargets,
   buildSpreadPrefetchTargets,
   buildSpreadProtectedWindow,
+  canNavigateNextPage,
+  canNavigatePrevPage,
+  computeConfirmedMaxDisplayedPageIndex,
+  computeNextReaderNavigation,
+  computePrevReaderNavigation,
   computePreviousAnchorIndex,
   computeShiftedAnchorOnOffsetToggle,
   computeViewportSlotLayout,
   formatPageIndicator,
   getCandidateFetchPages,
   isLandscapeDimensions,
+  isSplitActiveForPage,
+  isSplitSpreadEligible,
   resolveDirectionActionForKey,
   resolveDirectionActionForSwipe,
   resolveDirectionActionForTapRatio,
   resolveEffectiveSpreadMode,
+  resolvePendingSplitHalfLanding,
+  resolveReadingProgressStatus,
+  resolveSplitCropHalf,
 } from "./spreadLayout";
 
 describe("spreadLayout", () => {
@@ -462,6 +472,942 @@ describe("spreadLayout", () => {
       expect(resolveDirectionActionForKey("Escape", "rtl")).toBe("close");
       expect(resolveDirectionActionForKey("Escape", "ltr")).toBe("close");
       expect(resolveDirectionActionForKey("Enter", "rtl")).toBeNull();
+    });
+  });
+
+  describe("半裁判定と cropHalf 解決", () => {
+    it("isSplitSpreadEligible はアスペクト比1.2以上かつ正の有限寸法のみ true を返すこと (AC-RD-22)", () => {
+      expect(isSplitSpreadEligible(undefined)).toBe(false);
+      expect(isSplitSpreadEligible(null)).toBe(false);
+      expect(isSplitSpreadEligible({ width: 0, height: 1000 })).toBe(false);
+      expect(isSplitSpreadEligible({ width: 1200, height: 0 })).toBe(false);
+      expect(isSplitSpreadEligible({ width: Number.NaN, height: 1000 })).toBe(
+        false,
+      );
+      expect(
+        isSplitSpreadEligible({
+          width: Number.POSITIVE_INFINITY,
+          height: 1000,
+        }),
+      ).toBe(false);
+      expect(isSplitSpreadEligible({ width: 800, height: 1200 })).toBe(false);
+      expect(isSplitSpreadEligible({ width: 1000, height: 1000 })).toBe(false);
+      expect(isSplitSpreadEligible({ width: 1199, height: 1000 })).toBe(false);
+      expect(isSplitSpreadEligible({ width: 1200, height: 1000 })).toBe(true);
+      expect(isSplitSpreadEligible({ width: 1600, height: 1000 })).toBe(true);
+    });
+
+    it("resolveSplitCropHalf は読み方向とステップに応じて right/left を正しく返すこと (AC-RD-22)", () => {
+      expect(resolveSplitCropHalf("rtl", 0)).toBe("right");
+      expect(resolveSplitCropHalf("rtl", 1)).toBe("left");
+      expect(resolveSplitCropHalf("ltr", 0)).toBe("left");
+      expect(resolveSplitCropHalf("ltr", 1)).toBe("right");
+    });
+  });
+
+  describe("半裁・一時見開きレイアウトとウィンドウ計算", () => {
+    it("単ページ+半裁ON時は横長ページの1/2・2/2へ cropHalf を付与し縦長や見開きモードでは付与しないこと (AC-RD-22)", () => {
+      const dims = new Map<number, PageDimensions>([
+        [4, { width: 1200, height: 1000 }],
+        [5, { width: 800, height: 1200 }],
+      ]);
+
+      expect(
+        getCandidateFetchPages({
+          currentPageIndex: 4,
+          totalPages: 10,
+          effectiveSpreadMode: "single",
+          spreadPageOffset: 0,
+          knownDimensions: dims,
+          splitSpreadPages: true,
+        }),
+      ).toEqual([4]);
+
+      expect(
+        computeViewportSlotLayout({
+          currentPageIndex: 4,
+          totalPages: 10,
+          effectiveSpreadMode: "single",
+          readingDirection: "rtl",
+          spreadPageOffset: 0,
+          knownDimensions: dims,
+          splitSpreadPages: true,
+          splitHalfStep: 0,
+        }),
+      ).toEqual({
+        slots: [{ pageIndex: 4, position: "center", cropHalf: "right" }],
+      });
+
+      expect(
+        computeViewportSlotLayout({
+          currentPageIndex: 4,
+          totalPages: 10,
+          effectiveSpreadMode: "single",
+          readingDirection: "rtl",
+          spreadPageOffset: 0,
+          knownDimensions: dims,
+          splitSpreadPages: true,
+          splitHalfStep: 1,
+        }),
+      ).toEqual({
+        slots: [{ pageIndex: 4, position: "center", cropHalf: "left" }],
+      });
+
+      expect(
+        computeViewportSlotLayout({
+          currentPageIndex: 4,
+          totalPages: 10,
+          effectiveSpreadMode: "single",
+          readingDirection: "ltr",
+          spreadPageOffset: 0,
+          knownDimensions: dims,
+          splitSpreadPages: true,
+        }),
+      ).toEqual({
+        slots: [{ pageIndex: 4, position: "center", cropHalf: "left" }],
+      });
+
+      expect(
+        computeViewportSlotLayout({
+          currentPageIndex: 5,
+          totalPages: 10,
+          effectiveSpreadMode: "single",
+          readingDirection: "rtl",
+          spreadPageOffset: 0,
+          knownDimensions: dims,
+          splitSpreadPages: true,
+          splitHalfStep: 0,
+        }),
+      ).toEqual({
+        slots: [{ pageIndex: 5, position: "center" }],
+      });
+
+      expect(
+        computeViewportSlotLayout({
+          currentPageIndex: 4,
+          totalPages: 10,
+          effectiveSpreadMode: "spread",
+          readingDirection: "rtl",
+          spreadPageOffset: 0,
+          knownDimensions: dims,
+          splitSpreadPages: true,
+          splitHalfStep: 0,
+        }),
+      ).toEqual({
+        slots: [{ pageIndex: 4, position: "center" }],
+      });
+    });
+
+    it("単ページ+一時見開きON時は表紙単独強制なしで2頁組版し最終頁・横長頁では単一表示+半裁一時解除(full)を行うこと (AC-RD-23)", () => {
+      const dims = new Map<number, PageDimensions>([
+        [0, { width: 800, height: 1200 }],
+        [1, { width: 800, height: 1200 }],
+        [4, { width: 1600, height: 1000 }],
+        [5, { width: 800, height: 1200 }],
+        [6, { width: 1600, height: 1000 }],
+        [9, { width: 800, height: 1200 }],
+      ]);
+
+      expect(
+        getCandidateFetchPages({
+          currentPageIndex: 0,
+          totalPages: 10,
+          effectiveSpreadMode: "single",
+          spreadPageOffset: 0,
+          knownDimensions: dims,
+          isTempSpreadActive: true,
+        }),
+      ).toEqual([0, 1]);
+
+      expect(
+        computeViewportSlotLayout({
+          currentPageIndex: 0,
+          totalPages: 10,
+          effectiveSpreadMode: "single",
+          readingDirection: "rtl",
+          spreadPageOffset: 0,
+          knownDimensions: dims,
+          isTempSpreadActive: true,
+        }),
+      ).toEqual({
+        slots: [
+          { pageIndex: 1, position: "left" },
+          { pageIndex: 0, position: "right" },
+        ],
+      });
+
+      expect(
+        computeViewportSlotLayout({
+          currentPageIndex: 0,
+          totalPages: 10,
+          effectiveSpreadMode: "single",
+          readingDirection: "ltr",
+          spreadPageOffset: 0,
+          knownDimensions: dims,
+          isTempSpreadActive: true,
+        }),
+      ).toEqual({
+        slots: [
+          { pageIndex: 0, position: "left" },
+          { pageIndex: 1, position: "right" },
+        ],
+      });
+
+      // 横長単頁 + 半裁ON中に一時見開きON -> 半裁を一時解除して cropHalf: "full"
+      expect(
+        computeViewportSlotLayout({
+          currentPageIndex: 4,
+          totalPages: 10,
+          effectiveSpreadMode: "single",
+          readingDirection: "rtl",
+          spreadPageOffset: 0,
+          knownDimensions: dims,
+          isTempSpreadActive: true,
+          splitSpreadPages: true,
+          splitHalfStep: 1,
+        }),
+      ).toEqual({
+        slots: [{ pageIndex: 4, position: "center", cropHalf: "full" }],
+      });
+
+      // 半裁OFF時は横長単頁一時見開きでも cropHalf なし
+      expect(
+        computeViewportSlotLayout({
+          currentPageIndex: 4,
+          totalPages: 10,
+          effectiveSpreadMode: "single",
+          readingDirection: "rtl",
+          spreadPageOffset: 0,
+          knownDimensions: dims,
+          isTempSpreadActive: true,
+          splitSpreadPages: false,
+        }),
+      ).toEqual({
+        slots: [{ pageIndex: 4, position: "center" }],
+      });
+
+      // 次頁(6)が横長なら [5] 単頁表示
+      expect(
+        getCandidateFetchPages({
+          currentPageIndex: 5,
+          totalPages: 10,
+          effectiveSpreadMode: "single",
+          spreadPageOffset: 0,
+          knownDimensions: dims,
+          isTempSpreadActive: true,
+        }),
+      ).toEqual([5]);
+
+      // 最終頁(9)は単頁表示
+      expect(
+        computeViewportSlotLayout({
+          currentPageIndex: 9,
+          totalPages: 10,
+          effectiveSpreadMode: "single",
+          readingDirection: "rtl",
+          spreadPageOffset: 0,
+          knownDimensions: dims,
+          isTempSpreadActive: true,
+        }),
+      ).toEqual({
+        slots: [{ pageIndex: 9, position: "center" }],
+      });
+    });
+
+    it("一時見開き中の保護ウィンドウ・近傍先読み・オフセット切替・インジケータ表示を正しく計算すること (AC-RD-22, AC-RD-23)", () => {
+      expect(buildSpreadProtectedWindow([4, 5], "single", 10, true)).toEqual([
+        3, 4, 5, 6, 7,
+      ]);
+      expect(buildSpreadProtectedWindow([4], "single", 10, true)).toEqual([
+        3, 4, 5, 6,
+      ]);
+      expect(buildSpreadNeighborTargets([4, 5], "single", 10, true)).toEqual([
+        6, 7, 3,
+      ]);
+
+      expect(computeShiftedAnchorOnOffsetToggle(0, 1, 5, true)).toBe(1);
+      expect(computeShiftedAnchorOnOffsetToggle(0, 1, 2, true)).toBe(0);
+      expect(computeShiftedAnchorOnOffsetToggle(0, 0, 5, true)).toBe(0);
+      expect(computeShiftedAnchorOnOffsetToggle(0, 1, 5, false)).toBe(0);
+      expect(computeShiftedAnchorOnOffsetToggle(2, 1, 10, true)).toBe(3);
+
+      expect(
+        formatPageIndicator(
+          [{ pageIndex: 4, position: "center", cropHalf: "right" }],
+          120,
+          undefined,
+          0,
+        ),
+      ).toBe("5 (1/2) / 120");
+      expect(
+        formatPageIndicator(
+          [{ pageIndex: 4, position: "center", cropHalf: "left" }],
+          120,
+          undefined,
+          1,
+        ),
+      ).toBe("5 (2/2) / 120");
+      expect(
+        formatPageIndicator(
+          [{ pageIndex: 4, position: "center", cropHalf: "left" }],
+          120,
+        ),
+      ).toBe("5 (1/2) / 120");
+      expect(
+        formatPageIndicator(
+          [{ pageIndex: 4, position: "center", cropHalf: "full" }],
+          120,
+          undefined,
+          1,
+        ),
+      ).toBe("5 / 120");
+    });
+
+    it("2D固定タップ領域が単ページ中央下部(y>0.7)で toggle-temp-spread を返し見開き時は toggle-hud を返すこと (AC-RD-23)", () => {
+      expect(
+        resolveDirectionActionForTapRatio(0.5, "rtl", 0.71, "single"),
+      ).toBe("toggle-temp-spread");
+      expect(
+        resolveDirectionActionForTapRatio(0.3, "ltr", 0.85, "single"),
+      ).toBe("toggle-temp-spread");
+      expect(
+        resolveDirectionActionForTapRatio(0.7, "rtl", 0.85, "single"),
+      ).toBe("toggle-temp-spread");
+      expect(resolveDirectionActionForTapRatio(0.5, "rtl", 0.7, "single")).toBe(
+        "toggle-hud",
+      );
+      expect(resolveDirectionActionForTapRatio(0.5, "rtl", 0.9, "spread")).toBe(
+        "toggle-hud",
+      );
+      expect(
+        resolveDirectionActionForTapRatio(0.5, "rtl", Number.NaN, "single"),
+      ).toBe("toggle-hud");
+      expect(
+        resolveDirectionActionForTapRatio(Number.NaN, "rtl", 0.9, "single"),
+      ).toBe("toggle-hud");
+      expect(
+        resolveDirectionActionForTapRatio(0.25, "rtl", 0.9, "single"),
+      ).toBe("next");
+      expect(
+        resolveDirectionActionForTapRatio(0.75, "rtl", 0.9, "single"),
+      ).toBe("prev");
+    });
+  });
+
+  describe("半裁・一時見開きの前後移動・境界・読了ステータス判定", () => {
+    it("isSplitActiveForPage が単ページ+半裁ON+一時見開きOFF+横長頁のみ true を返すこと", () => {
+      const dims = new Map<number, PageDimensions>([
+        [0, { width: 1400, height: 1000 }],
+        [1, { width: 800, height: 1200 }],
+      ]);
+
+      expect(
+        isSplitActiveForPage({
+          pageIndex: 0,
+          totalPages: 0,
+          effectiveSpreadMode: "single",
+          splitSpreadPages: true,
+          knownDimensions: dims,
+        }),
+      ).toBe(false);
+      expect(
+        isSplitActiveForPage({
+          pageIndex: 0,
+          totalPages: 2,
+          effectiveSpreadMode: "spread",
+          splitSpreadPages: true,
+          knownDimensions: dims,
+        }),
+      ).toBe(false);
+      expect(
+        isSplitActiveForPage({
+          pageIndex: 0,
+          totalPages: 2,
+          effectiveSpreadMode: "single",
+          splitSpreadPages: false,
+          knownDimensions: dims,
+        }),
+      ).toBe(false);
+      expect(
+        isSplitActiveForPage({
+          pageIndex: 0,
+          totalPages: 2,
+          effectiveSpreadMode: "single",
+          splitSpreadPages: true,
+          isTempSpreadActive: true,
+          knownDimensions: dims,
+        }),
+      ).toBe(false);
+      expect(
+        isSplitActiveForPage({
+          pageIndex: 1,
+          totalPages: 2,
+          effectiveSpreadMode: "single",
+          splitSpreadPages: true,
+          knownDimensions: dims,
+        }),
+      ).toBe(false);
+      expect(
+        isSplitActiveForPage({
+          pageIndex: 0,
+          totalPages: 2,
+          effectiveSpreadMode: "single",
+          splitSpreadPages: true,
+          knownDimensions: dims,
+        }),
+      ).toBe(true);
+    });
+
+    it("computeNextReaderNavigation と canNavigateNextPage が半裁 1/2->2/2・最終半裁・一時見開き自動解除を処理すること", () => {
+      const dims = new Map<number, PageDimensions>([
+        [2, { width: 1500, height: 1000 }],
+        [4, { width: 800, height: 1200 }],
+        [5, { width: 800, height: 1200 }],
+        [8, { width: 800, height: 1200 }],
+        [9, { width: 1500, height: 1000 }],
+      ]);
+
+      expect(
+        canNavigateNextPage({
+          currentPageIndex: 0,
+          totalPages: 0,
+          effectiveSpreadMode: "single",
+          spreadPageOffset: 0,
+        }),
+      ).toBe(false);
+      expect(
+        computeNextReaderNavigation({
+          currentPageIndex: 0,
+          totalPages: 0,
+          effectiveSpreadMode: "single",
+          spreadPageOffset: 0,
+        }),
+      ).toBeNull();
+
+      // 半裁 1/2 -> 2/2 (通常頁および最終頁でも 2/2 へ進める)
+      expect(
+        computeNextReaderNavigation({
+          currentPageIndex: 2,
+          totalPages: 10,
+          effectiveSpreadMode: "single",
+          spreadPageOffset: 0,
+          knownDimensions: dims,
+          splitSpreadPages: true,
+          splitHalfStep: 0,
+        }),
+      ).toEqual({
+        nextPageIndex: 2,
+        nextSplitHalfStep: 1,
+        pendingSplitHalfLanding: null,
+        nextIsTempSpreadActive: false,
+        pushSpreadHistoryPageIndex: null,
+      });
+
+      expect(
+        canNavigateNextPage({
+          currentPageIndex: 9,
+          totalPages: 10,
+          effectiveSpreadMode: "single",
+          spreadPageOffset: 0,
+          knownDimensions: dims,
+          splitSpreadPages: true,
+        }),
+      ).toBe(true);
+      expect(
+        computeNextReaderNavigation({
+          currentPageIndex: 9,
+          totalPages: 10,
+          effectiveSpreadMode: "single",
+          spreadPageOffset: 0,
+          knownDimensions: dims,
+          splitSpreadPages: true,
+          splitHalfStep: 0,
+        }),
+      ).toEqual({
+        nextPageIndex: 9,
+        nextSplitHalfStep: 1,
+        pendingSplitHalfLanding: null,
+        nextIsTempSpreadActive: false,
+        pushSpreadHistoryPageIndex: null,
+      });
+
+      // 最終頁 2/2 では次頁無効
+      expect(
+        canNavigateNextPage({
+          currentPageIndex: 9,
+          totalPages: 10,
+          effectiveSpreadMode: "single",
+          spreadPageOffset: 0,
+          knownDimensions: dims,
+          splitSpreadPages: true,
+          splitHalfStep: 1,
+        }),
+      ).toBe(false);
+
+      // 半裁 2/2 -> 次頁(3)
+      expect(
+        computeNextReaderNavigation({
+          currentPageIndex: 2,
+          totalPages: 10,
+          effectiveSpreadMode: "single",
+          spreadPageOffset: 0,
+          knownDimensions: dims,
+          splitSpreadPages: true,
+          splitHalfStep: 1,
+        }),
+      ).toEqual({
+        nextPageIndex: 3,
+        nextSplitHalfStep: 0,
+        pendingSplitHalfLanding: null,
+        nextIsTempSpreadActive: false,
+        pushSpreadHistoryPageIndex: null,
+      });
+
+      // 一時見開き [4, 5] -> 次頁(6) + 一時見開き自動解除
+      expect(
+        computeNextReaderNavigation({
+          currentPageIndex: 4,
+          totalPages: 10,
+          effectiveSpreadMode: "single",
+          spreadPageOffset: 0,
+          knownDimensions: dims,
+          isTempSpreadActive: true,
+        }),
+      ).toEqual({
+        nextPageIndex: 6,
+        nextSplitHalfStep: 0,
+        pendingSplitHalfLanding: null,
+        nextIsTempSpreadActive: false,
+        pushSpreadHistoryPageIndex: null,
+      });
+
+      // 一時見開き終端 [8, 9] (9が縦長の場合)
+      const portraitEnd = new Map<number, PageDimensions>([
+        [8, { width: 800, height: 1200 }],
+        [9, { width: 800, height: 1200 }],
+      ]);
+      expect(
+        canNavigateNextPage({
+          currentPageIndex: 8,
+          totalPages: 10,
+          effectiveSpreadMode: "single",
+          spreadPageOffset: 0,
+          knownDimensions: portraitEnd,
+          isTempSpreadActive: true,
+        }),
+      ).toBe(false);
+
+      // 通常見開きモードでは履歴アンカーを返す
+      expect(
+        computeNextReaderNavigation({
+          currentPageIndex: 4,
+          totalPages: 10,
+          effectiveSpreadMode: "spread",
+          spreadPageOffset: 0,
+          knownDimensions: dims,
+        }),
+      ).toEqual({
+        nextPageIndex: 6,
+        nextSplitHalfStep: 0,
+        pendingSplitHalfLanding: null,
+        nextIsTempSpreadActive: false,
+        pushSpreadHistoryPageIndex: 4,
+      });
+    });
+
+    it("computePrevReaderNavigation / canNavigatePrevPage / resolvePendingSplitHalfLanding が半裁2/2->1/2・未知寸法の遅延2/2着地・一時見開き解除を処理すること", () => {
+      const dims = new Map<number, PageDimensions>([
+        [0, { width: 1500, height: 1000 }],
+        [2, { width: 1500, height: 1000 }],
+        [3, { width: 800, height: 1200 }],
+      ]);
+
+      expect(
+        canNavigatePrevPage({
+          currentPageIndex: 0,
+          totalPages: 0,
+          effectiveSpreadMode: "single",
+          spreadPageOffset: 0,
+        }),
+      ).toBe(false);
+      expect(
+        computePrevReaderNavigation({
+          currentPageIndex: 0,
+          totalPages: 10,
+          effectiveSpreadMode: "single",
+          spreadPageOffset: 0,
+          knownDimensions: dims,
+          splitSpreadPages: true,
+        }),
+      ).toBeNull();
+
+      // 先頭頁(0)の 2/2 からは 1/2 へ戻れる
+      expect(
+        canNavigatePrevPage({
+          currentPageIndex: 0,
+          totalPages: 10,
+          effectiveSpreadMode: "single",
+          spreadPageOffset: 0,
+          knownDimensions: dims,
+          splitSpreadPages: true,
+          splitHalfStep: 1,
+        }),
+      ).toBe(true);
+      expect(
+        computePrevReaderNavigation({
+          currentPageIndex: 0,
+          totalPages: 10,
+          effectiveSpreadMode: "single",
+          spreadPageOffset: 0,
+          knownDimensions: dims,
+          splitSpreadPages: true,
+          splitHalfStep: 1,
+        }),
+      ).toEqual({
+        nextPageIndex: 0,
+        nextSplitHalfStep: 0,
+        pendingSplitHalfLanding: null,
+        nextIsTempSpreadActive: false,
+        pushSpreadHistoryPageIndex: null,
+      });
+
+      // 前頁(2)が確定横長なら 2/2 へ直接着地
+      expect(
+        computePrevReaderNavigation({
+          currentPageIndex: 3,
+          totalPages: 10,
+          effectiveSpreadMode: "single",
+          spreadPageOffset: 0,
+          knownDimensions: dims,
+          splitSpreadPages: true,
+        }),
+      ).toEqual({
+        nextPageIndex: 2,
+        nextSplitHalfStep: 1,
+        pendingSplitHalfLanding: null,
+        nextIsTempSpreadActive: false,
+        pushSpreadHistoryPageIndex: null,
+      });
+
+      // 前頁(3)が確定縦長なら step 0
+      expect(
+        computePrevReaderNavigation({
+          currentPageIndex: 4,
+          totalPages: 10,
+          effectiveSpreadMode: "single",
+          spreadPageOffset: 0,
+          knownDimensions: dims,
+          splitSpreadPages: true,
+        }),
+      ).toEqual({
+        nextPageIndex: 3,
+        nextSplitHalfStep: 0,
+        pendingSplitHalfLanding: null,
+        nextIsTempSpreadActive: false,
+        pushSpreadHistoryPageIndex: null,
+      });
+
+      // 前頁(1)が未デコードなら pendingSplitHalfLanding: "second" を返す
+      expect(
+        computePrevReaderNavigation({
+          currentPageIndex: 2,
+          totalPages: 10,
+          effectiveSpreadMode: "single",
+          spreadPageOffset: 0,
+          knownDimensions: dims,
+          splitSpreadPages: true,
+          isTempSpreadActive: true,
+        }),
+      ).toEqual({
+        nextPageIndex: 1,
+        nextSplitHalfStep: 0,
+        pendingSplitHalfLanding: "second",
+        nextIsTempSpreadActive: false,
+        pushSpreadHistoryPageIndex: null,
+      });
+
+      // 半裁OFF時は単純に前頁へ戻る
+      expect(
+        computePrevReaderNavigation({
+          currentPageIndex: 3,
+          totalPages: 10,
+          effectiveSpreadMode: "single",
+          spreadPageOffset: 0,
+          knownDimensions: dims,
+          splitSpreadPages: false,
+        }),
+      ).toEqual({
+        nextPageIndex: 2,
+        nextSplitHalfStep: 0,
+        pendingSplitHalfLanding: null,
+        nextIsTempSpreadActive: false,
+        pushSpreadHistoryPageIndex: null,
+      });
+
+      // 見開きモードでは履歴またはフォールバック前頁へ戻る
+      expect(
+        computePrevReaderNavigation({
+          currentPageIndex: 4,
+          totalPages: 10,
+          effectiveSpreadMode: "spread",
+          spreadPageOffset: 0,
+          knownDimensions: dims,
+          poppedSpreadAnchor: 2,
+        }),
+      ).toEqual({
+        nextPageIndex: 2,
+        nextSplitHalfStep: 0,
+        pendingSplitHalfLanding: null,
+        nextIsTempSpreadActive: false,
+        pushSpreadHistoryPageIndex: null,
+      });
+      expect(
+        computePrevReaderNavigation({
+          currentPageIndex: 4,
+          totalPages: 10,
+          effectiveSpreadMode: "spread",
+          spreadPageOffset: 0,
+          knownDimensions: dims,
+        }),
+      ).toEqual({
+        nextPageIndex: 3,
+        nextSplitHalfStep: 0,
+        pendingSplitHalfLanding: null,
+        nextIsTempSpreadActive: false,
+        pushSpreadHistoryPageIndex: null,
+      });
+
+      // pendingSplitHalfLanding の遅延解決
+      expect(
+        resolvePendingSplitHalfLanding({
+          pendingSplitHalfLanding: null,
+          currentPageIndex: 1,
+          totalPages: 10,
+          effectiveSpreadMode: "single",
+          splitSpreadPages: true,
+          knownDimensions: dims,
+        }),
+      ).toBeNull();
+      expect(
+        resolvePendingSplitHalfLanding({
+          pendingSplitHalfLanding: "second",
+          currentPageIndex: 1,
+          totalPages: 10,
+          effectiveSpreadMode: "single",
+          splitSpreadPages: true,
+          knownDimensions: dims,
+        }),
+      ).toBeNull();
+      expect(
+        resolvePendingSplitHalfLanding({
+          pendingSplitHalfLanding: "second",
+          currentPageIndex: 2,
+          totalPages: 10,
+          effectiveSpreadMode: "single",
+          splitSpreadPages: true,
+          knownDimensions: dims,
+        }),
+      ).toEqual({ resolvedSplitHalfStep: 1, clearPending: true });
+      expect(
+        resolvePendingSplitHalfLanding({
+          pendingSplitHalfLanding: "second",
+          currentPageIndex: 3,
+          totalPages: 10,
+          effectiveSpreadMode: "single",
+          splitSpreadPages: true,
+          knownDimensions: dims,
+        }),
+      ).toEqual({ resolvedSplitHalfStep: 0, clearPending: true });
+      expect(
+        resolvePendingSplitHalfLanding({
+          pendingSplitHalfLanding: "second",
+          currentPageIndex: 2,
+          totalPages: 10,
+          effectiveSpreadMode: "spread",
+          splitSpreadPages: true,
+          knownDimensions: dims,
+        }),
+      ).toEqual({ resolvedSplitHalfStep: 0, clearPending: true });
+    });
+
+    it("computeConfirmedMaxDisplayedPageIndex と resolveReadingProgressStatus が半裁2/2到達や一時見開き表示完了を正しく判定すること (db-schema §3.3)", () => {
+      const portraitPair = new Map<number, PageDimensions>([
+        [8, { width: 800, height: 1200 }],
+        [9, { width: 800, height: 1200 }],
+      ]);
+      const wideEnd = new Map<number, PageDimensions>([
+        [8, { width: 800, height: 1200 }],
+        [9, { width: 1600, height: 1000 }],
+      ]);
+
+      expect(
+        computeConfirmedMaxDisplayedPageIndex({
+          currentPageIndex: 0,
+          totalPages: 0,
+          effectiveSpreadMode: "single",
+          spreadPageOffset: 0,
+        }),
+      ).toBe(0);
+      expect(
+        resolveReadingProgressStatus({
+          currentPageIndex: 0,
+          totalPages: 0,
+          effectiveSpreadMode: "single",
+          spreadPageOffset: 0,
+        }),
+      ).toBe("reading");
+
+      // 最終横長頁の 1/2 は reading、2/2 および一時見開き全画面は completed
+      expect(
+        resolveReadingProgressStatus({
+          currentPageIndex: 9,
+          totalPages: 10,
+          effectiveSpreadMode: "single",
+          spreadPageOffset: 0,
+          knownDimensions: wideEnd,
+          splitSpreadPages: true,
+        }),
+      ).toBe("reading");
+      expect(
+        resolveReadingProgressStatus({
+          currentPageIndex: 9,
+          totalPages: 10,
+          effectiveSpreadMode: "single",
+          spreadPageOffset: 0,
+          knownDimensions: wideEnd,
+          splitSpreadPages: true,
+          splitHalfStep: 0,
+        }),
+      ).toBe("reading");
+      expect(
+        resolveReadingProgressStatus({
+          currentPageIndex: 9,
+          totalPages: 10,
+          effectiveSpreadMode: "single",
+          spreadPageOffset: 0,
+          knownDimensions: wideEnd,
+          splitSpreadPages: true,
+          splitHalfStep: 1,
+        }),
+      ).toBe("completed");
+      expect(
+        resolveReadingProgressStatus({
+          currentPageIndex: 9,
+          totalPages: 10,
+          effectiveSpreadMode: "single",
+          spreadPageOffset: 0,
+          knownDimensions: wideEnd,
+          splitSpreadPages: true,
+          splitHalfStep: 0,
+          isTempSpreadActive: true,
+        }),
+      ).toBe("completed");
+
+      // 一時見開き [8, 9]: 両頁縦長確定なら 9 まで確認済み completed
+      expect(
+        computeConfirmedMaxDisplayedPageIndex({
+          currentPageIndex: 8,
+          totalPages: 10,
+          effectiveSpreadMode: "single",
+          spreadPageOffset: 0,
+          knownDimensions: portraitPair,
+          isTempSpreadActive: true,
+        }),
+      ).toBe(9);
+      expect(
+        resolveReadingProgressStatus({
+          currentPageIndex: 8,
+          totalPages: 10,
+          effectiveSpreadMode: "single",
+          spreadPageOffset: 0,
+          knownDimensions: portraitPair,
+          isTempSpreadActive: true,
+        }),
+      ).toBe("completed");
+
+      // 次頁(9)が未知・不正・横長なら 8 まで確認 -> reading
+      expect(
+        computeConfirmedMaxDisplayedPageIndex({
+          currentPageIndex: 8,
+          totalPages: 10,
+          effectiveSpreadMode: "single",
+          spreadPageOffset: 0,
+          knownDimensions: new Map([[8, { width: 800, height: 1200 }]]),
+          isTempSpreadActive: true,
+        }),
+      ).toBe(8);
+      expect(
+        computeConfirmedMaxDisplayedPageIndex({
+          currentPageIndex: 8,
+          totalPages: 10,
+          effectiveSpreadMode: "single",
+          spreadPageOffset: 0,
+          knownDimensions: new Map([
+            [8, { width: 0, height: 1200 }],
+            [9, { width: 800, height: 1200 }],
+          ]),
+          isTempSpreadActive: true,
+        }),
+      ).toBe(8);
+      expect(
+        computeConfirmedMaxDisplayedPageIndex({
+          currentPageIndex: 8,
+          totalPages: 10,
+          effectiveSpreadMode: "single",
+          spreadPageOffset: 0,
+          knownDimensions: new Map([
+            [8, { width: 800, height: 0 }],
+            [9, { width: 800, height: 1200 }],
+          ]),
+          isTempSpreadActive: true,
+        }),
+      ).toBe(8);
+      expect(
+        computeConfirmedMaxDisplayedPageIndex({
+          currentPageIndex: 8,
+          totalPages: 10,
+          effectiveSpreadMode: "single",
+          spreadPageOffset: 0,
+          knownDimensions: wideEnd,
+          isTempSpreadActive: true,
+        }),
+      ).toBe(8);
+      expect(
+        resolveReadingProgressStatus({
+          currentPageIndex: 8,
+          totalPages: 10,
+          effectiveSpreadMode: "single",
+          spreadPageOffset: 0,
+          knownDimensions: wideEnd,
+          isTempSpreadActive: true,
+        }),
+      ).toBe("reading");
+
+      // 通常見開きで offset=0 表紙単独(page 0, total 2)はペア確認しない
+      expect(
+        computeConfirmedMaxDisplayedPageIndex({
+          currentPageIndex: 0,
+          totalPages: 2,
+          effectiveSpreadMode: "spread",
+          spreadPageOffset: 0,
+          knownDimensions: new Map([
+            [0, { width: 800, height: 1200 }],
+            [1, { width: 800, height: 1200 }],
+          ]),
+        }),
+      ).toBe(0);
+      expect(
+        computeConfirmedMaxDisplayedPageIndex({
+          currentPageIndex: 0,
+          totalPages: 2,
+          effectiveSpreadMode: "spread",
+          spreadPageOffset: 1,
+          knownDimensions: new Map([
+            [0, { width: 800, height: 1200 }],
+            [1, { width: 800, height: 1200 }],
+          ]),
+        }),
+      ).toBe(1);
     });
   });
 });

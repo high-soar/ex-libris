@@ -296,6 +296,7 @@ function createMockSeriesRepo(
     updateManualMetadata: vi.fn(async () => null),
     setMetadataLocked: vi.fn(async () => null),
     setRepresentativeVolumeId: vi.fn(async () => null),
+    setReaderPreset: vi.fn(async () => null),
     resetNotFoundMetadataToPending: vi.fn(async () => 0),
     ...overrides,
   };

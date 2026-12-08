@@ -1,11 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { diagnosticLogger } from "../diagnostics/diagnosticLogger";
-import type { DecodedPageFrame } from "../engine/types";
+import type { DecodedPageFrame, PageCropMetrics } from "../engine/types";
 import {
   WebGLInitError,
   WebGLRendererCore,
   clampViewportDimensions,
   computeAspectFitScale,
+  formatRenderedUvRectsAttribute,
+  resolveSlotUvRect,
 } from "./WebGLRendererCore";
 import { DEFAULT_SHADER_CORRECTION_PARAMS } from "./shaderParams";
 import type { RenderSlotFrame, ShaderCorrectionParams } from "./types";
@@ -22,6 +24,7 @@ function createReadyFrame(
   pageIndex: number,
   bitmap = createFakeBitmap(),
   epoch = 1,
+  cropMetrics?: PageCropMetrics,
 ): Extract<DecodedPageFrame, { status: "ready" }> {
   return {
     status: "ready",
@@ -30,6 +33,7 @@ function createReadyFrame(
     width: bitmap.width,
     height: bitmap.height,
     bitmap,
+    ...(cropMetrics !== undefined ? { cropMetrics } : {}),
   };
 }
 
@@ -399,6 +403,8 @@ describe("WebGLRendererCore", () => {
       { attribLocations: { a_texCoord: -1 } },
       { uniformLocations: { u_scale: null } },
       { uniformLocations: { u_offset: null } },
+      { uniformLocations: { u_uvScale: null } },
+      { uniformLocations: { u_uvOffset: null } },
       { uniformLocations: { u_texture: null } },
       { uniformLocations: { u_sharpness: null } },
       { uniformLocations: { u_whitePoint: null } },
@@ -1485,5 +1491,584 @@ describe("WebGLRendererCore", () => {
       expect.objectContaining({ name: "u_gamma" }),
       1.2,
     );
+  });
+
+  it("setAutoCropで状態変化時のみtrueを返し、texImage2D再転送なし・contextlost/restored跨ぎ保持を行うこと (AC-GL-05, AC-GL-10)", () => {
+    const { gl, mocks } = createMockWebGL2Context({
+      canvasWidth: 1000,
+      canvasHeight: 1000,
+    });
+    const renderer = new WebGLRendererCore(gl);
+    renderer.resize(1000, 1000, 1);
+
+    expect(renderer.getAutoCrop()).toBe(false);
+    expect(renderer.setAutoCrop(false)).toBe(false);
+    expect(renderer.setAutoCrop(true)).toBe(true);
+    expect(renderer.getAutoCrop()).toBe(true);
+    expect(renderer.setAutoCrop(true)).toBe(false);
+
+    const metrics: PageCropMetrics = {
+      outer: { left: 0.1, right: 0.1, top: 0, bottom: 0 },
+      darkOnly: { left: 0.02, right: 0.02, top: 0, bottom: 0 },
+    };
+    const frame = createReadyFrame(0, createFakeBitmap(1000, 1000), 1, metrics);
+
+    renderer.setAutoCrop(false);
+    renderer.renderFrame(frame);
+    expect(mocks.texImage2D).toHaveBeenCalledTimes(1);
+    expect(mocks.uniform2f).toHaveBeenCalledWith(
+      expect.objectContaining({ name: "u_uvScale" }),
+      1,
+      1,
+    );
+    expect(mocks.uniform2f).toHaveBeenCalledWith(
+      expect.objectContaining({ name: "u_uvOffset" }),
+      0,
+      0,
+    );
+
+    // autoCrop ON 切替時は texImage2D / generateMipmap ゼロで即時 UV ＆有効アスペクト比反映
+    mocks.texImage2D.mockClear();
+    mocks.generateMipmap.mockClear();
+    mocks.uniform2f.mockClear();
+    expect(renderer.setAutoCrop(true)).toBe(true);
+    renderer.renderFrame(frame);
+
+    expect(mocks.texImage2D).not.toHaveBeenCalled();
+    expect(mocks.generateMipmap).not.toHaveBeenCalled();
+    expect(mocks.uniform2f).toHaveBeenCalledWith(
+      expect.objectContaining({ name: "u_scale" }),
+      expect.closeTo(0.8, 5),
+      1,
+    );
+    expect(mocks.uniform2f).toHaveBeenCalledWith(
+      expect.objectContaining({ name: "u_uvScale" }),
+      expect.closeTo(0.8, 5),
+      1,
+    );
+    expect(mocks.uniform2f).toHaveBeenCalledWith(
+      expect.objectContaining({ name: "u_uvOffset" }),
+      expect.closeTo(0.1, 5),
+      0,
+    );
+
+    // contextlost / reinitializeAfterContextLost を跨いでも autoCrop が維持される
+    renderer.notifyContextLost();
+    expect(renderer.getAutoCrop()).toBe(true);
+    mocks.uniform2f.mockClear();
+    renderer.reinitializeAfterContextLost();
+    expect(renderer.getAutoCrop()).toBe(true);
+    renderer.renderFrame(frame);
+    expect(mocks.uniform2f).toHaveBeenCalledWith(
+      expect.objectContaining({ name: "u_uvScale" }),
+      expect.closeTo(0.8, 5),
+      1,
+    );
+    expect(mocks.uniform2f).toHaveBeenCalledWith(
+      expect.objectContaining({ name: "u_uvOffset" }),
+      expect.closeTo(0.1, 5),
+      0,
+    );
+
+    expect(renderer.setAutoCrop(false)).toBe(true);
+    expect(renderer.getAutoCrop()).toBe(false);
+  });
+
+  it("半裁(cropHalf)・オートクロップ有効寸法を単頁・2頁見開き・片側欠損・フォールバック配置フィットへ反映すること (AC-GL-08, AC-GL-10)", () => {
+    const { gl, mocks } = createMockWebGL2Context({
+      canvasWidth: 1200,
+      canvasHeight: 1200,
+    });
+    const renderer = new WebGLRendererCore(gl);
+    renderer.resize(1200, 1200, 1);
+
+    // 1. 半裁 cropHalf: "right" (1600x1200 -> 有効 800x1200) は縦長単頁 2:3 として中央フィット
+    mocks.uniform2f.mockClear();
+    const spreadScanBitmap = createFakeBitmap(1600, 1200);
+    renderer.renderSlots([
+      {
+        slot: { pageIndex: 4, position: "center", cropHalf: "right" },
+        frame: createReadyFrame(4, spreadScanBitmap, 1),
+      },
+    ]);
+    expect(mocks.uniform2f).toHaveBeenCalledWith(
+      expect.objectContaining({ name: "u_scale" }),
+      expect.closeTo(2 / 3, 5),
+      1,
+    );
+    expect(mocks.uniform2f).toHaveBeenCalledWith(
+      expect.objectContaining({ name: "u_uvScale" }),
+      0.5,
+      1,
+    );
+    expect(mocks.uniform2f).toHaveBeenCalledWith(
+      expect.objectContaining({ name: "u_uvOffset" }),
+      0.5,
+      0,
+    );
+
+    // 2. 2頁見開き + autoCrop ON: 左は外辺outer+右ノドdarkOnly、右は左ノドdarkOnly+外辺outerで有効寸法正規化・背表紙密着
+    renderer.setAutoCrop(true);
+    renderer.resize(1200, 1000, 1); // vpAspect = 1.2
+    const leftMetrics: PageCropMetrics = {
+      outer: { left: 0.1, right: 0.15, top: 0.1, bottom: 0.1 },
+      darkOnly: { left: 0.02, right: 0.05, top: 0.02, bottom: 0.02 },
+    };
+    const rightMetrics: PageCropMetrics = {
+      outer: { left: 0.15, right: 0.1, top: 0, bottom: 0 },
+      darkOnly: { left: 0.05, right: 0.02, top: 0, bottom: 0 },
+    };
+    // left: 600x1200 -> uvSpan=(0.85, 0.8) -> eff=510x960 (normW=0.53125)
+    // right: 900x1200 -> uvSpan=(0.85, 1.0) -> eff=765x1200 (normW=0.6375)
+    const normWL = (600 * 0.85) / (1200 * 0.8);
+    const normWR = (900 * 0.85) / 1200;
+    const combined = normWL + normWR; // 1.16875 < 1.2 -> totalScaleY=1, totalScaleX=combined/1.2
+    const expectedTotalScaleX = combined / 1.2;
+    const expectedLeftScaleX = (expectedTotalScaleX * normWL) / combined;
+    const expectedRightScaleX = (expectedTotalScaleX * normWR) / combined;
+    const expectedSeamX = -expectedTotalScaleX + 2 * expectedLeftScaleX;
+
+    mocks.uniform2f.mockClear();
+    renderer.renderSlots([
+      {
+        slot: { pageIndex: 2, position: "left" },
+        frame: createReadyFrame(2, createFakeBitmap(600, 1200), 1, leftMetrics),
+      },
+      {
+        slot: { pageIndex: 1, position: "right" },
+        frame: createReadyFrame(
+          1,
+          createFakeBitmap(900, 1200),
+          1,
+          rightMetrics,
+        ),
+      },
+    ]);
+    expect(mocks.uniform2f).toHaveBeenCalledWith(
+      expect.objectContaining({ name: "u_scale" }),
+      expect.closeTo(expectedLeftScaleX, 5),
+      1,
+    );
+    expect(mocks.uniform2f).toHaveBeenCalledWith(
+      expect.objectContaining({ name: "u_offset" }),
+      expect.closeTo((-expectedTotalScaleX + expectedSeamX) / 2, 5),
+      0,
+    );
+    expect(mocks.uniform2f).toHaveBeenCalledWith(
+      expect.objectContaining({ name: "u_uvScale" }),
+      expect.closeTo(0.85, 5),
+      expect.closeTo(0.8, 5),
+    );
+    expect(mocks.uniform2f).toHaveBeenCalledWith(
+      expect.objectContaining({ name: "u_uvOffset" }),
+      expect.closeTo(0.1, 5),
+      expect.closeTo(0.1, 5),
+    );
+    expect(mocks.uniform2f).toHaveBeenCalledWith(
+      expect.objectContaining({ name: "u_scale" }),
+      expect.closeTo(expectedRightScaleX, 5),
+      1,
+    );
+    expect(mocks.uniform2f).toHaveBeenCalledWith(
+      expect.objectContaining({ name: "u_offset" }),
+      expect.closeTo((expectedSeamX + expectedTotalScaleX) / 2, 5),
+      0,
+    );
+    expect(mocks.uniform2f).toHaveBeenCalledWith(
+      expect.objectContaining({ name: "u_uvScale" }),
+      expect.closeTo(0.85, 5),
+      1,
+    );
+    expect(mocks.uniform2f).toHaveBeenCalledWith(
+      expect.objectContaining({ name: "u_uvOffset" }),
+      expect.closeTo(0.05, 5),
+      0,
+    );
+
+    // 3. 片側欠損・エラー時も有効寸法で半画面背表紙寄せし、フォールバック [center, center] でも反映される
+    renderer.resize(1200, 800, 1); // 半画面 600x800 (aspect=0.75)
+    mocks.uniform2f.mockClear();
+    // left: 1000x1000, outer.left=0.15, darkOnly.right=0.05, top=0, bottom=0 -> effW=800, effH=1000 (aspect=0.8 > 0.75) -> halfScaleX=1, halfScaleY=0.75/0.8=0.9375
+    renderer.renderSlots([
+      {
+        slot: { pageIndex: 3, position: "left" },
+        frame: createReadyFrame(3, createFakeBitmap(1000, 1000), 1, {
+          outer: { left: 0.15, right: 0.15, top: 0, bottom: 0 },
+          darkOnly: { left: 0.05, right: 0.05, top: 0, bottom: 0 },
+        }),
+      },
+      {
+        slot: { pageIndex: 2, position: "right" },
+        frame: createErrorFrame(2),
+      },
+    ]);
+    expect(mocks.uniform2f).toHaveBeenCalledWith(
+      expect.objectContaining({ name: "u_scale" }),
+      0.5,
+      expect.closeTo(0.75 / 0.8, 5),
+    );
+
+    mocks.uniform2f.mockClear();
+    renderer.renderSlots([
+      { slot: { pageIndex: 4, position: "left" }, frame: null },
+      {
+        slot: { pageIndex: 5, position: "right" },
+        frame: createReadyFrame(
+          5,
+          createFakeBitmap(1000, 1000),
+          1,
+          rightMetrics,
+        ),
+      },
+    ]);
+    expect(mocks.uniform2f).toHaveBeenCalledWith(
+      expect.objectContaining({ name: "u_uvScale" }),
+      expect.closeTo(0.85, 5),
+      1,
+    );
+
+    mocks.uniform2f.mockClear();
+    renderer.renderSlots([
+      {
+        slot: { pageIndex: 6, position: "center" },
+        frame: createReadyFrame(
+          6,
+          createFakeBitmap(1000, 1000),
+          1,
+          leftMetrics,
+        ),
+      },
+      {
+        slot: { pageIndex: 7, position: "center" },
+        frame: createReadyFrame(7, createFakeBitmap(1000, 1000), 1),
+      },
+    ]);
+    expect(mocks.uniform2f).toHaveBeenCalledWith(
+      expect.objectContaining({ name: "u_uvScale" }),
+      expect.closeTo(0.75, 5),
+      expect.closeTo(0.8, 5),
+    );
+  });
+
+  it("MAX_TEXTURE_SIZE複数タイル分割時にUVサブ矩形と交差するタイルのみ相対NDC＋タイル局所UVで描画し非交差タイルをスキップすること (AC-GL-07, AC-GL-10)", async () => {
+    vi.stubGlobal(
+      "createImageBitmap",
+      vi.fn(
+        async (
+          _src: ImageBitmap,
+          _sx: number,
+          _sy: number,
+          sw: number,
+          sh: number,
+        ) => createFakeBitmap(sw, sh),
+      ),
+    );
+
+    const { gl, mocks } = createMockWebGL2Context({
+      canvasWidth: 800,
+      canvasHeight: 1600,
+      maxTextureSize: 100,
+    });
+    const renderer = new WebGLRendererCore(gl);
+    renderer.resize(800, 1600, 1); // aspect = 0.5
+    renderer.setAutoCrop(true);
+
+    // Case 1: 200x200 (2x2タイル) + cropHalf: "right" + rightHalfOuter(0.1全辺)
+    // uvRect = [0.55, 0.95] x [0.1, 0.9] -> eff = 80x160 (aspect = 0.5 == vpAspect -> rect=[-1,1]x[-1,1])
+    // 左列タイル (x=[0,0.5]) は非交差でスキップされ、右列2タイルのみ描画される
+    const metrics2x2: PageCropMetrics = {
+      outer: { left: 0, right: 0, top: 0, bottom: 0 },
+      darkOnly: { left: 0, right: 0, top: 0, bottom: 0 },
+      rightHalfOuter: { left: 0.1, right: 0.1, top: 0.1, bottom: 0.1 },
+    };
+    const slot2x2: RenderSlotFrame[] = [
+      {
+        slot: { pageIndex: 0, position: "center", cropHalf: "right" },
+        frame: createReadyFrame(0, createFakeBitmap(200, 200), 1, metrics2x2),
+      },
+    ];
+    renderer.renderSlots(slot2x2);
+    await flushMicrotasks();
+
+    mocks.drawArrays.mockClear();
+    mocks.uniform2f.mockClear();
+    renderer.renderSlots(slot2x2);
+
+    expect(mocks.drawArrays).toHaveBeenCalledTimes(2);
+    // 右上タイル: interU=[0.55,0.95], interV=[0.1,0.5] -> relV=[0,0.5] -> NDC y=[0,1] (scaleY=0.5, offsetY=0.5)
+    // localU=[0.1,0.9] (scale=0.8, offset=0.1), localV=[0.2,1.0] (scale=0.8, offset=0.2)
+    expect(mocks.uniform2f).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({ name: "u_scale" }),
+      expect.closeTo(1, 5),
+      expect.closeTo(0.5, 5),
+    );
+    expect(mocks.uniform2f).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({ name: "u_offset" }),
+      expect.closeTo(0, 5),
+      expect.closeTo(0.5, 5),
+    );
+    expect(mocks.uniform2f).toHaveBeenNthCalledWith(
+      3,
+      expect.objectContaining({ name: "u_uvScale" }),
+      expect.closeTo(0.8, 5),
+      expect.closeTo(0.8, 5),
+    );
+    expect(mocks.uniform2f).toHaveBeenNthCalledWith(
+      4,
+      expect.objectContaining({ name: "u_uvOffset" }),
+      expect.closeTo(0.1, 5),
+      expect.closeTo(0.2, 5),
+    );
+    // 右下タイル: interV=[0.5,0.9] -> relV=[0.5,1.0] -> NDC y=[-1,0] (scaleY=0.5, offsetY=-0.5)
+    // localV=[0,0.8] (scale=0.8, offset=0)
+    expect(mocks.uniform2f).toHaveBeenNthCalledWith(
+      6,
+      expect.objectContaining({ name: "u_offset" }),
+      expect.closeTo(0, 5),
+      expect.closeTo(-0.5, 5),
+    );
+    expect(mocks.uniform2f).toHaveBeenNthCalledWith(
+      7,
+      expect.objectContaining({ name: "u_uvScale" }),
+      expect.closeTo(0.8, 5),
+      expect.closeTo(0.8, 5),
+    );
+    expect(mocks.uniform2f).toHaveBeenNthCalledWith(
+      8,
+      expect.objectContaining({ name: "u_uvOffset" }),
+      expect.closeTo(0.1, 5),
+      expect.closeTo(0, 5),
+    );
+
+    // Case 2: 100x1000 (1x10縦分割タイル) + outer top=0.15, bottom=0.15 -> uvRect V=[0.15, 0.85]
+    // 上端タイル [0, 0.1] と下端タイル [0.9, 1.0] は縦方向非交差でスキップされ、残り 8 タイルのみ描画される
+    const verticalSlot: RenderSlotFrame[] = [
+      {
+        slot: { pageIndex: 1, position: "center" },
+        frame: createReadyFrame(1, createFakeBitmap(100, 1000), 1, {
+          outer: { left: 0, right: 0, top: 0.15, bottom: 0.15 },
+          darkOnly: { left: 0, right: 0, top: 0, bottom: 0 },
+        }),
+      },
+    ];
+    renderer.renderSlots(verticalSlot);
+    await flushMicrotasks();
+
+    mocks.drawArrays.mockClear();
+    mocks.uniform2f.mockClear();
+    renderer.renderSlots(verticalSlot);
+    expect(mocks.drawArrays).toHaveBeenCalledTimes(8);
+    // 先頭交差タイル (row=1, [0.1,0.2]) -> interV=[0.15,0.2] -> localV=[0.5,1.0] (scaleY=0.5, offsetY=0.5)
+    expect(mocks.uniform2f).toHaveBeenNthCalledWith(
+      3,
+      expect.objectContaining({ name: "u_uvScale" }),
+      expect.closeTo(1, 5),
+      expect.closeTo(0.5, 5),
+    );
+    expect(mocks.uniform2f).toHaveBeenNthCalledWith(
+      4,
+      expect.objectContaining({ name: "u_uvOffset" }),
+      expect.closeTo(0, 5),
+      expect.closeTo(0.5, 5),
+    );
+    // 末尾交差タイル (row=8, [0.8,0.9]) -> interV=[0.8,0.85] -> localV=[0,0.5] (scaleY=0.5, offsetY=0)
+    expect(mocks.uniform2f).toHaveBeenNthCalledWith(
+      31,
+      expect.objectContaining({ name: "u_uvScale" }),
+      expect.closeTo(1, 5),
+      expect.closeTo(0.5, 5),
+    );
+    expect(mocks.uniform2f).toHaveBeenNthCalledWith(
+      32,
+      expect.objectContaining({ name: "u_uvOffset" }),
+      expect.closeTo(0, 5),
+      expect.closeTo(0, 5),
+    );
+  });
+});
+
+describe("resolveSlotUvRect", () => {
+  const sampleMetrics: PageCropMetrics = {
+    outer: { left: 0.1, right: 0.12, top: 0.08, bottom: 0.06 },
+    darkOnly: { left: 0.03, right: 0.04, top: 0.02, bottom: 0.01 },
+    leftHalfOuter: { left: 0.1, right: 0.04, top: 0.06, bottom: 0.08 },
+    rightHalfOuter: { left: 0.02, right: 0.12, top: 0.05, bottom: 0.07 },
+  };
+
+  it("autoCrop無効時またはcropMetrics不在時はcropHalf基準領域をそのまま返すこと (AC-GL-10)", () => {
+    expect(
+      resolveSlotUvRect(
+        { pageIndex: 0, position: "center" },
+        sampleMetrics,
+        false,
+      ),
+    ).toEqual({ uMin: 0, vMin: 0, uMax: 1, vMax: 1 });
+
+    expect(
+      resolveSlotUvRect(
+        { pageIndex: 0, position: "center", cropHalf: "full" },
+        undefined,
+        true,
+      ),
+    ).toEqual({ uMin: 0, vMin: 0, uMax: 1, vMax: 1 });
+
+    expect(
+      resolveSlotUvRect(
+        { pageIndex: 1, position: "center", cropHalf: "left" },
+        sampleMetrics,
+        false,
+      ),
+    ).toEqual({ uMin: 0, vMin: 0, uMax: 0.5, vMax: 1 });
+
+    expect(
+      resolveSlotUvRect(
+        { pageIndex: 1, position: "center", cropHalf: "right" },
+        undefined,
+        true,
+      ),
+    ).toEqual({ uMin: 0.5, vMin: 0, uMax: 1, vMax: 1 });
+  });
+
+  it("autoCrop有効時に単頁outer・半裁left/rightHalfOuter・見開きノド保護darkOnlyを正確に適用すること (AC-GL-10)", () => {
+    const centerUv = resolveSlotUvRect(
+      { pageIndex: 0, position: "center" },
+      sampleMetrics,
+      true,
+    );
+    expect(centerUv.uMin).toBeCloseTo(0.1, 6);
+    expect(centerUv.vMin).toBeCloseTo(0.08, 6);
+    expect(centerUv.uMax).toBeCloseTo(0.88, 6);
+    expect(centerUv.vMax).toBeCloseTo(0.94, 6);
+
+    const spreadLeftUv = resolveSlotUvRect(
+      { pageIndex: 2, position: "left" },
+      sampleMetrics,
+      true,
+    );
+    expect(spreadLeftUv.uMin).toBeCloseTo(0.1, 6);
+    expect(spreadLeftUv.uMax).toBeCloseTo(0.96, 6); // 1 - darkOnly.right (0.04)
+    expect(spreadLeftUv.vMin).toBeCloseTo(0.08, 6);
+    expect(spreadLeftUv.vMax).toBeCloseTo(0.94, 6);
+
+    const spreadRightUv = resolveSlotUvRect(
+      { pageIndex: 1, position: "right" },
+      sampleMetrics,
+      true,
+    );
+    expect(spreadRightUv.uMin).toBeCloseTo(0.03, 6); // darkOnly.left (0.03)
+    expect(spreadRightUv.uMax).toBeCloseTo(0.88, 6);
+    expect(spreadRightUv.vMin).toBeCloseTo(0.08, 6);
+    expect(spreadRightUv.vMax).toBeCloseTo(0.94, 6);
+
+    const splitLeftUv = resolveSlotUvRect(
+      { pageIndex: 4, position: "center", cropHalf: "left" },
+      sampleMetrics,
+      true,
+    );
+    expect(splitLeftUv.uMin).toBeCloseTo(0.05, 6); // 0.1 * 0.5
+    expect(splitLeftUv.uMax).toBeCloseTo(0.48, 6); // 0.5 - 0.04 * 0.5
+    expect(splitLeftUv.vMin).toBeCloseTo(0.06, 6);
+    expect(splitLeftUv.vMax).toBeCloseTo(0.92, 6);
+
+    const splitRightUv = resolveSlotUvRect(
+      { pageIndex: 4, position: "center", cropHalf: "right" },
+      sampleMetrics,
+      true,
+    );
+    expect(splitRightUv.uMin).toBeCloseTo(0.51, 6); // 0.5 + 0.02 * 0.5
+    expect(splitRightUv.uMax).toBeCloseTo(0.94, 6); // 1 - 0.12 * 0.5
+    expect(splitRightUv.vMin).toBeCloseTo(0.05, 6);
+    expect(splitRightUv.vMax).toBeCloseTo(0.93, 6);
+
+    // leftHalfOuter / rightHalfOuter 未設定時は該当半面領域へフォールバックする
+    const withoutHalfMetrics: PageCropMetrics = {
+      outer: sampleMetrics.outer,
+      darkOnly: sampleMetrics.darkOnly,
+    };
+    expect(
+      resolveSlotUvRect(
+        { pageIndex: 4, position: "center", cropHalf: "left" },
+        withoutHalfMetrics,
+        true,
+      ),
+    ).toEqual({ uMin: 0, vMin: 0, uMax: 0.5, vMax: 1 });
+    expect(
+      resolveSlotUvRect(
+        { pageIndex: 4, position: "center", cropHalf: "right" },
+        withoutHalfMetrics,
+        true,
+      ),
+    ).toEqual({ uMin: 0.5, vMin: 0, uMax: 1, vMax: 1 });
+  });
+
+  it("各辺インセットを[0, 0.15]へ安全クランプし非有限値でも0<=uMin<uMax<=1かつ0<=vMin<vMax<=1を保証すること", () => {
+    const extremeMetrics: PageCropMetrics = {
+      outer: {
+        left: 0.45,
+        right: Number.POSITIVE_INFINITY,
+        top: -0.2,
+        bottom: Number.NaN,
+      },
+      darkOnly: { left: 0, right: 0, top: 0, bottom: 0 },
+    };
+    const rect = resolveSlotUvRect(
+      { pageIndex: 0, position: "center" },
+      extremeMetrics,
+      true,
+    );
+    expect(rect.uMin).toBeCloseTo(0.15, 6);
+    expect(rect.uMax).toBe(1);
+    expect(rect.vMin).toBe(0);
+    expect(rect.vMax).toBe(1);
+    expect(rect.uMin).toBeLessThan(rect.uMax);
+    expect(rect.vMin).toBeLessThan(rect.vMax);
+  });
+});
+
+describe("formatRenderedUvRectsAttribute", () => {
+  it("未描画時は空文字を返し、描画済み時はスロット配列順・小数3桁のセミコロン区切り文字列を返すこと", () => {
+    expect(formatRenderedUvRectsAttribute([], [], false)).toBe("");
+
+    const metrics: PageCropMetrics = {
+      outer: { left: 0.1, right: 0.12, top: 0.08, bottom: 0.04 },
+      darkOnly: { left: 0.02, right: 0.03, top: 0.01, bottom: 0.01 },
+    };
+
+    const slots: RenderSlotFrame[] = [
+      {
+        slot: { pageIndex: 2, position: "left" },
+        frame: createReadyFrame(2, createFakeBitmap(600, 900), 1, metrics),
+      },
+      {
+        slot: { pageIndex: 1, position: "right" },
+        frame: createReadyFrame(1, createFakeBitmap(600, 900), 1, metrics),
+      },
+      {
+        slot: { pageIndex: 3, position: "center" },
+        frame: createErrorFrame(3),
+      },
+    ];
+
+    expect(
+      formatRenderedUvRectsAttribute(
+        [
+          { pageIndex: 2, position: "left" },
+          { pageIndex: 1, position: "right" },
+        ],
+        slots,
+        true,
+      ),
+    ).toBe("left:2=0.100,0.080,0.970,0.960;right:1=0.020,0.080,0.880,0.960");
+
+    // sourceSlots に一致フレームが無い場合も cropMetrics 未定義として基準UVを返す
+    expect(
+      formatRenderedUvRectsAttribute(
+        [{ pageIndex: 5, position: "center", cropHalf: "left" }],
+        [],
+        true,
+      ),
+    ).toBe("center:5=0.000,0.000,0.500,1.000");
   });
 });
