@@ -6,15 +6,57 @@ export interface ReaderTapZoneDiagramProps {
   readonly showTempSpreadHint?: boolean;
 }
 
+const NEXT_ZONE_CLASS = "bg-indigo-500/15 text-indigo-200";
+const PREV_ZONE_CLASS = "bg-slate-800/50 text-slate-200";
+
+function resolveDirectionZones(readingDirection: ReadingDirection) {
+  const isRtl = readingDirection === "rtl";
+  return {
+    directionBadge: isRtl ? "右開き (RTL)" : "左開き (LTR)",
+    left: {
+      label: isRtl ? "← 次へ" : "← 前へ",
+      toneClass: isRtl ? NEXT_ZONE_CLASS : PREV_ZONE_CLASS,
+    },
+    right: {
+      label: isRtl ? "前へ →" : "次へ →",
+      toneClass: isRtl ? PREV_ZONE_CLASS : NEXT_ZONE_CLASS,
+    },
+  } as const;
+}
+
+function SideTapZone({
+  testId,
+  borderClass,
+  toneClass,
+  label,
+  ratioText,
+}: {
+  readonly testId: string;
+  readonly borderClass: string;
+  readonly toneClass: string;
+  readonly label: string;
+  readonly ratioText: string;
+}): ReactNode {
+  return (
+    <div
+      data-testid={testId}
+      className={`flex min-w-0 flex-col items-center justify-center border-slate-700/80 px-1 py-2 ${borderClass} ${toneClass}`}
+    >
+      <span className="text-xs font-semibold leading-tight break-words">
+        {label}
+      </span>
+      <span className="mt-1 font-mono text-[10px] text-slate-400">
+        {ratioText}
+      </span>
+    </div>
+  );
+}
+
 export function ReaderTapZoneDiagram({
   readingDirection,
   showTempSpreadHint = true,
 }: ReaderTapZoneDiagramProps): ReactNode {
-  const isRtl = readingDirection === "rtl";
-  const leftLabel = isRtl ? "← 次へ" : "← 前へ";
-  const rightLabel = isRtl ? "前へ →" : "次へ →";
-  const nextZoneClass = "bg-indigo-500/15 text-indigo-200";
-  const prevZoneClass = "bg-slate-800/50 text-slate-200";
+  const zones = resolveDirectionZones(readingDirection);
 
   return (
     <div
@@ -27,24 +69,18 @@ export function ReaderTapZoneDiagram({
           タップ操作領域（固定）
         </span>
         <span className="shrink-0 rounded-md border border-slate-700 bg-slate-800 px-2 py-0.5 font-medium text-indigo-300">
-          {isRtl ? "右開き (RTL)" : "左開き (LTR)"}
+          {zones.directionBadge}
         </span>
       </div>
 
       <div className="grid h-40 grid-cols-[30%_40%_30%] overflow-hidden rounded-lg border border-slate-700/80 bg-slate-950/80 text-center">
-        <div
-          data-testid="tap-zone-left"
-          className={`flex min-w-0 flex-col items-center justify-center border-r border-slate-700/80 px-1 py-2 ${
-            isRtl ? nextZoneClass : prevZoneClass
-          }`}
-        >
-          <span className="text-xs font-semibold leading-tight break-words">
-            {leftLabel}
-          </span>
-          <span className="mt-1 font-mono text-[10px] text-slate-400">
-            左 30%
-          </span>
-        </div>
+        <SideTapZone
+          testId="tap-zone-left"
+          borderClass="border-r"
+          toneClass={zones.left.toneClass}
+          label={zones.left.label}
+          ratioText="左 30%"
+        />
 
         <div className="flex min-w-0 flex-col">
           {showTempSpreadHint ? (
@@ -87,19 +123,13 @@ export function ReaderTapZoneDiagram({
           )}
         </div>
 
-        <div
-          data-testid="tap-zone-right"
-          className={`flex min-w-0 flex-col items-center justify-center border-l border-slate-700/80 px-1 py-2 ${
-            isRtl ? prevZoneClass : nextZoneClass
-          }`}
-        >
-          <span className="text-xs font-semibold leading-tight break-words">
-            {rightLabel}
-          </span>
-          <span className="mt-1 font-mono text-[10px] text-slate-400">
-            右 30%
-          </span>
-        </div>
+        <SideTapZone
+          testId="tap-zone-right"
+          borderClass="border-l"
+          toneClass={zones.right.toneClass}
+          label={zones.right.label}
+          ratioText="右 30%"
+        />
       </div>
 
       {showTempSpreadHint && (
