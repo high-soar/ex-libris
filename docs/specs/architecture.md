@@ -51,6 +51,7 @@ related_tests:
   - src/engine/cover/CoverExtractionSchedulerCore.test.ts
   - src/engine/cover/CoverResizeWorkerCore.test.ts
   - src/engine/cover/MockCoverArchiveRangeReader.test.ts
+  - src/engine/crop/autoCropAnalyzer.test.ts
   - src/engine/io/GoogleDriveRangeReader.test.ts
   - src/engine/io/LocalFileReader.test.ts
   - src/engine/prefetch/AdaptivePrefetcher.test.ts
@@ -106,6 +107,8 @@ related_tests:
   - src/shared/bookshelf/virtualShelfMath.test.ts
   - src/shared/bookshelf/wingTheme.test.ts
   - src/shared/constants/app.test.ts
+  - src/shared/reader/ReaderTapZoneDiagram.test.tsx
+  - src/shared/reader/readerSettings.test.ts
   - src/shared/router/RouterProvider.test.tsx
   - src/shared/router/routeMatcher.test.ts
   - src/shared/router/routerContext.test.ts
@@ -133,6 +136,7 @@ related_tests:
   - src/features/settings/CoverExtractionSection.test.tsx
   - src/features/settings/DriveSyncRootsSection.test.tsx
   - src/features/settings/MetadataProviderSection.test.tsx
+  - src/features/settings/ReaderDefaultSettingsSection.test.tsx
   - src/features/settings/SettingsPage.test.tsx
   - src/webgl/ReaderCanvas.test.tsx
   - src/webgl/WebGLRendererCore.test.ts
@@ -152,6 +156,7 @@ related_tests:
   - test/it/library-entrance.spec.ts
   - test/it/library-kinetic-bookcase.spec.ts
   - test/it/library-virtual-shelf-warp.spec.ts
+  - test/it/reader-layout-autocrop-preset.spec.ts
 ---
 
 # ExLibris 4層＋マルチスレッドアーキテクチャと共通インターフェース契約

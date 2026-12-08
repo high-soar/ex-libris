@@ -37,6 +37,7 @@ related_tests:
   - test/vrt/vrt.spec.ts
   - test/it/smoke.spec.ts
   - test/it/local-reader.spec.ts
+  - test/it/reader-layout-autocrop-preset.spec.ts
 ---
 
 # 生 WebGL2 レンダラー＆L1 キャッシュ仕様書

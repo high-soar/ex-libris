@@ -48,12 +48,15 @@ related_tests:
   - src/features/settings/DriveSyncRootsSection.test.tsx
   - src/features/settings/GoogleAccountSection.test.tsx
   - src/features/settings/MetadataProviderSection.test.tsx
+  - src/features/settings/ReaderDefaultSettingsSection.test.tsx
   - src/features/settings/SettingsHeader.test.tsx
   - src/features/settings/SettingsPage.test.tsx
   - src/providers/gdrive/driveSyncEngine.test.ts
   - src/shared/bookshelf/secretIsolation.test.ts
   - src/shared/bookshelf/secretModeStore.test.ts
   - src/shared/bookshelf/wingTheme.test.ts
+  - src/shared/reader/ReaderTapZoneDiagram.test.tsx
+  - src/shared/reader/readerSettings.test.ts
   - src/shared/router/RouterProvider.test.tsx
   - src/shared/router/routeMatcher.test.ts
   - src/shared/sync/coverExtractionStateStore.test.ts
@@ -74,6 +77,7 @@ related_tests:
   - test/it/library-entrance.spec.ts
   - test/it/library-kinetic-bookcase.spec.ts
   - test/it/secret-wing-isolation.spec.ts
+  - test/it/reader-layout-autocrop-preset.spec.ts
 ---
 
 # ストレージ連携・設定画面仕様書（`SCR-04`: Settings）

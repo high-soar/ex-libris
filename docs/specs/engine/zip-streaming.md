@@ -33,6 +33,7 @@ related_specs:
   - docs/guidelines/testing.md
 related_tests:
   - src/engine/constants.test.ts
+  - src/engine/crop/autoCropAnalyzer.test.ts
   - src/engine/io/GoogleDriveRangeReader.test.ts
   - src/engine/io/LocalFileReader.test.ts
   - src/engine/zip/decompressSlice.test.ts
@@ -51,6 +52,7 @@ related_tests:
   - test/it/local-reader.spec.ts
   - test/it/bookshelf-drive-reader.spec.ts
   - test/it/cover-extraction.spec.ts
+  - test/it/reader-layout-autocrop-preset.spec.ts
 ---
 
 # ZIP ストリーミング・I/O・Worker エンジン仕様書

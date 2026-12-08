@@ -587,6 +587,201 @@ export function buildSyntheticShaderTestArchive(): Uint8Array {
   });
 }
 
+export type FramedRgbaColor = readonly [number, number, number, number];
+
+const DEFAULT_FRAMED_DARK_RGBA: FramedRgbaColor = [10, 10, 10, 255];
+const DEFAULT_FRAMED_LIGHT_RGBA: FramedRgbaColor = [250, 250, 250, 255];
+
+function makePngChunk(type: string, data: Uint8Array): Uint8Array {
+  const chunk = new Uint8Array(12 + data.length);
+  const view = new DataView(chunk.buffer);
+  view.setUint32(0, data.length, false);
+  for (let i = 0; i < 4; i += 1) {
+    chunk[4 + i] = type.charCodeAt(i);
+  }
+  chunk.set(data, 8);
+  const crc = computeCrc32(chunk.subarray(4, 8 + data.length));
+  view.setUint32(8 + data.length, crc, false);
+  return chunk;
+}
+
+function encodeRgbaPng(
+  width: number,
+  height: number,
+  samplePixel: (x: number, y: number) => FramedRgbaColor,
+): Uint8Array {
+  const signature = new Uint8Array([
+    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+  ]);
+  const ihdr = new Uint8Array(13);
+  const ihdrView = new DataView(ihdr.buffer);
+  ihdrView.setUint32(0, width, false);
+  ihdrView.setUint32(4, height, false);
+  ihdr[8] = 8; // bit depth
+  ihdr[9] = 6; // RGBA
+  ihdr[10] = 0;
+  ihdr[11] = 0;
+  ihdr[12] = 0;
+
+  const stride = 1 + width * 4;
+  const raw = new Uint8Array(stride * height);
+  for (let y = 0; y < height; y += 1) {
+    const rowOffset = y * stride;
+    raw[rowOffset] = 0; // filter type None
+    for (let x = 0; x < width; x += 1) {
+      const [r, g, b, a] = samplePixel(x, y);
+      const pxOffset = rowOffset + 1 + x * 4;
+      raw[pxOffset] = r;
+      raw[pxOffset + 1] = g;
+      raw[pxOffset + 2] = b;
+      raw[pxOffset + 3] = a;
+    }
+  }
+
+  const ihdrChunk = makePngChunk("IHDR", ihdr);
+  const idatChunk = makePngChunk("IDAT", zlibSync(raw));
+  const iendChunk = makePngChunk("IEND", new Uint8Array(0));
+
+  const out = new Uint8Array(
+    signature.length + ihdrChunk.length + idatChunk.length + iendChunk.length,
+  );
+  let offset = 0;
+  out.set(signature, offset);
+  offset += signature.length;
+  out.set(ihdrChunk, offset);
+  offset += ihdrChunk.length;
+  out.set(idatChunk, offset);
+  offset += idatChunk.length;
+  out.set(iendChunk, offset);
+  return out;
+}
+
+/**
+ * オートクロップ・ノド保護検証用の枠線付き単ページ縦長 PNG (200x250) を生成する。
+ * - left: dark 6px + white 15px (total 21px -> outer 0.100, darkOnly 0.030)
+ * - right: dark 8px + white 15px (total 23px -> outer 0.110, darkOnly 0.040)
+ * - top: dark 10px + white 20px (total 30px -> outer 0.115)
+ * - bottom: dark 10px + white 40px (total 50px -> maxCropRatio 0.150 でクランプ)
+ */
+export function createFramedPortraitPagePng(options: {
+  readonly bodyRgba: FramedRgbaColor;
+  readonly darkRgba?: FramedRgbaColor;
+  readonly lightRgba?: FramedRgbaColor;
+}): Uint8Array {
+  const width = 200;
+  const height = 250;
+  const dark = options.darkRgba ?? DEFAULT_FRAMED_DARK_RGBA;
+  const light = options.lightRgba ?? DEFAULT_FRAMED_LIGHT_RGBA;
+  const body = options.bodyRgba;
+
+  return encodeRgbaPng(width, height, (x, y) => {
+    if (x < 6 || x >= 192 || y < 10 || y >= 240) {
+      return dark;
+    }
+    if (x < 21 || x >= 177 || y < 30 || y >= 200) {
+      return light;
+    }
+    return body;
+  });
+}
+
+/**
+ * 半裁（aspect 1.5 >= 1.2）および左右別色ノド影付き見開き PNG (240x160) を生成する。
+ * - outer: left/right = dark 6px + white 9px (total 15px), top = dark 4px + white 12px (16px),
+ *   bottom = dark 4px + white 28px (32px -> 0.150 クランプ)
+ * - center gutter: x=118..121 dark (各半面 2px), x=111..117 & x=122..128 white (各半面 7px)
+ */
+export function createFramedLandscapeSpreadPng(options: {
+  readonly leftBodyRgba: FramedRgbaColor;
+  readonly rightBodyRgba: FramedRgbaColor;
+  readonly darkRgba?: FramedRgbaColor;
+  readonly lightRgba?: FramedRgbaColor;
+}): Uint8Array {
+  const width = 240;
+  const height = 160;
+  const dark = options.darkRgba ?? DEFAULT_FRAMED_DARK_RGBA;
+  const light = options.lightRgba ?? DEFAULT_FRAMED_LIGHT_RGBA;
+  const leftBody = options.leftBodyRgba;
+  const rightBody = options.rightBodyRgba;
+
+  return encodeRgbaPng(width, height, (x, y) => {
+    if (x < 6 || x >= 234 || y < 4 || y >= 156 || (x >= 118 && x <= 121)) {
+      return dark;
+    }
+    if (x < 15 || x >= 225 || y < 16 || y >= 128 || (x >= 111 && x <= 128)) {
+      return light;
+    }
+    return x < 120 ? leftBody : rightBody;
+  });
+}
+
+export function buildFramedPortraitArchive(
+  bodies: readonly FramedRgbaColor[] = [
+    [220, 40, 40, 255],
+    [40, 180, 60, 255],
+    [40, 90, 220, 255],
+    [200, 40, 180, 255],
+  ],
+): Uint8Array {
+  return buildSyntheticZip({
+    entries: bodies.map((bodyRgba, index) => ({
+      name: `${String(index + 1).padStart(3, "0")}.png`,
+      data: createFramedPortraitPagePng({ bodyRgba }),
+      compressionMethod: 0,
+    })),
+  });
+}
+
+export function buildFramedMixedSpreadAndSplitArchive(): Uint8Array {
+  const pages: readonly { readonly name: string; readonly data: Uint8Array }[] =
+    [
+      {
+        name: "001.png",
+        data: createFramedPortraitPagePng({ bodyRgba: [220, 40, 40, 255] }),
+      },
+      {
+        name: "002.png",
+        data: createFramedPortraitPagePng({ bodyRgba: [40, 180, 60, 255] }),
+      },
+      {
+        name: "003.png",
+        data: createFramedPortraitPagePng({ bodyRgba: [40, 90, 220, 255] }),
+      },
+      {
+        name: "004.png",
+        data: createFramedLandscapeSpreadPng({
+          leftBodyRgba: [40, 190, 210, 255],
+          rightBodyRgba: [230, 140, 30, 255],
+        }),
+      },
+      {
+        name: "005.png",
+        data: createFramedLandscapeSpreadPng({
+          leftBodyRgba: [30, 175, 165, 255],
+          rightBodyRgba: [230, 180, 40, 255],
+        }),
+      },
+      {
+        name: "006.png",
+        data: createFramedPortraitPagePng({ bodyRgba: [200, 40, 180, 255] }),
+      },
+      {
+        name: "007.png",
+        data: createFramedLandscapeSpreadPng({
+          leftBodyRgba: [140, 60, 200, 255],
+          rightBodyRgba: [235, 210, 40, 255],
+        }),
+      },
+    ];
+  return buildSyntheticZip({
+    entries: pages.map((page) => ({
+      name: page.name,
+      data: page.data,
+      compressionMethod: 0,
+    })),
+  });
+}
+
 export interface InspectableZipIndexCacheRecord {
   readonly cacheKey: string;
   readonly pageCount: number;
