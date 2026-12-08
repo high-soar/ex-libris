@@ -14,12 +14,19 @@ const LIGHT_CHROMA_THRESHOLD = 32;
 const DARK_LINE_PERCENT = 92;
 const LIGHT_LINE_PERCENT = 98;
 
+type MarginMode = "dark" | "light";
+
+interface AxisScanResult {
+  readonly leading: number;
+  readonly trailing: number;
+}
+
 function isMarginLine(
   rgba: Uint8ClampedArray | Uint8Array,
   startOffset: number,
   byteStep: number,
   length: number,
-  mode: "dark" | "light",
+  mode: MarginMode,
 ): boolean {
   let matched = 0;
   let offset = startOffset;
@@ -29,11 +36,11 @@ function isMarginLine(
     const b = rgba[offset + 2];
     const a = rgba[offset + 3];
     if (mode === "dark") {
-      if (a !== 0) {
-        const lum = 0.299 * r + 0.587 * g + 0.114 * b;
-        if (lum <= DARK_LUMINANCE_THRESHOLD) {
-          matched += 1;
-        }
+      if (
+        a !== 0 &&
+        0.299 * r + 0.587 * g + 0.114 * b <= DARK_LUMINANCE_THRESHOLD
+      ) {
+        matched += 1;
       }
     } else if (a === 0) {
       matched += 1;
@@ -53,73 +60,28 @@ function isMarginLine(
   return matched * 100 >= length * threshold;
 }
 
-function scanRowMargins(
+function scanAxisMargins(
   rgba: Uint8ClampedArray | Uint8Array,
-  sampleWidth: number,
-  yStart: number,
-  yEnd: number,
-  xStart: number,
-  xEnd: number,
-  mode: "dark" | "light",
-): { readonly leading: number; readonly trailing: number } {
-  const rowWidth = xEnd - xStart;
+  start: number,
+  end: number,
+  byteStep: number,
+  lineLength: number,
+  mode: MarginMode,
+  getStartOffset: (coord: number) => number,
+): AxisScanResult {
   let leading = 0;
-  for (let y = yStart; y < yEnd; y += 1) {
+  for (let coord = start; coord < end; coord += 1) {
     if (
-      !isMarginLine(rgba, (y * sampleWidth + xStart) * 4, 4, rowWidth, mode)
+      !isMarginLine(rgba, getStartOffset(coord), byteStep, lineLength, mode)
     ) {
       break;
     }
     leading += 1;
   }
   let trailing = 0;
-  for (let y = yEnd - 1; y >= yStart + leading; y -= 1) {
+  for (let coord = end - 1; coord >= start + leading; coord -= 1) {
     if (
-      !isMarginLine(rgba, (y * sampleWidth + xStart) * 4, 4, rowWidth, mode)
-    ) {
-      break;
-    }
-    trailing += 1;
-  }
-  return { leading, trailing };
-}
-
-function scanColMargins(
-  rgba: Uint8ClampedArray | Uint8Array,
-  sampleWidth: number,
-  xStart: number,
-  xEnd: number,
-  yStart: number,
-  yEnd: number,
-  mode: "dark" | "light",
-): { readonly leading: number; readonly trailing: number } {
-  const colHeight = yEnd - yStart;
-  const colStep = sampleWidth * 4;
-  let leading = 0;
-  for (let x = xStart; x < xEnd; x += 1) {
-    if (
-      !isMarginLine(
-        rgba,
-        (yStart * sampleWidth + x) * 4,
-        colStep,
-        colHeight,
-        mode,
-      )
-    ) {
-      break;
-    }
-    leading += 1;
-  }
-  let trailing = 0;
-  for (let x = xEnd - 1; x >= xStart + leading; x -= 1) {
-    if (
-      !isMarginLine(
-        rgba,
-        (yStart * sampleWidth + x) * 4,
-        colStep,
-        colHeight,
-        mode,
-      )
+      !isMarginLine(rgba, getStartOffset(coord), byteStep, lineLength, mode)
     ) {
       break;
     }
@@ -150,86 +112,87 @@ function computeOuterInset(
   );
 }
 
+function zeroCropMetrics(): PageCropMetrics {
+  return {
+    outer: { ...ZERO_CROP_INSETS },
+    darkOnly: { ...ZERO_CROP_INSETS },
+  };
+}
+
 function analyzeRegion(
   rgba: Uint8ClampedArray | Uint8Array,
   sampleWidth: number,
   sampleHeight: number,
   xStart: number,
   xEnd: number,
-): { readonly outer: CropEdgeInsets; readonly darkOnly: CropEdgeInsets } {
+): PageCropMetrics {
   const regionWidth = xEnd - xStart;
-  const regionHeight = sampleHeight;
+  const rowByteStride = sampleWidth * 4;
 
-  const darkY = scanRowMargins(
+  const darkY = scanAxisMargins(
     rgba,
-    sampleWidth,
     0,
-    regionHeight,
-    xStart,
-    xEnd,
+    sampleHeight,
+    4,
+    regionWidth,
     "dark",
+    (y) => (y * sampleWidth + xStart) * 4,
   );
-  const darkX = scanColMargins(
+  const darkX = scanAxisMargins(
     rgba,
-    sampleWidth,
     xStart,
     xEnd,
-    0,
-    regionHeight,
+    rowByteStride,
+    sampleHeight,
     "dark",
+    (x) => x * 4,
   );
 
   if (
-    darkY.leading + darkY.trailing >= regionHeight ||
+    darkY.leading + darkY.trailing >= sampleHeight ||
     darkX.leading + darkX.trailing >= regionWidth
   ) {
-    return {
-      outer: { ...ZERO_CROP_INSETS },
-      darkOnly: { ...ZERO_CROP_INSETS },
-    };
+    return zeroCropMetrics();
   }
 
   const innerXStart = xStart + darkX.leading;
   const innerXEnd = xEnd - darkX.trailing;
   const innerYStart = darkY.leading;
-  const innerYEnd = regionHeight - darkY.trailing;
+  const innerYEnd = sampleHeight - darkY.trailing;
   const innerWidth = innerXEnd - innerXStart;
   const innerHeight = innerYEnd - innerYStart;
 
-  const lightY = scanRowMargins(
+  const lightY = scanAxisMargins(
     rgba,
-    sampleWidth,
     innerYStart,
     innerYEnd,
-    innerXStart,
-    innerXEnd,
+    4,
+    innerWidth,
     "light",
+    (y) => (y * sampleWidth + innerXStart) * 4,
   );
-  const lightX = scanColMargins(
+  const lightX = scanAxisMargins(
     rgba,
-    sampleWidth,
     innerXStart,
     innerXEnd,
-    innerYStart,
-    innerYEnd,
+    rowByteStride,
+    innerHeight,
     "light",
+    (x) => (innerYStart * sampleWidth + x) * 4,
   );
 
   if (
     lightY.leading + lightY.trailing >= innerHeight ||
     lightX.leading + lightX.trailing >= innerWidth
   ) {
-    return {
-      outer: { ...ZERO_CROP_INSETS },
-      darkOnly: { ...ZERO_CROP_INSETS },
-    };
+    return zeroCropMetrics();
   }
 
   const darkOnly: CropEdgeInsets = {
     left: clampEdgeRatio(darkX.leading / regionWidth),
     right: clampEdgeRatio(darkX.trailing / regionWidth),
-    top: clampEdgeRatio(darkY.leading / regionHeight),
-    bottom: clampEdgeRatio(darkY.trailing / regionHeight),
+    top: clampEdgeRatio(darkY.leading / sampleHeight),
+    bottom: clampEdgeRatio(darkY.trailing / sampleHeight),
   };
 
   const outer: CropEdgeInsets = {
@@ -248,13 +211,13 @@ function analyzeRegion(
     top: computeOuterInset(
       darkY.leading,
       lightY.leading,
-      regionHeight,
+      sampleHeight,
       darkOnly.top,
     ),
     bottom: computeOuterInset(
       darkY.trailing,
       lightY.trailing,
-      regionHeight,
+      sampleHeight,
       darkOnly.bottom,
     ),
   };
@@ -280,10 +243,7 @@ export function analyzePageCropMetrics(
     originalHeight <= 0 ||
     rgba.length < sampleWidth * sampleHeight * 4
   ) {
-    return {
-      outer: { ...ZERO_CROP_INSETS },
-      darkOnly: { ...ZERO_CROP_INSETS },
-    };
+    return zeroCropMetrics();
   }
 
   const fullMetrics = analyzeRegion(
