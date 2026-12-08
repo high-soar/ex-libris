@@ -1,3 +1,4 @@
+import { ENGINE_BUDGETS } from "../../engine/constants";
 import type {
   EffectiveSpreadMode,
   PageDimensions,
@@ -8,8 +9,11 @@ import type {
   ViewportSlotLayout,
 } from "../../webgl/types";
 
+export type SplitHalfStep = 0 | 1;
+export type SplitHalfPendingLanding = "second" | null;
 export type DirectionNavigationAction = "next" | "prev";
-export type TapDirectionAction = DirectionNavigationAction | "toggle-hud";
+export type TapDirectionAction =
+  DirectionNavigationAction | "toggle-hud" | "toggle-temp-spread";
 export type KeyDirectionAction = DirectionNavigationAction | "close";
 
 export interface CandidateFetchPagesParams {
@@ -18,14 +22,76 @@ export interface CandidateFetchPagesParams {
   readonly effectiveSpreadMode: EffectiveSpreadMode;
   readonly spreadPageOffset: SpreadPageOffset;
   readonly knownDimensions?: ReadonlyMap<number, PageDimensions>;
+  readonly isTempSpreadActive?: boolean;
+  readonly splitSpreadPages?: boolean;
 }
 
 export interface ViewportSlotLayoutParams extends CandidateFetchPagesParams {
   readonly readingDirection: ReadingDirection;
+  readonly splitHalfStep?: SplitHalfStep;
+}
+
+export interface SplitActiveCheckParams {
+  readonly pageIndex: number;
+  readonly totalPages: number;
+  readonly effectiveSpreadMode: EffectiveSpreadMode;
+  readonly splitSpreadPages: boolean;
+  readonly isTempSpreadActive?: boolean;
+  readonly knownDimensions?: ReadonlyMap<number, PageDimensions>;
+}
+
+export interface ReaderNavigationParams {
+  readonly currentPageIndex: number;
+  readonly totalPages: number;
+  readonly effectiveSpreadMode: EffectiveSpreadMode;
+  readonly spreadPageOffset: SpreadPageOffset;
+  readonly knownDimensions?: ReadonlyMap<number, PageDimensions>;
+  readonly splitSpreadPages?: boolean;
+  readonly splitHalfStep?: SplitHalfStep;
+  readonly isTempSpreadActive?: boolean;
+}
+
+export interface PrevReaderNavigationParams extends ReaderNavigationParams {
+  readonly poppedSpreadAnchor?: number | null;
+}
+
+export interface ReaderNavigationTransition {
+  readonly nextPageIndex: number;
+  readonly nextSplitHalfStep: SplitHalfStep;
+  readonly pendingSplitHalfLanding: SplitHalfPendingLanding;
+  readonly nextIsTempSpreadActive: boolean;
+  readonly pushSpreadHistoryPageIndex: number | null;
+}
+
+export interface ResolvePendingSplitHalfLandingParams {
+  readonly pendingSplitHalfLanding: SplitHalfPendingLanding;
+  readonly currentPageIndex: number;
+  readonly totalPages: number;
+  readonly effectiveSpreadMode: EffectiveSpreadMode;
+  readonly splitSpreadPages: boolean;
+  readonly isTempSpreadActive?: boolean;
+  readonly knownDimensions?: ReadonlyMap<number, PageDimensions>;
+}
+
+export interface ResolvedPendingSplitHalfLanding {
+  readonly resolvedSplitHalfStep: SplitHalfStep;
+  readonly clearPending: boolean;
+}
+
+export interface ReadingProgressStatusParams {
+  readonly currentPageIndex: number;
+  readonly totalPages: number;
+  readonly effectiveSpreadMode: EffectiveSpreadMode;
+  readonly spreadPageOffset: SpreadPageOffset;
+  readonly knownDimensions?: ReadonlyMap<number, PageDimensions>;
+  readonly isTempSpreadActive?: boolean;
+  readonly splitSpreadPages?: boolean;
+  readonly splitHalfStep?: SplitHalfStep;
 }
 
 const TAP_LEFT_BOUNDARY = 0.3;
 const TAP_RIGHT_BOUNDARY = 0.7;
+const TAP_BOTTOM_TEMP_SPREAD_BOUNDARY = 0.7;
 const SWIPE_THRESHOLD_PX = 40;
 const PREFETCH_FORWARD_PAGES = 20;
 const PREFETCH_BACKWARD_PAGES = 2;
@@ -188,7 +254,9 @@ export function buildSpreadProtectedWindow(
   visiblePages: readonly number[],
   effectiveSpreadMode: EffectiveSpreadMode,
   totalPages: number,
+  isTempSpreadActive?: boolean,
 ): number[] {
+  void isTempSpreadActive;
   const bounds = resolveVisibleBounds(visiblePages, totalPages);
   if (bounds === null) {
     return [];
@@ -211,7 +279,9 @@ export function buildSpreadNeighborTargets(
   visiblePages: readonly number[],
   effectiveSpreadMode: EffectiveSpreadMode,
   totalPages: number,
+  isTempSpreadActive?: boolean,
 ): number[] {
+  void isTempSpreadActive;
   const bounds = resolveVisibleBounds(visiblePages, totalPages);
   if (bounds === null) {
     return [];
@@ -286,7 +356,9 @@ export function computeShiftedAnchorOnOffsetToggle(
   currentPageIndex: number,
   nextOffset: SpreadPageOffset,
   totalPages: number,
+  isTempSpreadActive?: boolean,
 ): number {
+  void isTempSpreadActive;
   if (totalPages <= 1 || currentPageIndex <= 0) {
     return 0;
   }
@@ -305,7 +377,9 @@ export function formatPageIndicator(
   slots: readonly ViewportSlot[],
   totalPages: number,
   fallbackPageIndex?: number,
+  splitHalfStep?: SplitHalfStep,
 ): string {
+  void splitHalfStep;
   if (totalPages <= 0) {
     return "0 / 0";
   }
@@ -331,7 +405,12 @@ export function formatPageIndicator(
 export function resolveDirectionActionForTapRatio(
   ratio: number,
   readingDirection: ReadingDirection,
+  yRatio?: number,
+  effectiveSpreadMode?: EffectiveSpreadMode,
 ): TapDirectionAction {
+  void yRatio;
+  void effectiveSpreadMode;
+  void TAP_BOTTOM_TEMP_SPREAD_BOUNDARY;
   if (!Number.isFinite(ratio)) {
     return "toggle-hud";
   }
@@ -375,4 +454,71 @@ export function resolveDirectionActionForKey(
     return readingDirection === "rtl" ? "prev" : "next";
   }
   return null;
+}
+
+export function isSplitSpreadEligible(
+  dims: PageDimensions | null | undefined,
+): boolean {
+  void ENGINE_BUDGETS;
+  void dims;
+  return false;
+}
+
+export function resolveSplitCropHalf(
+  readingDirection: ReadingDirection,
+  splitHalfStep: SplitHalfStep,
+): "left" | "right" {
+  void readingDirection;
+  void splitHalfStep;
+  return "left";
+}
+
+export function isSplitActiveForPage(params: SplitActiveCheckParams): boolean {
+  void params;
+  return false;
+}
+
+export function computeNextReaderNavigation(
+  params: ReaderNavigationParams,
+): ReaderNavigationTransition | null {
+  void params;
+  return null;
+}
+
+export function computePrevReaderNavigation(
+  params: PrevReaderNavigationParams,
+): ReaderNavigationTransition | null {
+  void params;
+  return null;
+}
+
+export function resolvePendingSplitHalfLanding(
+  params: ResolvePendingSplitHalfLandingParams,
+): ResolvedPendingSplitHalfLanding | null {
+  void params;
+  return null;
+}
+
+export function canNavigateNextPage(params: ReaderNavigationParams): boolean {
+  void params;
+  return false;
+}
+
+export function canNavigatePrevPage(params: ReaderNavigationParams): boolean {
+  void params;
+  return false;
+}
+
+export function computeConfirmedMaxDisplayedPageIndex(
+  params: ReadingProgressStatusParams,
+): number {
+  void params;
+  return 0;
+}
+
+export function resolveReadingProgressStatus(
+  params: ReadingProgressStatusParams,
+): "reading" | "completed" {
+  void params;
+  return "reading";
 }
