@@ -79,6 +79,149 @@ const CHOICE_ACTIVE_CLASS =
 const CHOICE_IDLE_CLASS =
   "border-slate-700 bg-slate-800 text-slate-300 hover:bg-slate-700";
 
+function resolveChoiceButtonClass(isActive: boolean): string {
+  return isActive ? CHOICE_ACTIVE_CLASS : CHOICE_IDLE_CLASS;
+}
+
+function ChoiceSettingGroup<T extends string>({
+  label,
+  gridColsClass,
+  buttonPaddingClass,
+  options,
+  selectedValue,
+  disabled,
+  onSelect,
+}: {
+  readonly label: string;
+  readonly gridColsClass: string;
+  readonly buttonPaddingClass: string;
+  readonly options: readonly ChoiceOption<T>[];
+  readonly selectedValue: T;
+  readonly disabled: boolean;
+  readonly onSelect: (value: T) => void;
+}): ReactNode {
+  return (
+    <div className="flex flex-col gap-1.5">
+      <span className="text-xs font-medium text-slate-300">{label}</span>
+      <div className={`grid gap-2 ${gridColsClass}`}>
+        {options.map((option) => {
+          const isActive = selectedValue === option.value;
+          return (
+            <button
+              key={option.value}
+              type="button"
+              data-testid={option.testId}
+              aria-pressed={isActive}
+              disabled={disabled}
+              onClick={() => onSelect(option.value)}
+              className={`${CHOICE_BUTTON_BASE_CLASS} ${buttonPaddingClass} ${resolveChoiceButtonClass(isActive)}`}
+            >
+              {option.label}
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+function ToggleSettingButton({
+  testId,
+  label,
+  isEnabled,
+  disabled,
+  onToggle,
+}: {
+  readonly testId: string;
+  readonly label: string;
+  readonly isEnabled: boolean;
+  readonly disabled: boolean;
+  readonly onToggle: () => void;
+}): ReactNode {
+  return (
+    <button
+      type="button"
+      data-testid={testId}
+      aria-pressed={isEnabled}
+      disabled={disabled}
+      onClick={onToggle}
+      className={`${CHOICE_BUTTON_BASE_CLASS} flex items-center justify-between gap-2 px-3 py-2 text-left ${resolveChoiceButtonClass(isEnabled)}`}
+    >
+      <span>{label}</span>
+      <span className="shrink-0 font-mono text-[11px]">
+        {isEnabled ? "ON" : "OFF"}
+      </span>
+    </button>
+  );
+}
+
+function ShaderSliderField({
+  config,
+  value,
+  disabled,
+  onChange,
+}: {
+  readonly config: SliderConfig;
+  readonly value: number;
+  readonly disabled: boolean;
+  readonly onChange: (nextValue: number) => void;
+}): ReactNode {
+  const range = SHADER_PARAM_RANGES[config.key];
+  return (
+    <div className="flex flex-col gap-1">
+      <div className="flex items-center justify-between gap-2 text-xs">
+        <label htmlFor={config.testId} className="font-medium text-slate-200">
+          {config.label}
+        </label>
+        <span
+          data-testid={`${config.testId}-value`}
+          className="font-mono tabular-nums text-indigo-300"
+        >
+          {value.toFixed(2)}
+        </span>
+      </div>
+      <input
+        id={config.testId}
+        type="range"
+        data-testid={config.testId}
+        dir="ltr"
+        min={range.min}
+        max={range.max}
+        step={range.step}
+        value={value}
+        disabled={disabled}
+        onChange={(event) => onChange(Number(event.currentTarget.value))}
+        className="w-full cursor-pointer accent-indigo-400 touch-manipulation disabled:cursor-not-allowed disabled:opacity-40"
+      />
+    </div>
+  );
+}
+
+function SettingsNotice({
+  testId,
+  role,
+  message,
+  toneClass,
+}: {
+  readonly testId: string;
+  readonly role: "status" | "alert";
+  readonly message: string | null;
+  readonly toneClass: string;
+}): ReactNode {
+  if (message === null || message.length === 0) {
+    return null;
+  }
+  return (
+    <p
+      role={role}
+      data-testid={testId}
+      className={`rounded-lg border px-3 py-2 text-xs font-medium ${toneClass}`}
+    >
+      {message}
+    </p>
+  );
+}
+
 export function ReaderDefaultSettingsSection({
   settings,
   isSaving,
@@ -89,8 +232,6 @@ export function ReaderDefaultSettingsSection({
   onSave,
 }: ReaderDefaultSettingsSectionProps): ReactNode {
   const normalizedSettings = normalizeReaderSettings(settings);
-  const hasFeedback = feedbackMessage !== null && feedbackMessage.length > 0;
-  const hasError = errorMessage !== null && errorMessage.length > 0;
 
   return (
     <section
@@ -111,147 +252,81 @@ export function ReaderDefaultSettingsSection({
 
       <div className="mt-4 space-y-4">
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <div className="flex flex-col gap-1.5">
-            <span className="text-xs font-medium text-slate-300">綴じ方向</span>
-            <div className="grid grid-cols-2 gap-2">
-              {DIRECTION_OPTIONS.map((option) => {
-                const isActive =
-                  normalizedSettings.readingDirection === option.value;
-                return (
-                  <button
-                    key={option.value}
-                    type="button"
-                    data-testid={option.testId}
-                    aria-pressed={isActive}
-                    disabled={isSaving}
-                    onClick={() =>
-                      onChangeSettings({
-                        ...normalizedSettings,
-                        readingDirection: option.value,
-                      })
-                    }
-                    className={`${CHOICE_BUTTON_BASE_CLASS} px-3 py-2 ${isActive ? CHOICE_ACTIVE_CLASS : CHOICE_IDLE_CLASS}`}
-                  >
-                    {option.label}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          <div className="flex flex-col gap-1.5">
-            <span className="text-xs font-medium text-slate-300">
-              見開きモード
-            </span>
-            <div className="grid grid-cols-3 gap-2">
-              {SPREAD_MODE_OPTIONS.map((option) => {
-                const isActive = normalizedSettings.spreadMode === option.value;
-                return (
-                  <button
-                    key={option.value}
-                    type="button"
-                    data-testid={option.testId}
-                    aria-pressed={isActive}
-                    disabled={isSaving}
-                    onClick={() =>
-                      onChangeSettings({
-                        ...normalizedSettings,
-                        spreadMode: option.value,
-                      })
-                    }
-                    className={`${CHOICE_BUTTON_BASE_CLASS} px-2.5 py-2 ${isActive ? CHOICE_ACTIVE_CLASS : CHOICE_IDLE_CLASS}`}
-                  >
-                    {option.label}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
+          <ChoiceSettingGroup
+            label="綴じ方向"
+            gridColsClass="grid-cols-2"
+            buttonPaddingClass="px-3 py-2"
+            options={DIRECTION_OPTIONS}
+            selectedValue={normalizedSettings.readingDirection}
+            disabled={isSaving}
+            onSelect={(readingDirection) =>
+              onChangeSettings({
+                ...normalizedSettings,
+                readingDirection,
+              })
+            }
+          />
+          <ChoiceSettingGroup
+            label="見開きモード"
+            gridColsClass="grid-cols-3"
+            buttonPaddingClass="px-2.5 py-2"
+            options={SPREAD_MODE_OPTIONS}
+            selectedValue={normalizedSettings.spreadMode}
+            disabled={isSaving}
+            onSelect={(spreadMode) =>
+              onChangeSettings({
+                ...normalizedSettings,
+                spreadMode,
+              })
+            }
+          />
         </div>
 
         <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-          <button
-            type="button"
-            data-testid="settings-reader-split-spread-toggle"
-            aria-pressed={normalizedSettings.splitSpreadPages}
+          <ToggleSettingButton
+            testId="settings-reader-split-spread-toggle"
+            label="見開きスキャン単ページ分割（半裁）"
+            isEnabled={normalizedSettings.splitSpreadPages}
             disabled={isSaving}
-            onClick={() =>
+            onToggle={() =>
               onChangeSettings({
                 ...normalizedSettings,
                 splitSpreadPages: !normalizedSettings.splitSpreadPages,
               })
             }
-            className={`${CHOICE_BUTTON_BASE_CLASS} flex items-center justify-between gap-2 px-3 py-2 text-left ${normalizedSettings.splitSpreadPages ? CHOICE_ACTIVE_CLASS : CHOICE_IDLE_CLASS}`}
-          >
-            <span>見開きスキャン単ページ分割（半裁）</span>
-            <span className="shrink-0 font-mono text-[11px]">
-              {normalizedSettings.splitSpreadPages ? "ON" : "OFF"}
-            </span>
-          </button>
-          <button
-            type="button"
-            data-testid="settings-reader-auto-crop-toggle"
-            aria-pressed={normalizedSettings.autoCrop}
+          />
+          <ToggleSettingButton
+            testId="settings-reader-auto-crop-toggle"
+            label="オートクロップ（余白カット）"
+            isEnabled={normalizedSettings.autoCrop}
             disabled={isSaving}
-            onClick={() =>
+            onToggle={() =>
               onChangeSettings({
                 ...normalizedSettings,
                 autoCrop: !normalizedSettings.autoCrop,
               })
             }
-            className={`${CHOICE_BUTTON_BASE_CLASS} flex items-center justify-between gap-2 px-3 py-2 text-left ${normalizedSettings.autoCrop ? CHOICE_ACTIVE_CLASS : CHOICE_IDLE_CLASS}`}
-          >
-            <span>オートクロップ（余白カット）</span>
-            <span className="shrink-0 font-mono text-[11px]">
-              {normalizedSettings.autoCrop ? "ON" : "OFF"}
-            </span>
-          </button>
+          />
         </div>
 
         <div className="grid grid-cols-1 gap-3 border-t border-slate-800 pt-4 sm:grid-cols-2 sm:gap-x-6">
-          {SLIDER_CONFIGS.map((config) => {
-            const range = SHADER_PARAM_RANGES[config.key];
-            const currentValue = normalizedSettings.shader[config.key];
-            return (
-              <div key={config.key} className="flex flex-col gap-1">
-                <div className="flex items-center justify-between gap-2 text-xs">
-                  <label
-                    htmlFor={config.testId}
-                    className="font-medium text-slate-200"
-                  >
-                    {config.label}
-                  </label>
-                  <span
-                    data-testid={`${config.testId}-value`}
-                    className="font-mono tabular-nums text-indigo-300"
-                  >
-                    {currentValue.toFixed(2)}
-                  </span>
-                </div>
-                <input
-                  id={config.testId}
-                  type="range"
-                  data-testid={config.testId}
-                  dir="ltr"
-                  min={range.min}
-                  max={range.max}
-                  step={range.step}
-                  value={currentValue}
-                  disabled={isSaving}
-                  onChange={(event) =>
-                    onChangeSettings({
-                      ...normalizedSettings,
-                      shader: normalizeShaderCorrectionParams({
-                        ...normalizedSettings.shader,
-                        [config.key]: Number(event.currentTarget.value),
-                      }),
-                    })
-                  }
-                  className="w-full cursor-pointer accent-indigo-400 touch-manipulation disabled:cursor-not-allowed disabled:opacity-40"
-                />
-              </div>
-            );
-          })}
+          {SLIDER_CONFIGS.map((config) => (
+            <ShaderSliderField
+              key={config.key}
+              config={config}
+              value={normalizedSettings.shader[config.key]}
+              disabled={isSaving}
+              onChange={(nextValue) =>
+                onChangeSettings({
+                  ...normalizedSettings,
+                  shader: normalizeShaderCorrectionParams({
+                    ...normalizedSettings.shader,
+                    [config.key]: nextValue,
+                  }),
+                })
+              }
+            />
+          ))}
         </div>
 
         <div className="border-t border-slate-800 pt-4">
@@ -281,25 +356,18 @@ export function ReaderDefaultSettingsSection({
           </button>
         </div>
 
-        {hasFeedback && (
-          <p
-            role="status"
-            data-testid="reader-settings-feedback"
-            className="rounded-lg border border-emerald-500/40 bg-emerald-950/40 px-3 py-2 text-xs font-medium text-emerald-300"
-          >
-            {feedbackMessage}
-          </p>
-        )}
-
-        {hasError && (
-          <p
-            role="alert"
-            data-testid="reader-settings-error"
-            className="rounded-lg border border-rose-500/40 bg-rose-950/50 px-3 py-2 text-xs font-medium text-rose-300"
-          >
-            {errorMessage}
-          </p>
-        )}
+        <SettingsNotice
+          testId="reader-settings-feedback"
+          role="status"
+          message={feedbackMessage}
+          toneClass="border-emerald-500/40 bg-emerald-950/40 text-emerald-300"
+        />
+        <SettingsNotice
+          testId="reader-settings-error"
+          role="alert"
+          message={errorMessage}
+          toneClass="border-rose-500/40 bg-rose-950/50 text-rose-300"
+        />
       </div>
     </section>
   );
