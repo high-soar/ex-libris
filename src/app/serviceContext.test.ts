@@ -70,6 +70,7 @@ describe("serviceContext", () => {
       updateManualMetadata: vi.fn(async () => null),
       setMetadataLocked: vi.fn(async () => null),
       setRepresentativeVolumeId: vi.fn(async () => null),
+      setReaderPreset: vi.fn(async () => null),
       resetNotFoundMetadataToPending: vi.fn(async () => 0),
     };
     const volumesRepo: VolumesRepository = {
@@ -174,6 +175,17 @@ describe("serviceContext", () => {
         clearLocal: vi.fn(async () => {}),
       },
       readerSettingsRepo: {
+        getDefaultSettings: vi.fn(async () => ({
+          readingDirection: "rtl" as const,
+          spreadMode: "auto" as const,
+          splitSpreadPages: false,
+          autoCrop: false,
+          shader: { ...DEFAULT_SHADER_CORRECTION_PARAMS },
+        })),
+        saveDefaultSettings: vi.fn(async (settings) => ({
+          ...settings,
+          shader: { ...settings.shader },
+        })),
         getShaderDefaults: vi.fn(async () => ({
           ...DEFAULT_SHADER_CORRECTION_PARAMS,
         })),

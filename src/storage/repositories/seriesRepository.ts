@@ -3,6 +3,7 @@ import {
   normalizeSeriesTitleKey,
 } from "../../providers/filename/textNormalization";
 import type { MergedMetadataCandidate } from "../../providers/metadata/types";
+import type { ReaderSettings } from "../../webgl/types";
 import { ExLibrisDatabase, db } from "../db";
 import type {
   PublicationStatus,
@@ -77,6 +78,10 @@ export interface SeriesRepository {
   setRepresentativeVolumeId(
     seriesId: string,
     representativeVolumeId: string | null,
+  ): Promise<SeriesRecord | null>;
+  setReaderPreset(
+    seriesId: string,
+    preset: ReaderSettings | null,
   ): Promise<SeriesRecord | null>;
   resetNotFoundMetadataToPending(
     eligibleSeriesIds: ReadonlySet<string>,
@@ -730,6 +735,13 @@ export class DexieSeriesRepository implements SeriesRepository {
         return updated;
       });
     });
+  }
+
+  async setReaderPreset(
+    _seriesId: string,
+    _preset: ReaderSettings | null,
+  ): Promise<SeriesRecord | null> {
+    return null;
   }
 
   resetNotFoundMetadataToPending(

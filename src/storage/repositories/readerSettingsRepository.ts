@@ -1,13 +1,19 @@
 import {
+  DEFAULT_READER_SETTINGS,
+  normalizeReaderSettings,
+} from "../../shared/reader/readerSettings";
+import {
   DEFAULT_SHADER_CORRECTION_PARAMS,
   normalizeShaderCorrectionParams,
 } from "../../webgl/shaderParams";
-import type { ShaderCorrectionParams } from "../../webgl/types";
+import type { ReaderSettings, ShaderCorrectionParams } from "../../webgl/types";
 import { ExLibrisDatabase, db } from "../db";
 
 export const DEFAULT_READER_SETTINGS_META_KEY = "defaultReaderSettingsJson";
 
 export interface ReaderSettingsRepository {
+  getDefaultSettings(): Promise<ReaderSettings>;
+  saveDefaultSettings(settings: ReaderSettings): Promise<ReaderSettings>;
   getShaderDefaults(): Promise<ShaderCorrectionParams>;
   saveShaderDefaults(
     params: ShaderCorrectionParams,
@@ -23,6 +29,16 @@ export class DexieReaderSettingsRepository implements ReaderSettingsRepository {
 
   constructor(database: ExLibrisDatabase = db) {
     this.database = database;
+  }
+
+  async getDefaultSettings(): Promise<ReaderSettings> {
+    return normalizeReaderSettings(DEFAULT_READER_SETTINGS);
+  }
+
+  async saveDefaultSettings(
+    _settings: ReaderSettings,
+  ): Promise<ReaderSettings> {
+    return normalizeReaderSettings(DEFAULT_READER_SETTINGS);
   }
 
   private async deleteCorruptedAndFallback(): Promise<ShaderCorrectionParams> {

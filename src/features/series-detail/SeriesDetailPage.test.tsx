@@ -319,6 +319,7 @@ function createMockSeriesRepository(
     updateManualMetadata: vi.fn().mockResolvedValue(null),
     setMetadataLocked: vi.fn().mockResolvedValue(null),
     setRepresentativeVolumeId: vi.fn().mockResolvedValue(null),
+    setReaderPreset: vi.fn().mockResolvedValue(null),
     resetNotFoundMetadataToPending: vi.fn().mockResolvedValue(0),
     ...overrides,
   };

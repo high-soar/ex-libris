@@ -186,6 +186,17 @@ function createMockReaderSettingsRepo(
   overrides: Partial<ReaderSettingsRepository> = {},
 ): ReaderSettingsRepository {
   return {
+    getDefaultSettings: vi.fn(async () => ({
+      readingDirection: "rtl" as const,
+      spreadMode: "auto" as const,
+      splitSpreadPages: false,
+      autoCrop: false,
+      shader: { ...DEFAULT_SHADER_CORRECTION_PARAMS },
+    })),
+    saveDefaultSettings: vi.fn(async (settings) => ({
+      ...settings,
+      shader: { ...settings.shader },
+    })),
     getShaderDefaults: vi.fn(async () => ({
       ...DEFAULT_SHADER_CORRECTION_PARAMS,
     })),
