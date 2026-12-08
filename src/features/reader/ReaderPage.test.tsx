@@ -7068,9 +7068,11 @@ describe("ReaderPage", () => {
     const surface = screen.getByTestId("reader-interaction-surface");
     mockSurfaceRect(surface, { left: 0, width: 375, top: 0, height: 667 });
 
-    // 1. isOpening 中は中央下部タップの一時見開きトグルをガードする
+    // 1. isOpening 中は中央下部タップの一時見開きトグルとページ戻りをガードする
     fireEvent.click(surface, { clientX: 187, clientY: 560 });
+    getLatestHudProps().onPrevPage();
     expect(getLatestHudProps().isTempSpreadActive).toBe(false);
+    expect(getLatestHudProps().currentPageIndex).toBe(0);
 
     await act(async () => {
       openDeferred.resolve({
