@@ -26,6 +26,10 @@ import type {
 import type { MetadataEnrichmentProgressSnapshot } from "../../providers/metadata/types";
 import { hasAnySecretRoot } from "../../shared/bookshelf/secretIsolation";
 import { useSecretModeStore } from "../../shared/bookshelf/secretModeStore";
+import {
+  DEFAULT_READER_SETTINGS,
+  normalizeReaderSettings,
+} from "../../shared/reader/readerSettings";
 import { useRouter } from "../../shared/router/routerContext";
 import {
   INITIAL_COVER_EXTRACTION_SNAPSHOT,
@@ -40,6 +44,7 @@ import type {
   DriveSyncRootRecord,
   UpdateWingSettingsInput,
 } from "../../storage/types";
+import type { ReaderSettings } from "../../webgl/types";
 import { AppInfoSection } from "./AppInfoSection";
 import { CoverExtractionSection } from "./CoverExtractionSection";
 import { DiagnosticsSection } from "./DiagnosticsSection";
@@ -48,6 +53,7 @@ import { DriveSyncExecutionSection } from "./DriveSyncExecutionSection";
 import { DriveSyncRootsSection } from "./DriveSyncRootsSection";
 import { GoogleAccountSection } from "./GoogleAccountSection";
 import { MetadataProviderSection } from "./MetadataProviderSection";
+import { ReaderDefaultSettingsSection } from "./ReaderDefaultSettingsSection";
 import { SettingsHeader } from "./SettingsHeader";
 import type {
   DiagnosticsCopyStatus,
@@ -88,6 +94,17 @@ function formatErrorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+function reportSettingsWarning(
+  logger: DiagnosticLogger,
+  logMessage: string,
+  error: unknown,
+  setError: (message: string) => void,
+  uiMessage: string,
+): void {
+  logger.warn("settings", logMessage, formatErrorMessage(error));
+  setError(uiMessage);
+}
+
 function formatDriveErrorMessage(error: unknown): string {
   return error instanceof DriveApiError
     ? DRIVE_ERROR_MESSAGES[error.code]
@@ -118,6 +135,7 @@ export function SettingsPage({
     coverExtractionScheduler,
     metadataEnrichmentScheduler,
     metadataSettingsRepo,
+    readerSettingsRepo,
   } = useServices();
   const { back, setBackBlocked } = useRouter();
 
@@ -284,6 +302,23 @@ export function SettingsPage({
     useState<string | null>(
       initialSnapshot?.metadataSettingsState?.errorMessage ?? null,
     );
+  const [readerDefaultSettings, setReaderDefaultSettings] =
+    useState<ReaderSettings>(() =>
+      normalizeReaderSettings(
+        initialSnapshot?.readerDefaultSettingsState?.settings ??
+          DEFAULT_READER_SETTINGS,
+      ),
+    );
+  const [isSavingReaderSettings, setIsSavingReaderSettings] = useState<boolean>(
+    initialSnapshot?.readerDefaultSettingsState?.isSaving ?? false,
+  );
+  const [readerSettingsFeedbackMessage, setReaderSettingsFeedbackMessage] =
+    useState<string | null>(
+      initialSnapshot?.readerDefaultSettingsState?.feedbackMessage ?? null,
+    );
+  const [readerSettingsErrorMessage, setReaderSettingsErrorMessage] = useState<
+    string | null
+  >(initialSnapshot?.readerDefaultSettingsState?.errorMessage ?? null);
 
   const hasSnapshot = initialSnapshot !== undefined;
   const effectiveIsSecretVisible = hasSnapshot
@@ -344,12 +379,16 @@ export function SettingsPage({
     isSavingWingSettings ||
     isMutatingSyncRoot;
   const isBackBlocked =
-    isAuthBusy || isSavingSyncRoot || isSavingMetadataSettings;
+    isAuthBusy ||
+    isSavingSyncRoot ||
+    isSavingMetadataSettings ||
+    isSavingReaderSettings;
 
   const isMountedRef = useRef<boolean>(true);
   const authFlowEpochRef = useRef<number>(0);
   const rootsMutationSeqRef = useRef<number>(0);
   const metadataSettingsMutationSeqRef = useRef<number>(0);
+  const readerSettingsMutationSeqRef = useRef<number>(0);
   const pickerEpochRef = useRef<number>(0);
   const addInputAbortRef = useRef<AbortController | null>(null);
   const pickerAbortRef = useRef<AbortController | null>(null);
@@ -363,6 +402,8 @@ export function SettingsPage({
   isSavingSyncRootRef.current = isSavingSyncRoot;
   const isSavingMetadataSettingsRef = useRef<boolean>(isSavingMetadataSettings);
   isSavingMetadataSettingsRef.current = isSavingMetadataSettings;
+  const isSavingReaderSettingsRef = useRef<boolean>(isSavingReaderSettings);
+  isSavingReaderSettingsRef.current = isSavingReaderSettings;
 
   const authStatusRef = useRef<GoogleAccountAuthStatus>(authStatus);
   authStatusRef.current = authStatus;
@@ -372,6 +413,10 @@ export function SettingsPage({
   folderInputRef.current = folderInput;
   const googleBooksApiKeyInputRef = useRef<string>(googleBooksApiKeyInput);
   googleBooksApiKeyInputRef.current = googleBooksApiKeyInput;
+  const readerDefaultSettingsRef = useRef<ReaderSettings>(
+    readerDefaultSettings,
+  );
+  readerDefaultSettingsRef.current = readerDefaultSettings;
   const pickerBreadcrumbsRef =
     useRef<readonly DriveFolderBreadcrumbItem[]>(pickerBreadcrumbs);
   pickerBreadcrumbsRef.current = pickerBreadcrumbs;
@@ -510,6 +555,35 @@ export function SettingsPage({
         syncDiagnosticsFromLogger();
       });
 
+    const initialReaderSettingsSeq = readerSettingsMutationSeqRef.current;
+    void readerSettingsRepo
+      .getDefaultSettings()
+      .then((settings) => {
+        if (
+          !isActive ||
+          readerSettingsMutationSeqRef.current !== initialReaderSettingsSeq
+        ) {
+          return;
+        }
+        setReaderDefaultSettings(normalizeReaderSettings(settings));
+      })
+      .catch((error: unknown) => {
+        if (
+          !isActive ||
+          readerSettingsMutationSeqRef.current !== initialReaderSettingsSeq
+        ) {
+          return;
+        }
+        reportSettingsWarning(
+          logger,
+          "リーダー既定設定の読み込みに失敗しました",
+          error,
+          setReaderSettingsErrorMessage,
+          "リーダー既定設定の読み込みに失敗しました。",
+        );
+        syncDiagnosticsFromLogger();
+      });
+
     return () => {
       isActive = false;
       unsubscribe();
@@ -522,6 +596,7 @@ export function SettingsPage({
     initialSnapshot,
     logger,
     metadataSettingsRepo,
+    readerSettingsRepo,
     syncDiagnosticsFromLogger,
   ]);
 
@@ -1408,6 +1483,72 @@ export function SettingsPage({
     }
   }, [logger, metadataSettingsRepo, syncDiagnosticsFromLogger]);
 
+  const applyLocalReaderDefaultSettings = useCallback(
+    (next: ReaderSettings) => {
+      if (isSavingReaderSettingsRef.current) {
+        return;
+      }
+      readerSettingsMutationSeqRef.current += 1;
+      setReaderDefaultSettings(normalizeReaderSettings(next));
+      setReaderSettingsFeedbackMessage(null);
+      setReaderSettingsErrorMessage(null);
+    },
+    [],
+  );
+
+  const handleChangeReaderDefaultSettings = useCallback(
+    (next: ReaderSettings) => {
+      applyLocalReaderDefaultSettings(next);
+    },
+    [applyLocalReaderDefaultSettings],
+  );
+
+  const handleResetReaderDefaultSettings = useCallback(() => {
+    applyLocalReaderDefaultSettings(DEFAULT_READER_SETTINGS);
+  }, [applyLocalReaderDefaultSettings]);
+
+  const handleSaveReaderDefaultSettings = useCallback(async () => {
+    if (isSavingReaderSettingsRef.current) {
+      return;
+    }
+    const targetSettings = normalizeReaderSettings(
+      readerDefaultSettingsRef.current,
+    );
+    isSavingReaderSettingsRef.current = true;
+    readerSettingsMutationSeqRef.current += 1;
+    setIsSavingReaderSettings(true);
+    setReaderSettingsFeedbackMessage(null);
+    setReaderSettingsErrorMessage(null);
+
+    try {
+      const saved =
+        await readerSettingsRepo.saveDefaultSettings(targetSettings);
+      if (!isMountedRef.current) {
+        return;
+      }
+      setReaderDefaultSettings(normalizeReaderSettings(saved));
+      setReaderSettingsFeedbackMessage("リーダー既定設定を保存しました。");
+      logger.info("settings", "リーダー既定設定を保存しました");
+    } catch (error: unknown) {
+      if (!isMountedRef.current) {
+        return;
+      }
+      reportSettingsWarning(
+        logger,
+        "リーダー既定設定の保存に失敗しました",
+        error,
+        setReaderSettingsErrorMessage,
+        "リーダー既定設定の保存に失敗しました。",
+      );
+    } finally {
+      if (isMountedRef.current) {
+        isSavingReaderSettingsRef.current = false;
+        setIsSavingReaderSettings(false);
+        syncDiagnosticsFromLogger();
+      }
+    }
+  }, [logger, readerSettingsRepo, syncDiagnosticsFromLogger]);
+
   const handleCopyDiagnostics = useCallback(async () => {
     const report = logger.formatReport();
     if (!navigator.clipboard) {
@@ -1508,6 +1649,17 @@ export function SettingsPage({
             onSaveApiKey={handleSaveGoogleBooksApiKey}
             onClearApiKey={handleClearGoogleBooksApiKey}
             onRetryNotFoundMetadata={handleRetryNotFoundMetadata}
+          />
+          <ReaderDefaultSettingsSection
+            settings={readerDefaultSettings}
+            isSaving={isSavingReaderSettings}
+            feedbackMessage={readerSettingsFeedbackMessage}
+            errorMessage={readerSettingsErrorMessage}
+            onChangeSettings={handleChangeReaderDefaultSettings}
+            onResetToDefaults={handleResetReaderDefaultSettings}
+            onSave={() => {
+              void handleSaveReaderDefaultSettings();
+            }}
           />
           <DiagnosticsSection
             entries={diagnosticEntries}

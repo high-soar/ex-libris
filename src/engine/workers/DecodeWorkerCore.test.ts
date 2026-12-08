@@ -175,11 +175,12 @@ describe("DecodeWorkerCore", () => {
         data: makeSpreadRgba(sw, sh),
       }),
     );
+    const getContextSpy = vi.fn(() => ({
+      drawImage: drawImageSpy,
+      getImageData: getImageDataSpy,
+    }));
     const createCanvasSpy = vi.fn(() => ({
-      getContext: vi.fn(() => ({
-        drawImage: drawImageSpy,
-        getImageData: getImageDataSpy,
-      })),
+      getContext: getContextSpy,
     }));
     const coreWithCanvas = new DecodeWorkerCore({
       createImageBitmap: vi.fn(async () => landscapeBitmap),
@@ -188,6 +189,9 @@ describe("DecodeWorkerCore", () => {
 
     const spreadResult = await coreWithCanvas.decodePageSlice(rawImage, 0);
     expect(createCanvasSpy).toHaveBeenCalledWith(256, 128);
+    expect(getContextSpy).toHaveBeenCalledWith("2d", {
+      willReadFrequently: true,
+    });
     expect(drawImageSpy).toHaveBeenCalledWith(landscapeBitmap, 0, 0, 256, 128);
     expect(getImageDataSpy).toHaveBeenCalledWith(0, 0, 256, 128);
     expect(spreadResult.cropMetrics).toBeDefined();
@@ -219,6 +223,14 @@ describe("DecodeWorkerCore", () => {
     expect(smallResult.cropMetrics?.leftHalfOuter).toBeUndefined();
 
     // 3. globalThis.OffscreenCanvas 既定経路
+    const globalGetContextSpy = vi.fn(() => ({
+      drawImage: vi.fn(),
+      getImageData: vi.fn(
+        (_sx: number, _sy: number, sw: number, sh: number) => ({
+          data: makeSpreadRgba(sw, sh),
+        }),
+      ),
+    }));
     class MockGlobalOffscreenCanvas {
       readonly width: number;
       readonly height: number;
@@ -226,16 +238,7 @@ describe("DecodeWorkerCore", () => {
         this.width = width;
         this.height = height;
       }
-      getContext() {
-        return {
-          drawImage: vi.fn(),
-          getImageData: vi.fn(
-            (_sx: number, _sy: number, sw: number, sh: number) => ({
-              data: makeSpreadRgba(sw, sh),
-            }),
-          ),
-        };
-      }
+      getContext = globalGetContextSpy;
     }
     vi.stubGlobal("OffscreenCanvas", MockGlobalOffscreenCanvas);
     const defaultCanvasCore = new DecodeWorkerCore({
@@ -243,6 +246,9 @@ describe("DecodeWorkerCore", () => {
     });
     const defaultRes = await defaultCanvasCore.decodePageSlice(rawImage, 0);
     expect(defaultRes.cropMetrics).toBeDefined();
+    expect(globalGetContextSpy).toHaveBeenCalledWith("2d", {
+      willReadFrequently: true,
+    });
 
     // 4. createOffscreenCanvas === null / getContext("2d") === null / 非正寸法 / 例外時はデコード成功のまま cropMetrics: undefined
     const nullCanvasCore = new DecodeWorkerCore({

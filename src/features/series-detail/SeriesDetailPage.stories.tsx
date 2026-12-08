@@ -3,6 +3,7 @@ import { ServiceProvider } from "../../app/ServiceProvider";
 import { NoopCoverExtractionScheduler } from "../../engine/cover/CoverExtractionSchedulerCore";
 import { NoopMetadataEnrichmentScheduler } from "../../providers/metadata/MetadataEnrichmentSchedulerCore";
 import type { MergedMetadataCandidate } from "../../providers/metadata/types";
+import { serializeReaderSettingsV2 } from "../../shared/reader/readerSettings";
 import { RouterProvider } from "../../shared/router/RouterProvider";
 import type {
   CollectionRecord,
@@ -348,6 +349,51 @@ export const VolumeCoverSettingsModalOpen: Story = {
         volumeId: "vol-1",
         knownTotalPages: 192,
       },
+    },
+  },
+};
+
+const SAMPLE_SERIES_WITH_READER_PRESET: SeriesRecord = {
+  ...SAMPLE_SERIES,
+  readerPresetJson: serializeReaderSettingsV2({
+    readingDirection: "ltr",
+    spreadMode: "single",
+    splitSpreadPages: true,
+    autoCrop: true,
+    shader: {
+      sharpness: 0.35,
+      whitePoint: 0.94,
+      blackPoint: 0.04,
+      gamma: 0.9,
+    },
+  }),
+};
+
+/** 作品別リーダー設定が保存済みのシリーズ詳細表示 */
+export const WithReaderPreset: Story = {
+  name: "作品別リーダー設定あり",
+  args: {
+    initialSnapshot: {
+      kind: "ready",
+      viewModel: {
+        ...SAMPLE_VIEW_MODEL,
+        series: SAMPLE_SERIES_WITH_READER_PRESET,
+      },
+    },
+  },
+};
+
+/** 作品別リーダー設定のリセットに失敗したエラー表示状態 */
+export const ReaderPresetResetError: Story = {
+  name: "作品設定リセットエラー表示",
+  args: {
+    initialSnapshot: {
+      kind: "ready",
+      viewModel: {
+        ...SAMPLE_VIEW_MODEL,
+        series: SAMPLE_SERIES_WITH_READER_PRESET,
+      },
+      readerPresetActionError: "作品別リーダー設定のリセットに失敗しました。",
     },
   },
 };

@@ -43,12 +43,12 @@ import {
 import { L1PageCache } from "../../webgl/l1PageCache";
 import {
   DEFAULT_SHADER_CORRECTION_PARAMS,
-  isDefaultShaderParams,
   normalizeShaderCorrectionParams,
 } from "../../webgl/shaderParams";
 import type {
   EffectiveSpreadMode,
   PageDimensions,
+  ReaderSettings,
   ReadingDirection,
   RenderSlotFrame,
   ShaderCorrectionParams,
@@ -71,10 +71,24 @@ import {
   getReaderErrorMessage,
 } from "./readerErrors";
 import {
+  DEFAULT_READER_SETTINGS,
+  type ReaderSettingsSource,
+  type ResolvedReaderSettings,
+  isDefaultReaderSettings,
+  normalizeReaderSettings,
+  resolveEffectiveReaderSettings,
+} from "../../shared/reader/readerSettings";
+import {
+  type ReaderNavigationTransition,
+  type SplitHalfPendingLanding,
+  type SplitHalfStep,
   buildSpreadNeighborTargets,
   buildSpreadPrefetchTargets,
   buildSpreadProtectedWindow,
-  computePreviousAnchorIndex,
+  canNavigateNextPage,
+  canNavigatePrevPage,
+  computeNextReaderNavigation,
+  computePrevReaderNavigation,
   computeShiftedAnchorOnOffsetToggle,
   computeViewportSlotLayout,
   formatPageIndicator,
@@ -83,6 +97,8 @@ import {
   resolveDirectionActionForSwipe,
   resolveDirectionActionForTapRatio,
   resolveEffectiveSpreadMode,
+  resolvePendingSplitHalfLanding,
+  resolveReadingProgressStatus,
 } from "./spreadLayout";
 
 export interface ReaderPageInitialSnapshot {
@@ -95,6 +111,15 @@ export interface ReaderPageInitialSnapshot {
   readonly readingDirection?: ReadingDirection;
   readonly spreadMode?: SpreadMode;
   readonly spreadPageOffset?: SpreadPageOffset;
+  readonly splitSpreadPages?: boolean;
+  readonly autoCrop?: boolean;
+  readonly splitHalfStep?: SplitHalfStep;
+  readonly isTempSpreadActive?: boolean;
+  readonly settingsSource?: ReaderSettingsSource;
+  readonly hasSeriesPreset?: boolean;
+  readonly canSaveSeriesPreset?: boolean;
+  readonly isSavingSettings?: boolean;
+  readonly saveStatusMessage?: string | null;
   readonly viewportSize?: { readonly width: number; readonly height: number };
   readonly shaderParams?: ShaderCorrectionParams;
   readonly isShaderSheetOpen?: boolean;
@@ -126,6 +151,8 @@ type ActiveReaderSource =
       readonly kind: "gdrive";
       readonly descriptor: DriveArchiveSource;
       readonly seriesId: string;
+      readonly seriesPresetJson: string | null;
+      readonly defaultSettingsPromise: Promise<ReaderSettings | null>;
       readonly displayLabel: string;
       readonly logLabel: string;
     };
@@ -230,8 +257,11 @@ function resolveSortedVisiblePages(input: {
   readonly currentPageIndex: number;
   readonly totalPages: number;
   readonly effectiveSpreadMode: EffectiveSpreadMode;
+  readonly isTempSpreadActive: boolean;
   readonly readingDirection: ReadingDirection;
   readonly spreadPageOffset: SpreadPageOffset;
+  readonly splitSpreadPages: boolean;
+  readonly splitHalfStep: SplitHalfStep;
   readonly knownDimensions: ReadonlyMap<number, PageDimensions>;
 }): number[] {
   const resolvedLayout = computeViewportSlotLayout(input);
@@ -254,11 +284,15 @@ function buildFramesRecord(
   return frames;
 }
 
-function resolveTapRatio(clientX: number, rect: DOMRect): number {
-  if (rect.width <= 0) {
+function resolveAxisTapRatio(
+  coord: number,
+  origin: number,
+  size: number,
+): number {
+  if (size <= 0) {
     return 0.5;
   }
-  const raw = (clientX - rect.left) / rect.width;
+  const raw = (coord - origin) / size;
   return Math.min(1, Math.max(0, raw));
 }
 
@@ -427,17 +461,67 @@ async function readReadingProgressSafely(
   }
 }
 
-async function readShaderDefaultsSafely(
+type ReaderSettingField =
+  | "readingDirection"
+  | "spreadMode"
+  | "splitSpreadPages"
+  | "autoCrop"
+  | "shader";
+
+function resolveSourceReaderSettings(
+  activeSource: ActiveReaderSource,
+  defaultSettings: ReaderSettings | null,
+): ResolvedReaderSettings {
+  return resolveEffectiveReaderSettings(
+    activeSource.kind === "gdrive"
+      ? {
+          isLocal: false,
+          seriesPresetJson: activeSource.seriesPresetJson,
+          defaultSettings,
+        }
+      : {
+          isLocal: true,
+          seriesPresetJson: null,
+          defaultSettings,
+        },
+  );
+}
+
+function mergeModifiedReaderSettings(
+  resolvedSettings: ReaderSettings,
+  currentSettings: ReaderSettings,
+  modifiedFields: ReadonlySet<ReaderSettingField>,
+): ReaderSettings {
+  return {
+    readingDirection: modifiedFields.has("readingDirection")
+      ? currentSettings.readingDirection
+      : resolvedSettings.readingDirection,
+    spreadMode: modifiedFields.has("spreadMode")
+      ? currentSettings.spreadMode
+      : resolvedSettings.spreadMode,
+    splitSpreadPages: modifiedFields.has("splitSpreadPages")
+      ? currentSettings.splitSpreadPages
+      : resolvedSettings.splitSpreadPages,
+    autoCrop: modifiedFields.has("autoCrop")
+      ? currentSettings.autoCrop
+      : resolvedSettings.autoCrop,
+    shader: modifiedFields.has("shader")
+      ? currentSettings.shader
+      : resolvedSettings.shader,
+  };
+}
+
+async function readDefaultSettingsSafely(
   repo: ReaderSettingsRepository,
   isCurrentRuntime: () => boolean,
-): Promise<ShaderCorrectionParams | null> {
+): Promise<ReaderSettings | null> {
   try {
-    return await repo.getShaderDefaults();
+    return await repo.getDefaultSettings();
   } catch (settingsError) {
     if (isCurrentRuntime()) {
       diagnosticLogger.warn(
         "reader",
-        "画質補正デフォルト設定の取得に失敗しました",
+        "表示・画質デフォルト設定の取得に失敗しました",
         formatErrorMessage(settingsError),
       );
     }
@@ -498,32 +582,6 @@ function resolveRestoredProgressAnchor(
   );
 }
 
-function isConfirmedNonLandscape(dims: PageDimensions | undefined): boolean {
-  return dims !== undefined && dims.width <= dims.height;
-}
-
-function computeConfirmedMaxDisplayedPageIndex(input: {
-  readonly currentPageIndex: number;
-  readonly totalPages: number;
-  readonly effectiveSpreadMode: EffectiveSpreadMode;
-  readonly spreadPageOffset: SpreadPageOffset;
-  readonly knownDimensions: ReadonlyMap<number, PageDimensions>;
-}): number {
-  const hasConfirmedTwoPageSpread =
-    input.effectiveSpreadMode === "spread" &&
-    !(input.currentPageIndex === 0 && input.spreadPageOffset === 0) &&
-    input.currentPageIndex + 1 < input.totalPages &&
-    isConfirmedNonLandscape(
-      input.knownDimensions.get(input.currentPageIndex),
-    ) &&
-    isConfirmedNonLandscape(
-      input.knownDimensions.get(input.currentPageIndex + 1),
-    );
-  return hasConfirmedTwoPageSpread
-    ? input.currentPageIndex + 1
-    : input.currentPageIndex;
-}
-
 export function ReaderPage({
   onRegisterExit,
   initialSnapshot,
@@ -538,7 +596,14 @@ export function ReaderPage({
     driveSyncRootsRepo,
     googleAuthBridge,
   } = useServices();
-  const { route, readerOriginState, replace, back, exitReader } = useRouter();
+  const {
+    route,
+    readerOriginState,
+    replace,
+    back,
+    exitReader,
+    setBackBlocked,
+  } = useRouter();
   const session = useLocalReaderSessionStore((state) => state.session);
   const clearSession = useLocalReaderSessionStore(
     (state) => state.clearSession,
@@ -572,13 +637,27 @@ export function ReaderPage({
     initialSnapshot?.isHudOpen ?? false,
   );
   const [readingDirection, setReadingDirection] = useState<ReadingDirection>(
-    initialSnapshot?.readingDirection ?? "rtl",
+    initialSnapshot?.readingDirection ??
+      DEFAULT_READER_SETTINGS.readingDirection,
   );
   const [spreadMode, setSpreadMode] = useState<SpreadMode>(
-    initialSnapshot?.spreadMode ?? "auto",
+    initialSnapshot?.spreadMode ?? DEFAULT_READER_SETTINGS.spreadMode,
   );
   const [spreadPageOffset, setSpreadPageOffset] = useState<SpreadPageOffset>(
     initialSnapshot?.spreadPageOffset ?? 0,
+  );
+  const [splitSpreadPages, setSplitSpreadPages] = useState<boolean>(
+    initialSnapshot?.splitSpreadPages ??
+      DEFAULT_READER_SETTINGS.splitSpreadPages,
+  );
+  const [autoCrop, setAutoCrop] = useState<boolean>(
+    initialSnapshot?.autoCrop ?? DEFAULT_READER_SETTINGS.autoCrop,
+  );
+  const [splitHalfStep, setSplitHalfStep] = useState<SplitHalfStep>(
+    initialSnapshot?.splitHalfStep ?? 0,
+  );
+  const [isTempSpreadActive, setIsTempSpreadActive] = useState<boolean>(
+    initialSnapshot?.isTempSpreadActive ?? false,
   );
   const [viewportSize, setViewportSize] = useState<{
     readonly width: number;
@@ -601,6 +680,19 @@ export function ReaderPage({
   const [shaderSaveStatus, setShaderSaveStatus] = useState<ShaderSaveStatus>(
     initialSnapshot?.shaderSaveStatus ?? "idle",
   );
+  const [settingsSource, setSettingsSource] = useState<ReaderSettingsSource>(
+    initialSnapshot?.settingsSource ?? "system",
+  );
+  const [hasSeriesPreset, setHasSeriesPreset] = useState<boolean>(
+    initialSnapshot?.hasSeriesPreset ?? false,
+  );
+  const [activeSeriesId, setActiveSeriesId] = useState<string | null>(null);
+  const [isSavingSettings, setIsSavingSettings] = useState<boolean>(
+    initialSnapshot?.isSavingSettings ?? false,
+  );
+  const [saveStatusMessage, setSaveStatusMessage] = useState<string | null>(
+    initialSnapshot?.saveStatusMessage ?? null,
+  );
 
   const effectiveSpreadMode = resolveEffectiveSpreadMode(
     spreadMode,
@@ -621,7 +713,11 @@ export function ReaderPage({
   const knownDimensionsRef = useRef<Map<number, PageDimensions>>(
     extractDimensionsFromFrames(initialSnapshot?.framesByPage),
   );
-  const hasUserModifiedShaderRef = useRef(false);
+  const modifiedFieldsRef = useRef<Set<ReaderSettingField>>(new Set());
+  const hasManualPresetActionRef = useRef(false);
+  const pendingSplitHalfLandingRef = useRef<SplitHalfPendingLanding | null>(
+    null,
+  );
   const openedFromIndexCacheRef = useRef(false);
   const hasAttemptedCacheRepairRef = useRef(false);
   const loadPageWindowRef = useRef<
@@ -655,6 +751,14 @@ export function ReaderPage({
   spreadModeRef.current = spreadMode;
   const spreadPageOffsetRef = useRef(spreadPageOffset);
   spreadPageOffsetRef.current = spreadPageOffset;
+  const splitSpreadPagesRef = useRef(splitSpreadPages);
+  splitSpreadPagesRef.current = splitSpreadPages;
+  const autoCropRef = useRef(autoCrop);
+  autoCropRef.current = autoCrop;
+  const splitHalfStepRef = useRef(splitHalfStep);
+  splitHalfStepRef.current = splitHalfStep;
+  const isTempSpreadActiveRef = useRef(isTempSpreadActive);
+  isTempSpreadActiveRef.current = isTempSpreadActive;
   const viewportSizeRef = useRef(viewportSize);
   viewportSizeRef.current = viewportSize;
   const effectiveSpreadModeRef = useRef(effectiveSpreadMode);
@@ -663,6 +767,12 @@ export function ReaderPage({
   shaderParamsRef.current = shaderParams;
   const isShaderSheetOpenRef = useRef(isShaderSheetOpen);
   isShaderSheetOpenRef.current = isShaderSheetOpen;
+  const activeSeriesIdRef = useRef(activeSeriesId);
+  activeSeriesIdRef.current = activeSeriesId;
+  const hasSeriesPresetRef = useRef(hasSeriesPreset);
+  hasSeriesPresetRef.current = hasSeriesPreset;
+  const isSavingSettingsRef = useRef(isSavingSettings);
+  isSavingSettingsRef.current = isSavingSettings;
 
   useEffect(() => {
     isMountedRef.current = true;
@@ -670,6 +780,57 @@ export function ReaderPage({
       isMountedRef.current = false;
     };
   }, []);
+
+  useEffect(() => {
+    setBackBlocked(isSavingSettings);
+    return () => {
+      setBackBlocked(false);
+    };
+  }, [isSavingSettings, setBackBlocked]);
+
+  const clearSheetFeedback = useCallback(() => {
+    setShaderSaveStatus("idle");
+    setSaveStatusMessage(null);
+  }, []);
+
+  const resetSplitStepState = useCallback(() => {
+    splitHalfStepRef.current = 0;
+    setSplitHalfStep(0);
+    pendingSplitHalfLandingRef.current = null;
+  }, []);
+
+  const normalizeStateForEffectiveSpreadChange = useCallback(
+    (nextEffective: EffectiveSpreadMode) => {
+      if (nextEffective === "single") {
+        spreadHistoryRef.current = [];
+      } else {
+        isTempSpreadActiveRef.current = false;
+        setIsTempSpreadActive(false);
+        resetSplitStepState();
+      }
+    },
+    [resetSplitStepState],
+  );
+
+  const runExclusiveSettingsSave = useCallback(
+    async (task: () => Promise<void>): Promise<void> => {
+      if (isSavingSettingsRef.current) {
+        return;
+      }
+      hasManualPresetActionRef.current = true;
+      isSavingSettingsRef.current = true;
+      setIsSavingSettings(true);
+      try {
+        await task();
+      } finally {
+        isSavingSettingsRef.current = false;
+        if (isMountedRef.current) {
+          setIsSavingSettings(false);
+        }
+      }
+    },
+    [],
+  );
 
   const canNavigatePages = useCallback((): boolean => {
     return (
@@ -696,15 +857,16 @@ export function ReaderPage({
 
     const current = currentPageIndexRef.current;
     const offset = spreadPageOffsetRef.current;
-    const confirmedMax = computeConfirmedMaxDisplayedPageIndex({
+    const readStatus: ReadStatus = resolveReadingProgressStatus({
       currentPageIndex: current,
       totalPages: total,
       effectiveSpreadMode: effectiveSpreadModeRef.current,
+      isTempSpreadActive: isTempSpreadActiveRef.current,
       spreadPageOffset: offset,
+      splitSpreadPages: splitSpreadPagesRef.current,
+      splitHalfStep: splitHalfStepRef.current,
       knownDimensions: knownDimensionsRef.current,
     });
-    const readStatus: ReadStatus =
-      confirmedMax >= total - 1 ? "completed" : "reading";
 
     const { activeSource } = runtime;
     if (activeSource.kind === "gdrive") {
@@ -792,7 +954,7 @@ export function ReaderPage({
   );
 
   const handleClose = useCallback(() => {
-    if (isClosingRef.current) {
+    if (isClosingRef.current || isSavingSettingsRef.current) {
       return;
     }
     isClosingRef.current = true;
@@ -814,11 +976,17 @@ export function ReaderPage({
   ]);
 
   const handleCloseShaderSheet = useCallback(() => {
+    if (isSavingSettingsRef.current) {
+      return;
+    }
     isShaderSheetOpenRef.current = false;
     setIsShaderSheetOpen(false);
   }, []);
 
   const handleExitRequest = useCallback(() => {
+    if (isSavingSettingsRef.current) {
+      return;
+    }
     if (
       webglFatalErrorRef.current === null &&
       archiveErrorRef.current === null &&
@@ -832,55 +1000,10 @@ export function ReaderPage({
 
   const handleOpenShaderSheet = useCallback(() => {
     setIsHudOpen(false);
-    setShaderSaveStatus("idle");
+    clearSheetFeedback();
     isShaderSheetOpenRef.current = true;
     setIsShaderSheetOpen(true);
-  }, []);
-
-  const applyShaderParams = useCallback((next: ShaderCorrectionParams) => {
-    const normalized = normalizeShaderCorrectionParams(next);
-    shaderParamsRef.current = normalized;
-    setShaderParams(normalized);
-  }, []);
-
-  const handleChangeShaderParams = useCallback(
-    (next: ShaderCorrectionParams) => {
-      hasUserModifiedShaderRef.current = true;
-      setShaderSaveStatus("idle");
-      applyShaderParams(next);
-    },
-    [applyShaderParams],
-  );
-
-  const handleResetShaderParams = useCallback(() => {
-    hasUserModifiedShaderRef.current = true;
-    setShaderSaveStatus("idle");
-    applyShaderParams(DEFAULT_SHADER_CORRECTION_PARAMS);
-  }, [applyShaderParams]);
-
-  const handleSaveDefaultShaderParams = useCallback(async () => {
-    hasUserModifiedShaderRef.current = true;
-    try {
-      const saved = await readerSettingsRepo.saveShaderDefaults(
-        shaderParamsRef.current,
-      );
-      if (!isMountedRef.current) {
-        return;
-      }
-      applyShaderParams(saved);
-      setShaderSaveStatus("saved");
-    } catch (error) {
-      if (!isMountedRef.current) {
-        return;
-      }
-      diagnosticLogger.warn(
-        "reader",
-        "画質補正デフォルト設定の保存に失敗しました",
-        formatErrorMessage(error),
-      );
-      setShaderSaveStatus("error");
-    }
-  }, [applyShaderParams, readerSettingsRepo]);
+  }, [clearSheetFeedback]);
 
   useEffect(() => {
     onRegisterExit?.(handleExitRequest);
@@ -925,6 +1048,7 @@ export function ReaderPage({
       setKnownDimensions(new Map());
       setFramesByPage({});
       spreadHistoryRef.current = [];
+      resetSplitStepState();
       isOpeningRef.current = true;
       setIsOpening(true);
 
@@ -1003,7 +1127,12 @@ export function ReaderPage({
         );
       }
     },
-    [applyOpenedArchiveAnchor, reportArchiveError, zipIndexCacheRepo],
+    [
+      applyOpenedArchiveAnchor,
+      reportArchiveError,
+      resetSplitStepState,
+      zipIndexCacheRepo,
+    ],
   );
 
   const fetchAndStorePages = useCallback(
@@ -1125,6 +1254,7 @@ export function ReaderPage({
         currentPageIndex: pageIndex,
         totalPages: pageTotal,
         effectiveSpreadMode: effectiveMode,
+        isTempSpreadActive: isTempSpreadActiveRef.current,
         spreadPageOffset: offset,
         knownDimensions: knownDimensionsRef.current,
       });
@@ -1152,6 +1282,23 @@ export function ReaderPage({
         setKnownDimensions(new Map(knownDimensionsRef.current));
       }
 
+      const applyPendingLandingIfNeeded = () => {
+        const resolvedLanding = resolvePendingSplitHalfLanding({
+          pendingSplitHalfLanding: pendingSplitHalfLandingRef.current,
+          currentPageIndex: pageIndex,
+          totalPages: pageTotal,
+          effectiveSpreadMode: effectiveMode,
+          isTempSpreadActive: isTempSpreadActiveRef.current,
+          splitSpreadPages: splitSpreadPagesRef.current,
+          knownDimensions: knownDimensionsRef.current,
+        });
+        if (resolvedLanding !== null) {
+          pendingSplitHalfLandingRef.current = null;
+          splitHalfStepRef.current = resolvedLanding.resolvedSplitHalfStep;
+          setSplitHalfStep(resolvedLanding.resolvedSplitHalfStep);
+        }
+      };
+
       const scheduleVisibleWindowAndNeighbors = (
         includePrefetch: boolean,
         lookupFrame: (targetPageIndex: number) => DecodedPageFrame | undefined,
@@ -1160,8 +1307,11 @@ export function ReaderPage({
           currentPageIndex: pageIndex,
           totalPages: pageTotal,
           effectiveSpreadMode: effectiveMode,
+          isTempSpreadActive: isTempSpreadActiveRef.current,
           readingDirection: readingDirectionRef.current,
           spreadPageOffset: offset,
+          splitSpreadPages: splitSpreadPagesRef.current,
+          splitHalfStep: splitHalfStepRef.current,
           knownDimensions: knownDimensionsRef.current,
         });
         setFramesByPage(buildFramesRecord(visiblePageIndices, lookupFrame));
@@ -1170,11 +1320,13 @@ export function ReaderPage({
           visiblePageIndices,
           effectiveMode,
           pageTotal,
+          isTempSpreadActiveRef.current,
         );
         const neighbors = buildSpreadNeighborTargets(
           visiblePageIndices,
           effectiveMode,
           pageTotal,
+          isTempSpreadActiveRef.current,
         );
         const prefetchTargets = includePrefetch
           ? buildSpreadPrefetchTargets(visiblePageIndices, pageTotal)
@@ -1196,6 +1348,7 @@ export function ReaderPage({
       };
 
       if (missingVisible.length === 0) {
+        applyPendingLandingIfNeeded();
         scheduleVisibleWindowAndNeighbors(
           true,
           (targetPageIndex) => cachedFrames[targetPageIndex],
@@ -1209,6 +1362,7 @@ export function ReaderPage({
         candidatePages,
         effectiveMode,
         pageTotal,
+        isTempSpreadActiveRef.current,
       );
       const preliminaryPrefetch = buildSpreadPrefetchTargets(
         candidatePages,
@@ -1226,6 +1380,7 @@ export function ReaderPage({
         return;
       }
 
+      applyPendingLandingIfNeeded();
       scheduleVisibleWindowAndNeighbors(false, (targetPageIndex) =>
         runtime.l1Cache.peek(targetPageIndex),
       );
@@ -1264,6 +1419,294 @@ export function ReaderPage({
     [canNavigatePages, loadPageWindow],
   );
 
+  const buildCurrentReaderSettings = useCallback((): ReaderSettings => {
+    return {
+      readingDirection: readingDirectionRef.current,
+      spreadMode: spreadModeRef.current,
+      splitSpreadPages: splitSpreadPagesRef.current,
+      autoCrop: autoCropRef.current,
+      shader: shaderParamsRef.current,
+    };
+  }, []);
+
+  const applySessionReaderSettings = useCallback(
+    (nextSettings: ReaderSettings, resyncOnDirectionOrSplitChange: boolean) => {
+      const normalized = normalizeReaderSettings(nextSettings);
+      const prevDirection = readingDirectionRef.current;
+      const prevSplitSpreadPages = splitSpreadPagesRef.current;
+      const prevEffective = effectiveSpreadModeRef.current;
+      const nextEffective = resolveEffectiveSpreadMode(
+        normalized.spreadMode,
+        viewportSizeRef.current.width,
+        viewportSizeRef.current.height,
+      );
+
+      readingDirectionRef.current = normalized.readingDirection;
+      setReadingDirection(normalized.readingDirection);
+      spreadModeRef.current = normalized.spreadMode;
+      setSpreadMode(normalized.spreadMode);
+      splitSpreadPagesRef.current = normalized.splitSpreadPages;
+      setSplitSpreadPages(normalized.splitSpreadPages);
+      autoCropRef.current = normalized.autoCrop;
+      setAutoCrop(normalized.autoCrop);
+      shaderParamsRef.current = normalized.shader;
+      setShaderParams(normalized.shader);
+      effectiveSpreadModeRef.current = nextEffective;
+
+      if (nextEffective !== prevEffective) {
+        normalizeStateForEffectiveSpreadChange(nextEffective);
+      }
+      if (
+        !normalized.splitSpreadPages ||
+        normalized.readingDirection !== prevDirection
+      ) {
+        resetSplitStepState();
+      }
+
+      const shouldResync =
+        nextEffective !== prevEffective ||
+        (resyncOnDirectionOrSplitChange &&
+          (normalized.readingDirection !== prevDirection ||
+            normalized.splitSpreadPages !== prevSplitSpreadPages));
+      if (shouldResync) {
+        resyncCurrentWindow(
+          currentPageIndexRef.current,
+          nextEffective,
+          spreadPageOffsetRef.current,
+        );
+      }
+    },
+    [
+      normalizeStateForEffectiveSpreadChange,
+      resetSplitStepState,
+      resyncCurrentWindow,
+    ],
+  );
+
+  const handleChangeShaderParams = useCallback(
+    (next: ShaderCorrectionParams) => {
+      modifiedFieldsRef.current.add("shader");
+      clearSheetFeedback();
+      const normalized = normalizeShaderCorrectionParams(next);
+      shaderParamsRef.current = normalized;
+      setShaderParams(normalized);
+    },
+    [clearSheetFeedback],
+  );
+
+  const applyReadingDirection = useCallback(
+    (nextDirection: ReadingDirection) => {
+      if (nextDirection === readingDirectionRef.current) {
+        return;
+      }
+      modifiedFieldsRef.current.add("readingDirection");
+      clearSheetFeedback();
+      readingDirectionRef.current = nextDirection;
+      setReadingDirection(nextDirection);
+      resetSplitStepState();
+    },
+    [clearSheetFeedback, resetSplitStepState],
+  );
+
+  const applySpreadMode = useCallback(
+    (nextMode: SpreadMode) => {
+      modifiedFieldsRef.current.add("spreadMode");
+      clearSheetFeedback();
+      const prevEffective = effectiveSpreadModeRef.current;
+      const nextEffective = resolveEffectiveSpreadMode(
+        nextMode,
+        viewportSizeRef.current.width,
+        viewportSizeRef.current.height,
+      );
+      spreadModeRef.current = nextMode;
+      setSpreadMode(nextMode);
+      if (nextEffective !== prevEffective) {
+        effectiveSpreadModeRef.current = nextEffective;
+        normalizeStateForEffectiveSpreadChange(nextEffective);
+        resyncCurrentWindow(
+          currentPageIndexRef.current,
+          nextEffective,
+          spreadPageOffsetRef.current,
+        );
+      }
+    },
+    [
+      clearSheetFeedback,
+      normalizeStateForEffectiveSpreadChange,
+      resyncCurrentWindow,
+    ],
+  );
+
+  const handleToggleSplitSpreadPages = useCallback(() => {
+    modifiedFieldsRef.current.add("splitSpreadPages");
+    clearSheetFeedback();
+    const next = !splitSpreadPagesRef.current;
+    splitSpreadPagesRef.current = next;
+    setSplitSpreadPages(next);
+    resetSplitStepState();
+  }, [clearSheetFeedback, resetSplitStepState]);
+
+  const handleToggleAutoCrop = useCallback(() => {
+    modifiedFieldsRef.current.add("autoCrop");
+    clearSheetFeedback();
+    const next = !autoCropRef.current;
+    autoCropRef.current = next;
+    setAutoCrop(next);
+  }, [clearSheetFeedback]);
+
+  const handleResetReaderSettings = useCallback(() => {
+    modifiedFieldsRef.current.add("readingDirection");
+    modifiedFieldsRef.current.add("spreadMode");
+    modifiedFieldsRef.current.add("splitSpreadPages");
+    modifiedFieldsRef.current.add("autoCrop");
+    modifiedFieldsRef.current.add("shader");
+    clearSheetFeedback();
+    applySessionReaderSettings(DEFAULT_READER_SETTINGS, false);
+  }, [applySessionReaderSettings, clearSheetFeedback]);
+
+  const handleSaveDefaultSettings = useCallback(async () => {
+    await runExclusiveSettingsSave(async () => {
+      try {
+        const saved = await readerSettingsRepo.saveDefaultSettings(
+          buildCurrentReaderSettings(),
+        );
+        if (!isMountedRef.current) {
+          return;
+        }
+        applySessionReaderSettings(saved, false);
+        if (!hasSeriesPresetRef.current) {
+          const nextSource = resolveEffectiveReaderSettings({
+            isLocal: false,
+            seriesPresetJson: null,
+            defaultSettings: saved,
+          }).source;
+          setSettingsSource(nextSource);
+        }
+        setShaderSaveStatus("saved");
+        setSaveStatusMessage(null);
+      } catch (error) {
+        if (!isMountedRef.current) {
+          return;
+        }
+        diagnosticLogger.warn(
+          "reader",
+          "表示・画質デフォルト設定の保存に失敗しました",
+          formatErrorMessage(error),
+        );
+        setShaderSaveStatus("error");
+        setSaveStatusMessage(null);
+      }
+    });
+  }, [
+    applySessionReaderSettings,
+    buildCurrentReaderSettings,
+    readerSettingsRepo,
+    runExclusiveSettingsSave,
+  ]);
+
+  const handleSaveSeriesPreset = useCallback(async () => {
+    const seriesId = activeSeriesIdRef.current;
+    if (seriesId === null) {
+      return;
+    }
+    await runExclusiveSettingsSave(async () => {
+      try {
+        const updatedSeries = await seriesRepo.setReaderPreset(
+          seriesId,
+          buildCurrentReaderSettings(),
+        );
+        if (!isMountedRef.current) {
+          return;
+        }
+        if (updatedSeries === null) {
+          diagnosticLogger.warn(
+            "reader",
+            "作品別表示設定の保存に失敗しました",
+            `series not found: ${seriesId}`,
+          );
+          setShaderSaveStatus("error");
+          setSaveStatusMessage("作品別設定の保存に失敗しました");
+          return;
+        }
+        hasSeriesPresetRef.current = true;
+        setHasSeriesPreset(true);
+        setSettingsSource("series");
+        setShaderSaveStatus("saved");
+        setSaveStatusMessage("作品別設定を保存しました");
+      } catch (error) {
+        if (!isMountedRef.current) {
+          return;
+        }
+        diagnosticLogger.warn(
+          "reader",
+          "作品別表示設定の保存に失敗しました",
+          formatErrorMessage(error),
+        );
+        setShaderSaveStatus("error");
+        setSaveStatusMessage("作品別設定の保存に失敗しました");
+      }
+    });
+  }, [buildCurrentReaderSettings, runExclusiveSettingsSave, seriesRepo]);
+
+  const handleClearSeriesPreset = useCallback(async () => {
+    const seriesId = activeSeriesIdRef.current;
+    if (seriesId === null || !hasSeriesPresetRef.current) {
+      return;
+    }
+    await runExclusiveSettingsSave(async () => {
+      try {
+        const updatedSeries = await seriesRepo.setReaderPreset(seriesId, null);
+        if (!isMountedRef.current) {
+          return;
+        }
+        if (updatedSeries === null) {
+          diagnosticLogger.warn(
+            "reader",
+            "作品別表示設定の解除に失敗しました",
+            `series not found: ${seriesId}`,
+          );
+          setShaderSaveStatus("error");
+          setSaveStatusMessage("作品別設定の解除に失敗しました");
+          return;
+        }
+        const defaultSettings = await readDefaultSettingsSafely(
+          readerSettingsRepo,
+          () => isMountedRef.current,
+        );
+        if (!isMountedRef.current) {
+          return;
+        }
+        const resolved = resolveEffectiveReaderSettings({
+          isLocal: false,
+          seriesPresetJson: null,
+          defaultSettings,
+        });
+        hasSeriesPresetRef.current = false;
+        setHasSeriesPreset(false);
+        setSettingsSource(resolved.source);
+        applySessionReaderSettings(resolved.settings, false);
+        setShaderSaveStatus("saved");
+        setSaveStatusMessage("作品別設定を解除しました");
+      } catch (error) {
+        if (!isMountedRef.current) {
+          return;
+        }
+        diagnosticLogger.warn(
+          "reader",
+          "作品別表示設定の解除に失敗しました",
+          formatErrorMessage(error),
+        );
+        setShaderSaveStatus("error");
+        setSaveStatusMessage("作品別設定の解除に失敗しました");
+      }
+    });
+  }, [
+    applySessionReaderSettings,
+    readerSettingsRepo,
+    runExclusiveSettingsSave,
+    seriesRepo,
+  ]);
+
   useEffect(() => {
     if (!hasActiveReaderTarget || initialSnapshot?.viewportSize !== undefined) {
       return;
@@ -1290,9 +1733,7 @@ export function ReaderPage({
       );
       if (nextEffective !== prevEffective) {
         effectiveSpreadModeRef.current = nextEffective;
-        if (nextEffective === "single") {
-          spreadHistoryRef.current = [];
-        }
+        normalizeStateForEffectiveSpreadChange(nextEffective);
         resyncCurrentWindow(
           currentPageIndexRef.current,
           nextEffective,
@@ -1323,6 +1764,7 @@ export function ReaderPage({
   }, [
     hasActiveReaderTarget,
     initialSnapshot?.viewportSize,
+    normalizeStateForEffectiveSpreadChange,
     resyncCurrentWindow,
   ]);
 
@@ -1360,11 +1802,36 @@ export function ReaderPage({
     isSecretVolumeRef.current = false;
     isShaderSheetOpenRef.current = false;
     setIsShaderSheetOpen(false);
-    setShaderSaveStatus("idle");
-    hasUserModifiedShaderRef.current = false;
+    clearSheetFeedback();
+    isSavingSettingsRef.current = false;
+    setIsSavingSettings(false);
+    activeSeriesIdRef.current = null;
+    setActiveSeriesId(null);
+    hasSeriesPresetRef.current = false;
+    setHasSeriesPreset(false);
+    setSettingsSource("system");
+    modifiedFieldsRef.current = new Set();
+    hasManualPresetActionRef.current = false;
     openedFromIndexCacheRef.current = false;
     hasAttemptedCacheRepairRef.current = false;
-    applyShaderParams(DEFAULT_SHADER_CORRECTION_PARAMS);
+    readingDirectionRef.current = DEFAULT_READER_SETTINGS.readingDirection;
+    setReadingDirection(DEFAULT_READER_SETTINGS.readingDirection);
+    spreadModeRef.current = DEFAULT_READER_SETTINGS.spreadMode;
+    setSpreadMode(DEFAULT_READER_SETTINGS.spreadMode);
+    splitSpreadPagesRef.current = DEFAULT_READER_SETTINGS.splitSpreadPages;
+    setSplitSpreadPages(DEFAULT_READER_SETTINGS.splitSpreadPages);
+    autoCropRef.current = DEFAULT_READER_SETTINGS.autoCrop;
+    setAutoCrop(DEFAULT_READER_SETTINGS.autoCrop);
+    shaderParamsRef.current = DEFAULT_READER_SETTINGS.shader;
+    setShaderParams(DEFAULT_READER_SETTINGS.shader);
+    effectiveSpreadModeRef.current = resolveEffectiveSpreadMode(
+      DEFAULT_READER_SETTINGS.spreadMode,
+      viewportSizeRef.current.width,
+      viewportSizeRef.current.height,
+    );
+    resetSplitStepState();
+    isTempSpreadActiveRef.current = false;
+    setIsTempSpreadActive(false);
     spreadHistoryRef.current = [];
     knownDimensionsRef.current = new Map();
     setKnownDimensions(new Map());
@@ -1392,18 +1859,54 @@ export function ReaderPage({
       const isCurrentAttempt = () =>
         isCurrentRuntime() && epochRef.current === openEpoch;
 
-      void (async () => {
-        const defaults = await readShaderDefaultsSafely(
-          readerSettingsRepo,
-          isCurrentRuntime,
+      const applyResolvedSourceSettings = (
+        resolved: ResolvedReaderSettings,
+        resyncOnDirectionOrSplitChange: boolean,
+      ) => {
+        hasSeriesPresetRef.current = resolved.hasSeriesPreset;
+        setHasSeriesPreset(resolved.hasSeriesPreset);
+        setSettingsSource(resolved.source);
+        applySessionReaderSettings(
+          mergeModifiedReaderSettings(
+            resolved.settings,
+            buildCurrentReaderSettings(),
+            modifiedFieldsRef.current,
+          ),
+          resyncOnDirectionOrSplitChange,
         );
+      };
+
+      const immediateSeriesResolution =
+        activeSource.kind === "gdrive"
+          ? resolveSourceReaderSettings(activeSource, null)
+          : null;
+      const immediateSeriesPreset =
+        immediateSeriesResolution?.hasSeriesPreset === true
+          ? immediateSeriesResolution
+          : null;
+
+      if (immediateSeriesPreset !== null && !hasManualPresetActionRef.current) {
+        applyResolvedSourceSettings(immediateSeriesPreset, false);
+      }
+
+      const defaultSettingsPromise =
+        activeSource.kind === "gdrive"
+          ? activeSource.defaultSettingsPromise
+          : readDefaultSettingsSafely(readerSettingsRepo, isCurrentRuntime);
+
+      void (async () => {
+        const defaultSettings = await defaultSettingsPromise;
         if (
-          defaults !== null &&
-          isCurrentRuntime() &&
-          !hasUserModifiedShaderRef.current
+          !isCurrentRuntime() ||
+          hasManualPresetActionRef.current ||
+          immediateSeriesPreset !== null
         ) {
-          applyShaderParams(defaults);
+          return;
         }
+        applyResolvedSourceSettings(
+          resolveSourceReaderSettings(activeSource, defaultSettings),
+          true,
+        );
       })();
 
       const { descriptor } = activeSource;
@@ -1590,6 +2093,13 @@ export function ReaderPage({
             return;
           }
 
+          const defaultSettingsPromise = readDefaultSettingsSafely(
+            readerSettingsRepo,
+            () =>
+              createdRuntime !== null
+                ? runtimeRef.current === createdRuntime
+                : isPrevalidationActive(),
+          );
           const activeSeries = await readActiveSeriesSafely(
             seriesRepo,
             volume.seriesId,
@@ -1601,11 +2111,15 @@ export function ReaderPage({
 
           const resolvedTitle = formatDriveVolumeTitle(activeSeries, volume);
           setDisplayTitle(resolvedTitle);
+          activeSeriesIdRef.current = volume.seriesId;
+          setActiveSeriesId(volume.seriesId);
 
           await startArchiveRuntime({
             kind: "gdrive",
             descriptor: buildDriveArchiveSource(volume),
             seriesId: volume.seriesId,
+            seriesPresetJson: activeSeries?.readerPresetJson ?? null,
+            defaultSettingsPromise,
             displayLabel: resolvedTitle,
             logLabel: isSecretVolume ? `volumeId=${volume.id}` : resolvedTitle,
           });
@@ -1631,7 +2145,9 @@ export function ReaderPage({
     session,
     initialSnapshot,
     applyOpenedArchiveAnchor,
-    applyShaderParams,
+    applySessionReaderSettings,
+    buildCurrentReaderSettings,
+    clearSheetFeedback,
     createCoordinatorSession,
     zipIndexCacheRepo,
     readingProgressRepo,
@@ -1645,6 +2161,7 @@ export function ReaderPage({
     releaseRuntime,
     replace,
     reportArchiveError,
+    resetSplitStepState,
   ]);
 
   useEffect(() => {
@@ -1732,18 +2249,29 @@ export function ReaderPage({
     };
   }, [hasActiveReaderTarget, initialSnapshot, persistCurrentProgress]);
 
-  const moveToPage = useCallback(
-    (requestedIndex: number) => {
-      const total = totalPagesRef.current;
-      const clamped = Math.min(total - 1, Math.max(0, requestedIndex));
-      currentPageIndexRef.current = clamped;
-      setCurrentPageIndex(clamped);
+  const applyNavigationTransition = useCallback(
+    (transition: ReaderNavigationTransition) => {
+      const pageChanged =
+        transition.nextPageIndex !== currentPageIndexRef.current;
+      const tempSpreadChanged =
+        transition.nextIsTempSpreadActive !== isTempSpreadActiveRef.current;
+
+      pendingSplitHalfLandingRef.current = transition.pendingSplitHalfLanding;
+      splitHalfStepRef.current = transition.nextSplitHalfStep;
+      setSplitHalfStep(transition.nextSplitHalfStep);
+      isTempSpreadActiveRef.current = transition.nextIsTempSpreadActive;
+      setIsTempSpreadActive(transition.nextIsTempSpreadActive);
+      currentPageIndexRef.current = transition.nextPageIndex;
+      setCurrentPageIndex(transition.nextPageIndex);
+
       persistCurrentProgress();
-      resyncCurrentWindow(
-        clamped,
-        effectiveSpreadModeRef.current,
-        spreadPageOffsetRef.current,
-      );
+      if (pageChanged || tempSpreadChanged) {
+        resyncCurrentWindow(
+          transition.nextPageIndex,
+          effectiveSpreadModeRef.current,
+          spreadPageOffsetRef.current,
+        );
+      }
     },
     [persistCurrentProgress, resyncCurrentWindow],
   );
@@ -1752,79 +2280,65 @@ export function ReaderPage({
     if (!canNavigatePages()) {
       return;
     }
-    const total = totalPagesRef.current;
-    const currentLayout = computeViewportSlotLayout({
+    const transition = computeNextReaderNavigation({
       currentPageIndex: currentPageIndexRef.current,
-      totalPages: total,
+      totalPages: totalPagesRef.current,
       effectiveSpreadMode: effectiveSpreadModeRef.current,
-      readingDirection: readingDirectionRef.current,
+      isTempSpreadActive: isTempSpreadActiveRef.current,
       spreadPageOffset: spreadPageOffsetRef.current,
+      splitSpreadPages: splitSpreadPagesRef.current,
+      splitHalfStep: splitHalfStepRef.current,
       knownDimensions: knownDimensionsRef.current,
     });
-    const maxDisplayed = Math.max(
-      ...currentLayout.slots.map((slot) => slot.pageIndex),
-    );
-    if (maxDisplayed >= total - 1) {
+    if (transition === null) {
       return;
     }
-    if (effectiveSpreadModeRef.current === "spread") {
-      spreadHistoryRef.current.push(currentPageIndexRef.current);
-    } else {
+    if (transition.pushSpreadHistoryPageIndex !== null) {
+      spreadHistoryRef.current.push(transition.pushSpreadHistoryPageIndex);
+    } else if (effectiveSpreadModeRef.current === "single") {
       spreadHistoryRef.current = [];
     }
-    moveToPage(currentPageIndexRef.current + currentLayout.slots.length);
-  }, [canNavigatePages, moveToPage]);
+    applyNavigationTransition(transition);
+  }, [applyNavigationTransition, canNavigatePages]);
 
   const goPrevPage = useCallback(() => {
-    if (!canNavigatePages() || currentPageIndexRef.current <= 0) {
+    if (!canNavigatePages()) {
       return;
     }
+    const poppedSpreadAnchor =
+      effectiveSpreadModeRef.current === "spread"
+        ? spreadHistoryRef.current.pop()
+        : undefined;
     if (effectiveSpreadModeRef.current === "single") {
       spreadHistoryRef.current = [];
-      moveToPage(currentPageIndexRef.current - 1);
+    }
+    const transition = computePrevReaderNavigation({
+      currentPageIndex: currentPageIndexRef.current,
+      totalPages: totalPagesRef.current,
+      effectiveSpreadMode: effectiveSpreadModeRef.current,
+      isTempSpreadActive: isTempSpreadActiveRef.current,
+      spreadPageOffset: spreadPageOffsetRef.current,
+      splitSpreadPages: splitSpreadPagesRef.current,
+      splitHalfStep: splitHalfStepRef.current,
+      knownDimensions: knownDimensionsRef.current,
+      poppedSpreadAnchor,
+    });
+    if (transition === null) {
       return;
     }
-    const popped = spreadHistoryRef.current.pop();
-    const prevIndex =
-      popped !== undefined
-        ? popped
-        : computePreviousAnchorIndex(
-            currentPageIndexRef.current,
-            effectiveSpreadModeRef.current,
-            spreadPageOffsetRef.current,
-            knownDimensionsRef.current,
-          );
-    moveToPage(prevIndex);
-  }, [canNavigatePages, moveToPage]);
+    applyNavigationTransition(transition);
+  }, [applyNavigationTransition, canNavigatePages]);
 
   const handleCycleSpreadMode = useCallback(() => {
-    const prevEffective = effectiveSpreadModeRef.current;
-    const nextMode = NEXT_SPREAD_MODE[spreadModeRef.current];
-    const nextEffective = resolveEffectiveSpreadMode(
-      nextMode,
-      viewportSizeRef.current.width,
-      viewportSizeRef.current.height,
-    );
-    spreadModeRef.current = nextMode;
-    setSpreadMode(nextMode);
-    if (nextEffective !== prevEffective) {
-      effectiveSpreadModeRef.current = nextEffective;
-      if (nextEffective === "single") {
-        spreadHistoryRef.current = [];
-      }
-      resyncCurrentWindow(
-        currentPageIndexRef.current,
-        nextEffective,
-        spreadPageOffsetRef.current,
-      );
-    }
-  }, [resyncCurrentWindow]);
+    applySpreadMode(NEXT_SPREAD_MODE[spreadModeRef.current]);
+  }, [applySpreadMode]);
 
   const handleToggleSpreadPageOffset = useCallback(() => {
     if (
       !canNavigatePages() ||
       totalPagesRef.current <= 1 ||
-      effectiveSpreadModeRef.current === "single"
+      (effectiveSpreadModeRef.current === "single" &&
+        !isTempSpreadActiveRef.current)
     ) {
       return;
     }
@@ -1834,33 +2348,47 @@ export function ReaderPage({
       currentPageIndexRef.current,
       nextOffset,
       totalPagesRef.current,
+      isTempSpreadActiveRef.current,
     );
     spreadHistoryRef.current = [];
+    resetSplitStepState();
     spreadPageOffsetRef.current = nextOffset;
     setSpreadPageOffset(nextOffset);
     currentPageIndexRef.current = nextAnchor;
     setCurrentPageIndex(nextAnchor);
     persistCurrentProgress();
     resyncCurrentWindow(nextAnchor, effectiveSpreadModeRef.current, nextOffset);
-  }, [canNavigatePages, persistCurrentProgress, resyncCurrentWindow]);
+  }, [
+    canNavigatePages,
+    persistCurrentProgress,
+    resetSplitStepState,
+    resyncCurrentWindow,
+  ]);
 
   const handleCommitSeek = useCallback(
     (targetIndex: number) => {
       if (!canNavigatePages()) {
         return;
       }
+      const total = totalPagesRef.current;
+      const clamped = Math.min(total - 1, Math.max(0, targetIndex));
       spreadHistoryRef.current = [];
-      moveToPage(targetIndex);
+      applyNavigationTransition({
+        nextPageIndex: clamped,
+        nextSplitHalfStep: 0,
+        pendingSplitHalfLanding: null,
+        nextIsTempSpreadActive: false,
+        pushSpreadHistoryPageIndex: null,
+      });
     },
-    [canNavigatePages, moveToPage],
+    [applyNavigationTransition, canNavigatePages],
   );
 
   const handleToggleReadingDirection = useCallback(() => {
-    const nextDirection: ReadingDirection =
-      readingDirectionRef.current === "rtl" ? "ltr" : "rtl";
-    readingDirectionRef.current = nextDirection;
-    setReadingDirection(nextDirection);
-  }, []);
+    applyReadingDirection(
+      readingDirectionRef.current === "rtl" ? "ltr" : "rtl",
+    );
+  }, [applyReadingDirection]);
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -1896,17 +2424,20 @@ export function ReaderPage({
   }, [goNextPage, goPrevPage, handleExitRequest]);
 
   const handleTapAt = useCallback(
-    (clientX: number, rect: DOMRect) => {
+    (clientX: number, clientY: number, rect: DOMRect) => {
       if (
         webglFatalErrorRef.current !== null ||
         archiveErrorRef.current !== null
       ) {
         return;
       }
-      const ratio = resolveTapRatio(clientX, rect);
+      const xRatio = resolveAxisTapRatio(clientX, rect.left, rect.width);
+      const yRatio = resolveAxisTapRatio(clientY, rect.top, rect.height);
       const action = resolveDirectionActionForTapRatio(
-        ratio,
+        xRatio,
         readingDirectionRef.current,
+        yRatio,
+        effectiveSpreadModeRef.current,
       );
       if (action === "next") {
         goNextPage();
@@ -1916,9 +2447,23 @@ export function ReaderPage({
         goPrevPage();
         return;
       }
+      if (action === "toggle-temp-spread") {
+        if (!canNavigatePages()) {
+          return;
+        }
+        const nextTempSpread = !isTempSpreadActiveRef.current;
+        isTempSpreadActiveRef.current = nextTempSpread;
+        setIsTempSpreadActive(nextTempSpread);
+        resyncCurrentWindow(
+          currentPageIndexRef.current,
+          effectiveSpreadModeRef.current,
+          spreadPageOffsetRef.current,
+        );
+        return;
+      }
       setIsHudOpen((prev) => !prev);
     },
-    [goNextPage, goPrevPage],
+    [canNavigatePages, goNextPage, goPrevPage, resyncCurrentWindow],
   );
 
   const handlePointerDown = useCallback(
@@ -1958,7 +2503,11 @@ export function ReaderPage({
         return;
       }
 
-      handleTapAt(event.clientX, event.currentTarget.getBoundingClientRect());
+      handleTapAt(
+        event.clientX,
+        event.clientY,
+        event.currentTarget.getBoundingClientRect(),
+      );
     },
     [goNextPage, goPrevPage, handleTapAt],
   );
@@ -1969,7 +2518,11 @@ export function ReaderPage({
         suppressNextClickRef.current = false;
         return;
       }
-      handleTapAt(event.clientX, event.currentTarget.getBoundingClientRect());
+      handleTapAt(
+        event.clientX,
+        event.clientY,
+        event.currentTarget.getBoundingClientRect(),
+      );
     },
     [handleTapAt],
   );
@@ -2025,8 +2578,11 @@ export function ReaderPage({
     currentPageIndex,
     totalPages,
     effectiveSpreadMode,
+    isTempSpreadActive,
     readingDirection,
     spreadPageOffset,
+    splitSpreadPages,
+    splitHalfStep,
     knownDimensions,
   });
   const renderSlots: RenderSlotFrame[] = slotLayout.slots.map((slot) => ({
@@ -2037,11 +2593,24 @@ export function ReaderPage({
     slotLayout.slots,
     totalPages,
     currentPageIndex,
+    splitHalfStep,
   );
   const maxDisplayedPageIndex =
     slotLayout.slots.length > 0
       ? Math.max(...slotLayout.slots.map((slot) => slot.pageIndex))
       : currentPageIndex;
+  const navDisabledInput = {
+    currentPageIndex,
+    totalPages,
+    effectiveSpreadMode,
+    isTempSpreadActive,
+    spreadPageOffset,
+    splitSpreadPages,
+    splitHalfStep,
+    knownDimensions,
+  };
+  const isPrevDisabled = !canNavigatePrevPage(navDisabledInput);
+  const isNextDisabled = !canNavigateNextPage(navDisabledInput);
 
   const activeFatalError = webglFatalError ?? archiveError;
   const hasMissingSlotFrame =
@@ -2063,6 +2632,15 @@ export function ReaderPage({
       : undefined);
 
   const isShaderSheetVisible = activeFatalError === null && isShaderSheetOpen;
+  const canSaveSeriesPreset =
+    initialSnapshot?.canSaveSeriesPreset ?? activeSeriesId !== null;
+  const currentReaderSettings: ReaderSettings = {
+    readingDirection,
+    spreadMode,
+    splitSpreadPages,
+    autoCrop,
+    shader: shaderParams,
+  };
 
   return (
     <div
@@ -2082,6 +2660,7 @@ export function ReaderPage({
         <ReaderCanvas
           slots={renderSlots}
           shaderParams={shaderParams}
+          autoCrop={autoCrop}
           onRendererReady={handleRendererReady}
           onFatalError={handleWebGLFatalError}
         />
@@ -2123,13 +2702,18 @@ export function ReaderPage({
           readingDirection={readingDirection}
           spreadMode={spreadMode}
           effectiveSpreadMode={effectiveSpreadMode}
+          isTempSpreadActive={isTempSpreadActive}
           spreadPageOffset={spreadPageOffset}
           pageIndicatorText={pageIndicatorText}
           maxDisplayedPageIndex={maxDisplayedPageIndex}
+          isPrevDisabled={isPrevDisabled}
+          isNextDisabled={isNextDisabled}
           onCycleSpreadMode={handleCycleSpreadMode}
           onToggleSpreadPageOffset={handleToggleSpreadPageOffset}
           onToggleReadingDirection={handleToggleReadingDirection}
-          shaderModified={!isDefaultShaderParams(shaderParams)}
+          shaderModified={
+            !isDefaultReaderSettings(currentReaderSettings) || hasSeriesPreset
+          }
           onOpenShaderSheet={handleOpenShaderSheet}
           onCommitSeek={handleCommitSeek}
         />
@@ -2139,9 +2723,24 @@ export function ReaderPage({
         isOpen={isShaderSheetVisible}
         shaderParams={shaderParams}
         saveStatus={shaderSaveStatus}
+        saveStatusMessage={saveStatusMessage}
+        readingDirection={readingDirection}
+        spreadMode={spreadMode}
+        splitSpreadPages={splitSpreadPages}
+        autoCrop={autoCrop}
+        settingsSource={settingsSource}
+        hasSeriesPreset={hasSeriesPreset}
+        canSaveSeriesPreset={canSaveSeriesPreset}
+        isSavingSettings={isSavingSettings}
         onChangeShaderParams={handleChangeShaderParams}
-        onReset={handleResetShaderParams}
-        onSaveDefault={handleSaveDefaultShaderParams}
+        onChangeReadingDirection={applyReadingDirection}
+        onChangeSpreadMode={applySpreadMode}
+        onToggleSplitSpreadPages={handleToggleSplitSpreadPages}
+        onToggleAutoCrop={handleToggleAutoCrop}
+        onReset={handleResetReaderSettings}
+        onSaveDefault={handleSaveDefaultSettings}
+        onSaveSeriesPreset={handleSaveSeriesPreset}
+        onClearSeriesPreset={handleClearSeriesPreset}
         onClose={handleCloseShaderSheet}
       />
 

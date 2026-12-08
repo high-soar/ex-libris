@@ -10,6 +10,7 @@ import type {
 } from "../../shared/sync/driveSyncStateStore";
 import type { DriveSyncRootRecord } from "../../storage/types";
 import type { MetadataEnrichmentProgressSnapshot } from "../../providers/metadata/types";
+import type { ReaderSettings } from "../../webgl/types";
 
 export type GoogleAccountAuthStatus =
   "unlinked" | "signing-in" | "signing-out" | "connected";
@@ -54,6 +55,13 @@ export interface SettingsMetadataSnapshotState {
   readonly errorMessage?: string | null;
 }
 
+export interface SettingsReaderDefaultSnapshotState {
+  readonly settings: ReaderSettings;
+  readonly isSaving?: boolean;
+  readonly feedbackMessage?: string | null;
+  readonly errorMessage?: string | null;
+}
+
 export interface SettingsPageInitialSnapshot {
   readonly authState: SettingsAuthSnapshotState;
   readonly syncRoots: readonly DriveSyncRootRecord[];
@@ -61,6 +69,7 @@ export interface SettingsPageInitialSnapshot {
   readonly coverExtractionState?: CoverExtractionProgressSnapshot;
   readonly metadataEnrichmentState?: MetadataEnrichmentProgressSnapshot;
   readonly metadataSettingsState?: SettingsMetadataSnapshotState;
+  readonly readerDefaultSettingsState?: SettingsReaderDefaultSnapshotState;
   readonly diagnosticEntries?: readonly DiagnosticEntry[];
   readonly copyStatus?: DiagnosticsCopyStatus;
   readonly folderInput?: string;

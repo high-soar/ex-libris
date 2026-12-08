@@ -55,11 +55,14 @@ import {
   resetMetadataEnrichmentState,
   useMetadataEnrichmentStateStore,
 } from "../../shared/sync/metadataEnrichmentStateStore";
+import { DEFAULT_READER_SETTINGS } from "../../shared/reader/readerSettings";
 import { resetTestDb } from "../../storage/db";
 import type { DriveSyncMetaRepository } from "../../storage/repositories/driveSyncMetaRepository";
 import type { DriveSyncRootsRepository } from "../../storage/repositories/driveSyncRootsRepository";
 import type { MetadataSettingsRepository } from "../../storage/repositories/metadataSettingsRepository";
+import type { ReaderSettingsRepository } from "../../storage/repositories/readerSettingsRepository";
 import type { DriveSyncRootRecord } from "../../storage/types";
+import type { ReaderSettings } from "../../webgl/types";
 import * as AppInfoSectionModule from "./AppInfoSection";
 import * as CoverExtractionSectionModule from "./CoverExtractionSection";
 import * as DiagnosticsSectionModule from "./DiagnosticsSection";
@@ -68,6 +71,7 @@ import * as DriveSyncExecutionSectionModule from "./DriveSyncExecutionSection";
 import * as DriveSyncRootsSectionModule from "./DriveSyncRootsSection";
 import * as GoogleAccountSectionModule from "./GoogleAccountSection";
 import * as MetadataProviderSectionModule from "./MetadataProviderSection";
+import * as ReaderDefaultSettingsSectionModule from "./ReaderDefaultSettingsSection";
 import * as SettingsHeaderModule from "./SettingsHeader";
 import { SettingsPage, type SettingsPageProps } from "./SettingsPage";
 import * as stories from "./SettingsPage.stories";
@@ -81,6 +85,7 @@ const {
   ErrorState,
   WingSettingsEditing,
   WithSecretWingVisible,
+  ReaderDefaultSettingsConfigured,
 } = composeStories(stories);
 
 interface Deferred<T> {
@@ -292,6 +297,18 @@ function createMockMetadataSettingsRepo(
   };
 }
 
+function createMockReaderSettingsRepo(
+  overrides: Partial<ReaderSettingsRepository> = {},
+): ReaderSettingsRepository {
+  return {
+    getDefaultSettings: vi.fn(async () => DEFAULT_READER_SETTINGS),
+    saveDefaultSettings: vi.fn(async (settings) => settings),
+    getShaderDefaults: vi.fn(async () => DEFAULT_READER_SETTINGS.shader),
+    saveShaderDefaults: vi.fn(async (params) => params),
+    ...overrides,
+  };
+}
+
 describe("SettingsPage", () => {
   const originalClipboardDescriptor = Object.getOwnPropertyDescriptor(
     navigator,
@@ -314,6 +331,9 @@ describe("SettingsPage", () => {
   >;
   let metadataProviderSpy: MockInstance<
     typeof MetadataProviderSectionModule.MetadataProviderSection
+  >;
+  let readerDefaultSettingsSpy: MockInstance<
+    typeof ReaderDefaultSettingsSectionModule.ReaderDefaultSettingsSection
   >;
   let pickerSpy: MockInstance<
     typeof DriveFolderPickerModalModule.DriveFolderPickerModal
@@ -348,6 +368,9 @@ describe("SettingsPage", () => {
       .mockImplementation(() => null);
     metadataProviderSpy = vi
       .spyOn(MetadataProviderSectionModule, "MetadataProviderSection")
+      .mockImplementation(() => null);
+    readerDefaultSettingsSpy = vi
+      .spyOn(ReaderDefaultSettingsSectionModule, "ReaderDefaultSettingsSection")
       .mockImplementation(() => null);
     pickerSpy = vi
       .spyOn(DriveFolderPickerModalModule, "DriveFolderPickerModal")
@@ -420,6 +443,13 @@ describe("SettingsPage", () => {
       return call![0] as MetadataProviderSectionModule.MetadataProviderSectionProps;
     };
 
+  const getReaderDefaultSettingsProps =
+    (): ReaderDefaultSettingsSectionModule.ReaderDefaultSettingsSectionProps => {
+      const call = readerDefaultSettingsSpy.mock.calls.at(-1);
+      expect(call).toBeDefined();
+      return call![0] as ReaderDefaultSettingsSectionModule.ReaderDefaultSettingsSectionProps;
+    };
+
   const getPickerProps =
     (): DriveFolderPickerModalModule.DriveFolderPickerModalProps => {
       const call = pickerSpy.mock.calls.at(-1);
@@ -453,6 +483,7 @@ describe("SettingsPage", () => {
       readonly coverExtractionScheduler?: CoverExtractionScheduler;
       readonly metadataEnrichmentScheduler?: MetadataEnrichmentScheduler;
       readonly metadataSettingsRepo?: MetadataSettingsRepository;
+      readonly readerSettingsRepo?: ReaderSettingsRepository;
       readonly initialPath?: string;
       readonly routerProbe?: (blocked: boolean) => void;
     } = {},
@@ -480,6 +511,9 @@ describe("SettingsPage", () => {
         }
         metadataSettingsRepo={
           deps.metadataSettingsRepo ?? createMockMetadataSettingsRepo()
+        }
+        readerSettingsRepo={
+          deps.readerSettingsRepo ?? createMockReaderSettingsRepo()
         }
       >
         <RouterProvider initialPath={deps.initialPath ?? "/settings"}>
@@ -3554,6 +3588,308 @@ describe("SettingsPage", () => {
     unmountToggle();
     await act(async () => {
       toggleUnmountDeferred.resolve({ ...rootA, enabled: 0 });
+      await flushMicrotasks();
+    });
+  });
+
+  it("ReaderDefaultSettingsConfiguredストーリーとリーダー既定設定の初期化・編集・初期値戻し・保存・優先度1ブロック・失敗/競合/アンマウント耐性を検証すること (AC-ST-06, AC-ST-15)", async () => {
+    const customSettings: ReaderSettings = {
+      readingDirection: "ltr",
+      spreadMode: "single",
+      splitSpreadPages: true,
+      autoCrop: true,
+      shader: {
+        sharpness: 0.35,
+        whitePoint: 0.94,
+        blackPoint: 0.04,
+        gamma: 0.9,
+      },
+    };
+    const editedSettings: ReaderSettings = {
+      readingDirection: "rtl",
+      spreadMode: "spread",
+      splitSpreadPages: true,
+      autoCrop: false,
+      shader: {
+        sharpness: 0.5,
+        whitePoint: 0.9,
+        blackPoint: 0.1,
+        gamma: 1.15,
+      },
+    };
+
+    // 1. Story 決定論スナップショット描画 ＆ isSaving: true 時の優先度 1 ブロック
+    const { unmount: unmountStory } = await renderAndFlush(
+      <ReaderDefaultSettingsConfigured />,
+    );
+    expect(getReaderDefaultSettingsProps()).toMatchObject({
+      settings: customSettings,
+      isSaving: false,
+      feedbackMessage: "リーダー既定設定を保存しました。",
+      errorMessage: null,
+    });
+    expect(getHeaderProps().isBackBlocked).toBe(false);
+    unmountStory();
+
+    const routerBlockedStates: boolean[] = [];
+    function SavingStoryObserver() {
+      const { isBackBlocked } = useRouter();
+      routerBlockedStates.push(isBackBlocked);
+      return null;
+    }
+    const baseSnapshot = ReaderDefaultSettingsConfigured.args.initialSnapshot!;
+    const { unmount: unmountSavingStory } = await renderAndFlush(
+      <ServiceProvider
+        googleAuthBridge={createMockGoogleAuthBridge()}
+        driveSyncRootsRepo={createMockSyncRootsRepo()}
+        driveFolderClient={createMockDriveFolderClient()}
+        driveSyncMetaRepo={createMockDriveSyncMetaRepo()}
+        driveSyncEngine={createMockDriveSyncEngine()}
+        coverExtractionScheduler={createMockCoverExtractionScheduler()}
+        metadataEnrichmentScheduler={createMockMetadataEnrichmentScheduler()}
+        metadataSettingsRepo={createMockMetadataSettingsRepo()}
+        readerSettingsRepo={createMockReaderSettingsRepo()}
+      >
+        <RouterProvider initialPath="/settings">
+          <SavingStoryObserver />
+          <SettingsPage
+            initialSnapshot={{
+              ...baseSnapshot,
+              readerDefaultSettingsState: {
+                settings: customSettings,
+                isSaving: true,
+                feedbackMessage: null,
+                errorMessage: "テストエラー",
+              },
+            }}
+          />
+        </RouterProvider>
+      </ServiceProvider>,
+    );
+    expect(getReaderDefaultSettingsProps()).toMatchObject({
+      settings: customSettings,
+      isSaving: true,
+      feedbackMessage: null,
+      errorMessage: "テストエラー",
+    });
+    expect(getHeaderProps().isBackBlocked).toBe(true);
+    expect(routerBlockedStates.at(-1)).toBe(true);
+    unmountSavingStory();
+
+    // 2. マウント読込成功・編集・初期値戻し・保存中ブロック(二重送信/編集中保護)・保存失敗・再試行成功
+    const logger = createDiagnosticLogger(40);
+    const saveDeferred1 = createDeferred<ReaderSettings>();
+    const saveDefaultMock = vi
+      .fn<ReaderSettingsRepository["saveDefaultSettings"]>()
+      .mockRejectedValueOnce(new Error("IndexedDB reader save failed"))
+      .mockImplementationOnce(() => saveDeferred1.promise);
+    const readerRepo = createMockReaderSettingsRepo({
+      getDefaultSettings: vi.fn(async () => customSettings),
+      saveDefaultSettings: saveDefaultMock,
+    });
+
+    routerBlockedStates.length = 0;
+    const { unmount } = await renderSettings(
+      {
+        readerSettingsRepo: readerRepo,
+        routerProbe: (blocked) => routerBlockedStates.push(blocked),
+      },
+      { logger },
+    );
+
+    expect(getReaderDefaultSettingsProps().settings).toEqual(customSettings);
+    expect(getHeaderProps().isBackBlocked).toBe(false);
+
+    // 変更 -> 失敗保存 -> alert & logger.warn & diagnostics 同期
+    act(() => {
+      getReaderDefaultSettingsProps().onChangeSettings(editedSettings);
+    });
+    expect(getReaderDefaultSettingsProps().settings).toEqual(editedSettings);
+
+    await act(async () => {
+      getReaderDefaultSettingsProps().onSave();
+      await flushMicrotasks();
+    });
+    expect(getReaderDefaultSettingsProps()).toMatchObject({
+      settings: editedSettings,
+      isSaving: false,
+      feedbackMessage: null,
+      errorMessage: "リーダー既定設定の保存に失敗しました。",
+    });
+    expect(getHeaderProps().isBackBlocked).toBe(false);
+    expect(getDiagnosticsProps().entries).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          level: "warn",
+          scope: "settings",
+          detail: "IndexedDB reader save failed",
+        }),
+      ]),
+    );
+
+    // 初期値に戻す -> エラーがクリアされ DEFAULT_READER_SETTINGS へ戻る
+    act(() => {
+      getReaderDefaultSettingsProps().onResetToDefaults();
+    });
+    expect(getReaderDefaultSettingsProps()).toMatchObject({
+      settings: DEFAULT_READER_SETTINGS,
+      feedbackMessage: null,
+      errorMessage: null,
+    });
+
+    // 再編集して保存開始 -> 保存中は isBackBlocked=true かつ二重保存/変更/リセット抑止
+    act(() => {
+      getReaderDefaultSettingsProps().onChangeSettings(editedSettings);
+    });
+    act(() => {
+      getReaderDefaultSettingsProps().onSave();
+    });
+    expect(getReaderDefaultSettingsProps().isSaving).toBe(true);
+    expect(getHeaderProps().isBackBlocked).toBe(true);
+    expect(routerBlockedStates.at(-1)).toBe(true);
+
+    act(() => {
+      getReaderDefaultSettingsProps().onSave();
+      getReaderDefaultSettingsProps().onChangeSettings(DEFAULT_READER_SETTINGS);
+      getReaderDefaultSettingsProps().onResetToDefaults();
+    });
+    expect(saveDefaultMock).toHaveBeenCalledTimes(2);
+    expect(getReaderDefaultSettingsProps().settings).toEqual(editedSettings);
+
+    await act(async () => {
+      saveDeferred1.resolve(editedSettings);
+      await flushMicrotasks();
+    });
+    expect(getReaderDefaultSettingsProps()).toMatchObject({
+      settings: editedSettings,
+      isSaving: false,
+      feedbackMessage: "リーダー既定設定を保存しました。",
+      errorMessage: null,
+    });
+    expect(getHeaderProps().isBackBlocked).toBe(false);
+    expect(getDiagnosticsProps().entries).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          level: "info",
+          scope: "settings",
+          message: "リーダー既定設定を保存しました",
+        }),
+      ]),
+    );
+    unmount();
+
+    // 3. マウント読込失敗時の warn & エラー表示
+    const loggerHydrateErr = createDiagnosticLogger(20);
+    const { unmount: unmountHydrateErr } = await renderSettings(
+      {
+        readerSettingsRepo: createMockReaderSettingsRepo({
+          getDefaultSettings: vi
+            .fn()
+            .mockRejectedValue(new Error("load reader settings failed")),
+        }),
+      },
+      { logger: loggerHydrateErr },
+    );
+    expect(getReaderDefaultSettingsProps()).toMatchObject({
+      settings: DEFAULT_READER_SETTINGS,
+      errorMessage: "リーダー既定設定の読み込みに失敗しました。",
+    });
+    expect(getDiagnosticsProps().entries).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          level: "warn",
+          scope: "settings",
+          detail: "load reader settings failed",
+        }),
+      ]),
+    );
+    unmountHydrateErr();
+
+    // 4. 遅延読込のresolve/reject前に手動変更した場合は上書きしない（readerSettingsMutationSeqRef）
+    const lateResolveDeferred = createDeferred<ReaderSettings>();
+    const { unmount: unmountSeq1 } = await renderSettings({
+      readerSettingsRepo: createMockReaderSettingsRepo({
+        getDefaultSettings: vi.fn(() => lateResolveDeferred.promise),
+      }),
+    });
+    act(() => {
+      getReaderDefaultSettingsProps().onChangeSettings(editedSettings);
+    });
+    await act(async () => {
+      lateResolveDeferred.resolve(customSettings);
+      await flushMicrotasks();
+    });
+    expect(getReaderDefaultSettingsProps().settings).toEqual(editedSettings);
+    unmountSeq1();
+
+    const lateRejectDeferred = createDeferred<ReaderSettings>();
+    const { unmount: unmountSeq2 } = await renderSettings({
+      readerSettingsRepo: createMockReaderSettingsRepo({
+        getDefaultSettings: vi.fn(() => lateRejectDeferred.promise),
+      }),
+    });
+    act(() => {
+      getReaderDefaultSettingsProps().onResetToDefaults();
+    });
+    await act(async () => {
+      lateRejectDeferred.reject(new Error("late hydration error"));
+      await flushMicrotasks();
+    });
+    expect(getReaderDefaultSettingsProps().errorMessage).toBeNull();
+    unmountSeq2();
+
+    // 5. アンマウント後の getDefaultSettings / saveDefaultSettings resolve & reject 耐性
+    const unmountGetResDeferred = createDeferred<ReaderSettings>();
+    const { unmount: unmountGetRes } = await renderSettings({
+      readerSettingsRepo: createMockReaderSettingsRepo({
+        getDefaultSettings: vi.fn(() => unmountGetResDeferred.promise),
+      }),
+    });
+    unmountGetRes();
+    await act(async () => {
+      unmountGetResDeferred.resolve(customSettings);
+      await flushMicrotasks();
+    });
+
+    const unmountGetRejDeferred = createDeferred<ReaderSettings>();
+    const { unmount: unmountGetRej } = await renderSettings({
+      readerSettingsRepo: createMockReaderSettingsRepo({
+        getDefaultSettings: vi.fn(() => unmountGetRejDeferred.promise),
+      }),
+    });
+    unmountGetRej();
+    await act(async () => {
+      unmountGetRejDeferred.reject(new Error("unmount get fail"));
+      await flushMicrotasks();
+    });
+
+    const unmountSaveResDeferred = createDeferred<ReaderSettings>();
+    const { unmount: unmountSaveRes } = await renderSettings({
+      readerSettingsRepo: createMockReaderSettingsRepo({
+        saveDefaultSettings: vi.fn(() => unmountSaveResDeferred.promise),
+      }),
+    });
+    act(() => {
+      getReaderDefaultSettingsProps().onSave();
+    });
+    unmountSaveRes();
+    await act(async () => {
+      unmountSaveResDeferred.resolve(editedSettings);
+      await flushMicrotasks();
+    });
+
+    const unmountSaveRejDeferred = createDeferred<ReaderSettings>();
+    const { unmount: unmountSaveRej } = await renderSettings({
+      readerSettingsRepo: createMockReaderSettingsRepo({
+        saveDefaultSettings: vi.fn(() => unmountSaveRejDeferred.promise),
+      }),
+    });
+    act(() => {
+      getReaderDefaultSettingsProps().onSave();
+    });
+    unmountSaveRej();
+    await act(async () => {
+      unmountSaveRejDeferred.reject(new Error("unmount save fail"));
       await flushMicrotasks();
     });
   });

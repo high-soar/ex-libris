@@ -68,9 +68,21 @@ export interface SeriesDetailPageProps {
 }
 
 const ALL_PROVIDER_COUNT = 3;
+const READER_PRESET_RESET_ERROR_MESSAGE =
+  "作品別リーダー設定のリセットに失敗しました。";
 
 function formatErrorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+function reportSeriesDetailActionError(
+  logMessage: string,
+  detail: string,
+  setError: (message: string) => void,
+  uiMessage: string,
+): void {
+  diagnosticLogger.warn("series-detail", logMessage, detail);
+  setError(uiMessage);
 }
 
 function isAbortedSearchError(error: unknown): boolean {
@@ -298,6 +310,12 @@ export function SeriesDetailPage({
   const [metadataActionError, setMetadataActionError] = useState<string | null>(
     readySnapshot?.metadataActionError ?? null,
   );
+  const [isSavingReaderPreset, setIsSavingReaderPreset] = useState<boolean>(
+    readySnapshot?.isSavingReaderPreset ?? false,
+  );
+  const [readerPresetActionError, setReaderPresetActionError] = useState<
+    string | null
+  >(readySnapshot?.readerPresetActionError ?? null);
 
   const editingCoverVolumeItem = useMemo(() => {
     if (editingCoverVolumeId === null || viewModel === null) {
@@ -323,7 +341,10 @@ export function SeriesDetailPage({
   const isSavingMetadata =
     isApplyingCandidate || isSavingEdit || isTogglingLock;
   const isBackBlocked =
-    isSavingMetadata || isSavingCollections || isSavingCoverSettings;
+    isSavingMetadata ||
+    isSavingCollections ||
+    isSavingCoverSettings ||
+    isSavingReaderPreset;
 
   const assignedCollections = useMemo(() => {
     const idSet = new Set(assignedCollectionIds);
@@ -360,6 +381,8 @@ export function SeriesDetailPage({
   isTogglingLockRef.current = isTogglingLock;
   const isSavingMetadataRef = useRef<boolean>(isSavingMetadata);
   isSavingMetadataRef.current = isSavingMetadata;
+  const isSavingReaderPresetRef = useRef<boolean>(isSavingReaderPreset);
+  isSavingReaderPresetRef.current = isSavingReaderPreset;
   const isBackBlockedRef = useRef<boolean>(isBackBlocked);
   isBackBlockedRef.current = isBackBlocked;
 
@@ -1369,6 +1392,7 @@ export function SeriesDetailPage({
     if (
       isTogglingLockRef.current ||
       isSavingMetadataRef.current ||
+      isSavingReaderPresetRef.current ||
       current === null
     ) {
       return;
@@ -1403,12 +1427,12 @@ export function SeriesDetailPage({
         return;
       }
       setViewModel((prev) => updateViewModelSeries(prev, previousSeries));
-      diagnosticLogger.warn(
-        "series-detail",
+      reportSeriesDetailActionError(
         "書誌ロック状態の更新に失敗しました",
         formatErrorMessage(error),
+        setMetadataActionError,
+        "書誌ロック状態の更新に失敗しました。",
       );
-      setMetadataActionError("書誌ロック状態の更新に失敗しました。");
     } finally {
       if (isMountedRef.current) {
         isTogglingLockRef.current = false;
@@ -1416,6 +1440,52 @@ export function SeriesDetailPage({
       }
     }
   }, [metadataEnrichmentScheduler, seriesId, seriesRepo]);
+
+  const handleResetReaderPreset = useCallback(async () => {
+    if (
+      isSavingReaderPresetRef.current ||
+      isBackBlockedRef.current ||
+      viewModelRef.current === null
+    ) {
+      return;
+    }
+
+    isSavingReaderPresetRef.current = true;
+    setIsSavingReaderPreset(true);
+    setReaderPresetActionError(null);
+
+    try {
+      const updatedSeries = await seriesRepo.setReaderPreset(seriesId, null);
+      if (!isMountedRef.current) {
+        return;
+      }
+      if (updatedSeries === null) {
+        reportSeriesDetailActionError(
+          "作品別リーダー設定のリセット対象作品が見つかりませんでした",
+          seriesId,
+          setReaderPresetActionError,
+          READER_PRESET_RESET_ERROR_MESSAGE,
+        );
+        return;
+      }
+      setViewModel((prev) => updateViewModelSeries(prev, updatedSeries));
+    } catch (error: unknown) {
+      if (!isMountedRef.current) {
+        return;
+      }
+      reportSeriesDetailActionError(
+        "作品別リーダー設定のリセットに失敗しました",
+        formatErrorMessage(error),
+        setReaderPresetActionError,
+        READER_PRESET_RESET_ERROR_MESSAGE,
+      );
+    } finally {
+      if (isMountedRef.current) {
+        isSavingReaderPresetRef.current = false;
+        setIsSavingReaderPreset(false);
+      }
+    }
+  }, [seriesId, seriesRepo]);
 
   if (
     !hasSnapshot &&
@@ -1472,7 +1542,9 @@ export function SeriesDetailPage({
                 assignedCollections={assignedCollections}
                 isSavingMetadata={isSavingMetadata}
                 isSavingCollections={isSavingCollections}
+                isSavingReaderPreset={isSavingReaderPreset}
                 metadataActionError={metadataActionError}
+                readerPresetActionError={readerPresetActionError}
                 collectionsButtonRef={collectionsButtonRef}
                 openSearchButtonRef={openSearchButtonRef}
                 openEditButtonRef={openEditButtonRef}
@@ -1482,6 +1554,9 @@ export function SeriesDetailPage({
                 onOpenMetadataEdit={handleOpenMetadataEdit}
                 onToggleMetadataLock={() => {
                   void handleToggleMetadataLock();
+                }}
+                onResetReaderPreset={() => {
+                  void handleResetReaderPreset();
                 }}
               />
               <SeriesVolumeListSection

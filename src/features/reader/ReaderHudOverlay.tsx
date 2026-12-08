@@ -32,6 +32,9 @@ export interface ReaderHudOverlayProps {
   readonly onToggleSpreadPageOffset?: () => void;
   readonly onToggleReadingDirection?: () => void;
   readonly shaderModified?: boolean;
+  readonly isTempSpreadActive?: boolean;
+  readonly isPrevDisabled?: boolean;
+  readonly isNextDisabled?: boolean;
   readonly onOpenShaderSheet?: () => void;
   readonly onCommitSeek?: (targetPageIndex: number) => void;
 }
@@ -165,6 +168,33 @@ function useSeekbarDrag(input: {
   };
 }
 
+function resolveHudNavigationState(input: {
+  readonly totalPages: number;
+  readonly currentPageIndex: number;
+  readonly maxDisplayedPageIndex?: number;
+  readonly effectiveSpreadMode: EffectiveSpreadMode;
+  readonly isTempSpreadActive: boolean;
+  readonly isPrevDisabled?: boolean;
+  readonly isNextDisabled?: boolean;
+}) {
+  const prevDisabled =
+    input.isPrevDisabled ??
+    (input.totalPages === 0 || input.currentPageIndex <= 0);
+  const nextDisabled =
+    input.isNextDisabled ??
+    (input.totalPages === 0 ||
+      (input.maxDisplayedPageIndex ?? input.currentPageIndex) >=
+        input.totalPages - 1);
+  const offsetToggleDisabled =
+    input.totalPages <= 1 ||
+    (input.effectiveSpreadMode === "single" && !input.isTempSpreadActive);
+  return {
+    prevDisabled,
+    nextDisabled,
+    offsetToggleDisabled,
+  };
+}
+
 export function ReaderHudOverlay({
   isOpen,
   fileName,
@@ -183,6 +213,9 @@ export function ReaderHudOverlay({
   onToggleSpreadPageOffset,
   onToggleReadingDirection,
   shaderModified = false,
+  isTempSpreadActive = false,
+  isPrevDisabled,
+  isNextDisabled,
   onOpenShaderSheet,
   onCommitSeek,
 }: ReaderHudOverlayProps): ReactNode {
@@ -207,10 +240,19 @@ export function ReaderHudOverlay({
     return null;
   }
 
-  const isPrevDisabled = totalPages === 0 || currentPageIndex <= 0;
-  const isNextDisabled =
-    totalPages === 0 ||
-    (maxDisplayedPageIndex ?? currentPageIndex) >= totalPages - 1;
+  const {
+    prevDisabled: resolvedPrevDisabled,
+    nextDisabled: resolvedNextDisabled,
+    offsetToggleDisabled: isOffsetToggleDisabled,
+  } = resolveHudNavigationState({
+    totalPages,
+    currentPageIndex,
+    maxDisplayedPageIndex,
+    effectiveSpreadMode,
+    isTempSpreadActive,
+    isPrevDisabled,
+    isNextDisabled,
+  });
   const isSeekPreview = seekPreviewIndex !== null;
   const indicatorText = formatHudIndicatorText({
     seekPreviewIndex,
@@ -219,8 +261,6 @@ export function ReaderHudOverlay({
     pageIndicatorText,
   });
   const activeSeekIndex = seekPreviewIndex ?? clampedCurrentPageIndex;
-  const isOffsetToggleDisabled =
-    totalPages <= 1 || effectiveSpreadMode === "single";
   const isOffsetActive = spreadPageOffset === 1;
   const spreadModeLabel = getSpreadModeLabel(spreadMode, effectiveSpreadMode);
   const isRtl = readingDirection === "rtl";
@@ -231,7 +271,7 @@ export function ReaderHudOverlay({
       key="next"
       type="button"
       data-testid="reader-next-button"
-      disabled={isNextDisabled}
+      disabled={resolvedNextDisabled}
       onClick={onNextPage}
       className={NAV_BUTTON_CLASS}
     >
@@ -244,7 +284,7 @@ export function ReaderHudOverlay({
       key="prev"
       type="button"
       data-testid="reader-prev-button"
-      disabled={isPrevDisabled}
+      disabled={resolvedPrevDisabled}
       onClick={onPrevPage}
       className={NAV_BUTTON_CLASS}
     >
@@ -290,6 +330,14 @@ export function ReaderHudOverlay({
         >
           {fileName}
         </p>
+        {isTempSpreadActive && (
+          <span
+            data-testid="reader-temp-spread-badge"
+            className="shrink-0 whitespace-nowrap rounded-full border border-amber-400/60 bg-amber-500/20 px-2 py-0.5 text-[11px] font-medium text-amber-200"
+          >
+            一時見開き中
+          </span>
+        )}
         <button
           type="button"
           data-testid="reader-shader-button"
@@ -301,7 +349,7 @@ export function ReaderHudOverlay({
               : DEFAULT_BUTTON_COLOR_CLASS
           }`}
         >
-          画質補正
+          表示・画質
         </button>
       </header>
 

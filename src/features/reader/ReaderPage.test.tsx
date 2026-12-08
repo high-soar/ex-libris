@@ -32,6 +32,7 @@ import {
 } from "../../app/serviceContext";
 import type { GoogleAuthSession } from "../../bridges/oauth/types";
 import { diagnosticLogger } from "../../diagnostics/diagnosticLogger";
+import { ENGINE_BUDGETS } from "../../engine/constants";
 import type {
   CoordinatorWorkerApi,
   DecodedPageFrame,
@@ -59,7 +60,11 @@ import type {
 import * as ReaderCanvasModule from "../../webgl/ReaderCanvas";
 import { L1PageCache } from "../../webgl/l1PageCache";
 import { DEFAULT_SHADER_CORRECTION_PARAMS } from "../../webgl/shaderParams";
-import type { ShaderCorrectionParams } from "../../webgl/types";
+import type { ReaderSettings, ShaderCorrectionParams } from "../../webgl/types";
+import {
+  DEFAULT_READER_SETTINGS,
+  serializeReaderSettingsV2,
+} from "../../shared/reader/readerSettings";
 import {
   resetSecretModeState,
   useSecretModeStore,
@@ -87,6 +92,9 @@ const {
   PartialSpreadError,
   ShaderSheetOpen,
   DriveVolumeHudOpen,
+  SplitHalfHudOpen,
+  TempSpreadHudOpen,
+  SeriesPresetSheetOpen,
 } = composeStories(stories);
 
 function createFakeBitmap(width = 800, height = 1200): ImageBitmap {
@@ -268,17 +276,19 @@ function createMockCoordinatorSession(
 
 function mockSurfaceRect(
   surface: HTMLElement,
-  rect: { left: number; width: number },
+  rect: { left: number; width: number; top?: number; height?: number },
 ): void {
+  const top = rect.top ?? 0;
+  const height = rect.height ?? 800;
   vi.spyOn(surface, "getBoundingClientRect").mockReturnValue({
     left: rect.left,
-    top: 0,
+    top,
     right: rect.left + rect.width,
-    bottom: 800,
+    bottom: top + height,
     width: rect.width,
-    height: 800,
+    height,
     x: rect.left,
-    y: 0,
+    y: top,
     toJSON: () => ({}),
   });
 }
@@ -402,7 +412,7 @@ describe("ReaderPage", () => {
     );
   };
 
-  it("全Storybookストーリーを決定論的に描画し直下子コンポーネントへ期待Propsを渡すこと (AC-RD-02, AC-RD-06, AC-RD-07, AC-RD-10, AC-RD-11, AC-RD-12, AC-RD-13)", () => {
+  it("全Storybookストーリーを決定論的に描画し直下子コンポーネントへ期待Propsを渡すこと (AC-RD-02, AC-RD-06, AC-RD-07, AC-RD-10, AC-RD-11, AC-RD-12, AC-RD-13, AC-RD-22, AC-RD-23, AC-RD-25)", () => {
     const { unmount: unmountFullscreen } = render(<FullscreenCanvas />);
     expect(screen.getByTestId("reader-page")).toBeVisible();
     expect(screen.getByTestId("reader-loading")).toBeVisible();
@@ -412,6 +422,7 @@ describe("ReaderPage", () => {
     expect(getLatestCanvasProps().shaderParams).toEqual(
       DEFAULT_SHADER_CORRECTION_PARAMS,
     );
+    expect(getLatestCanvasProps().autoCrop).toBe(false);
     expect(getLatestHudProps()).toEqual({
       isOpen: false,
       fileName: "sample-comic-vol01.cbz",
@@ -430,6 +441,9 @@ describe("ReaderPage", () => {
       onToggleSpreadPageOffset: expect.any(Function),
       onToggleReadingDirection: expect.any(Function),
       shaderModified: false,
+      isTempSpreadActive: false,
+      isPrevDisabled: true,
+      isNextDisabled: false,
       onOpenShaderSheet: expect.any(Function),
       onCommitSeek: expect.any(Function),
     });
@@ -437,7 +451,22 @@ describe("ReaderPage", () => {
       isOpen: false,
       shaderParams: DEFAULT_SHADER_CORRECTION_PARAMS,
       saveStatus: "idle",
+      saveStatusMessage: null,
+      readingDirection: "rtl",
+      spreadMode: "auto",
+      splitSpreadPages: false,
+      autoCrop: false,
+      settingsSource: "system",
+      hasSeriesPreset: false,
+      canSaveSeriesPreset: false,
+      isSavingSettings: false,
       onChangeShaderParams: expect.any(Function),
+      onChangeReadingDirection: expect.any(Function),
+      onChangeSpreadMode: expect.any(Function),
+      onToggleSplitSpreadPages: expect.any(Function),
+      onToggleAutoCrop: expect.any(Function),
+      onSaveSeriesPreset: expect.any(Function),
+      onClearSeriesPreset: expect.any(Function),
       onReset: expect.any(Function),
       onSaveDefault: expect.any(Function),
       onClose: expect.any(Function),
@@ -456,6 +485,8 @@ describe("ReaderPage", () => {
       totalPages: 24,
       spreadMode: "auto",
       effectiveSpreadMode: "spread",
+      isPrevDisabled: false,
+      isNextDisabled: false,
     });
     act(() => {
       getLatestHudProps().onNextPage();
@@ -580,7 +611,7 @@ describe("ReaderPage", () => {
     unmountPartial();
 
     errorViewSpy.mockClear();
-    render(<ShaderSheetOpen />);
+    const { unmount: unmountShaderSheet } = render(<ShaderSheetOpen />);
     expect(getLatestCanvasProps().shaderParams).toEqual({
       sharpness: 0.45,
       whitePoint: 0.92,
@@ -600,10 +631,86 @@ describe("ReaderPage", () => {
         gamma: 0.85,
       },
       saveStatus: "saved",
+      saveStatusMessage: null,
+      readingDirection: "rtl",
+      spreadMode: "spread",
+      splitSpreadPages: false,
+      autoCrop: false,
+      settingsSource: "system",
+      hasSeriesPreset: false,
+      canSaveSeriesPreset: false,
+      isSavingSettings: false,
       onChangeShaderParams: expect.any(Function),
+      onChangeReadingDirection: expect.any(Function),
+      onChangeSpreadMode: expect.any(Function),
+      onToggleSplitSpreadPages: expect.any(Function),
+      onToggleAutoCrop: expect.any(Function),
+      onSaveSeriesPreset: expect.any(Function),
+      onClearSeriesPreset: expect.any(Function),
       onReset: expect.any(Function),
       onSaveDefault: expect.any(Function),
       onClose: expect.any(Function),
+    });
+    unmountShaderSheet();
+
+    const { unmount: unmountSplitHalf } = render(<SplitHalfHudOpen />);
+    expect(getLatestCanvasProps().slots).toEqual([
+      {
+        slot: { pageIndex: 4, position: "center", cropHalf: "right" },
+        frame: expect.objectContaining({ status: "ready", pageIndex: 4 }),
+      },
+    ]);
+    expect(getLatestHudProps()).toMatchObject({
+      isOpen: true,
+      spreadMode: "single",
+      effectiveSpreadMode: "single",
+      pageIndicatorText: "5 (1/2) / 24",
+      shaderModified: true,
+      isTempSpreadActive: false,
+    });
+    unmountSplitHalf();
+
+    const { unmount: unmountTempSpread } = render(<TempSpreadHudOpen />);
+    expect(getLatestCanvasProps().slots).toEqual([
+      {
+        slot: { pageIndex: 1, position: "left" },
+        frame: expect.objectContaining({ status: "ready", pageIndex: 1 }),
+      },
+      {
+        slot: { pageIndex: 0, position: "right" },
+        frame: expect.objectContaining({ status: "ready", pageIndex: 0 }),
+      },
+    ]);
+    expect(getLatestHudProps()).toMatchObject({
+      isOpen: true,
+      spreadMode: "single",
+      effectiveSpreadMode: "single",
+      pageIndicatorText: "1-2 / 24",
+      isTempSpreadActive: true,
+      isPrevDisabled: true,
+      isNextDisabled: false,
+    });
+    unmountTempSpread();
+
+    render(<SeriesPresetSheetOpen />);
+    expect(getLatestCanvasProps().autoCrop).toBe(true);
+    expect(getLatestHudProps()).toMatchObject({
+      isOpen: false,
+      fileName: "ダンジョン飯 第02巻",
+      shaderModified: true,
+    });
+    expect(getLatestShaderSheetProps()).toMatchObject({
+      isOpen: true,
+      readingDirection: "ltr",
+      spreadMode: "single",
+      splitSpreadPages: true,
+      autoCrop: true,
+      settingsSource: "series",
+      hasSeriesPreset: true,
+      canSaveSeriesPreset: true,
+      isSavingSettings: false,
+      saveStatus: "saved",
+      saveStatusMessage: "作品別設定を保存しました",
     });
   });
 
@@ -2843,13 +2950,13 @@ describe("ReaderPage", () => {
     unmountPartial();
   });
 
-  it("画質補正デフォルト読込・手動変更先行保護・リセット・保存(成功/失敗/アンマウント)とHUD連携が仕様通り動作すること (AC-RD-13)", async () => {
+  it("リーダー既定設定読込・手動変更先行保護・リセット・保存(成功/失敗/アンマウント)とHUD連携が仕様通り動作すること (AC-RD-13, AC-RD-25)", async () => {
     // 1. 非ブロッキング読込成功・手動変更上書き保護・変更/リセット/保存/エラー
-    const defaultsDeferred = createDeferred<ShaderCorrectionParams>();
-    const saveDeferred = createDeferred<ShaderCorrectionParams>();
+    const defaultsDeferred = createDeferred<ReaderSettings>();
+    const saveDeferred = createDeferred<ReaderSettings>();
     const settingsRepo1 = createMockReaderSettingsRepo({
-      getShaderDefaults: vi.fn(() => defaultsDeferred.promise),
-      saveShaderDefaults: vi.fn(() => saveDeferred.promise),
+      getDefaultSettings: vi.fn(() => defaultsDeferred.promise),
+      saveDefaultSettings: vi.fn(() => saveDeferred.promise),
     });
     const session1 = createMockCoordinatorSession();
 
@@ -2862,7 +2969,7 @@ describe("ReaderPage", () => {
       settingsRepo1,
     );
 
-    // openArchive は getShaderDefaults 完了を待たずに開始される
+    // openArchive は getDefaultSettings 完了を待たずに開始される
     await waitFor(() => {
       expect(session1.api.openArchive).toHaveBeenCalledTimes(1);
     });
@@ -2898,10 +3005,13 @@ describe("ReaderPage", () => {
 
     await act(async () => {
       defaultsDeferred.resolve({
-        sharpness: 0.1,
-        whitePoint: 0.99,
-        blackPoint: 0.01,
-        gamma: 1.2,
+        ...DEFAULT_READER_SETTINGS,
+        shader: {
+          sharpness: 0.1,
+          whitePoint: 0.99,
+          blackPoint: 0.01,
+          gamma: 1.2,
+        },
       });
       await flushMicrotasks();
     });
@@ -2917,7 +3027,7 @@ describe("ReaderPage", () => {
     expect(getLatestHudProps().shaderModified).toBe(false);
     expect(getLatestShaderSheetProps().saveStatus).toBe("idle");
 
-    // 再度変更し「デフォルト保存」成功で正規化反映＋savedステータス
+    // 再度変更し「全体既定に保存」成功で正規化反映＋savedステータス・settingsSource="default"
     act(() => {
       getLatestShaderSheetProps().onChangeShaderParams({
         sharpness: 0.3,
@@ -2931,18 +3041,24 @@ describe("ReaderPage", () => {
     });
     await act(async () => {
       saveDeferred.resolve({
-        sharpness: 0.304,
-        whitePoint: 0.94,
-        blackPoint: 0.04,
-        gamma: 0.9,
+        ...DEFAULT_READER_SETTINGS,
+        shader: {
+          sharpness: 0.304,
+          whitePoint: 0.94,
+          blackPoint: 0.04,
+          gamma: 0.9,
+        },
       });
       await flushMicrotasks();
     });
-    expect(settingsRepo1.saveShaderDefaults).toHaveBeenCalledWith({
-      sharpness: 0.3,
-      whitePoint: 0.94,
-      blackPoint: 0.04,
-      gamma: 0.9,
+    expect(settingsRepo1.saveDefaultSettings).toHaveBeenCalledWith({
+      ...DEFAULT_READER_SETTINGS,
+      shader: {
+        sharpness: 0.3,
+        whitePoint: 0.94,
+        blackPoint: 0.04,
+        gamma: 0.9,
+      },
     });
     expect(getLatestCanvasProps().shaderParams).toEqual({
       sharpness: 0.3,
@@ -2951,6 +3067,8 @@ describe("ReaderPage", () => {
       gamma: 0.9,
     });
     expect(getLatestShaderSheetProps().saveStatus).toBe("saved");
+    expect(getLatestShaderSheetProps().saveStatusMessage).toBeNull();
+    expect(getLatestShaderSheetProps().settingsSource).toBe("default");
 
     // 再度シートを開くと saveStatus が idle へリセットされ、閉じるで false になる
     act(() => {
@@ -2969,9 +3087,9 @@ describe("ReaderPage", () => {
     );
     expect(getLatestShaderSheetProps().saveStatus).toBe("idle");
 
-    // デフォルト保存失敗時は警告ログ記録＋errorステータス
-    const saveErrorDeferred = createDeferred<ShaderCorrectionParams>();
-    vi.mocked(settingsRepo1.saveShaderDefaults).mockImplementationOnce(
+    // 全体既定保存失敗時は警告ログ記録＋errorステータス
+    const saveErrorDeferred = createDeferred<ReaderSettings>();
+    vi.mocked(settingsRepo1.saveDefaultSettings).mockImplementationOnce(
       () => saveErrorDeferred.promise,
     );
     act(() => {
@@ -2982,6 +3100,7 @@ describe("ReaderPage", () => {
       await flushMicrotasks();
     });
     expect(getLatestShaderSheetProps().saveStatus).toBe("error");
+    expect(getLatestShaderSheetProps().saveStatusMessage).toBeNull();
     expect(diagnosticLogger.getEntries()).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
@@ -2993,19 +3112,21 @@ describe("ReaderPage", () => {
     );
     unmount1();
 
-    // 2. getShaderDefaults 正常適用（未操作時）および保存待機中アンマウントの安全ガード
+    // 2. getDefaultSettings 正常適用（未操作時）および保存待機中アンマウントの安全ガード
     diagnosticLogger.clear();
-    const customDefaults: ShaderCorrectionParams = {
-      sharpness: 0.4,
-      whitePoint: 0.92,
-      blackPoint: 0.06,
-      gamma: 0.85,
+    const customDefaults: ReaderSettings = {
+      ...DEFAULT_READER_SETTINGS,
+      shader: {
+        sharpness: 0.4,
+        whitePoint: 0.92,
+        blackPoint: 0.06,
+        gamma: 0.85,
+      },
     };
-    const pendingSaveAfterUnmountSuccess =
-      createDeferred<ShaderCorrectionParams>();
+    const pendingSaveAfterUnmountSuccess = createDeferred<ReaderSettings>();
     const settingsRepo2 = createMockReaderSettingsRepo({
-      getShaderDefaults: vi.fn(async () => customDefaults),
-      saveShaderDefaults: vi.fn(() => pendingSaveAfterUnmountSuccess.promise),
+      getDefaultSettings: vi.fn(async () => customDefaults),
+      saveDefaultSettings: vi.fn(() => pendingSaveAfterUnmountSuccess.promise),
     });
     const session2 = createMockCoordinatorSession();
     const { unmount: unmount2 } = renderWithSession(
@@ -3017,8 +3138,11 @@ describe("ReaderPage", () => {
       settingsRepo2,
     );
     await waitFor(() => {
-      expect(getLatestCanvasProps().shaderParams).toEqual(customDefaults);
+      expect(getLatestCanvasProps().shaderParams).toEqual(
+        customDefaults.shader,
+      );
       expect(getLatestHudProps().shaderModified).toBe(true);
+      expect(getLatestShaderSheetProps().settingsSource).toBe("default");
     });
     act(() => {
       void getLatestShaderSheetProps().onSaveDefault();
@@ -3029,12 +3153,11 @@ describe("ReaderPage", () => {
       await flushMicrotasks();
     });
 
-    // saveShaderDefaults reject 前のアンマウント時（warn 記録せずクラッシュしない）
+    // saveDefaultSettings reject 前のアンマウント時（warn 記録せずクラッシュしない）
     diagnosticLogger.clear();
-    const pendingSaveAfterUnmountReject =
-      createDeferred<ShaderCorrectionParams>();
+    const pendingSaveAfterUnmountReject = createDeferred<ReaderSettings>();
     const settingsRepo3 = createMockReaderSettingsRepo({
-      saveShaderDefaults: vi.fn(() => pendingSaveAfterUnmountReject.promise),
+      saveDefaultSettings: vi.fn(() => pendingSaveAfterUnmountReject.promise),
     });
     const session3 = createMockCoordinatorSession();
     const { unmount: unmount3 } = renderWithSession(
@@ -3059,10 +3182,10 @@ describe("ReaderPage", () => {
     });
     expect(diagnosticLogger.getEntries()).toEqual([]);
 
-    // 3. getShaderDefaults 失敗時（稼働中は warn＋初期値維持、アンマウント後は無記録）
-    const failActiveDeferred = createDeferred<ShaderCorrectionParams>();
+    // 3. getDefaultSettings 失敗時（稼働中は warn＋システム初期値維持、アンマウント後は無記録）
+    const failActiveDeferred = createDeferred<ReaderSettings>();
     const settingsRepo4 = createMockReaderSettingsRepo({
-      getShaderDefaults: vi.fn(() => failActiveDeferred.promise),
+      getDefaultSettings: vi.fn(() => failActiveDeferred.promise),
     });
     const session4 = createMockCoordinatorSession();
     const { unmount: unmount4 } = renderWithSession(
@@ -3080,6 +3203,7 @@ describe("ReaderPage", () => {
     expect(getLatestCanvasProps().shaderParams).toEqual(
       DEFAULT_SHADER_CORRECTION_PARAMS,
     );
+    expect(getLatestShaderSheetProps().settingsSource).toBe("system");
     expect(diagnosticLogger.getEntries()).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
@@ -3092,9 +3216,9 @@ describe("ReaderPage", () => {
     unmount4();
 
     diagnosticLogger.clear();
-    const staleSettingsDeferred = createDeferred<ShaderCorrectionParams>();
+    const staleSettingsDeferred = createDeferred<ReaderSettings>();
     const settingsRepo5 = createMockReaderSettingsRepo({
-      getShaderDefaults: vi.fn(() => staleSettingsDeferred.promise),
+      getDefaultSettings: vi.fn(() => staleSettingsDeferred.promise),
     });
     const session5 = createMockCoordinatorSession();
     const { unmount: unmount5 } = renderWithSession(
@@ -3106,7 +3230,7 @@ describe("ReaderPage", () => {
       settingsRepo5,
     );
     await waitFor(() => {
-      expect(settingsRepo5.getShaderDefaults).toHaveBeenCalledTimes(1);
+      expect(settingsRepo5.getDefaultSettings).toHaveBeenCalledTimes(1);
     });
     unmount5();
     diagnosticLogger.clear();
@@ -3117,13 +3241,13 @@ describe("ReaderPage", () => {
     expect(diagnosticLogger.getEntries()).toEqual([]);
   });
 
-  it("getShaderDefaults()保留中にopenArchive完了およびページ遷移(epochRef更新)が発生しても未手動操作時は解決後に適用され、TR-08終了後や別セッション切替後の遅延解決は適用されないこと (R1-01)", async () => {
+  it("getDefaultSettings()保留中にopenArchive完了およびページ遷移(epochRef更新)が発生しても未手動操作時は解決後に適用され、TR-08終了後や別セッション切替後の遅延解決は適用されないこと (R1-01)", async () => {
     setWindowSize(375, 667);
 
-    // 1. getShaderDefaults() 保留中に openArchive 完了 -> ページ遷移(epoch=1 -> 2)後も未手動操作なら適用される
-    const defaultsDeferred1 = createDeferred<ShaderCorrectionParams>();
+    // 1. getDefaultSettings() 保留中に openArchive 完了 -> ページ遷移(epoch=1 -> 2)後も未手動操作なら適用される
+    const defaultsDeferred1 = createDeferred<ReaderSettings>();
     const settingsRepo1 = createMockReaderSettingsRepo({
-      getShaderDefaults: vi.fn(() => defaultsDeferred1.promise),
+      getDefaultSettings: vi.fn(() => defaultsDeferred1.promise),
     });
     const session1 = createMockCoordinatorSession({
       openArchive: vi.fn(async () => ({
@@ -3162,27 +3286,30 @@ describe("ReaderPage", () => {
     expect(getLatestHudProps().currentPageIndex).toBe(1);
     expect(session1.api.cancelEpochBelow).toHaveBeenCalledWith(2);
 
-    const savedDefaults1: ShaderCorrectionParams = {
-      sharpness: 0.55,
-      whitePoint: 0.91,
-      blackPoint: 0.07,
-      gamma: 0.85,
+    const savedDefaults1: ReaderSettings = {
+      ...DEFAULT_READER_SETTINGS,
+      shader: {
+        sharpness: 0.55,
+        whitePoint: 0.91,
+        blackPoint: 0.07,
+        gamma: 0.85,
+      },
     };
     await act(async () => {
       defaultsDeferred1.resolve(savedDefaults1);
       await flushMicrotasks();
     });
 
-    expect(getLatestCanvasProps().shaderParams).toEqual(savedDefaults1);
+    expect(getLatestCanvasProps().shaderParams).toEqual(savedDefaults1.shader);
     expect(getLatestHudProps().shaderModified).toBe(true);
     unmount1();
 
     // 2. TR-08 (onClose) でセッション終了後の遅延 resolve / reject は適用も警告ログ記録も行わない
     window.history.replaceState(null, "", "/read/local");
     diagnosticLogger.clear();
-    const defaultsDeferred2 = createDeferred<ShaderCorrectionParams>();
+    const defaultsDeferred2 = createDeferred<ReaderSettings>();
     const settingsRepo2 = createMockReaderSettingsRepo({
-      getShaderDefaults: vi.fn(() => defaultsDeferred2.promise),
+      getDefaultSettings: vi.fn(() => defaultsDeferred2.promise),
     });
     const session2 = createMockCoordinatorSession();
     const { unmount: unmount2 } = renderWithSession(
@@ -3195,7 +3322,7 @@ describe("ReaderPage", () => {
     );
 
     await waitFor(() => {
-      expect(settingsRepo2.getShaderDefaults).toHaveBeenCalledTimes(1);
+      expect(settingsRepo2.getDefaultSettings).toHaveBeenCalledTimes(1);
     });
     const canvasCallCountBeforeClose = canvasSpy.mock.calls.length;
     act(() => {
@@ -3205,10 +3332,13 @@ describe("ReaderPage", () => {
 
     await act(async () => {
       defaultsDeferred2.resolve({
-        sharpness: 0.9,
-        whitePoint: 0.85,
-        blackPoint: 0.15,
-        gamma: 0.7,
+        ...DEFAULT_READER_SETTINGS,
+        shader: {
+          sharpness: 0.9,
+          whitePoint: 0.85,
+          blackPoint: 0.15,
+          gamma: 0.7,
+        },
       });
       await flushMicrotasks();
     });
@@ -3217,9 +3347,9 @@ describe("ReaderPage", () => {
 
     window.history.replaceState(null, "", "/read/local");
     diagnosticLogger.clear();
-    const defaultsRejectDeferred = createDeferred<ShaderCorrectionParams>();
+    const defaultsRejectDeferred = createDeferred<ReaderSettings>();
     const settingsRepoReject = createMockReaderSettingsRepo({
-      getShaderDefaults: vi.fn(() => defaultsRejectDeferred.promise),
+      getDefaultSettings: vi.fn(() => defaultsRejectDeferred.promise),
     });
     const sessionReject = createMockCoordinatorSession();
     const { unmount: unmountReject } = renderWithSession(
@@ -3231,7 +3361,7 @@ describe("ReaderPage", () => {
       settingsRepoReject,
     );
     await waitFor(() => {
-      expect(settingsRepoReject.getShaderDefaults).toHaveBeenCalledTimes(1);
+      expect(settingsRepoReject.getDefaultSettings).toHaveBeenCalledTimes(1);
     });
     act(() => {
       getLatestHudProps().onClose();
@@ -3246,11 +3376,11 @@ describe("ReaderPage", () => {
 
     // 3. セッション A 終了→別セッション B へ切替後にセッション A の保留結果が遅延解決しても上書きしない
     window.history.replaceState(null, "", "/read/local");
-    const staleSessionADeferred = createDeferred<ShaderCorrectionParams>();
-    const sessionBDeferred = createDeferred<ShaderCorrectionParams>();
+    const staleSessionADeferred = createDeferred<ReaderSettings>();
+    const sessionBDeferred = createDeferred<ReaderSettings>();
     let getCallCount = 0;
     const switchSettingsRepo = createMockReaderSettingsRepo({
-      getShaderDefaults: vi.fn(() => {
+      getDefaultSettings: vi.fn(() => {
         getCallCount += 1;
         return getCallCount === 1
           ? staleSessionADeferred.promise
@@ -3320,10 +3450,13 @@ describe("ReaderPage", () => {
     // セッション A の古い結果が遅れて解決してもセッション B へ適用されない
     await act(async () => {
       staleSessionADeferred.resolve({
-        sharpness: 0.95,
-        whitePoint: 0.82,
-        blackPoint: 0.2,
-        gamma: 0.65,
+        ...DEFAULT_READER_SETTINGS,
+        shader: {
+          sharpness: 0.95,
+          whitePoint: 0.82,
+          blackPoint: 0.2,
+          gamma: 0.65,
+        },
       });
       await flushMicrotasks();
     });
@@ -3333,17 +3466,22 @@ describe("ReaderPage", () => {
     expect(getLatestHudProps().shaderModified).toBe(false);
 
     // セッション B 自身のデフォルト解決は正常に適用される
-    const sessionBDefaults: ShaderCorrectionParams = {
-      sharpness: 0.25,
-      whitePoint: 0.96,
-      blackPoint: 0.02,
-      gamma: 0.95,
+    const sessionBDefaults: ReaderSettings = {
+      ...DEFAULT_READER_SETTINGS,
+      shader: {
+        sharpness: 0.25,
+        whitePoint: 0.96,
+        blackPoint: 0.02,
+        gamma: 0.95,
+      },
     };
     await act(async () => {
       sessionBDeferred.resolve(sessionBDefaults);
       await flushMicrotasks();
     });
-    expect(getLatestCanvasProps().shaderParams).toEqual(sessionBDefaults);
+    expect(getLatestCanvasProps().shaderParams).toEqual(
+      sessionBDefaults.shader,
+    );
     expect(getLatestHudProps().shaderModified).toBe(true);
   });
 
@@ -5052,11 +5190,12 @@ describe("ReaderPage", () => {
     ) => {
       const createCoordinatorSession = vi.fn();
       const exitReader = vi.fn();
+      const readerSettingsRepo = createMockReaderSettingsRepo();
       const services = {
         createCoordinatorSession,
         zipIndexCacheRepo: createMockZipIndexCacheRepo(),
         readingProgressRepo: createMockReadingProgressRepo(),
-        readerSettingsRepo: createMockReaderSettingsRepo(),
+        readerSettingsRepo,
         volumesRepo: {
           getById: vi.fn().mockResolvedValue(baseVolume),
         },
@@ -5102,7 +5241,12 @@ describe("ReaderPage", () => {
           </RouterContext.Provider>
         </ServiceContext.Provider>,
       );
-      return { ...result, createCoordinatorSession, exitReader };
+      return {
+        ...result,
+        createCoordinatorSession,
+        exitReader,
+        readerSettingsRepo,
+      };
     };
 
     // 1. VOLUME_NOT_FOUND (直接 URL アクセス -> ホームへ戻る)
@@ -5116,6 +5260,7 @@ describe("ReaderPage", () => {
       expect(errorViewSpy).toHaveBeenCalled();
     });
     expect(case1.createCoordinatorSession).not.toHaveBeenCalled();
+    expect(case1.readerSettingsRepo.getDefaultSettings).not.toHaveBeenCalled();
     expect(getLatestErrorViewProps()).toEqual(
       expect.objectContaining({
         mode: "archive",
@@ -5140,6 +5285,7 @@ describe("ReaderPage", () => {
       expect(errorViewSpy).toHaveBeenCalled();
     });
     expect(case2.createCoordinatorSession).not.toHaveBeenCalled();
+    expect(case2.readerSettingsRepo.getDefaultSettings).not.toHaveBeenCalled();
     expect(getLatestErrorViewProps()).toEqual(
       expect.objectContaining({
         mode: "archive",
@@ -5169,6 +5315,7 @@ describe("ReaderPage", () => {
       expect(errorViewSpy).toHaveBeenCalled();
     });
     expect(case3.createCoordinatorSession).not.toHaveBeenCalled();
+    expect(case3.readerSettingsRepo.getDefaultSettings).not.toHaveBeenCalled();
     expect(getLatestErrorViewProps()).toEqual(
       expect.objectContaining({
         mode: "archive",
@@ -5192,6 +5339,7 @@ describe("ReaderPage", () => {
       expect(errorViewSpy).toHaveBeenCalled();
     });
     expect(case4.createCoordinatorSession).not.toHaveBeenCalled();
+    expect(case4.readerSettingsRepo.getDefaultSettings).not.toHaveBeenCalled();
     expect(getLatestErrorViewProps()).toEqual(
       expect.objectContaining({
         mode: "archive",
@@ -6187,5 +6335,2190 @@ describe("ReaderPage", () => {
     expect(router3.replace).toHaveBeenCalledTimes(1);
     expect(router3.replace).toHaveBeenCalledWith("/");
     unmount3();
+  });
+
+  it("3段階設定プリセット解決（series > default > system・ローカル非適用・取得前操作保護・resyncCurrentWindow・手動保存優先）が仕様通り動作すること (AC-RD-25)", async () => {
+    const createDriveFixture = (options: {
+      readonly seriesPresetJson?: string | null;
+      readonly readerSettingsRepo?: ReaderSettingsRepository;
+      readonly mockSession?: ReturnType<typeof createMockCoordinatorSession>;
+      readonly seriesGetById?: ReturnType<typeof vi.fn>;
+    }) => {
+      const sampleVolume: VolumeRecord = {
+        id: "vol-preset-1",
+        seriesId: "series-preset-1",
+        volumeNumber: 1,
+        volumeLabel: "第01巻",
+        rawFileName: "preset-vol01.cbz",
+        driveFileId: "drive-preset-1",
+        parentFolderId: "root-1",
+        rootFolderId: "root-1",
+        fileSize: 1024,
+        md5Checksum: "md5-preset-1",
+        driveModifiedTime: 100,
+        coverBlob: null,
+        coverStatus: "pending",
+        coverCropMode: "auto",
+        coverPageIndex: 0,
+        coverUpdatedAt: null,
+        isTrashed: 0,
+        addedAt: 1,
+        updatedAt: 1,
+      };
+      const sampleSeries: SeriesRecord = {
+        id: "series-preset-1",
+        title: "プリセット検証作品",
+        titleReading: "ぷりせっとけんしょうさくひん",
+        authors: [],
+        publisher: "",
+        label: "",
+        tags: [],
+        synopsis: "",
+        publicationStatus: "unknown",
+        knownTotalVolumes: null,
+        externalIds: {},
+        metadataStatus: "pending",
+        sourceTitleKeys: ["プリセット検証作品"],
+        metadataLocked: false,
+        representativeVolumeId: "vol-preset-1",
+        readerPresetJson: options.seriesPresetJson ?? null,
+        lastReadAt: null,
+        addedAt: 1,
+        updatedAt: 1,
+        deletedAt: null,
+      };
+      const activeRoot: DriveSyncRootRecord = {
+        folderId: "root-1",
+        folderName: "Comics",
+        displayName: null,
+        iconPreset: "manga",
+        themePreset: "amber",
+        enabled: 1,
+        metadataFetchEnabled: 1,
+        isSecret: 0,
+        addedAt: 1,
+        updatedAt: 1,
+        deletedAt: null,
+      };
+      const authSession: GoogleAuthSession = {
+        email: "reader@example.com",
+        accessToken: "token-preset",
+        expiresAt: Date.now() + 60_000,
+      };
+      const session = options.mockSession ?? createMockCoordinatorSession();
+      const setReaderPreset = vi.fn().mockResolvedValue(sampleSeries);
+      const seriesGetById =
+        options.seriesGetById ?? vi.fn().mockResolvedValue(sampleSeries);
+      const readerSettingsRepo =
+        options.readerSettingsRepo ?? createMockReaderSettingsRepo();
+      const services = {
+        createCoordinatorSession: vi.fn(() => session.handle),
+        zipIndexCacheRepo: createMockZipIndexCacheRepo(),
+        readingProgressRepo: createMockReadingProgressRepo(),
+        readerSettingsRepo,
+        volumesRepo: { getById: vi.fn().mockResolvedValue(sampleVolume) },
+        seriesRepo: {
+          getById: seriesGetById,
+          updateLastReadAt: vi.fn().mockResolvedValue(sampleSeries),
+          setReaderPreset,
+        },
+        driveSyncRootsRepo: {
+          listActive: vi.fn().mockResolvedValue([activeRoot]),
+        },
+        googleAuthBridge: {
+          getCachedSession: vi.fn().mockReturnValue(authSession),
+          getSession: vi.fn().mockResolvedValue(authSession),
+        },
+      } as unknown as ServiceContextValue;
+      const router: RouterContextValue = {
+        currentPath: "/read/volume/vol-preset-1",
+        route: {
+          name: "reader-volume",
+          path: "/read/volume/vol-preset-1",
+          volumeId: "vol-preset-1",
+        },
+        readerOriginState: {
+          readerOrigin: "series-detail",
+          seriesId: "series-preset-1",
+          canGoBackFrom: "/series/series-preset-1",
+        },
+        navigate: vi.fn(),
+        replace: vi.fn(),
+        back: vi.fn(),
+        exitReader: vi.fn(),
+        isBackBlocked: false,
+        setBackBlocked: vi.fn(),
+      };
+      window.history.replaceState(null, "", "/read/volume/vol-preset-1");
+      useLocalReaderSessionStore.getState().clearSession();
+      const rendered = render(
+        <ServiceContext.Provider value={services}>
+          <RouterContext.Provider value={router}>
+            <ReaderPage />
+          </RouterContext.Provider>
+        </ServiceContext.Provider>,
+      );
+      return {
+        ...rendered,
+        session,
+        router,
+        setReaderPreset,
+        seriesGetById,
+        readerSettingsRepo,
+        sampleSeries,
+      };
+    };
+
+    // 1. Drive巻: 作品プリセットが全体既定に優先適用される (series > default > system)
+    setWindowSize(1280, 800);
+    const seriesPreset: ReaderSettings = {
+      readingDirection: "ltr",
+      spreadMode: "single",
+      splitSpreadPages: true,
+      autoCrop: true,
+      shader: {
+        sharpness: 0.35,
+        whitePoint: 0.9,
+        blackPoint: 0.05,
+        gamma: 0.9,
+      },
+    };
+    const defaultSettings: ReaderSettings = {
+      readingDirection: "rtl",
+      spreadMode: "spread",
+      splitSpreadPages: false,
+      autoCrop: false,
+      shader: {
+        sharpness: 0.1,
+        whitePoint: 0.98,
+        blackPoint: 0.01,
+        gamma: 1.1,
+      },
+    };
+    const driveCase1 = createDriveFixture({
+      seriesPresetJson: serializeReaderSettingsV2(seriesPreset),
+      readerSettingsRepo: createMockReaderSettingsRepo({
+        getDefaultSettings: vi.fn(async () => defaultSettings),
+      }),
+    });
+    await waitFor(() => {
+      expect(getLatestShaderSheetProps()).toMatchObject({
+        readingDirection: "ltr",
+        spreadMode: "single",
+        splitSpreadPages: true,
+        autoCrop: true,
+        shaderParams: seriesPreset.shader,
+        settingsSource: "series",
+        hasSeriesPreset: true,
+        canSaveSeriesPreset: true,
+      });
+    });
+    expect(getLatestCanvasProps().autoCrop).toBe(true);
+    expect(getLatestHudProps()).toMatchObject({
+      readingDirection: "ltr",
+      spreadMode: "single",
+      effectiveSpreadMode: "single",
+      shaderModified: true,
+    });
+    driveCase1.unmount();
+
+    // 2. Drive巻で getDefaultSettings 失敗時も作品プリセットがあれば warn 上で series プリセットを維持する
+    diagnosticLogger.clear();
+    const driveCaseFailDefault = createDriveFixture({
+      seriesPresetJson: serializeReaderSettingsV2(seriesPreset),
+      readerSettingsRepo: createMockReaderSettingsRepo({
+        getDefaultSettings: vi.fn(async () => {
+          throw new Error("default settings failed");
+        }),
+      }),
+    });
+    await waitFor(() => {
+      expect(getLatestShaderSheetProps().settingsSource).toBe("series");
+      expect(getLatestShaderSheetProps().hasSeriesPreset).toBe(true);
+    });
+    expect(diagnosticLogger.getEntries()).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          level: "warn",
+          scope: "reader",
+          detail: expect.stringContaining("default settings failed"),
+        }),
+      ]),
+    );
+    driveCaseFailDefault.unmount();
+
+    // 3. ローカル一時ZIPでは defaultSettings が適用され、作品プリセット機能は無効 (canSaveSeriesPreset=false)
+    window.history.replaceState(null, "", "/read/local");
+    const localSession = createMockCoordinatorSession();
+    const { unmount: unmountLocal } = renderWithSession(
+      {},
+      () => localSession.handle,
+      undefined,
+      undefined,
+      undefined,
+      createMockReaderSettingsRepo({
+        getDefaultSettings: vi.fn(async () => defaultSettings),
+      }),
+    );
+    await waitFor(() => {
+      expect(getLatestShaderSheetProps()).toMatchObject({
+        readingDirection: "rtl",
+        spreadMode: "spread",
+        settingsSource: "default",
+        hasSeriesPreset: false,
+        canSaveSeriesPreset: false,
+      });
+    });
+    unmountLocal();
+
+    // 4. 取得完了前のユーザー操作保護 (readingDirection, splitSpreadPages, autoCrop を保護し、未操作 spreadMode/shader は解決適用＋resyncCurrentWindow)
+    setWindowSize(1280, 800);
+    const pendingDefaults1 = createDeferred<ReaderSettings>();
+    const sessionPre1 = createMockCoordinatorSession({
+      openArchive: vi.fn(async () => ({
+        pageCount: 6,
+        entries: [],
+        fromIndexCache: false,
+      })),
+    });
+    const { unmount: unmountPre1 } = renderWithSession(
+      {},
+      () => sessionPre1.handle,
+      new File(["pre1"], "pre1.cbz"),
+      undefined,
+      undefined,
+      createMockReaderSettingsRepo({
+        getDefaultSettings: vi.fn(() => pendingDefaults1.promise),
+      }),
+    );
+    await waitFor(() => {
+      expect(getLatestCanvasProps().slots).toHaveLength(1);
+    });
+    act(() => {
+      getLatestShaderSheetProps().onChangeReadingDirection?.("ltr");
+      getLatestShaderSheetProps().onToggleSplitSpreadPages?.();
+      getLatestShaderSheetProps().onToggleAutoCrop?.();
+    });
+    const cancelBeforeResolve1 =
+      sessionPre1.api.cancelEpochBelow.mock.calls.length;
+    await act(async () => {
+      pendingDefaults1.resolve({
+        readingDirection: "rtl",
+        spreadMode: "single",
+        splitSpreadPages: false,
+        autoCrop: false,
+        shader: {
+          sharpness: 0.4,
+          whitePoint: 0.9,
+          blackPoint: 0.05,
+          gamma: 0.8,
+        },
+      });
+      await flushMicrotasks();
+    });
+    expect(getLatestShaderSheetProps()).toMatchObject({
+      readingDirection: "ltr",
+      spreadMode: "single",
+      splitSpreadPages: true,
+      autoCrop: true,
+      shaderParams: {
+        sharpness: 0.4,
+        whitePoint: 0.9,
+        blackPoint: 0.05,
+        gamma: 0.8,
+      },
+      settingsSource: "default",
+    });
+    expect(getLatestHudProps().effectiveSpreadMode).toBe("single");
+    expect(sessionPre1.api.cancelEpochBelow).toHaveBeenCalledTimes(
+      cancelBeforeResolve1 + 1,
+    );
+    unmountPre1();
+
+    // 5a. 取得完了前に spreadMode と shader のみ手動変更（保存アクションなし）-> 遅延解決で未変更項目のみ適用＆resyncCurrentWindow
+    setWindowSize(375, 667);
+    const pendingDefaults2 = createDeferred<ReaderSettings>();
+    const sessionPre2 = createMockCoordinatorSession({
+      openArchive: vi.fn(async () => ({
+        pageCount: 6,
+        entries: [],
+        fromIndexCache: false,
+      })),
+    });
+    const { unmount: unmountPre2 } = renderWithSession(
+      {},
+      () => sessionPre2.handle,
+      new File(["pre2"], "pre2.cbz"),
+      undefined,
+      undefined,
+      createMockReaderSettingsRepo({
+        getDefaultSettings: vi.fn(() => pendingDefaults2.promise),
+      }),
+    );
+    await waitFor(() => {
+      expect(getLatestCanvasProps().slots).toHaveLength(1);
+    });
+    act(() => {
+      getLatestShaderSheetProps().onChangeSpreadMode?.("single");
+      getLatestShaderSheetProps().onChangeShaderParams({
+        sharpness: 0.7,
+        whitePoint: 0.88,
+        blackPoint: 0.1,
+        gamma: 0.75,
+      });
+    });
+    const cancelBeforeResolve2 =
+      sessionPre2.api.cancelEpochBelow.mock.calls.length;
+    await act(async () => {
+      pendingDefaults2.resolve({
+        readingDirection: "ltr",
+        spreadMode: "spread",
+        splitSpreadPages: true,
+        autoCrop: true,
+        shader: {
+          sharpness: 0.1,
+          whitePoint: 0.95,
+          blackPoint: 0.02,
+          gamma: 1.1,
+        },
+      });
+      await flushMicrotasks();
+    });
+    expect(getLatestShaderSheetProps()).toMatchObject({
+      readingDirection: "ltr",
+      spreadMode: "single",
+      splitSpreadPages: true,
+      autoCrop: true,
+      shaderParams: {
+        sharpness: 0.7,
+        whitePoint: 0.88,
+        blackPoint: 0.1,
+        gamma: 0.75,
+      },
+      settingsSource: "default",
+    });
+    expect(sessionPre2.api.cancelEpochBelow).toHaveBeenCalledTimes(
+      cancelBeforeResolve2 + 1,
+    );
+    unmountPre2();
+
+    // 5b. getDefaultSettings() 解決前に手動保存（または解除）を実行 -> 遅延解決してもセッション設定・settingsSource・hasSeriesPreset が上書きされず不要な resync も走らない
+    // 5b-1: ローカル全体既定保存後に初期 getDefaultSettings() が遅延解決
+    window.history.replaceState(null, "", "/read/local");
+    setWindowSize(375, 667);
+    const pendingDefaultsSaveLocal = createDeferred<ReaderSettings>();
+    const sessionSaveLocal = createMockCoordinatorSession({
+      openArchive: vi.fn(async () => ({
+        pageCount: 6,
+        entries: [],
+        fromIndexCache: false,
+      })),
+    });
+    const { unmount: unmountSaveLocal } = renderWithSession(
+      {},
+      () => sessionSaveLocal.handle,
+      new File(["pre2-save"], "pre2-save.cbz"),
+      undefined,
+      undefined,
+      createMockReaderSettingsRepo({
+        getDefaultSettings: vi.fn(() => pendingDefaultsSaveLocal.promise),
+        saveDefaultSettings: vi.fn(async (s) => s),
+      }),
+    );
+    await waitFor(() => {
+      expect(getLatestCanvasProps().slots).toHaveLength(1);
+    });
+    await act(async () => {
+      getLatestShaderSheetProps().onChangeSpreadMode?.("single");
+      getLatestShaderSheetProps().onChangeShaderParams({
+        sharpness: 0.7,
+        whitePoint: 0.88,
+        blackPoint: 0.1,
+        gamma: 0.75,
+      });
+      await getLatestShaderSheetProps().onSaveDefault();
+    });
+    const cancelBeforeResolveSaveLocal =
+      sessionSaveLocal.api.cancelEpochBelow.mock.calls.length;
+    await act(async () => {
+      pendingDefaultsSaveLocal.resolve({
+        readingDirection: "ltr",
+        spreadMode: "spread",
+        splitSpreadPages: true,
+        autoCrop: true,
+        shader: {
+          sharpness: 0.1,
+          whitePoint: 0.95,
+          blackPoint: 0.02,
+          gamma: 1.1,
+        },
+      });
+      await flushMicrotasks();
+    });
+    expect(getLatestShaderSheetProps()).toMatchObject({
+      readingDirection: "rtl",
+      spreadMode: "single",
+      splitSpreadPages: false,
+      autoCrop: false,
+      shaderParams: {
+        sharpness: 0.7,
+        whitePoint: 0.88,
+        blackPoint: 0.1,
+        gamma: 0.75,
+      },
+      settingsSource: "default",
+      hasSeriesPreset: false,
+    });
+    expect(sessionSaveLocal.api.cancelEpochBelow).toHaveBeenCalledTimes(
+      cancelBeforeResolveSaveLocal,
+    );
+    unmountSaveLocal();
+
+    // 5b-2: Drive巻で作品別保存後に初期 getDefaultSettings() が遅延解決
+    setWindowSize(1280, 800);
+    const pendingDefaultsDriveSave = createDeferred<ReaderSettings>();
+    const sessionDriveSave = createMockCoordinatorSession({
+      openArchive: vi.fn(async () => ({
+        pageCount: 6,
+        entries: [],
+        fromIndexCache: false,
+      })),
+    });
+    const driveSaveCtx = createDriveFixture({
+      seriesPresetJson: null,
+      mockSession: sessionDriveSave,
+      readerSettingsRepo: createMockReaderSettingsRepo({
+        getDefaultSettings: vi.fn(() => pendingDefaultsDriveSave.promise),
+      }),
+    });
+    await waitFor(() => {
+      expect(getLatestCanvasProps().slots).toHaveLength(1);
+    });
+    await act(async () => {
+      getLatestShaderSheetProps().onChangeShaderParams({
+        sharpness: 0.65,
+        whitePoint: 0.92,
+        blackPoint: 0.04,
+        gamma: 0.95,
+      });
+      await getLatestShaderSheetProps().onSaveSeriesPreset?.();
+    });
+    expect(getLatestShaderSheetProps()).toMatchObject({
+      hasSeriesPreset: true,
+      settingsSource: "series",
+    });
+    const cancelBeforeDriveSaveResolve =
+      sessionDriveSave.api.cancelEpochBelow.mock.calls.length;
+    await act(async () => {
+      pendingDefaultsDriveSave.resolve({
+        readingDirection: "ltr",
+        spreadMode: "single",
+        splitSpreadPages: true,
+        autoCrop: true,
+        shader: DEFAULT_SHADER_CORRECTION_PARAMS,
+      });
+      await flushMicrotasks();
+    });
+    expect(getLatestShaderSheetProps()).toMatchObject({
+      readingDirection: "rtl",
+      spreadMode: "auto",
+      splitSpreadPages: false,
+      autoCrop: false,
+      shaderParams: {
+        sharpness: 0.65,
+        whitePoint: 0.92,
+        blackPoint: 0.04,
+        gamma: 0.95,
+      },
+      hasSeriesPreset: true,
+      settingsSource: "series",
+    });
+    expect(sessionDriveSave.api.cancelEpochBelow).toHaveBeenCalledTimes(
+      cancelBeforeDriveSaveResolve,
+    );
+    driveSaveCtx.unmount();
+
+    // 5b-3: Drive巻（作品プリセットあり）で初期 getDefaultSettings() 解決前に作品別設定を解除 -> 遅延解決で古いプリセットに戻らない
+    const pendingDefaultsDriveClear = createDeferred<ReaderSettings>();
+    const clearedFallbackDefaults: ReaderSettings = {
+      readingDirection: "rtl",
+      spreadMode: "auto",
+      splitSpreadPages: false,
+      autoCrop: true,
+      shader: DEFAULT_SHADER_CORRECTION_PARAMS,
+    };
+    const sessionDriveClear = createMockCoordinatorSession({
+      openArchive: vi.fn(async () => ({
+        pageCount: 6,
+        entries: [],
+        fromIndexCache: false,
+      })),
+    });
+    const driveClearCtx = createDriveFixture({
+      seriesPresetJson: serializeReaderSettingsV2(seriesPreset),
+      mockSession: sessionDriveClear,
+      readerSettingsRepo: createMockReaderSettingsRepo({
+        getDefaultSettings: vi
+          .fn()
+          .mockImplementationOnce(() => pendingDefaultsDriveClear.promise)
+          .mockResolvedValueOnce(clearedFallbackDefaults),
+      }),
+    });
+    await waitFor(() => {
+      expect(getLatestCanvasProps().slots).toHaveLength(1);
+    });
+    await act(async () => {
+      await getLatestShaderSheetProps().onClearSeriesPreset?.();
+    });
+    expect(getLatestShaderSheetProps()).toMatchObject({
+      hasSeriesPreset: false,
+      settingsSource: "default",
+      readingDirection: "rtl",
+      spreadMode: "auto",
+      splitSpreadPages: false,
+      autoCrop: true,
+    });
+    const cancelBeforeDriveClearResolve =
+      sessionDriveClear.api.cancelEpochBelow.mock.calls.length;
+    await act(async () => {
+      pendingDefaultsDriveClear.resolve(defaultSettings);
+      await flushMicrotasks();
+    });
+    expect(getLatestShaderSheetProps()).toMatchObject({
+      hasSeriesPreset: false,
+      settingsSource: "default",
+      readingDirection: "rtl",
+      spreadMode: "auto",
+      splitSpreadPages: false,
+      autoCrop: true,
+    });
+    expect(sessionDriveClear.api.cancelEpochBelow).toHaveBeenCalledTimes(
+      cancelBeforeDriveClearResolve,
+    );
+    driveClearCtx.unmount();
+
+    // 5b-4: Drive事前検証中に onSaveDefault() を実行済みの場合、seriesPresetJson 解決後の startArchiveRuntime でも上書きしない
+    const pendingSeriesForManualSave = createDeferred<SeriesRecord | null>();
+    const drivePreSaveSeries: SeriesRecord = {
+      id: "series-preset-1",
+      title: "プリセット検証作品",
+      titleReading: "ぷりせっとけんしょうさくひん",
+      authors: [],
+      publisher: "",
+      label: "",
+      tags: [],
+      synopsis: "",
+      publicationStatus: "unknown",
+      knownTotalVolumes: null,
+      externalIds: {},
+      metadataStatus: "pending",
+      sourceTitleKeys: ["プリセット検証作品"],
+      metadataLocked: false,
+      representativeVolumeId: "vol-preset-1",
+      readerPresetJson: serializeReaderSettingsV2(seriesPreset),
+      lastReadAt: null,
+      addedAt: 1,
+      updatedAt: 1,
+      deletedAt: null,
+    };
+    const drivePreSaveCtx = createDriveFixture({
+      seriesGetById: vi.fn(() => pendingSeriesForManualSave.promise),
+      readerSettingsRepo: createMockReaderSettingsRepo({
+        getDefaultSettings: vi.fn(async () => defaultSettings),
+        saveDefaultSettings: vi.fn(async (s) => s),
+      }),
+    });
+    await waitFor(() => {
+      expect(drivePreSaveCtx.seriesGetById).toHaveBeenCalledTimes(1);
+    });
+    await act(async () => {
+      getLatestShaderSheetProps().onChangeSpreadMode?.("spread");
+      await getLatestShaderSheetProps().onSaveDefault();
+    });
+    await act(async () => {
+      pendingSeriesForManualSave.resolve(drivePreSaveSeries);
+      await flushMicrotasks();
+    });
+    await waitFor(() => {
+      expect(drivePreSaveCtx.session.api.openArchive).toHaveBeenCalledTimes(1);
+    });
+    expect(getLatestShaderSheetProps()).toMatchObject({
+      readingDirection: "rtl",
+      spreadMode: "spread",
+      splitSpreadPages: false,
+      autoCrop: false,
+      hasSeriesPreset: false,
+      settingsSource: "default",
+    });
+    drivePreSaveCtx.unmount();
+
+    // 6. tempSpreadActive 中に getDefaultSettings が spreadMode: "spread" で解決 -> tempSpreadActive=false 正規化＆resync
+    window.history.replaceState(null, "", "/read/local");
+    setWindowSize(375, 667);
+    const pendingDefaults3 = createDeferred<ReaderSettings>();
+    const sessionPre3 = createMockCoordinatorSession({
+      openArchive: vi.fn(async () => ({
+        pageCount: 4,
+        entries: [],
+        fromIndexCache: false,
+      })),
+    });
+    const { unmount: unmountPre3 } = renderWithSession(
+      {},
+      () => sessionPre3.handle,
+      new File(["pre3"], "pre3.cbz"),
+      undefined,
+      undefined,
+      createMockReaderSettingsRepo({
+        getDefaultSettings: vi.fn(() => pendingDefaults3.promise),
+      }),
+    );
+    await waitFor(() => {
+      expect(getLatestCanvasProps().slots).toHaveLength(1);
+    });
+    const surface3 = screen.getByTestId("reader-interaction-surface");
+    mockSurfaceRect(surface3, { left: 0, width: 375, top: 0, height: 667 });
+    await act(async () => {
+      fireEvent.click(surface3, { clientX: 187, clientY: 560 });
+      await flushMicrotasks();
+    });
+    expect(getLatestHudProps().isTempSpreadActive).toBe(true);
+    await act(async () => {
+      pendingDefaults3.resolve({
+        ...DEFAULT_READER_SETTINGS,
+        spreadMode: "spread",
+      });
+      await flushMicrotasks();
+    });
+    expect(getLatestHudProps().effectiveSpreadMode).toBe("spread");
+    expect(getLatestHudProps().isTempSpreadActive).toBe(false);
+    unmountPre3();
+  });
+
+  it("Drive巻オープン時にgetDefaultSettings()がseriesRepo.getByIdと並行起動され、有効な作品別プリセットが未解決段階から即時適用されて重複resyncが発生しないこと (AC-RD-25)", async () => {
+    setWindowSize(1280, 800);
+    const sampleVolume: VolumeRecord = {
+      id: "vol-parallel-1",
+      seriesId: "series-parallel-1",
+      volumeNumber: 1,
+      volumeLabel: "第01巻",
+      rawFileName: "parallel-vol01.cbz",
+      driveFileId: "drive-parallel-1",
+      parentFolderId: "root-1",
+      rootFolderId: "root-1",
+      fileSize: 2048,
+      md5Checksum: "md5-parallel-1",
+      driveModifiedTime: 100,
+      coverBlob: null,
+      coverStatus: "pending",
+      coverCropMode: "auto",
+      coverPageIndex: 0,
+      coverUpdatedAt: null,
+      isTrashed: 0,
+      addedAt: 1,
+      updatedAt: 1,
+    };
+    const baseSeries: SeriesRecord = {
+      id: "series-parallel-1",
+      title: "並行設定検証作品",
+      titleReading: "へいこうせっていけんしょうさくひん",
+      authors: [],
+      publisher: "",
+      label: "",
+      tags: [],
+      synopsis: "",
+      publicationStatus: "unknown",
+      knownTotalVolumes: null,
+      externalIds: {},
+      metadataStatus: "pending",
+      sourceTitleKeys: ["並行設定検証作品"],
+      metadataLocked: false,
+      representativeVolumeId: "vol-parallel-1",
+      readerPresetJson: null,
+      lastReadAt: null,
+      addedAt: 1,
+      updatedAt: 1,
+      deletedAt: null,
+    };
+    const activeRoot: DriveSyncRootRecord = {
+      folderId: "root-1",
+      folderName: "Comics",
+      displayName: null,
+      iconPreset: "manga",
+      themePreset: "amber",
+      enabled: 1,
+      metadataFetchEnabled: 1,
+      isSecret: 0,
+      addedAt: 1,
+      updatedAt: 1,
+      deletedAt: null,
+    };
+    const authSession: GoogleAuthSession = {
+      email: "reader@example.com",
+      accessToken: "token-parallel",
+      expiresAt: Date.now() + 60_000,
+    };
+    const seriesPreset: ReaderSettings = {
+      readingDirection: "ltr",
+      spreadMode: "single",
+      splitSpreadPages: true,
+      autoCrop: true,
+      shader: {
+        sharpness: 0.45,
+        whitePoint: 0.91,
+        blackPoint: 0.04,
+        gamma: 0.85,
+      },
+    };
+    const otherDefaults: ReaderSettings = {
+      readingDirection: "rtl",
+      spreadMode: "spread",
+      splitSpreadPages: false,
+      autoCrop: false,
+      shader: {
+        sharpness: 0.15,
+        whitePoint: 0.97,
+        blackPoint: 0.01,
+        gamma: 1.15,
+      },
+    };
+
+    const mountParallelDrive = (options: {
+      readonly seriesGetById: ReturnType<typeof vi.fn>;
+      readonly getDefaultSettings: ReturnType<typeof vi.fn>;
+      readonly mockSession?: ReturnType<typeof createMockCoordinatorSession>;
+    }) => {
+      const session = options.mockSession ?? createMockCoordinatorSession();
+      const services = {
+        createCoordinatorSession: vi.fn(() => session.handle),
+        zipIndexCacheRepo: createMockZipIndexCacheRepo(),
+        readingProgressRepo: createMockReadingProgressRepo(),
+        readerSettingsRepo: createMockReaderSettingsRepo({
+          getDefaultSettings: options.getDefaultSettings,
+        }),
+        volumesRepo: { getById: vi.fn().mockResolvedValue(sampleVolume) },
+        seriesRepo: {
+          getById: options.seriesGetById,
+          updateLastReadAt: vi.fn().mockResolvedValue(baseSeries),
+        },
+        driveSyncRootsRepo: {
+          listActive: vi.fn().mockResolvedValue([activeRoot]),
+        },
+        googleAuthBridge: {
+          getCachedSession: vi.fn().mockReturnValue(authSession),
+          getSession: vi.fn().mockResolvedValue(authSession),
+        },
+      } as unknown as ServiceContextValue;
+      const router: RouterContextValue = {
+        currentPath: "/read/volume/vol-parallel-1",
+        route: {
+          name: "reader-volume",
+          path: "/read/volume/vol-parallel-1",
+          volumeId: "vol-parallel-1",
+        },
+        readerOriginState: {
+          readerOrigin: "bookshelf",
+          seriesId: null,
+          canGoBackFrom: "/",
+        },
+        navigate: vi.fn(),
+        replace: vi.fn(),
+        back: vi.fn(),
+        exitReader: vi.fn(),
+        isBackBlocked: false,
+        setBackBlocked: vi.fn(),
+      };
+      window.history.replaceState(null, "", "/read/volume/vol-parallel-1");
+      useLocalReaderSessionStore.getState().clearSession();
+      const rendered = render(
+        <ServiceContext.Provider value={services}>
+          <RouterContext.Provider value={router}>
+            <ReaderPage />
+          </RouterContext.Provider>
+        </ServiceContext.Provider>,
+      );
+      return { ...rendered, session };
+    };
+
+    // 1. seriesRepo.getById 解決前から getDefaultSettings() が並行起動され、有効な作品別プリセットが未解決段階から即時適用・重複resyncなし
+    const pendingSeries1 = createDeferred<SeriesRecord | null>();
+    const pendingDefaults1 = createDeferred<ReaderSettings>();
+    const getDefaultSettings1 = vi.fn(() => pendingDefaults1.promise);
+    const seriesGetById1 = vi.fn(() => pendingSeries1.promise);
+    const session1 = createMockCoordinatorSession({
+      openArchive: vi.fn(async () => ({
+        pageCount: 6,
+        entries: [],
+        fromIndexCache: false,
+      })),
+    });
+    const ctx1 = mountParallelDrive({
+      seriesGetById: seriesGetById1,
+      getDefaultSettings: getDefaultSettings1,
+      mockSession: session1,
+    });
+
+    await waitFor(() => {
+      expect(seriesGetById1).toHaveBeenCalledTimes(1);
+    });
+    // seriesRepo.getById がまだ未解決の時点で getDefaultSettings() が既に起動していること
+    expect(getDefaultSettings1).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      pendingSeries1.resolve({
+        ...baseSeries,
+        readerPresetJson: serializeReaderSettingsV2(seriesPreset),
+      });
+      await flushMicrotasks();
+    });
+    await waitFor(() => {
+      expect(getLatestCanvasProps().slots).toHaveLength(1);
+    });
+
+    // getDefaultSettings() 未解決のまま、作品別プリセット設定が初回描画から即時適用されていること
+    expect(getLatestShaderSheetProps()).toMatchObject({
+      readingDirection: "ltr",
+      spreadMode: "single",
+      splitSpreadPages: true,
+      autoCrop: true,
+      shaderParams: seriesPreset.shader,
+      settingsSource: "series",
+      hasSeriesPreset: true,
+    });
+    expect(getLatestHudProps()).toMatchObject({
+      readingDirection: "ltr",
+      spreadMode: "single",
+      effectiveSpreadMode: "single",
+      shaderModified: true,
+    });
+    expect(getLatestCanvasProps().autoCrop).toBe(true);
+
+    const cancelBeforeLateDefault =
+      session1.api.cancelEpochBelow.mock.calls.length;
+    await act(async () => {
+      pendingDefaults1.resolve(otherDefaults);
+      await flushMicrotasks();
+    });
+    expect(getLatestShaderSheetProps()).toMatchObject({
+      readingDirection: "ltr",
+      spreadMode: "single",
+      splitSpreadPages: true,
+      autoCrop: true,
+      shaderParams: seriesPreset.shader,
+      settingsSource: "series",
+      hasSeriesPreset: true,
+    });
+    expect(session1.api.cancelEpochBelow).toHaveBeenCalledTimes(
+      cancelBeforeLateDefault,
+    );
+    ctx1.unmount();
+
+    // 2. 作品プリセット未設定のDrive巻では getDefaultSettings() 未解決でもオープンがブロックされず、解決後に全体既定を適用＋resyncすること
+    const pendingDefaults2 = createDeferred<ReaderSettings>();
+    const session2 = createMockCoordinatorSession({
+      openArchive: vi.fn(async () => ({
+        pageCount: 6,
+        entries: [],
+        fromIndexCache: false,
+      })),
+    });
+    const ctx2 = mountParallelDrive({
+      seriesGetById: vi.fn().mockResolvedValue(baseSeries),
+      getDefaultSettings: vi.fn(() => pendingDefaults2.promise),
+      mockSession: session2,
+    });
+    await waitFor(() => {
+      expect(getLatestCanvasProps().slots).toHaveLength(1);
+    });
+    expect(getLatestShaderSheetProps()).toMatchObject({
+      readingDirection: "rtl",
+      spreadMode: "auto",
+      settingsSource: "system",
+      hasSeriesPreset: false,
+    });
+    const cancelBeforeDefaults2 =
+      session2.api.cancelEpochBelow.mock.calls.length;
+    await act(async () => {
+      pendingDefaults2.resolve({
+        ...otherDefaults,
+        spreadMode: "single",
+        readingDirection: "ltr",
+      });
+      await flushMicrotasks();
+    });
+    expect(getLatestShaderSheetProps()).toMatchObject({
+      readingDirection: "ltr",
+      spreadMode: "single",
+      settingsSource: "default",
+      hasSeriesPreset: false,
+    });
+    expect(session2.api.cancelEpochBelow).toHaveBeenCalledTimes(
+      cancelBeforeDefaults2 + 1,
+    );
+    ctx2.unmount();
+
+    // 3. 事前検証中の早期手動操作保護（autoCrop）＋ 事前検証中/ランタイム開始後の getDefaultSettings() reject ガード分岐
+    diagnosticLogger.clear();
+    const pendingSeries3 = createDeferred<SeriesRecord | null>();
+    const pendingDefaultsFailActive = createDeferred<ReaderSettings>();
+    const ctx3 = mountParallelDrive({
+      seriesGetById: vi.fn(() => pendingSeries3.promise),
+      getDefaultSettings: vi.fn(() => pendingDefaultsFailActive.promise),
+    });
+    await waitFor(() => {
+      expect(getLatestShaderSheetProps().isOpen).toBe(false);
+    });
+    // 事前検証中に autoCrop を手動操作（false -> true）
+    act(() => {
+      getLatestShaderSheetProps().onToggleAutoCrop?.();
+    });
+    // 事前検証稼働中に getDefaultSettings() が失敗 -> warn 記録し続行
+    await act(async () => {
+      pendingDefaultsFailActive.reject(new Error("prevalidation fail"));
+      await flushMicrotasks();
+    });
+    expect(diagnosticLogger.getEntries()).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          level: "warn",
+          scope: "reader",
+          detail: expect.stringContaining("prevalidation fail"),
+        }),
+      ]),
+    );
+    await act(async () => {
+      pendingSeries3.resolve({
+        ...baseSeries,
+        readerPresetJson: serializeReaderSettingsV2({
+          ...seriesPreset,
+          autoCrop: false,
+        }),
+      });
+      await flushMicrotasks();
+    });
+    await waitFor(() => {
+      expect(getLatestCanvasProps().slots).toHaveLength(1);
+    });
+    expect(getLatestShaderSheetProps()).toMatchObject({
+      readingDirection: "ltr",
+      autoCrop: true,
+      settingsSource: "series",
+      hasSeriesPreset: true,
+    });
+    ctx3.unmount();
+
+    // 事前検証中にアンマウント後の reject -> warn 記録なし
+    diagnosticLogger.clear();
+    const pendingSeries4 = createDeferred<SeriesRecord | null>();
+    const pendingDefaultsFailUnmount = createDeferred<ReaderSettings>();
+    const ctx4 = mountParallelDrive({
+      seriesGetById: vi.fn(() => pendingSeries4.promise),
+      getDefaultSettings: vi.fn(() => pendingDefaultsFailUnmount.promise),
+    });
+    await waitFor(() => {
+      expect(ctx4.container).toBeTruthy();
+    });
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    ctx4.unmount();
+    await act(async () => {
+      pendingDefaultsFailUnmount.reject(new Error("unmounted prevalidation"));
+      await flushMicrotasks();
+    });
+    expect(diagnosticLogger.getEntries()).toEqual([]);
+
+    // ランタイム起動後 TR-08 終了後の reject -> warn 記録なし
+    diagnosticLogger.clear();
+    const pendingDefaultsFailAfterClose = createDeferred<ReaderSettings>();
+    const ctx5 = mountParallelDrive({
+      seriesGetById: vi.fn().mockResolvedValue(baseSeries),
+      getDefaultSettings: vi.fn(() => pendingDefaultsFailAfterClose.promise),
+    });
+    await waitFor(() => {
+      expect(getLatestCanvasProps().slots).toHaveLength(1);
+    });
+    act(() => {
+      getLatestHudProps().onClose();
+    });
+    diagnosticLogger.clear();
+    await act(async () => {
+      pendingDefaultsFailAfterClose.reject(new Error("after close reject"));
+      await flushMicrotasks();
+    });
+    expect(diagnosticLogger.getEntries()).toEqual([]);
+    ctx5.unmount();
+  });
+
+  it("splitSpreadPages半裁表示・1/2↔2/2ゼロRPC切替・前頁未知寸法の遅延2/2着地・最終頁2/2完了境界・レジューム1/2着地が仕様通り動作すること (AC-RD-22)", async () => {
+    setWindowSize(375, 667);
+    const pageBitmaps = new Map<number, ImageBitmap>([
+      [0, createFakeBitmap(1600, 1000)], // 半裁対象 (1.6 >= 1.2)
+      [1, createFakeBitmap(800, 1200)], // 縦長 (非半裁)
+      [2, createFakeBitmap(1400, 1000)], // 半裁対象 (1.4 >= 1.2)
+      [3, createFakeBitmap(1500, 1000)], // 最終頁・半裁対象
+    ]);
+    const staleCachedEntries = createSampleZipEntries(4);
+    const freshEntries = createSampleZipEntries(4);
+    const putCalls: Array<{
+      readonly currentPageIndex: number;
+      readonly readStatus: string;
+    }> = [];
+    const progressRepo = createMockReadingProgressRepo({
+      get: vi.fn(async () => ({
+        targetKey: "local:split-half.cbz:10",
+        volumeId: null,
+        currentPageIndex: 0,
+        totalPageCount: 4,
+        readStatus: "reading" as const,
+        spreadPageOffset: 0 as const,
+        lastReadAt: 1000,
+        updatedAt: 1000,
+      })),
+      put: vi.fn(async (input) => {
+        putCalls.push({
+          currentPageIndex: input.currentPageIndex,
+          readStatus: input.readStatus,
+        });
+      }),
+    });
+    const settingsRepo = createMockReaderSettingsRepo({
+      getDefaultSettings: vi.fn(async () => ({
+        ...DEFAULT_READER_SETTINGS,
+        splitSpreadPages: true,
+      })),
+    });
+    const mockSession = createMockCoordinatorSession({
+      openArchive: vi.fn(async () => ({
+        pageCount: 4,
+        entries: freshEntries,
+        fromIndexCache: false,
+      })),
+      requestVisiblePages: vi.fn(async (pageIndices, _prefetch, epoch) =>
+        pageIndices.map((idx: number) =>
+          createReadyFrame(idx, epoch, pageBitmaps.get(idx)),
+        ),
+      ),
+    });
+
+    const { unmount } = renderWithSession(
+      {},
+      () => mockSession.handle,
+      new File(["split-half"], "split-half.cbz"),
+      undefined,
+      progressRepo,
+      settingsRepo,
+    );
+
+    // 1. レジューム復帰時: ページ0 (1/2, rtl -> cropHalf: "right")、前へ無効、次へ有効
+    await waitFor(() => {
+      expect(getLatestCanvasProps().slots).toEqual([
+        {
+          slot: { pageIndex: 0, position: "center", cropHalf: "right" },
+          frame: expect.objectContaining({ status: "ready", pageIndex: 0 }),
+        },
+      ]);
+    });
+    expect(getLatestHudProps()).toMatchObject({
+      currentPageIndex: 0,
+      pageIndicatorText: "1 (1/2) / 4",
+      isPrevDisabled: true,
+      isNextDisabled: false,
+    });
+
+    // 2. 1/2 -> 2/2: Worker 通信ゼロの UV 切替 (cropHalf: "left"), 先頭頁でも 2/2 は前へ有効
+    const rpcBeforeHalf = mockSession.api.requestVisiblePages.mock.calls.length;
+    const cancelBeforeHalf = mockSession.api.cancelEpochBelow.mock.calls.length;
+    const putBeforeHalf = putCalls.length;
+    act(() => {
+      getLatestHudProps().onNextPage();
+    });
+    expect(mockSession.api.requestVisiblePages).toHaveBeenCalledTimes(
+      rpcBeforeHalf,
+    );
+    expect(mockSession.api.cancelEpochBelow).toHaveBeenCalledTimes(
+      cancelBeforeHalf,
+    );
+    expect(getLatestCanvasProps().slots).toEqual([
+      {
+        slot: { pageIndex: 0, position: "center", cropHalf: "left" },
+        frame: expect.objectContaining({ status: "ready", pageIndex: 0 }),
+      },
+    ]);
+    expect(getLatestHudProps()).toMatchObject({
+      currentPageIndex: 0,
+      pageIndicatorText: "1 (2/2) / 4",
+      isPrevDisabled: false,
+      isNextDisabled: false,
+    });
+    expect(putCalls).toHaveLength(putBeforeHalf + 1);
+
+    // 3. 2/2 -> 1/2 戻りも Worker 通信ゼロ
+    act(() => {
+      getLatestHudProps().onPrevPage();
+    });
+    expect(mockSession.api.requestVisiblePages).toHaveBeenCalledTimes(
+      rpcBeforeHalf,
+    );
+    expect(getLatestHudProps().pageIndicatorText).toBe("1 (1/2) / 4");
+    expect(getLatestHudProps().isPrevDisabled).toBe(true);
+
+    // 4. 半裁設定リセット/トグル・rtl/ltr 切替で splitHalfStep=0 へ正規化 (Worker RPC なし)
+    act(() => {
+      getLatestHudProps().onNextPage(); // 0 (2/2)
+    });
+    expect(getLatestHudProps().pageIndicatorText).toBe("1 (2/2) / 4");
+    act(() => {
+      getLatestHudProps().onToggleReadingDirection?.(); // rtl -> ltr -> step 0 ("left")
+    });
+    expect(getLatestHudProps().pageIndicatorText).toBe("1 (1/2) / 4");
+    expect(getLatestCanvasProps().slots[0]?.slot.cropHalf).toBe("left");
+    act(() => {
+      getLatestShaderSheetProps().onChangeReadingDirection?.("ltr"); // 同一方向は no-op
+    });
+    act(() => {
+      getLatestShaderSheetProps().onToggleSplitSpreadPages?.(); // OFF -> step 0
+    });
+    expect(getLatestHudProps().pageIndicatorText).toBe("1 / 4");
+    act(() => {
+      getLatestShaderSheetProps().onToggleSplitSpreadPages?.(); // ON -> step 0
+      getLatestHudProps().onToggleReadingDirection?.(); // ltr -> rtl
+    });
+    expect(getLatestHudProps().pageIndicatorText).toBe("1 (1/2) / 4");
+    unmount();
+
+    // 5. 未知寸法の前頁戻り遅延 2/2 着地 & 最終頁 1/2->2/2 完了境界 & L1キャッシュヒット遅延解決 & repairFromIndexCache リセット
+    window.history.replaceState(null, "", "/read/local");
+    const putCalls2: Array<{
+      readonly currentPageIndex: number;
+      readonly readStatus: string;
+    }> = [];
+    const progressRepo2 = createMockReadingProgressRepo({
+      get: vi.fn(async () => ({
+        targetKey: "local:split-jump.cbz:10",
+        volumeId: null,
+        currentPageIndex: 3,
+        totalPageCount: 4,
+        readStatus: "reading" as const,
+        spreadPageOffset: 0 as const,
+        lastReadAt: 1000,
+        updatedAt: 1000,
+      })),
+      put: vi.fn(async (input) => {
+        putCalls2.push({
+          currentPageIndex: input.currentPageIndex,
+          readStatus: input.readStatus,
+        });
+      }),
+    });
+    const session2 = createMockCoordinatorSession({
+      openArchive: vi.fn(async () => ({
+        pageCount: 4,
+        entries: freshEntries,
+        fromIndexCache: false,
+      })),
+      requestVisiblePages: vi.fn(async (pageIndices, _prefetch, epoch) => {
+        // page 2 を最初の近傍先読みでは空にし、未知寸法のままにする
+        if (
+          epoch === 1 &&
+          pageIndices.includes(2) &&
+          pageIndices.length === 1
+        ) {
+          return [];
+        }
+        return pageIndices.map((idx: number) =>
+          createReadyFrame(idx, epoch, pageBitmaps.get(idx)),
+        );
+      }),
+    });
+
+    const { unmount: unmount2 } = renderWithSession(
+      {},
+      () => session2.handle,
+      new File(["split-jump"], "split-jump.cbz"),
+      undefined,
+      progressRepo2,
+      settingsRepo,
+    );
+
+    // 最終頁 3 (1/2): readStatus="reading", 次へ有効
+    await waitFor(() => {
+      expect(getLatestCanvasProps().slots).toEqual([
+        {
+          slot: { pageIndex: 3, position: "center", cropHalf: "right" },
+          frame: expect.objectContaining({ status: "ready", pageIndex: 3 }),
+        },
+      ]);
+    });
+    expect(getLatestHudProps()).toMatchObject({
+      currentPageIndex: 3,
+      pageIndicatorText: "4 (1/2) / 4",
+      isNextDisabled: false,
+    });
+    expect(putCalls2.at(-1)).toEqual({
+      currentPageIndex: 3,
+      readStatus: "reading",
+    });
+
+    // 最終頁 3 (1/2) -> 3 (2/2): completed かつ 次へ disabled
+    act(() => {
+      getLatestHudProps().onNextPage();
+    });
+    expect(getLatestHudProps()).toMatchObject({
+      currentPageIndex: 3,
+      pageIndicatorText: "4 (2/2) / 4",
+      isNextDisabled: true,
+    });
+    expect(putCalls2.at(-1)).toEqual({
+      currentPageIndex: 3,
+      readStatus: "completed",
+    });
+
+    // 3 (2/2) -> 3 (1/2) -> 未知寸法だった page 2 へ前戻り -> 遅延 2/2 着地 ("3 (2/2) / 4")
+    act(() => {
+      getLatestHudProps().onPrevPage(); // 3 (1/2)
+    });
+    await act(async () => {
+      getLatestHudProps().onPrevPage(); // -> 2 (pendingSplitHalfLanding="second" -> resolved step=1)
+      await flushMicrotasks();
+    });
+    expect(getLatestHudProps()).toMatchObject({
+      currentPageIndex: 2,
+      pageIndicatorText: "3 (2/2) / 4",
+    });
+
+    // 2 (2/2) -> 2 (1/2) -> 未知寸法だった page 1 (縦長) へ前戻り -> pending 解決で step=0 ("2 / 4")
+    act(() => {
+      getLatestHudProps().onPrevPage(); // 2 (1/2)
+    });
+    await act(async () => {
+      getLatestHudProps().onPrevPage(); // -> 1 (800x1200 portrait -> step=0)
+      await flushMicrotasks();
+    });
+    expect(getLatestHudProps()).toMatchObject({
+      currentPageIndex: 1,
+      pageIndicatorText: "2 / 4",
+    });
+
+    // 1 -> 0: L1 キャッシュヒット経路の resolvePendingSplitHalfLanding も検証
+    const spyL1Page0 = createReadyFrame(0, 1, createFakeBitmap(1600, 1000));
+    vi.spyOn(L1PageCache.prototype, "get").mockReturnValueOnce(spyL1Page0);
+    await act(async () => {
+      getLatestHudProps().onPrevPage(); // -> 0 (L1ヒット -> step=1 "1 (2/2) / 4")
+      await flushMicrotasks();
+    });
+    expect(getLatestHudProps().pageIndicatorText).toBe("1 (2/2) / 4");
+    unmount2();
+
+    // 6. repairFromIndexCache 時に splitHalfStep=0 へリセットされること
+    window.history.replaceState(null, "", "/read/local");
+    let repairOpenCount = 0;
+    const repairRepo = createMockZipIndexCacheRepo({
+      get: vi.fn(async () => staleCachedEntries),
+    });
+    const repairSession = createMockCoordinatorSession({
+      openArchive: vi.fn(async () => {
+        repairOpenCount += 1;
+        return repairOpenCount === 1
+          ? { pageCount: 4, entries: staleCachedEntries, fromIndexCache: true }
+          : { pageCount: 4, entries: freshEntries, fromIndexCache: false };
+      }),
+      requestVisiblePages: vi.fn(async (pageIndices, _prefetch, epoch) => {
+        if (epoch === 2 && pageIndices.includes(1)) {
+          return [createErrorFrame(1, epoch, "CORRUPT_ZIP", "stale")];
+        }
+        return pageIndices.map((idx: number) =>
+          createReadyFrame(idx, epoch, pageBitmaps.get(idx)),
+        );
+      }),
+    });
+    renderWithSession(
+      {},
+      () => repairSession.handle,
+      new File(["split-repair"], "split-repair.cbz"),
+      repairRepo,
+      undefined,
+      settingsRepo,
+    );
+    await waitFor(() => {
+      expect(getLatestCanvasProps().slots).toHaveLength(1);
+    });
+    act(() => {
+      getLatestHudProps().onNextPage(); // 0 (2/2)
+    });
+    expect(getLatestHudProps().pageIndicatorText).toBe("1 (2/2) / 4");
+    await act(async () => {
+      getLatestHudProps().onNextPage(); // -> 1 (CORRUPT_ZIP -> repair -> step=0)
+      await flushMicrotasks();
+    });
+    expect(getLatestHudProps().currentPageIndex).toBe(1);
+  });
+
+  it("2D固定タップ領域とワンタップ一時見開き（表紙強制ペア・1ページずらし・半裁一時解除・手動復帰・自動解除・isOpeningガード）が仕様通り動作すること (AC-RD-23)", async () => {
+    setWindowSize(375, 667);
+    const openDeferred = createDeferred<OpenArchiveResult>();
+    const pageBitmaps = new Map<number, ImageBitmap>([
+      [0, createFakeBitmap(800, 1200)],
+      [1, createFakeBitmap(800, 1200)],
+      [2, createFakeBitmap(800, 1200)],
+      [3, createFakeBitmap(1600, 1000)], // 半裁対象
+      [4, createFakeBitmap(800, 1200)],
+      [5, createFakeBitmap(800, 1200)],
+    ]);
+    const mockSession = createMockCoordinatorSession({
+      openArchive: vi.fn(() => openDeferred.promise),
+      requestVisiblePages: vi.fn(async (pageIndices, _prefetch, epoch) =>
+        pageIndices.map((idx: number) =>
+          createReadyFrame(idx, epoch, pageBitmaps.get(idx)),
+        ),
+      ),
+    });
+    const settingsRepo = createMockReaderSettingsRepo({
+      getDefaultSettings: vi.fn(async () => ({
+        ...DEFAULT_READER_SETTINGS,
+        splitSpreadPages: true,
+      })),
+    });
+
+    const { unmount } = renderWithSession(
+      {},
+      () => mockSession.handle,
+      new File(["temp-spread"], "temp-spread.cbz"),
+      undefined,
+      undefined,
+      settingsRepo,
+    );
+
+    const surface = screen.getByTestId("reader-interaction-surface");
+    mockSurfaceRect(surface, { left: 0, width: 375, top: 0, height: 667 });
+
+    // 1. isOpening 中は中央下部タップの一時見開きトグルとページ戻りをガードする
+    fireEvent.click(surface, { clientX: 187, clientY: 560 });
+    getLatestHudProps().onPrevPage();
+    expect(getLatestHudProps().isTempSpreadActive).toBe(false);
+    expect(getLatestHudProps().currentPageIndex).toBe(0);
+
+    await act(async () => {
+      openDeferred.resolve({
+        pageCount: 6,
+        entries: [],
+        fromIndexCache: false,
+      });
+      await flushMicrotasks();
+    });
+    await waitFor(() => {
+      expect(getLatestCanvasProps().slots).toHaveLength(1);
+    });
+
+    // 2. 単ページ中: 中央上部(y=0.5)タップ -> HUD開閉、中央下部(y=0.85)タップ -> 一時見開きON ([1, 0])
+    fireEvent.click(surface, { clientX: 187, clientY: 300 });
+    expect(getLatestHudProps().isOpen).toBe(true);
+    expect(getLatestHudProps().isTempSpreadActive).toBe(false);
+
+    mockSession.api.requestVisiblePages.mockClear();
+    await act(async () => {
+      fireEvent.click(surface, { clientX: 187, clientY: 560 });
+      await flushMicrotasks();
+    });
+    expect(getLatestHudProps()).toMatchObject({
+      isTempSpreadActive: true,
+      pageIndicatorText: "1-2 / 6",
+    });
+    expect(mockSession.api.requestVisiblePages).toHaveBeenCalledWith(
+      [3],
+      [2, 3, 4, 5],
+      expect.any(Number),
+      { visiblePageIndices: [0, 1] },
+    );
+    expect(getLatestCanvasProps().slots).toEqual([
+      {
+        slot: { pageIndex: 1, position: "left" },
+        frame: expect.objectContaining({ pageIndex: 1 }),
+      },
+      {
+        slot: { pageIndex: 0, position: "right" },
+        frame: expect.objectContaining({ pageIndex: 0 }),
+      },
+    ]);
+
+    // 3. 一時見開き中の表紙0から「1ページずらし」ON -> 1 ([1, 2]) へシフト
+    mockSession.api.requestVisiblePages.mockClear();
+    await act(async () => {
+      getLatestHudProps().onToggleSpreadPageOffset?.();
+      await flushMicrotasks();
+    });
+    expect(getLatestHudProps()).toMatchObject({
+      currentPageIndex: 1,
+      spreadPageOffset: 1,
+      isTempSpreadActive: true,
+      pageIndicatorText: "2-3 / 6",
+    });
+    expect(mockSession.api.requestVisiblePages).toHaveBeenCalledWith(
+      [4],
+      [3, 4, 5, 0],
+      expect.any(Number),
+      { visiblePageIndices: [1, 2] },
+    );
+
+    // 再タップで手動解除 -> 単ページ [1] へ戻る
+    await act(async () => {
+      fireEvent.click(surface, { clientX: 187, clientY: 560 });
+      await flushMicrotasks();
+    });
+    expect(getLatestHudProps()).toMatchObject({
+      currentPageIndex: 1,
+      isTempSpreadActive: false,
+      pageIndicatorText: "2 / 6",
+    });
+
+    // 4. 半裁ページ 3 (2/2) で一時見開きON -> 半裁解除全幅 ("full") -> 手動解除で 2/2 へ復帰
+    await act(async () => {
+      getLatestHudProps().onCommitSeek?.(3);
+      await flushMicrotasks();
+    });
+    act(() => {
+      getLatestHudProps().onNextPage(); // 3 (2/2)
+    });
+    expect(getLatestHudProps().pageIndicatorText).toBe("4 (2/2) / 6");
+
+    await act(async () => {
+      fireEvent.click(surface, { clientX: 187, clientY: 560 });
+      await flushMicrotasks();
+    });
+    expect(getLatestHudProps().isTempSpreadActive).toBe(true);
+    expect(getLatestCanvasProps().slots).toEqual([
+      {
+        slot: { pageIndex: 3, position: "center", cropHalf: "full" },
+        frame: expect.objectContaining({ pageIndex: 3 }),
+      },
+    ]);
+
+    await act(async () => {
+      fireEvent.click(surface, { clientX: 187, clientY: 560 });
+      await flushMicrotasks();
+    });
+    expect(getLatestHudProps()).toMatchObject({
+      isTempSpreadActive: false,
+      pageIndicatorText: "4 (2/2) / 6",
+    });
+    expect(getLatestCanvasProps().slots[0]?.slot.cropHalf).toBe("left");
+
+    // 5. 半裁ページで一時見開きON -> 次へで page 4 進みつつ自動解除
+    await act(async () => {
+      fireEvent.click(surface, { clientX: 187, clientY: 560 });
+      await flushMicrotasks();
+    });
+    await act(async () => {
+      getLatestHudProps().onNextPage();
+      await flushMicrotasks();
+    });
+    expect(getLatestHudProps()).toMatchObject({
+      currentPageIndex: 4,
+      isTempSpreadActive: false,
+      pageIndicatorText: "5 / 6",
+    });
+
+    // 6. 2枚一時見開き [4, 5] 中に前へ -> page 3 (2/2) へ移動し自動解除、シークでも自動解除
+    await act(async () => {
+      fireEvent.click(surface, { clientX: 187, clientY: 560 });
+      await flushMicrotasks();
+    });
+    expect(getLatestHudProps().pageIndicatorText).toBe("5-6 / 6");
+    await act(async () => {
+      getLatestHudProps().onPrevPage();
+      await flushMicrotasks();
+    });
+    expect(getLatestHudProps()).toMatchObject({
+      currentPageIndex: 3,
+      isTempSpreadActive: false,
+      pageIndicatorText: "4 (2/2) / 6",
+    });
+
+    await act(async () => {
+      fireEvent.click(surface, { clientX: 187, clientY: 560 });
+      await flushMicrotasks();
+    });
+    await act(async () => {
+      getLatestHudProps().onCommitSeek?.(0);
+      await flushMicrotasks();
+    });
+    expect(getLatestHudProps()).toMatchObject({
+      currentPageIndex: 0,
+      isTempSpreadActive: false,
+    });
+
+    // 7. 一時見開き中に表示モード循環で spread へ切替 -> 自動解除、見開き中の中央下部タップは HUD 開閉
+    await act(async () => {
+      fireEvent.click(surface, { clientX: 187, clientY: 560 });
+      await flushMicrotasks();
+    });
+    expect(getLatestHudProps().isTempSpreadActive).toBe(true);
+    await act(async () => {
+      getLatestHudProps().onCycleSpreadMode?.(); // auto(single) -> spread
+      await flushMicrotasks();
+    });
+    expect(getLatestHudProps()).toMatchObject({
+      effectiveSpreadMode: "spread",
+      isTempSpreadActive: false,
+    });
+    const hudBeforeSpreadBottomTap = getLatestHudProps().isOpen;
+    fireEvent.click(surface, { clientX: 187, clientY: 560 });
+    expect(getLatestHudProps().isTempSpreadActive).toBe(false);
+    expect(getLatestHudProps().isOpen).toBe(!hudBeforeSpreadBottomTap);
+
+    // 8. ResizeObserver で single(一時見開きON) -> spread 回転時も自動解除される
+    await act(async () => {
+      getLatestHudProps().onCycleSpreadMode?.(); // spread -> single
+      await flushMicrotasks();
+    });
+    await act(async () => {
+      fireEvent.click(surface, { clientX: 187, clientY: 560 });
+      await flushMicrotasks();
+    });
+    expect(getLatestHudProps().isTempSpreadActive).toBe(true);
+    await act(async () => {
+      getLatestHudProps().onCycleSpreadMode?.(); // single -> auto (375x667 -> single維持)
+      setWindowSize(1280, 800);
+      window.dispatchEvent(new Event("resize"));
+      await flushMicrotasks();
+    });
+    expect(getLatestHudProps()).toMatchObject({
+      effectiveSpreadMode: "spread",
+      isTempSpreadActive: false,
+    });
+    unmount();
+
+    // 9. 一時見開き中の近傍先読み last+2 (N+3) と 5 枚保護ウィンドウ (L1_MAX_PAGES) 維持を検証
+    setWindowSize(375, 667);
+    const bitmaps8 = new Map<number, ImageBitmap>(
+      Array.from({ length: 8 }, (_, idx) => [idx, createFakeBitmap(800, 1200)]),
+    );
+    const sessionHit8 = createMockCoordinatorSession({
+      openArchive: vi.fn(async () => ({
+        pageCount: 8,
+        entries: [],
+        fromIndexCache: false,
+      })),
+      requestVisiblePages: vi.fn(async (pageIndices, _prefetch, epoch) =>
+        pageIndices.map((idx: number) =>
+          createReadyFrame(idx, epoch, bitmaps8.get(idx)),
+        ),
+      ),
+    });
+    const { unmount: unmountHit8 } = renderWithSession(
+      {},
+      () => sessionHit8.handle,
+      new File(["temp-l1-hit"], "temp-l1-hit.cbz"),
+    );
+    await waitFor(() => {
+      expect(sessionHit8.api.requestVisiblePages).toHaveBeenCalledTimes(2);
+    });
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    // page 2 へシーク -> L1 に [0, 1, 2, 3, 4] (5枚) を保持
+    await act(async () => {
+      getLatestHudProps().onCommitSeek?.(2);
+      await flushMicrotasks();
+    });
+    const putSpyHit = vi.spyOn(L1PageCache.prototype, "put");
+    sessionHit8.api.requestVisiblePages.mockClear();
+    const surfaceHit8 = screen.getByTestId("reader-interaction-surface");
+    mockSurfaceRect(surfaceHit8, { left: 0, width: 375, top: 0, height: 667 });
+    await act(async () => {
+      fireEvent.click(surfaceHit8, { clientX: 187, clientY: 560 });
+      await flushMicrotasks();
+    });
+    expect(sessionHit8.api.requestVisiblePages).toHaveBeenCalledWith(
+      [5],
+      [4, 5, 6, 7, 1, 0],
+      expect.any(Number),
+      { visiblePageIndices: [2, 3] },
+    );
+    const hitPutProtected = putSpyHit.mock.calls[0]?.[1];
+    expect(Array.from(hitPutProtected ?? [])).toEqual([1, 2, 3, 4, 5]);
+    expect(Array.from(hitPutProtected ?? [])).toHaveLength(
+      ENGINE_BUDGETS.L1_MAX_PAGES,
+    );
+    expect(bitmaps8.get(0)!.close).toHaveBeenCalledTimes(1);
+    for (const protectedPage of [1, 2, 3, 4, 5]) {
+      expect(bitmaps8.get(protectedPage)!.close).not.toHaveBeenCalled();
+    }
+    putSpyHit.mockRestore();
+    unmountHit8();
+
+    // 9b. missingVisible 経路 (preliminaryProtected) でも 5 枚保護ウィンドウが維持され last+2 が退避されないこと
+    setWindowSize(375, 667);
+    const bitmapsPrelim = new Map<number, ImageBitmap>(
+      Array.from({ length: 8 }, (_, idx) => [idx, createFakeBitmap(800, 1200)]),
+    );
+    let allowNeighborFetch = false;
+    const sessionPrelim = createMockCoordinatorSession({
+      openArchive: vi.fn(async () => ({
+        pageCount: 8,
+        entries: [],
+        fromIndexCache: false,
+      })),
+      requestVisiblePages: vi.fn(async (pageIndices, prefetch, epoch) => {
+        if (!allowNeighborFetch && prefetch.length === 0) {
+          return [];
+        }
+        return pageIndices.map((idx: number) =>
+          createReadyFrame(idx, epoch, bitmapsPrelim.get(idx)),
+        );
+      }),
+    });
+    const { unmount: unmountPrelim } = renderWithSession(
+      {},
+      () => sessionPrelim.handle,
+      new File(["temp-l1-prelim"], "temp-l1-prelim.cbz"),
+    );
+    await waitFor(() => {
+      expect(getLatestCanvasProps().slots).toHaveLength(1);
+    });
+    for (const seekPage of [5, 6, 7, 4, 2]) {
+      await act(async () => {
+        getLatestHudProps().onCommitSeek?.(seekPage);
+        await flushMicrotasks();
+      });
+    }
+    // L1 は [5, 6, 7, 4, 2] を保持（5 が最古、3 が未取得）
+    expect(bitmapsPrelim.get(0)!.close).toHaveBeenCalledTimes(1);
+    expect(bitmapsPrelim.get(5)!.close).not.toHaveBeenCalled();
+
+    allowNeighborFetch = true;
+    const putSpyPrelim = vi.spyOn(L1PageCache.prototype, "put");
+    const surfacePrelim = screen.getByTestId("reader-interaction-surface");
+    mockSurfaceRect(surfacePrelim, {
+      left: 0,
+      width: 375,
+      top: 0,
+      height: 667,
+    });
+    await act(async () => {
+      fireEvent.click(surfacePrelim, { clientX: 187, clientY: 560 });
+      await flushMicrotasks();
+    });
+    expect(Array.from(putSpyPrelim.mock.calls[0]?.[1] ?? [])).toEqual([
+      1, 2, 3, 4, 5,
+    ]);
+    expect(Array.from(putSpyPrelim.mock.calls[0]?.[1] ?? [])).toHaveLength(
+      ENGINE_BUDGETS.L1_MAX_PAGES,
+    );
+    expect(bitmapsPrelim.get(6)!.close).toHaveBeenCalledTimes(1);
+    expect(bitmapsPrelim.get(7)!.close).toHaveBeenCalledTimes(1);
+    for (const protectedPage of [1, 2, 3, 4, 5]) {
+      expect(bitmapsPrelim.get(protectedPage)!.close).not.toHaveBeenCalled();
+    }
+    putSpyPrelim.mockRestore();
+    unmountPrelim();
+  });
+
+  it("表示・画質設定シート統合（autoCrop即時反映・全項目変更・リセット・作品別保存/解除・失敗/アンマウント・優先度1戻るブロック）が仕様通り動作すること (AC-RD-24, AC-RD-25)", async () => {
+    setWindowSize(1280, 800);
+    const sampleVolume: VolumeRecord = {
+      id: "vol-sheet-1",
+      seriesId: "series-sheet-1",
+      volumeNumber: 1,
+      volumeLabel: "第01巻",
+      rawFileName: "sheet-vol01.cbz",
+      driveFileId: "drive-sheet-1",
+      parentFolderId: "root-1",
+      rootFolderId: "root-1",
+      fileSize: 1024,
+      md5Checksum: "md5-sheet-1",
+      driveModifiedTime: 100,
+      coverBlob: null,
+      coverStatus: "pending",
+      coverCropMode: "auto",
+      coverPageIndex: 0,
+      coverUpdatedAt: null,
+      isTrashed: 0,
+      addedAt: 1,
+      updatedAt: 1,
+    };
+    const sampleSeries: SeriesRecord = {
+      id: "series-sheet-1",
+      title: "設定シート作品",
+      titleReading: "せっていしーとさくひん",
+      authors: [],
+      publisher: "",
+      label: "",
+      tags: [],
+      synopsis: "",
+      publicationStatus: "unknown",
+      knownTotalVolumes: null,
+      externalIds: {},
+      metadataStatus: "pending",
+      sourceTitleKeys: ["設定シート作品"],
+      metadataLocked: false,
+      representativeVolumeId: "vol-sheet-1",
+      readerPresetJson: null,
+      lastReadAt: null,
+      addedAt: 1,
+      updatedAt: 1,
+      deletedAt: null,
+    };
+    const activeRoot: DriveSyncRootRecord = {
+      folderId: "root-1",
+      folderName: "Comics",
+      displayName: null,
+      iconPreset: "manga",
+      themePreset: "amber",
+      enabled: 1,
+      metadataFetchEnabled: 1,
+      isSecret: 0,
+      addedAt: 1,
+      updatedAt: 1,
+      deletedAt: null,
+    };
+    const authSession: GoogleAuthSession = {
+      email: "reader@example.com",
+      accessToken: "token-sheet",
+      expiresAt: Date.now() + 60_000,
+    };
+
+    const mountDriveReader = (
+      options: {
+        readonly setReaderPreset?: ReturnType<typeof vi.fn>;
+        readonly readerSettingsRepo?: ReaderSettingsRepository;
+        readonly seriesPresetJson?: string | null;
+      } = {},
+    ) => {
+      const mockSession = createMockCoordinatorSession({
+        openArchive: vi.fn(async () => ({
+          pageCount: 6,
+          entries: [],
+          fromIndexCache: false,
+        })),
+      });
+      const setReaderPreset =
+        options.setReaderPreset ?? vi.fn().mockResolvedValue(sampleSeries);
+      const updateLastReadAt = vi.fn().mockResolvedValue(sampleSeries);
+      const services = {
+        createCoordinatorSession: vi.fn(() => mockSession.handle),
+        zipIndexCacheRepo: createMockZipIndexCacheRepo(),
+        readingProgressRepo: createMockReadingProgressRepo(),
+        readerSettingsRepo:
+          options.readerSettingsRepo ?? createMockReaderSettingsRepo(),
+        volumesRepo: { getById: vi.fn().mockResolvedValue(sampleVolume) },
+        seriesRepo: {
+          getById: vi.fn().mockResolvedValue({
+            ...sampleSeries,
+            readerPresetJson: options.seriesPresetJson ?? null,
+          }),
+          updateLastReadAt,
+          setReaderPreset,
+        },
+        driveSyncRootsRepo: {
+          listActive: vi.fn().mockResolvedValue([activeRoot]),
+        },
+        googleAuthBridge: {
+          getCachedSession: vi.fn().mockReturnValue(authSession),
+          getSession: vi.fn().mockResolvedValue(authSession),
+        },
+      } as unknown as ServiceContextValue;
+      const setBackBlocked = vi.fn();
+      const exitReader = vi.fn();
+      const router: RouterContextValue = {
+        currentPath: "/read/volume/vol-sheet-1",
+        route: {
+          name: "reader-volume",
+          path: "/read/volume/vol-sheet-1",
+          volumeId: "vol-sheet-1",
+        },
+        readerOriginState: {
+          readerOrigin: "series-detail",
+          seriesId: "series-sheet-1",
+          canGoBackFrom: "/series/series-sheet-1",
+        },
+        navigate: vi.fn(),
+        replace: vi.fn(),
+        back: vi.fn(),
+        exitReader,
+        isBackBlocked: false,
+        setBackBlocked,
+      };
+      const registeredExit: { current: (() => void) | null } = {
+        current: null,
+      };
+      window.history.replaceState(null, "", "/read/volume/vol-sheet-1");
+      useLocalReaderSessionStore.getState().clearSession();
+      const rendered = render(
+        <ServiceContext.Provider value={services}>
+          <RouterContext.Provider value={router}>
+            <ReaderPage
+              onRegisterExit={(fn) => {
+                registeredExit.current = fn;
+              }}
+            />
+          </RouterContext.Provider>
+        </ServiceContext.Provider>,
+      );
+      return {
+        ...rendered,
+        mockSession,
+        setReaderPreset,
+        updateLastReadAt,
+        setBackBlocked,
+        exitReader,
+        registeredExit,
+      };
+    };
+
+    // 1. セッション変更（autoCrop/半裁/方向/モード/リセット）、作品別保存・全体既定保存・作品設定解除・優先度1戻るブロック
+    const savePresetDeferred = createDeferred<SeriesRecord | null>();
+    const clearPresetDeferred = createDeferred<SeriesRecord | null>();
+    const setReaderPresetMock = vi
+      .fn()
+      .mockImplementationOnce(() => savePresetDeferred.promise)
+      .mockImplementationOnce(() => clearPresetDeferred.promise);
+    const defaultAfterClear: ReaderSettings = {
+      readingDirection: "rtl",
+      spreadMode: "auto",
+      splitSpreadPages: false,
+      autoCrop: true,
+      shader: {
+        sharpness: 0.2,
+        whitePoint: 0.96,
+        blackPoint: 0.02,
+        gamma: 0.95,
+      },
+    };
+    const settingsRepo1 = createMockReaderSettingsRepo({
+      getDefaultSettings: vi
+        .fn()
+        .mockResolvedValueOnce(DEFAULT_READER_SETTINGS)
+        .mockResolvedValueOnce(defaultAfterClear),
+      saveDefaultSettings: vi.fn(async (s) => s),
+    });
+    const ctx1 = mountDriveReader({
+      setReaderPreset: setReaderPresetMock,
+      readerSettingsRepo: settingsRepo1,
+    });
+
+    await waitFor(() => {
+      expect(getLatestCanvasProps().slots).toHaveLength(1);
+    });
+    act(() => {
+      getLatestHudProps().onOpenShaderSheet?.();
+    });
+    ctx1.updateLastReadAt.mockClear();
+
+    // autoCrop / splitSpreadPages / readingDirection 変更時は Worker 再デコードゼロ
+    const rpcCountBeforeSessionEdits =
+      ctx1.mockSession.api.requestVisiblePages.mock.calls.length;
+    act(() => {
+      getLatestShaderSheetProps().onToggleAutoCrop?.();
+      getLatestShaderSheetProps().onToggleSplitSpreadPages?.();
+      getLatestShaderSheetProps().onChangeReadingDirection?.("ltr");
+    });
+    expect(getLatestCanvasProps().autoCrop).toBe(true);
+    expect(getLatestShaderSheetProps()).toMatchObject({
+      autoCrop: true,
+      splitSpreadPages: true,
+      readingDirection: "ltr",
+    });
+    expect(ctx1.mockSession.api.requestVisiblePages).toHaveBeenCalledTimes(
+      rpcCountBeforeSessionEdits,
+    );
+    expect(setReaderPresetMock).not.toHaveBeenCalled();
+    expect(ctx1.updateLastReadAt).not.toHaveBeenCalled();
+
+    // リセット（effectiveSpreadMode 同値時は Worker RPC ゼロ）
+    act(() => {
+      getLatestShaderSheetProps().onReset();
+    });
+    expect(getLatestShaderSheetProps()).toMatchObject({
+      readingDirection: "rtl",
+      spreadMode: "auto",
+      splitSpreadPages: false,
+      autoCrop: false,
+      shaderParams: DEFAULT_SHADER_CORRECTION_PARAMS,
+    });
+    expect(ctx1.mockSession.api.requestVisiblePages).toHaveBeenCalledTimes(
+      rpcCountBeforeSessionEdits,
+    );
+
+    // 未解除状態では onClearSeriesPreset はガードされ無反応
+    act(() => {
+      void getLatestShaderSheetProps().onClearSeriesPreset?.();
+    });
+    expect(setReaderPresetMock).not.toHaveBeenCalled();
+
+    // spreadMode="single" へ変更し、再変更の後に「この作品に保存」-> 優先度1戻るブロック検証
+    await act(async () => {
+      getLatestShaderSheetProps().onChangeSpreadMode?.("single");
+      getLatestShaderSheetProps().onToggleSplitSpreadPages?.();
+      getLatestShaderSheetProps().onToggleAutoCrop?.();
+      getLatestShaderSheetProps().onChangeReadingDirection?.("ltr");
+      await flushMicrotasks();
+    });
+    act(() => {
+      void getLatestShaderSheetProps().onSaveSeriesPreset?.();
+    });
+    expect(getLatestShaderSheetProps().isSavingSettings).toBe(true);
+    expect(ctx1.setBackBlocked).toHaveBeenLastCalledWith(true);
+
+    // 優先度 1: isSavingSettings=true 中は閉じる・Escape・backButton・onClose・二重保存をすべて抑止
+    act(() => {
+      getLatestShaderSheetProps().onClose();
+      fireEvent.keyDown(window, { key: "Escape" });
+      ctx1.registeredExit.current?.();
+      getLatestHudProps().onClose();
+      void getLatestShaderSheetProps().onSaveSeriesPreset?.();
+      void getLatestShaderSheetProps().onSaveDefault();
+    });
+    expect(getLatestShaderSheetProps().isOpen).toBe(true);
+    expect(ctx1.exitReader).not.toHaveBeenCalled();
+    expect(setReaderPresetMock).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      savePresetDeferred.resolve(sampleSeries);
+      await flushMicrotasks();
+    });
+    expect(ctx1.setBackBlocked).toHaveBeenLastCalledWith(false);
+    expect(getLatestShaderSheetProps()).toMatchObject({
+      isSavingSettings: false,
+      hasSeriesPreset: true,
+      settingsSource: "series",
+      saveStatus: "saved",
+      saveStatusMessage: "作品別設定を保存しました",
+    });
+
+    // hasSeriesPreset=true 中に「全体既定に保存」しても settingsSource は "series" のまま維持
+    await act(async () => {
+      await getLatestShaderSheetProps().onSaveDefault();
+    });
+    expect(getLatestShaderSheetProps()).toMatchObject({
+      settingsSource: "series",
+      hasSeriesPreset: true,
+      saveStatus: "saved",
+      saveStatusMessage: null,
+    });
+
+    // 「作品設定を解除」-> setBackBlocked(true) -> getDefaultSettings() へ復帰し effectiveSpreadMode="spread" へ resync
+    const cancelBeforeClear =
+      ctx1.mockSession.api.cancelEpochBelow.mock.calls.length;
+    act(() => {
+      void getLatestShaderSheetProps().onClearSeriesPreset?.();
+    });
+    expect(getLatestShaderSheetProps().isSavingSettings).toBe(true);
+    expect(ctx1.setBackBlocked).toHaveBeenLastCalledWith(true);
+    await act(async () => {
+      clearPresetDeferred.resolve({ ...sampleSeries, readerPresetJson: null });
+      await flushMicrotasks();
+    });
+    expect(ctx1.setBackBlocked).toHaveBeenLastCalledWith(false);
+    expect(getLatestShaderSheetProps()).toMatchObject({
+      isSavingSettings: false,
+      hasSeriesPreset: false,
+      settingsSource: "default",
+      readingDirection: "rtl",
+      spreadMode: "auto",
+      splitSpreadPages: false,
+      autoCrop: true,
+      shaderParams: defaultAfterClear.shader,
+      saveStatus: "saved",
+      saveStatusMessage: "作品別設定を解除しました",
+    });
+    expect(ctx1.mockSession.api.cancelEpochBelow).toHaveBeenCalledTimes(
+      cancelBeforeClear + 1,
+    );
+    // リセットで spreadMode="single" -> "auto" の場合は resync 発火も検証
+    await act(async () => {
+      getLatestShaderSheetProps().onChangeSpreadMode?.("single");
+      await flushMicrotasks();
+    });
+    const cancelBeforeReset =
+      ctx1.mockSession.api.cancelEpochBelow.mock.calls.length;
+    await act(async () => {
+      getLatestShaderSheetProps().onReset();
+      await flushMicrotasks();
+    });
+    expect(ctx1.mockSession.api.cancelEpochBelow).toHaveBeenCalledTimes(
+      cancelBeforeReset + 1,
+    );
+    ctx1.unmount();
+
+    // 2. 作品保存/解除の null 返却・例外・clear内getDefaultSettings失敗・初期値saveDefault時source="system"
+    diagnosticLogger.clear();
+    const errPresetMock = vi
+      .fn()
+      .mockResolvedValueOnce(null) // save -> null
+      .mockRejectedValueOnce(new Error("save preset fail")) // save -> throw
+      .mockResolvedValueOnce(null) // clear -> null
+      .mockRejectedValueOnce(new Error("clear preset fail")) // clear -> throw
+      .mockResolvedValueOnce({ ...sampleSeries, readerPresetJson: null }); // clear -> ok (then getDefaultSettings fails)
+    const settingsRepo2 = createMockReaderSettingsRepo({
+      getDefaultSettings: vi
+        .fn()
+        .mockResolvedValueOnce(DEFAULT_READER_SETTINGS)
+        .mockRejectedValueOnce(new Error("default after clear fail")),
+      saveDefaultSettings: vi.fn(async (s) => s),
+    });
+    const ctx2 = mountDriveReader({
+      seriesPresetJson: serializeReaderSettingsV2(DEFAULT_READER_SETTINGS),
+      setReaderPreset: errPresetMock,
+      readerSettingsRepo: settingsRepo2,
+    });
+    await waitFor(() => {
+      expect(getLatestShaderSheetProps().hasSeriesPreset).toBe(true);
+    });
+    await act(async () => {
+      await getLatestShaderSheetProps().onSaveSeriesPreset?.(); // null
+    });
+    expect(getLatestShaderSheetProps()).toMatchObject({
+      saveStatus: "error",
+      saveStatusMessage: "作品別設定の保存に失敗しました",
+    });
+    await act(async () => {
+      await getLatestShaderSheetProps().onSaveSeriesPreset?.(); // reject
+    });
+    expect(getLatestShaderSheetProps()).toMatchObject({
+      saveStatus: "error",
+      saveStatusMessage: "作品別設定の保存に失敗しました",
+    });
+    await act(async () => {
+      await getLatestShaderSheetProps().onClearSeriesPreset?.(); // null
+    });
+    expect(getLatestShaderSheetProps()).toMatchObject({
+      saveStatus: "error",
+      saveStatusMessage: "作品別設定の解除に失敗しました",
+    });
+    await act(async () => {
+      await getLatestShaderSheetProps().onClearSeriesPreset?.(); // reject
+    });
+    expect(getLatestShaderSheetProps()).toMatchObject({
+      saveStatus: "error",
+      saveStatusMessage: "作品別設定の解除に失敗しました",
+    });
+    await act(async () => {
+      await getLatestShaderSheetProps().onClearSeriesPreset?.(); // success + getDefaultSettings fallback
+    });
+    expect(getLatestShaderSheetProps()).toMatchObject({
+      hasSeriesPreset: false,
+      settingsSource: "system",
+      saveStatus: "saved",
+      saveStatusMessage: "作品別設定を解除しました",
+    });
+    // !hasSeriesPreset 時にシステム初期値そのままを saveDefaultSettings すると settingsSource="system"
+    await act(async () => {
+      await getLatestShaderSheetProps().onSaveDefault();
+    });
+    expect(getLatestShaderSheetProps().settingsSource).toBe("system");
+    ctx2.unmount();
+
+    // 3. 保存/解除待機中アンマウント・ローカルルート時の onSaveSeriesPreset / onClearSeriesPreset ガード
+    const pendingSaveUnmount1 = createDeferred<SeriesRecord | null>();
+    const pendingSaveUnmount2 = createDeferred<SeriesRecord | null>();
+    const pendingClearUnmount1 = createDeferred<SeriesRecord | null>();
+    const pendingClearUnmount2 = createDeferred<SeriesRecord | null>();
+    const pendingClearDefaultUnmount = createDeferred<ReaderSettings>();
+
+    const ctxUnmount1 = mountDriveReader({
+      setReaderPreset: vi.fn(() => pendingSaveUnmount1.promise),
+    });
+    await waitFor(() => {
+      expect(getLatestShaderSheetProps().canSaveSeriesPreset).toBe(true);
+    });
+    act(() => {
+      void getLatestShaderSheetProps().onSaveSeriesPreset?.();
+    });
+    ctxUnmount1.unmount();
+    expect(ctxUnmount1.setBackBlocked).toHaveBeenLastCalledWith(false);
+    await act(async () => {
+      pendingSaveUnmount1.resolve(sampleSeries);
+      await flushMicrotasks();
+    });
+
+    const ctxUnmount2 = mountDriveReader({
+      setReaderPreset: vi.fn(() => pendingSaveUnmount2.promise),
+    });
+    await waitFor(() => {
+      expect(getLatestShaderSheetProps().canSaveSeriesPreset).toBe(true);
+    });
+    diagnosticLogger.clear();
+    act(() => {
+      void getLatestShaderSheetProps().onSaveSeriesPreset?.();
+    });
+    ctxUnmount2.unmount();
+    await act(async () => {
+      pendingSaveUnmount2.reject(new Error("late save error"));
+      await flushMicrotasks();
+    });
+    expect(diagnosticLogger.getEntries()).toEqual([]);
+
+    const ctxUnmount3 = mountDriveReader({
+      seriesPresetJson: serializeReaderSettingsV2(DEFAULT_READER_SETTINGS),
+      setReaderPreset: vi.fn(() => pendingClearUnmount1.promise),
+    });
+    await waitFor(() => {
+      expect(getLatestShaderSheetProps().hasSeriesPreset).toBe(true);
+    });
+    act(() => {
+      void getLatestShaderSheetProps().onClearSeriesPreset?.();
+    });
+    ctxUnmount3.unmount();
+    await act(async () => {
+      pendingClearUnmount1.resolve(sampleSeries);
+      await flushMicrotasks();
+    });
+
+    const ctxUnmount4 = mountDriveReader({
+      seriesPresetJson: serializeReaderSettingsV2(DEFAULT_READER_SETTINGS),
+      setReaderPreset: vi.fn(() => pendingClearUnmount2.promise),
+    });
+    await waitFor(() => {
+      expect(getLatestShaderSheetProps().hasSeriesPreset).toBe(true);
+    });
+    diagnosticLogger.clear();
+    act(() => {
+      void getLatestShaderSheetProps().onClearSeriesPreset?.();
+    });
+    ctxUnmount4.unmount();
+    await act(async () => {
+      pendingClearUnmount2.reject(new Error("late clear error"));
+      await flushMicrotasks();
+    });
+    expect(diagnosticLogger.getEntries()).toEqual([]);
+
+    const ctxUnmount5 = mountDriveReader({
+      seriesPresetJson: serializeReaderSettingsV2(DEFAULT_READER_SETTINGS),
+      setReaderPreset: vi.fn().mockResolvedValue(sampleSeries),
+      readerSettingsRepo: createMockReaderSettingsRepo({
+        getDefaultSettings: vi
+          .fn()
+          .mockResolvedValueOnce(DEFAULT_READER_SETTINGS)
+          .mockImplementationOnce(() => pendingClearDefaultUnmount.promise),
+      }),
+    });
+    await waitFor(() => {
+      expect(getLatestShaderSheetProps().hasSeriesPreset).toBe(true);
+    });
+    act(() => {
+      void getLatestShaderSheetProps().onClearSeriesPreset?.();
+    });
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    ctxUnmount5.unmount();
+    await act(async () => {
+      pendingClearDefaultUnmount.resolve(DEFAULT_READER_SETTINGS);
+      await flushMicrotasks();
+    });
+
+    // ローカルセッション時に直接 onSaveSeriesPreset / onClearSeriesPreset を呼んでも安全に no-op
+    window.history.replaceState(null, "", "/read/local");
+    const localSession = createMockCoordinatorSession();
+    renderWithSession({}, () => localSession.handle);
+    await waitFor(() => {
+      expect(localSession.api.openArchive).toHaveBeenCalledTimes(1);
+    });
+    await act(async () => {
+      await getLatestShaderSheetProps().onSaveSeriesPreset?.();
+      await getLatestShaderSheetProps().onClearSeriesPreset?.();
+    });
+    expect(getLatestShaderSheetProps().canSaveSeriesPreset).toBe(false);
   });
 });

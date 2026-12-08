@@ -111,13 +111,48 @@ export const OpenForcedSingleLtr: Story = {
   },
 };
 
-/** 画質補正適用中のオーバーレイ HUD（画質補正ボタンインディゴ強調状態） */
+/** 表示・画質設定変更適用中のオーバーレイ HUD（表示・画質ボタンインディゴ強調状態） */
 export const OpenWithShaderModified: Story = {
-  name: "HUD表示（画質補正適用中）",
+  name: "HUD表示（表示・画質設定変更あり）",
   args: {
     isOpen: true,
     currentPageIndex: 5,
     totalPages: 24,
+    shaderModified: true,
+  },
+};
+
+/** 単ページ表示中の一時見開きON状態（一時見開き中バッジ表示・1ページずらし有効） */
+export const OpenTempSpread: Story = {
+  name: "HUD表示（一時見開き中）",
+  args: {
+    isOpen: true,
+    currentPageIndex: 0,
+    maxDisplayedPageIndex: 1,
+    totalPages: 24,
+    pageIndicatorText: "1-2 / 24",
+    readingDirection: "rtl",
+    spreadMode: "auto",
+    effectiveSpreadMode: "single",
+    spreadPageOffset: 0,
+    isTempSpreadActive: true,
+  },
+};
+
+/** 見開きスキャン単ページ分割（半裁）前半表示時のオーバーレイ HUD（5 (1/2) / 24 表記） */
+export const OpenSplitHalf: Story = {
+  name: "HUD表示（半裁 1/2 インジケータ）",
+  args: {
+    isOpen: true,
+    currentPageIndex: 4,
+    maxDisplayedPageIndex: 4,
+    totalPages: 24,
+    pageIndicatorText: "5 (1/2) / 24",
+    readingDirection: "rtl",
+    spreadMode: "auto",
+    effectiveSpreadMode: "single",
+    spreadPageOffset: 0,
+    isTempSpreadActive: false,
     shaderModified: true,
   },
 };

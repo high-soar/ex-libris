@@ -31,7 +31,10 @@ export interface DecodeCropCanvas2DContextLike {
 }
 
 export interface DecodeOffscreenCanvasLike {
-  getContext(contextId: "2d"): DecodeCropCanvas2DContextLike | null;
+  getContext(
+    contextId: "2d",
+    options?: { readonly willReadFrequently?: boolean },
+  ): DecodeCropCanvas2DContextLike | null;
 }
 
 export interface DecodeWorkerDeps extends DecompressZipSliceDeps {
@@ -86,7 +89,7 @@ export class DecodeWorkerCore implements DecodeWorkerApi {
       const sampleWidth = Math.max(1, Math.round(bitmap.width * scale));
       const sampleHeight = Math.max(1, Math.round(bitmap.height * scale));
       const canvas = this.createOffscreenCanvas(sampleWidth, sampleHeight);
-      const ctx = canvas.getContext("2d");
+      const ctx = canvas.getContext("2d", { willReadFrequently: true });
       if (ctx === null) {
         return undefined;
       }
