@@ -68,9 +68,21 @@ export interface SeriesDetailPageProps {
 }
 
 const ALL_PROVIDER_COUNT = 3;
+const READER_PRESET_RESET_ERROR_MESSAGE =
+  "作品別リーダー設定のリセットに失敗しました。";
 
 function formatErrorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+function reportSeriesDetailActionError(
+  logMessage: string,
+  detail: string,
+  setError: (message: string) => void,
+  uiMessage: string,
+): void {
+  diagnosticLogger.warn("series-detail", logMessage, detail);
+  setError(uiMessage);
 }
 
 function isAbortedSearchError(error: unknown): boolean {
@@ -1415,12 +1427,12 @@ export function SeriesDetailPage({
         return;
       }
       setViewModel((prev) => updateViewModelSeries(prev, previousSeries));
-      diagnosticLogger.warn(
-        "series-detail",
+      reportSeriesDetailActionError(
         "書誌ロック状態の更新に失敗しました",
         formatErrorMessage(error),
+        setMetadataActionError,
+        "書誌ロック状態の更新に失敗しました。",
       );
-      setMetadataActionError("書誌ロック状態の更新に失敗しました。");
     } finally {
       if (isMountedRef.current) {
         isTogglingLockRef.current = false;
@@ -1448,13 +1460,11 @@ export function SeriesDetailPage({
         return;
       }
       if (updatedSeries === null) {
-        diagnosticLogger.warn(
-          "series-detail",
+        reportSeriesDetailActionError(
           "作品別リーダー設定のリセット対象作品が見つかりませんでした",
           seriesId,
-        );
-        setReaderPresetActionError(
-          "作品別リーダー設定のリセットに失敗しました。",
+          setReaderPresetActionError,
+          READER_PRESET_RESET_ERROR_MESSAGE,
         );
         return;
       }
@@ -1463,13 +1473,11 @@ export function SeriesDetailPage({
       if (!isMountedRef.current) {
         return;
       }
-      diagnosticLogger.warn(
-        "series-detail",
+      reportSeriesDetailActionError(
         "作品別リーダー設定のリセットに失敗しました",
         formatErrorMessage(error),
-      );
-      setReaderPresetActionError(
-        "作品別リーダー設定のリセットに失敗しました。",
+        setReaderPresetActionError,
+        READER_PRESET_RESET_ERROR_MESSAGE,
       );
     } finally {
       if (isMountedRef.current) {
