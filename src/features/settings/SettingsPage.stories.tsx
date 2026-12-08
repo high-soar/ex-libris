@@ -371,3 +371,37 @@ export const WithSecretWingVisible: Story = {
     },
   },
 };
+
+/** リーダー既定設定にカスタマイズ値・保存完了メッセージが設定された決定論表示状態 */
+export const ReaderDefaultSettingsConfigured: Story = {
+  name: "リーダー既定設定カスタマイズ済み",
+  args: {
+    logger: createDeterministicStoryLogger(FIXED_DIAGNOSTIC_ENTRIES),
+    initialSnapshot: {
+      authState: {
+        status: "connected",
+        email: "reader@example.com",
+      },
+      syncRoots: SAMPLE_SYNC_ROOTS,
+      readerDefaultSettingsState: {
+        settings: {
+          readingDirection: "ltr",
+          spreadMode: "single",
+          splitSpreadPages: true,
+          autoCrop: true,
+          shader: {
+            sharpness: 0.35,
+            whitePoint: 0.94,
+            blackPoint: 0.04,
+            gamma: 0.9,
+          },
+        },
+        isSaving: false,
+        feedbackMessage: "リーダー既定設定を保存しました。",
+        errorMessage: null,
+      },
+      diagnosticEntries: FIXED_DIAGNOSTIC_ENTRIES,
+      copyStatus: "idle",
+    },
+  },
+};
