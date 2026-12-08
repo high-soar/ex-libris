@@ -3,7 +3,7 @@ type: spec-feature
 title: "シリーズ詳細・巻一覧画面仕様書（SCR-02: Series Detail）"
 description: "SCR-02（/series/:seriesId）の作品サマリ、続きを読むクイック起動、書誌メタデータ表示・候補再検索・手動編集・ロック制御、所属カスタムコレクションチップ＆コレクション設定モーダル、単巻＋合本混在の収録巻木製本棚コレクション表示（館照明連動・本棚/リスト切替・表紙調整モード・タップ即リーダー起動）、巻の表紙設定モーダル（見開き半裁クロップ・表紙ページ変更・全巻一括適用・代表表紙選択）、ビューポート優先表紙抽出連携・エラー再試行導線、未存在/0件エンプティ案内、およびTR-01/TR-04/TR-05/TR-07・スクロール復元・優先度1/2/4戻る制御の正本"
 status: "Approved"
-updated: "2026-12-06"
+updated: "2026-12-08"
 tags:
   [
     feature,
@@ -17,6 +17,7 @@ tags:
     google-drive,
     metadata,
     collections,
+    reader-preset,
     modal,
     focus-trap,
     navigation,
@@ -80,17 +81,17 @@ related_tests:
 本ドキュメントは、ExLibris のシリーズ詳細・巻一覧画面 **`SCR-02`（ルートパス `/series/:seriesId`）** に関する機能仕様・UI コンポーネント構成・書誌表示／候補再検索モーダル／手動編集モーダル／ロック制御・所属カスタムコレクション設定モーダル・画面遷移（`TR-01` / `TR-04` / `TR-05` / `TR-07`）・スクロール位置復元・受け入れ条件（`AC-SD-xx`）の正本（Single Source of Truth）です。
 
 > [!NOTE]
-> `v0.2`（`Issue #25`・`#26`）のローカル IndexedDB 完結の作品サマリ・巻一覧・表紙 WebP 優先抽出の上に、`v0.3 [2/4]`（`Issue #124`）で **書誌メタデータ表示・3 API 統合候補再検索モーダル（`MetadataSearchModal`）・手動書誌編集＆ロックモーダル（`SeriesMetadataEditModal`）**、`v0.3 [4/4]`（`Issue #126`）で **所属カスタムコレクションチップ表示 ＆ 所属設定モーダル（`SeriesCollectionsModal`）** を統合しました。さらに **`v0.5 [3/4]`（`Issue #224`）** で **収録巻の木製本棚コレクション表示（館照明連動・本棚／リスト切替・表紙調整モード・タップ即リーダー起動）・巻の表紙設定モーダル（見開き半裁クロップ・表紙ページ番号変更・シリーズ全巻一括適用・代表表紙巻選択）** を統合します（作品別画質/綴じ方向プリセットは `v0.6` で拡張）。
+> `v0.2`（`Issue #25`・`#26`）のローカル IndexedDB 完結の作品サマリ・巻一覧・表紙 WebP 優先抽出の上に、`v0.3 [2/4]`（`Issue #124`）で **書誌メタデータ表示・3 API 統合候補再検索モーダル（`MetadataSearchModal`）・手動書誌編集＆ロックモーダル（`SeriesMetadataEditModal`）**、`v0.3 [4/4]`（`Issue #126`）で **所属カスタムコレクションチップ表示 ＆ 所属設定モーダル（`SeriesCollectionsModal`）**、**`v0.5 [3/4]`（`Issue #224`）** で **収録巻の木製本棚コレクション表示・巻の表紙設定モーダル** を統合しました。さらに **`v0.6 [1/4]`（`Issue #266`）** で **作品別リーダー設定（`series.readerPresetJson`）の要約表示＆ワンタップリセット** を統合します。
 
 ---
 
-## 1. 画面責務とレイアウト構成（`v0.2 [3/4]` 〜 `v0.5 [3/4]`）
+## 1. 画面責務とレイアウト構成（`v0.2 [3/4]` 〜 `v0.6`）
 
 1. **テーマ・シェル・セーフエリア保護**:
    - スレート系ダークテーマ統一（背景 `bg-slate-950`、カード `bg-slate-900`、境界 `border-slate-800`）。
    - `<header>` には `paddingTop: "calc(0.625rem + env(safe-area-inset-top, 0px))"`（`py-2.5` 統一）、ページ下部には `paddingBottom: "calc(2rem + env(safe-area-inset-bottom, 0px))"` を設定し、Android Edge-to-Edge 環境でのシステムバー重複を防止する。すべてのインタラクティブボタンに `touch-manipulation` を付与する。
 2. **上部ヘッダー領域（`SeriesDetailHeader` / `v0.5 [2/4]` `#223` 省スペース化）**:
-   - 左側: **「本棚へ戻る」ボタン**（`data-testid="series-detail-back-button"`, `TR-05` 実行、書誌・コレクション・表紙設定/代表表紙保存中 `isBackBlocked === true` の間は `disabled`）＋ ヘッダータイトル（作品取得済み時は `series.title` の 1 行省略表示、読込中・未存在時は「シリーズ詳細」）。
+   - 左側: **「本棚へ戻る」ボタン**（`data-testid="series-detail-back-button"`, `TR-05` 実行、書誌・コレクション・表紙設定/代表表紙・作品別設定リセット保存中 `isBackBlocked === true` の間は `disabled`）＋ ヘッダータイトル（作品取得済み時は `series.title` の 1 行省略表示、読込中・未存在時は「シリーズ詳細」）。
    - バージョン表示（`v${APP_VERSION}`）は `SCR-04` 最下部「アプリ情報」カード（`AppInfoSection`）へ集約し、本ヘッダーには配置しない（長文シリーズタイトルの表示幅を最大化）。
 3. **データ解決条件・初回ローディング境界・表紙＆書誌インプレース更新（`NFR-03` / `NFR-04`）**:
    - 初回非同期 IndexedDB 取得が完了するまでの間（`!isSettled`、`initialSnapshot?.kind === "loading"` を含む）はエンプティ案内を誤表示せず、控えめなローディング表示（`data-testid="series-detail-loading"`）のみを描画する。
@@ -116,9 +117,10 @@ related_tests:
      - **所属カスタムコレクションチップ一覧（`v0.3 [4/4]` 新設）**（`data-testid="series-detail-collections"`）：当該シリーズが 1 件以上の手動コレクションに所属している場合、所属コレクション名をチップ一覧で表示する（0 件時は非表示）。
      - あらすじ（`data-testid="series-detail-synopsis"`：`synopsis` が非空のとき表示。120 文字を超える場合は初期折りたたみ表示とし、`data-testid="series-synopsis-toggle-button"` で「続きを読む / 閉じる」をトグル可能とする）
      - 外部ソース識別子表示（`data-testid="series-detail-external-sources"`：`externalIds` に `ndlId` / `anilistId` / `googleBooksId` が 1 件以上ある場合、`NDL` / `AniList` / `Google Books` バッジを表示）
+     - **作品別リーダー設定サマリ＆リセット行（`v0.6` `#266` 新設：`data-testid="series-reader-preset-section"`）**：`parseReaderPresetJson(activeSeries.readerPresetJson) !== null`（作品別プリセット保存済み）の時のみ `SeriesSummaryCard` 内に表示し、未設定（`null`）または破損時は一切表示しない。設定要約文字列（`data-testid="series-reader-preset-summary"`、`formatReaderSettingsSummary(preset)` 例: `左開き・単ページ・半裁ON・余白カットON・画質調整あり`）および **「作品設定をリセット」ボタン**（`data-testid="series-reset-reader-preset-button"`, `disabled={isSavingMetadata || isSavingCollections || isSavingReaderPreset}`）を配置する。押下時は `isSavingReaderPreset = true`（優先度 1 ブロック）として `SeriesRepository.setReaderPreset(seriesId, null)`（`updatedAt` 更新）を実行し、成功時に `viewModel.series` をインプレース更新してセクションを非表示化、失敗時は直前の状態へロールバックして `role="alert"` で通知する。
    - **アクション行（プライマリ CTA ＋ 書誌管理・コレクション設定ボタン群）**:
      - **プライマリ CTA（クイック起動ボタン：`data-testid="series-detail-primary-read-button"`, `TR-04`）**: [bookshelf.md §1](bookshelf.md#1-画面責務とレイアウト構成v01--v04-33) と同一の決定論ルール（`resolveQuickLaunchVolume`）で対象巻を決定し起動する。
-     - **「コレクション設定」ボタン**（`data-testid="series-open-collections-button"`, `v0.3 [4/4]` 新設）：`SeriesCollectionsModal` を開く（書誌またはコレクション保存中は `disabled`）。
+     - **「コレクション設定」ボタン**（`data-testid="series-open-collections-button"`, `v0.3 [4/4]` 新設）：`SeriesCollectionsModal` を開く（書誌またはコレクション・プリセット保存中は `disabled`）。
      - **「書誌を再検索」ボタン**（`data-testid="series-open-metadata-search-button"`）：`MetadataSearchModal` を開く（書誌連携 OFF ルート所属シリーズでも利用可）。
      - **「手動で編集」ボタン**（`data-testid="series-open-metadata-edit-button"`）：`SeriesMetadataEditModal` を開く。
      - **書誌ロック切替トグルボタン**（`data-testid="series-toggle-metadata-lock-button"`, `aria-pressed={metadataLocked}`）：表示 `"ロック中（解除）"` ↔ `"自動更新をロック"`。押下時に `SeriesRepository.setMetadataLocked(seriesId, !metadataLocked)` を実行し、成功時に `void metadataEnrichmentScheduler.syncQueue()` を呼び出して進捗・対象キューを即時再同期する（保存中は `disabled`・優先度 1 ブロック、失敗時はロールバック＋`role="alert"` 通知）。
@@ -187,7 +189,7 @@ related_tests:
    - サマリ CTA または巻タイル／巻行タップで `/read/volume/:volumeId` へ遷移する直前に `bookshelfUiStateStore.saveSeriesDetailScroll(seriesId, window.scrollY)` を記録し、**即座に `coverExtractionScheduler.pause("reader")`・`metadataRequestController.pause("reader")`・`metadataEnrichmentScheduler.pause("reader")` を同期呼び出し** した上で遷移する（`TR-04`）。
    - `SCR-03` から `TR-07` で `/series/:seriesId` へ戻った際、`AppShell` で `resume("reader")` が実行され、`isSettled === true` の時点で `seriesDetailScroll` を復元・消費クリアする（`seriesVolumeDisplayMode` はセッション内保持により維持される）。
 3. **Android ハードウェア戻るボタン ＆ `Escape` キー優先度（[screen-transitions.md §4](../screen-transitions.md#4-android-ハードウェア戻るボタンback-button優先制御契約) 準拠）**:
-   - **優先度 1（書誌/コレクション/表紙設定保存・ロック切替中のブロック：`isBackBlocked = isSavingMetadata || isSavingCollections || isSavingCoverSettings`）**: 候補適用・手動編集保存・ロック切替・コレクション作成/所属保存・表紙設定/代表表紙保存の DB 書き込み中は `setBackBlocked(true)` を設定し、ヘッダー戻る `disabled`・モーダル閉鎖抑止・ブラウザ `popstate` 抑止・Android `backButton` 無視を一貫適用する。
+   - **優先度 1（書誌/コレクション/表紙設定/作品別設定リセット保存・ロック切替中のブロック：`isBackBlocked = isSavingMetadata || isSavingCollections || isSavingCoverSettings || isSavingReaderPreset`）**: 候補適用・手動編集保存・ロック切替・コレクション作成/所属保存・表紙設定/代表表紙保存・作品別リーダー設定リセットの DB 書き込み中は `setBackBlocked(true)` を設定し、ヘッダー戻る `disabled`・モーダル閉鎖抑止・ブラウザ `popstate` 抑止・Android `backButton` 無視を一貫適用する。
    - **優先度 2（モーダル閉鎖）**: `MetadataSearchModal`・`SeriesMetadataEditModal`・`SeriesCollectionsModal`・`VolumeCoverSettingsModal` のいずれかが開いており `!isBackBlocked` の状態では、`onRegisterModalBack` 経由の Android `backButton`・キーボード `Escape`・バックドロップクリックのすべてで `/series/:seriesId` から離脱せずモーダルのみを閉じる（再検索モーダル閉鎖時は進行中の検索 `AbortController.abort()` も即時実行する）。
    - **優先度 4（`SCR-01` への復帰）**: モーダルが閉じており `!isBackBlocked` の場合は `TR-05` で `/` へ戻る。
 
@@ -195,19 +197,19 @@ related_tests:
 
 ## 3. コンポーネント構成・親子分離・Storybook VRT 決定論性契約
 
-| コンポーネント              | ファイルパス                                              | 責務（テスト分離方針）                                                                                                                                                               |
-| :-------------------------- | :-------------------------------------------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `SeriesDetailPage`          | `src/features/series-detail/SeriesDetailPage.tsx`         | `Series`/`Volumes`/`ReadingProgress`/`DriveSyncRoots`/`Collections` 取得、館照明テーマ解決、表紙＆書誌インプレース更新、書誌/コレクション/表紙設定/代表表紙保存・優先度 1/2 統合     |
-| `SeriesDetailHeader`        | `src/features/series-detail/SeriesDetailHeader.tsx`       | セーフエリア対応上部ヘッダー（`0.625rem` 統一）、「本棚へ戻る」ボタン（`isBackBlocked` 連動 `disabled`）、1 行省略タイトル（バージョン非表示、Pure Presentational）                  |
-| `SeriesSummaryCard`         | `src/features/series-detail/SeriesSummaryCard.tsx`        | 代表表紙、作品タイトル・読み、著者、出版社/レーベル、巻数/読了/連載状況/既刊数/ロックバッジ、タグ、所属コレクションチップ、開閉式あらすじ、ソースバッジ、CTA＆管理ボタン             |
-| `MetadataSearchModal`       | `src/features/series-detail/MetadataSearchModal.tsx`      | 3 API 書誌候補再検索フォーム、統合候補カード一覧、部分失敗警告、適用 CTA、`useModalFocusTrap` モーダル（Pure Presentational）                                                        |
-| `SeriesMetadataEditModal`   | `src/features/series-detail/SeriesMetadataEditModal.tsx`  | 書誌手動編集フォーム（タイトル・読み・著者・出版社・レーベル・連載状況・既刊巻数・タグ・あらすじ・ロック）、バリデーション、`useModalFocusTrap`                                      |
-| `SeriesCollectionsModal`    | `src/features/series-detail/SeriesCollectionsModal.tsx`   | 手動コレクション複数選択チェックボックス、インライン新規手動棚作成フォーム、保存 CTA、`useModalFocusTrap` モーダル（Pure Presentational）                                            |
-| `VolumeCoverSettingsModal`  | `src/features/series-detail/VolumeCoverSettingsModal.tsx` | 巻の表紙設定モーダル（クロップ 4 択・1P〜5P クイック＆ステッパー・総ページ上限表示・シリーズ全巻一括適用・代表表紙選択・バリデーション・`useModalFocusTrap`、Pure Presentational）   |
-| `SeriesVolumeListSection`   | `src/features/series-detail/SeriesVolumeListSection.tsx`  | 本棚（既定：木製棚板 3/4/5 列・館照明連動・通常タップ即リーダー起動・表紙調整モード・作品一括再抽出）↔リスト（ファイル名/サイズ/詳細進捗・常設表紙設定ボタン）切替＆エラー再試行バー |
-| `SeriesDetailEmptyState`    | `src/features/series-detail/SeriesDetailEmptyState.tsx`   | 未存在 `seriesId` または有効巻 0 件時の案内カード＋「本棚へ戻る」ボタン（Pure Presentational）                                                                                       |
-| `CoverThumbnail`            | `src/shared/ui/CoverThumbnail.tsx`                        | `SCR-01` / `SCR-02` 共用の表紙 `Blob` `ObjectURL` 表示（厳格 `revokeObjectURL`）・`error` バッジ・タイポグラフィプレースホルダコンポーネント                                         |
-| `useViewportVolumeObserver` | `src/shared/ui/useViewportVolumeObserver.ts`              | `SCR-01` / `SCR-02` 共用の `data-cover-volume-id` 要素 `IntersectionObserver` 監視による `viewport-high` 表紙抽出優先度同期フック                                                    |
+| コンポーネント              | ファイルパス                                              | 責務（テスト分離方針）                                                                                                                                                                                       |
+| :-------------------------- | :-------------------------------------------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `SeriesDetailPage`          | `src/features/series-detail/SeriesDetailPage.tsx`         | `Series`/`Volumes`/`ReadingProgress`/`DriveSyncRoots`/`Collections` 取得、館照明テーマ解決、表紙＆書誌インプレース更新、書誌/コレクション/表紙設定/代表表紙/作品別設定リセット保存・優先度 1/2 統合          |
+| `SeriesDetailHeader`        | `src/features/series-detail/SeriesDetailHeader.tsx`       | セーフエリア対応上部ヘッダー（`0.625rem` 統一）、「本棚へ戻る」ボタン（`isBackBlocked` 連動 `disabled`）、1 行省略タイトル（バージョン非表示、Pure Presentational）                                          |
+| `SeriesSummaryCard`         | `src/features/series-detail/SeriesSummaryCard.tsx`        | 代表表紙、作品タイトル・読み、著者、出版社/レーベル、巻数/読了/連載状況/既刊数/ロックバッジ、タグ、所属コレクションチップ、開閉式あらすじ、ソースバッジ、作品別リーダー設定サマリ＆リセット、CTA＆管理ボタン |
+| `MetadataSearchModal`       | `src/features/series-detail/MetadataSearchModal.tsx`      | 3 API 書誌候補再検索フォーム、統合候補カード一覧、部分失敗警告、適用 CTA、`useModalFocusTrap` モーダル（Pure Presentational）                                                                                |
+| `SeriesMetadataEditModal`   | `src/features/series-detail/SeriesMetadataEditModal.tsx`  | 書誌手動編集フォーム（タイトル・読み・著者・出版社・レーベル・連載状況・既刊巻数・タグ・あらすじ・ロック）、バリデーション、`useModalFocusTrap`                                                              |
+| `SeriesCollectionsModal`    | `src/features/series-detail/SeriesCollectionsModal.tsx`   | 手動コレクション複数選択チェックボックス、インライン新規手動棚作成フォーム、保存 CTA、`useModalFocusTrap` モーダル（Pure Presentational）                                                                    |
+| `VolumeCoverSettingsModal`  | `src/features/series-detail/VolumeCoverSettingsModal.tsx` | 巻の表紙設定モーダル（クロップ 4 択・1P〜5P クイック＆ステッパー・総ページ上限表示・シリーズ全巻一括適用・代表表紙選択・バリデーション・`useModalFocusTrap`、Pure Presentational）                           |
+| `SeriesVolumeListSection`   | `src/features/series-detail/SeriesVolumeListSection.tsx`  | 本棚（既定：木製棚板 3/4/5 列・館照明連動・通常タップ即リーダー起動・表紙調整モード・作品一括再抽出）↔リスト（ファイル名/サイズ/詳細進捗・常設表紙設定ボタン）切替＆エラー再試行バー                         |
+| `SeriesDetailEmptyState`    | `src/features/series-detail/SeriesDetailEmptyState.tsx`   | 未存在 `seriesId` または有効巻 0 件時の案内カード＋「本棚へ戻る」ボタン（Pure Presentational）                                                                                                               |
+| `CoverThumbnail`            | `src/shared/ui/CoverThumbnail.tsx`                        | `SCR-01` / `SCR-02` 共用の表紙 `Blob` `ObjectURL` 表示（厳格 `revokeObjectURL`）・`error` バッジ・タイポグラフィプレースホルダコンポーネント                                                                 |
+| `useViewportVolumeObserver` | `src/shared/ui/useViewportVolumeObserver.ts`              | `SCR-01` / `SCR-02` 共用の `data-cover-volume-id` 要素 `IntersectionObserver` 監視による `viewport-high` 表紙抽出優先度同期フック                                                                            |
 
 - **親子分離 UT**: 親 `SeriesDetailPage` の単体テストでは直下の子コンポーネント（`SeriesDetailHeader`, `SeriesSummaryCard`, `MetadataSearchModal`, `SeriesMetadataEditModal`, `SeriesCollectionsModal`, `VolumeCoverSettingsModal`, `SeriesVolumeListSection`, `SeriesDetailEmptyState`）をすべて `vi.spyOn(...).mockImplementation(() => null)` で完全分離する。同様に `SeriesSummaryCard` / `SeriesVolumeListSection` / `VolumeCoverSettingsModal` の単体テストでは `CoverThumbnail` を `vi.spyOn` で分離する。
 - **Storybook / VRT 決定論性保証**: `SeriesDetailPageProps` の `initialSnapshot?: SeriesDetailPageInitialSnapshot`（`loading` / `ready`［`series` + 巻配列 + オプショナルな `wingThemePreset` / `volumeDisplayMode` / `isCoverEditMode` / `isGoogleConnected` / `isSyncing` / `manualCollections` / `assignedCollectionIds` / `searchModalState` / `editModalState` / `collectionsModalState` / `coverSettingsModalState`］/ `empty`）により、タブレット縦 `768px` / スマホ縦 `375px` VRT を 100% 決定論的に描画する。
@@ -238,3 +240,4 @@ related_tests:
 | `AC-SD-18` | `VolumeCoverSettingsModal` から「この巻を作品の代表表紙に設定」を ON（固定）／OFF（`null` 自動復帰）して保存すると `series.representativeVolumeId` と `series.updatedAt` が永続化され、`SCR-02` サマリ代表表紙および `SCR-01` 本棚へ即時反映される。                                                                                                                                               |
 | `AC-SD-19` | `VolumeCoverSettingsModal` 表示中は背面 `inert` 化・`useModalFocusTrap`（トリガー要素への `fallbackFocusRef` 復帰）および非保存時の優先度 2 閉鎖が機能し、表紙／代表表紙保存中は優先度 1 で戻る・閉鎖を抑止し、DB 例外時は `role="alert"` で安全にエラー通知して再試行できる。                                                                                                                     |
 | `AC-SD-20` | シークレット館表示 OFF 時にシークレット館専属シリーズの URL（`/series/:seriesId`）へ直接アクセスされた場合は既存の `SeriesDetailEmptyState` を表示して存在を推測させず、シークレット専属シリーズ閲覧中にバックグラウンド遷移等で自動 OFF となった場合はモーダル閉鎖の上で即座に `/` へ `replace` 退避し、また OFF 中は `SeriesCollectionsModal` からもシークレット専用手動棚を除外する（`#227`）。 |
+| `AC-SD-21` | `series.readerPresetJson` が有効なプリセットを保持している時のみ `SeriesSummaryCard` 内に設定要約と「作品設定をリセット」ボタンを表示（未設定 `null`／破損時は非表示）し、リセット押下時は優先度 1 ブロック下で `SeriesRepository.setReaderPreset(seriesId, null)`（`updatedAt` 更新）を実行してインプレース非表示化・DB 例外時はロールバック＆`role="alert"` 通知を行える（`#266`）。             |
