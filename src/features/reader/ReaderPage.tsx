@@ -151,6 +151,7 @@ type ActiveReaderSource =
       readonly descriptor: DriveArchiveSource;
       readonly seriesId: string;
       readonly seriesPresetJson: string | null;
+      readonly defaultSettingsPromise: Promise<ReaderSettings | null>;
       readonly displayLabel: string;
       readonly logLabel: string;
     };
@@ -1275,11 +1276,13 @@ export function ReaderPage({
           visiblePageIndices,
           effectiveMode,
           pageTotal,
+          isTempSpreadActiveRef.current,
         );
         const neighbors = buildSpreadNeighborTargets(
           visiblePageIndices,
           effectiveMode,
           pageTotal,
+          isTempSpreadActiveRef.current,
         );
         const prefetchTargets = includePrefetch
           ? buildSpreadPrefetchTargets(visiblePageIndices, pageTotal)
@@ -1315,6 +1318,7 @@ export function ReaderPage({
         candidatePages,
         effectiveMode,
         pageTotal,
+        isTempSpreadActiveRef.current,
       );
       const preliminaryPrefetch = buildSpreadPrefetchTargets(
         candidatePages,
@@ -1811,12 +1815,64 @@ export function ReaderPage({
       const isCurrentAttempt = () =>
         isCurrentRuntime() && epochRef.current === openEpoch;
 
-      void (async () => {
-        const defaultSettings = await readDefaultSettingsSafely(
-          readerSettingsRepo,
-          isCurrentRuntime,
+      const mergeModifiedSettings = (
+        targetSettings: ReaderSettings,
+      ): ReaderSettings => {
+        const modified = modifiedFieldsRef.current;
+        return {
+          readingDirection: modified.has("readingDirection")
+            ? readingDirectionRef.current
+            : targetSettings.readingDirection,
+          spreadMode: modified.has("spreadMode")
+            ? spreadModeRef.current
+            : targetSettings.spreadMode,
+          splitSpreadPages: modified.has("splitSpreadPages")
+            ? splitSpreadPagesRef.current
+            : targetSettings.splitSpreadPages,
+          autoCrop: modified.has("autoCrop")
+            ? autoCropRef.current
+            : targetSettings.autoCrop,
+          shader: modified.has("shader")
+            ? shaderParamsRef.current
+            : targetSettings.shader,
+        };
+      };
+
+      const immediateSeriesResolution =
+        activeSource.kind === "gdrive"
+          ? resolveEffectiveReaderSettings({
+              isLocal: false,
+              seriesPresetJson: activeSource.seriesPresetJson,
+              defaultSettings: null,
+            })
+          : null;
+      const immediateSeriesPreset =
+        immediateSeriesResolution?.hasSeriesPreset === true
+          ? immediateSeriesResolution
+          : null;
+
+      if (immediateSeriesPreset !== null && !hasManualPresetActionRef.current) {
+        hasSeriesPresetRef.current = true;
+        setHasSeriesPreset(true);
+        setSettingsSource(immediateSeriesPreset.source);
+        applySessionReaderSettings(
+          mergeModifiedSettings(immediateSeriesPreset.settings),
+          false,
         );
-        if (!isCurrentRuntime()) {
+      }
+
+      const defaultSettingsPromise =
+        activeSource.kind === "gdrive"
+          ? activeSource.defaultSettingsPromise
+          : readDefaultSettingsSafely(readerSettingsRepo, isCurrentRuntime);
+
+      void (async () => {
+        const defaultSettings = await defaultSettingsPromise;
+        if (
+          !isCurrentRuntime() ||
+          hasManualPresetActionRef.current ||
+          immediateSeriesPreset !== null
+        ) {
           return;
         }
         const resolved = resolveEffectiveReaderSettings(
@@ -1832,30 +1888,13 @@ export function ReaderPage({
                 defaultSettings,
               },
         );
-        const modified = modifiedFieldsRef.current;
-        const mergedSettings: ReaderSettings = {
-          readingDirection: modified.has("readingDirection")
-            ? readingDirectionRef.current
-            : resolved.settings.readingDirection,
-          spreadMode: modified.has("spreadMode")
-            ? spreadModeRef.current
-            : resolved.settings.spreadMode,
-          splitSpreadPages: modified.has("splitSpreadPages")
-            ? splitSpreadPagesRef.current
-            : resolved.settings.splitSpreadPages,
-          autoCrop: modified.has("autoCrop")
-            ? autoCropRef.current
-            : resolved.settings.autoCrop,
-          shader: modified.has("shader")
-            ? shaderParamsRef.current
-            : resolved.settings.shader,
-        };
-        if (!hasManualPresetActionRef.current) {
-          hasSeriesPresetRef.current = resolved.hasSeriesPreset;
-          setHasSeriesPreset(resolved.hasSeriesPreset);
-          setSettingsSource(resolved.source);
-        }
-        applySessionReaderSettings(mergedSettings, true);
+        hasSeriesPresetRef.current = resolved.hasSeriesPreset;
+        setHasSeriesPreset(resolved.hasSeriesPreset);
+        setSettingsSource(resolved.source);
+        applySessionReaderSettings(
+          mergeModifiedSettings(resolved.settings),
+          true,
+        );
       })();
 
       const { descriptor } = activeSource;
@@ -2042,6 +2081,13 @@ export function ReaderPage({
             return;
           }
 
+          const defaultSettingsPromise = readDefaultSettingsSafely(
+            readerSettingsRepo,
+            () =>
+              createdRuntime !== null
+                ? runtimeRef.current === createdRuntime
+                : isPrevalidationActive(),
+          );
           const activeSeries = await readActiveSeriesSafely(
             seriesRepo,
             volume.seriesId,
@@ -2061,6 +2107,7 @@ export function ReaderPage({
             descriptor: buildDriveArchiveSource(volume),
             seriesId: volume.seriesId,
             seriesPresetJson: activeSeries?.readerPresetJson ?? null,
+            defaultSettingsPromise,
             displayLabel: resolvedTitle,
             logLabel: isSecretVolume ? `volumeId=${volume.id}` : resolvedTitle,
           });
