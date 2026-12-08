@@ -1,5 +1,5 @@
 import { diagnosticLogger } from "../diagnostics/diagnosticLogger";
-import type { DecodedPageFrame } from "../engine/types";
+import type { DecodedPageFrame, PageCropMetrics } from "../engine/types";
 import type { ReadyPageFrame } from "./l1PageCache";
 import {
   DEFAULT_SHADER_CORRECTION_PARAMS,
@@ -8,6 +8,7 @@ import {
 } from "./shaderParams";
 import { FRAGMENT_SHADER_SOURCE, VERTEX_SHADER_SOURCE } from "./shaders";
 import type {
+  NormalizedUvRect,
   RenderSlotFrame,
   ShaderCorrectionParams,
   ViewportSlot,
@@ -205,6 +206,22 @@ export function clampViewportDimensions(
     width: Math.max(1, Math.floor(rawWidth * scale)),
     height: Math.max(1, Math.floor(rawHeight * scale)),
   };
+}
+
+export function resolveSlotUvRect(
+  _slot: ViewportSlot,
+  _cropMetrics: PageCropMetrics | undefined,
+  _autoCrop: boolean,
+): NormalizedUvRect {
+  return { uMin: 0, vMin: 0, uMax: 1, vMax: 1 };
+}
+
+export function formatRenderedUvRectsAttribute(
+  _renderedSlots: readonly ViewportSlot[],
+  _sourceSlots: readonly RenderSlotFrame[],
+  _autoCrop: boolean,
+): string {
+  return "";
 }
 
 function computeCenteredSlotRect(
@@ -446,6 +463,14 @@ export class WebGLRendererCore {
     }
     this.shaderParams = next;
     return true;
+  }
+
+  getAutoCrop(): boolean {
+    return false;
+  }
+
+  setAutoCrop(_enabled: boolean): boolean {
+    return false;
   }
 
   notifyContextLost(): void {

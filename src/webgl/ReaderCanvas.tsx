@@ -23,6 +23,7 @@ export interface ReaderCanvasHandle {
 export interface ReaderCanvasProps {
   readonly slots: readonly RenderSlotFrame[];
   readonly shaderParams?: ShaderCorrectionParams;
+  readonly autoCrop?: boolean;
   readonly onRendererReady?: (handle: ReaderCanvasHandle | null) => void;
   readonly onFatalError?: (code: WebGLFatalErrorCode, message: string) => void;
   readonly getWebGL2Context?: (
@@ -134,6 +135,7 @@ function useNormalizedShaderParams(
 export function ReaderCanvas({
   slots,
   shaderParams,
+  autoCrop: _autoCrop = false,
   onRendererReady,
   onFatalError,
   getWebGL2Context,

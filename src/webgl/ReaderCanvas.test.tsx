@@ -2,7 +2,7 @@ import { composeStories } from "@storybook/react";
 import { act, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { diagnosticLogger } from "../diagnostics/diagnosticLogger";
-import type { DecodedPageFrame } from "../engine/types";
+import type { DecodedPageFrame, PageCropMetrics } from "../engine/types";
 import { ReaderCanvas, type ReaderCanvasHandle } from "./ReaderCanvas";
 import * as stories from "./ReaderCanvas.stories";
 import * as WebGLRendererCoreModule from "./WebGLRendererCore";
@@ -12,6 +12,8 @@ import type { RenderSlotFrame, ShaderCorrectionParams } from "./types";
 const {
   Default,
   SingleSlot,
+  SplitHalfSlot,
+  WithAutoCrop,
   WithShaderCorrection,
   SpreadSlots,
   AsyncOversizedPending,
@@ -31,6 +33,7 @@ function createReadyFrame(
   pageIndex: number,
   epoch: number,
   bitmap = createFakeBitmap(),
+  cropMetrics?: PageCropMetrics,
 ): Extract<DecodedPageFrame, { status: "ready" }> {
   return {
     status: "ready",
@@ -39,6 +42,7 @@ function createReadyFrame(
     width: bitmap.width,
     height: bitmap.height,
     bitmap,
+    ...(cropMetrics !== undefined ? { cropMetrics } : {}),
   };
 }
 
@@ -215,9 +219,11 @@ describe("ReaderCanvas", () => {
       "data-shader-params",
       "0.00,1.00,0.00,1.00",
     );
+    expect(defaultCanvas).toHaveAttribute("data-auto-crop", "false");
     expect(defaultCanvas).toHaveAttribute("data-rendered-page", "");
     expect(defaultCanvas).toHaveAttribute("data-rendered-pages", "");
     expect(defaultCanvas).toHaveAttribute("data-rendered-slots", "");
+    expect(defaultCanvas).toHaveAttribute("data-rendered-uv-rects", "");
     expect(defaultCanvas).toHaveAttribute("data-rendered-epoch", "");
     expect(getContextSpy).toHaveBeenCalledWith(
       "webgl2",
@@ -235,11 +241,65 @@ describe("ReaderCanvas", () => {
       "data-shader-params",
       "0.00,1.00,0.00,1.00",
     );
+    expect(singleCanvas).toHaveAttribute("data-auto-crop", "false");
     expect(singleCanvas).toHaveAttribute("data-rendered-page", "0");
     expect(singleCanvas).toHaveAttribute("data-rendered-pages", "0");
     expect(singleCanvas).toHaveAttribute("data-rendered-slots", "center:0");
+    expect(singleCanvas).toHaveAttribute(
+      "data-rendered-uv-rects",
+      "center:0=0.000,0.000,1.000,1.000",
+    );
     expect(singleCanvas).toHaveAttribute("data-rendered-epoch", "1");
     unmountSingle();
+
+    const { gl: glSplit, mocks: mocksSplit } = createMockWebGL2Context();
+    const { unmount: unmountSplit } = render(
+      <SplitHalfSlot getWebGL2Context={() => glSplit} />,
+    );
+    const splitCanvas = screen.getByTestId("reader-canvas");
+    expect(splitCanvas).toHaveAttribute("data-webgl-status", "ready");
+    expect(splitCanvas).toHaveAttribute("data-auto-crop", "false");
+    expect(splitCanvas).toHaveAttribute("data-rendered-page", "4");
+    expect(splitCanvas).toHaveAttribute("data-rendered-slots", "center:4");
+    expect(splitCanvas).toHaveAttribute(
+      "data-rendered-uv-rects",
+      "center:4=0.500,0.000,1.000,1.000",
+    );
+    expect(mocksSplit.uniform2f).toHaveBeenCalledWith(
+      { name: "u_uvScale" },
+      0.5,
+      1,
+    );
+    expect(mocksSplit.uniform2f).toHaveBeenCalledWith(
+      { name: "u_uvOffset" },
+      0.5,
+      0,
+    );
+    unmountSplit();
+
+    const { gl: glAutoCrop, mocks: mocksAutoCrop } = createMockWebGL2Context();
+    const { unmount: unmountAutoCrop } = render(
+      <WithAutoCrop getWebGL2Context={() => glAutoCrop} />,
+    );
+    const autoCropCanvas = screen.getByTestId("reader-canvas");
+    expect(autoCropCanvas).toHaveAttribute("data-webgl-status", "ready");
+    expect(autoCropCanvas).toHaveAttribute("data-auto-crop", "true");
+    expect(autoCropCanvas).toHaveAttribute("data-rendered-slots", "center:0");
+    expect(autoCropCanvas).toHaveAttribute(
+      "data-rendered-uv-rects",
+      "center:0=0.100,0.100,0.900,0.900",
+    );
+    expect(mocksAutoCrop.uniform2f).toHaveBeenCalledWith(
+      { name: "u_uvScale" },
+      expect.closeTo(0.8, 5),
+      expect.closeTo(0.8, 5),
+    );
+    expect(mocksAutoCrop.uniform2f).toHaveBeenCalledWith(
+      { name: "u_uvOffset" },
+      expect.closeTo(0.1, 5),
+      expect.closeTo(0.1, 5),
+    );
+    unmountAutoCrop();
 
     const { gl: glShader, mocks: mocksShader } = createMockWebGL2Context();
     const { unmount: unmountShader } = render(
@@ -282,6 +342,10 @@ describe("ReaderCanvas", () => {
       "data-rendered-slots",
       "left:2,right:1",
     );
+    expect(spreadCanvas).toHaveAttribute(
+      "data-rendered-uv-rects",
+      "left:2=0.000,0.000,1.000,1.000;right:1=0.000,0.000,1.000,1.000",
+    );
     expect(spreadCanvas).toHaveAttribute("data-rendered-epoch", "2");
     unmountSpread();
 
@@ -303,11 +367,16 @@ describe("ReaderCanvas", () => {
     });
     const asyncCanvas = screen.getByTestId("reader-canvas");
     expect(asyncCanvas).toHaveAttribute("data-rendered-slots", "");
+    expect(asyncCanvas).toHaveAttribute("data-rendered-uv-rects", "");
     await act(async () => {
       deferredTile.resolve(createFakeBitmap(100, 100));
       await flushMicrotasks();
     });
     expect(asyncCanvas).toHaveAttribute("data-rendered-slots", "center:0");
+    expect(asyncCanvas).toHaveAttribute(
+      "data-rendered-uv-rects",
+      "center:0=0.000,0.000,1.000,1.000",
+    );
     unmountAsync();
 
     const { unmount: unmountLost } = render(<ContextLost />);
@@ -316,6 +385,7 @@ describe("ReaderCanvas", () => {
     expect(lostCanvas).toHaveAttribute("data-rendered-page", "");
     expect(lostCanvas).toHaveAttribute("data-rendered-pages", "");
     expect(lostCanvas).toHaveAttribute("data-rendered-slots", "");
+    expect(lostCanvas).toHaveAttribute("data-rendered-uv-rects", "");
     expect(lostCanvas).toHaveAttribute("data-rendered-epoch", "");
     unmountLost();
 
@@ -1134,5 +1204,135 @@ describe("ReaderCanvas", () => {
     );
     expect(canvas).toHaveAttribute("data-shader-params", "0.00,1.00,0.00,1.00");
     expect(mocks.drawArrays).toHaveBeenCalledTimes(1);
+  });
+
+  it("autoCropの初期同期・テクスチャ再転送なしの即時切替・同値スキップ・contextlost中同期と復帰描画・非同期完了時UV属性更新を行うこと (AC-GL-05, AC-GL-07, AC-GL-10)", async () => {
+    const setAutoCropSpy = vi.spyOn(
+      WebGLRendererCoreModule.WebGLRendererCore.prototype,
+      "setAutoCrop",
+    );
+
+    const deferredTile = createDeferred<ImageBitmap>();
+    vi.stubGlobal(
+      "createImageBitmap",
+      vi.fn(() => deferredTile.promise),
+    );
+
+    const { gl, mocks } = createMockWebGL2Context({ maxTextureSize: 100 });
+    const metrics: PageCropMetrics = {
+      outer: { left: 0.1, right: 0.1, top: 0.1, bottom: 0.1 },
+      darkOnly: { left: 0.02, right: 0.02, top: 0.02, bottom: 0.02 },
+    };
+    const normalSlots: readonly RenderSlotFrame[] = [
+      {
+        slot: { pageIndex: 0, position: "center" },
+        frame: createReadyFrame(0, 1, createFakeBitmap(80, 100), metrics),
+      },
+    ];
+
+    const { rerender } = render(
+      <ReaderCanvas slots={normalSlots} getWebGL2Context={() => gl} />,
+    );
+
+    const canvas = screen.getByTestId("reader-canvas");
+    expect(canvas).toHaveAttribute("data-auto-crop", "false");
+    expect(canvas).toHaveAttribute(
+      "data-rendered-uv-rects",
+      "center:0=0.000,0.000,1.000,1.000",
+    );
+    expect(setAutoCropSpy).toHaveBeenCalledWith(false);
+
+    // autoCrop={true} への切替は texImage2D ゼロで即時に data-auto-crop・data-rendered-uv-rects・u_uvScale/u_uvOffset を更新する
+    mocks.texImage2D.mockClear();
+    mocks.uniform2f.mockClear();
+    mocks.drawArrays.mockClear();
+    rerender(
+      <ReaderCanvas
+        slots={normalSlots}
+        autoCrop={true}
+        getWebGL2Context={() => gl}
+      />,
+    );
+    expect(canvas).toHaveAttribute("data-auto-crop", "true");
+    expect(canvas).toHaveAttribute(
+      "data-rendered-uv-rects",
+      "center:0=0.100,0.100,0.900,0.900",
+    );
+    expect(mocks.texImage2D).not.toHaveBeenCalled();
+    expect(mocks.drawArrays).toHaveBeenCalledTimes(1);
+    expect(mocks.uniform2f).toHaveBeenCalledWith(
+      { name: "u_uvScale" },
+      expect.closeTo(0.8, 5),
+      expect.closeTo(0.8, 5),
+    );
+    expect(mocks.uniform2f).toHaveBeenCalledWith(
+      { name: "u_uvOffset" },
+      expect.closeTo(0.1, 5),
+      expect.closeTo(0.1, 5),
+    );
+
+    // webglcontextlost 中の autoCrop 変更も setAutoCrop と data-auto-crop を同期し、復帰描画へ反映する
+    act(() => {
+      canvas.dispatchEvent(new Event("webglcontextlost", { cancelable: true }));
+    });
+    expect(canvas).toHaveAttribute("data-webgl-status", "context-lost");
+    expect(canvas).toHaveAttribute("data-rendered-uv-rects", "");
+
+    setAutoCropSpy.mockClear();
+    mocks.drawArrays.mockClear();
+    rerender(
+      <ReaderCanvas
+        slots={normalSlots}
+        autoCrop={false}
+        getWebGL2Context={() => gl}
+      />,
+    );
+    expect(canvas).toHaveAttribute("data-auto-crop", "false");
+    expect(setAutoCropSpy).toHaveBeenCalledWith(false);
+    expect(mocks.drawArrays).not.toHaveBeenCalled();
+
+    rerender(
+      <ReaderCanvas
+        slots={normalSlots}
+        autoCrop={true}
+        getWebGL2Context={() => gl}
+      />,
+    );
+    expect(canvas).toHaveAttribute("data-auto-crop", "true");
+    expect(setAutoCropSpy).toHaveBeenCalledWith(true);
+
+    act(() => {
+      canvas.dispatchEvent(new Event("webglcontextrestored"));
+    });
+    expect(canvas).toHaveAttribute("data-webgl-status", "ready");
+    expect(canvas).toHaveAttribute(
+      "data-rendered-uv-rects",
+      "center:0=0.100,0.100,0.900,0.900",
+    );
+    expect(mocks.drawArrays).toHaveBeenCalledTimes(1);
+
+    // 超過画像非同期準備中 -> 完了時にも autoCrop に応じた data-rendered-uv-rects が確定する
+    rerender(
+      <ReaderCanvas
+        slots={[
+          {
+            slot: { pageIndex: 1, position: "center" },
+            frame: createReadyFrame(1, 2, createFakeBitmap(200, 100), metrics),
+          },
+        ]}
+        autoCrop={true}
+        getWebGL2Context={() => gl}
+      />,
+    );
+    expect(canvas).toHaveAttribute("data-rendered-uv-rects", "");
+
+    await act(async () => {
+      deferredTile.resolve(createFakeBitmap(100, 100));
+      await flushMicrotasks();
+    });
+    expect(canvas).toHaveAttribute(
+      "data-rendered-uv-rects",
+      "center:1=0.100,0.100,0.900,0.900",
+    );
   });
 });
