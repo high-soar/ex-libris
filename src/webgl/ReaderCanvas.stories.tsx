@@ -382,12 +382,36 @@ const AUTO_CROP_SLOT_SPECS: readonly StorySlotSpec[] = [
   },
 ];
 
+const ZOOMED_2X_SLOT_SPECS: readonly StorySlotSpec[] = [
+  {
+    pageIndex: 0,
+    position: "center",
+    width: 900,
+    height: 1000,
+    epoch: 1,
+    label: "P.1",
+    accentColor: "#6366f1",
+  },
+];
+
+const FILMSTRIP_CURRENT_SLOT_SPECS: readonly StorySlotSpec[] = [
+  {
+    pageIndex: 0,
+    position: "center",
+    width: 1200,
+    height: 750,
+    epoch: 1,
+    label: "P.1",
+    accentColor: "#6366f1",
+  },
+];
+
 const FILMSTRIP_LEFT_NEIGHBOR_SPECS: readonly StorySlotSpec[] = [
   {
     pageIndex: 1,
     position: "center",
-    width: 600,
-    height: 900,
+    width: 1200,
+    height: 750,
     epoch: 1,
     label: "P.2",
     accentColor: "#38bdf8",
@@ -478,13 +502,13 @@ export const Zoomed2x: Story = {
     slots: [],
     cameraTransform: {
       zoom: 2.0,
-      panX: -120,
+      panX: -70,
       panY: 60,
       slideOffsetPx: 0,
     },
   },
   render: (args) => (
-    <StorySlotsCanvas specs={SINGLE_SLOT_SPECS} canvasProps={args} />
+    <StorySlotsCanvas specs={ZOOMED_2X_SLOT_SPECS} canvasProps={args} />
   ),
 };
 
@@ -502,7 +526,7 @@ export const FilmstripMidSlide: Story = {
   },
   render: (args) => (
     <StorySlotsCanvas
-      specs={SINGLE_SLOT_SPECS}
+      specs={FILMSTRIP_CURRENT_SLOT_SPECS}
       leftNeighborSpecs={FILMSTRIP_LEFT_NEIGHBOR_SPECS}
       canvasProps={args}
     />

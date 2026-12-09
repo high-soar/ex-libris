@@ -372,7 +372,7 @@ describe("ReaderCanvas", () => {
     const zoomedCanvas = screen.getByTestId("reader-canvas");
     expect(zoomedCanvas).toHaveAttribute("data-webgl-status", "ready");
     expect(zoomedCanvas).toHaveAttribute("data-zoom", "2.00");
-    expect(zoomedCanvas).toHaveAttribute("data-pan-x", "-120");
+    expect(zoomedCanvas).toHaveAttribute("data-pan-x", "-70");
     expect(zoomedCanvas).toHaveAttribute("data-pan-y", "60");
     expect(zoomedCanvas).toHaveAttribute("data-slide-offset-px", "0");
     expect(zoomedCanvas).toHaveAttribute("data-filmstrip-active", "false");
@@ -382,25 +382,33 @@ describe("ReaderCanvas", () => {
     unmountZoomed();
     zoomRectSpy.mockRestore();
 
-    const rectSpy = mockCanvasBoundingRect(375, 667);
-    const { gl: glFilmstrip, mocks: mocksFilmstrip } =
-      createMockWebGL2Context();
-    const { unmount: unmountFilmstrip } = render(
-      <FilmstripMidSlide getWebGL2Context={() => glFilmstrip} />,
-    );
-    const filmstripCanvas = screen.getByTestId("reader-canvas");
-    expect(filmstripCanvas).toHaveAttribute("data-webgl-status", "ready");
-    expect(filmstripCanvas).toHaveAttribute("data-zoom", "1.00");
-    expect(filmstripCanvas).toHaveAttribute("data-pan-x", "0");
-    expect(filmstripCanvas).toHaveAttribute("data-pan-y", "0");
-    expect(filmstripCanvas).toHaveAttribute("data-slide-offset-px", "260");
-    expect(filmstripCanvas).toHaveAttribute("data-filmstrip-active", "true");
-    expect(filmstripCanvas).toHaveAttribute("data-rendered-page", "0");
-    expect(filmstripCanvas).toHaveAttribute("data-rendered-pages", "0");
-    expect(filmstripCanvas).toHaveAttribute("data-rendered-slots", "center:0");
-    expect(mocksFilmstrip.drawArrays).toHaveBeenCalledTimes(2);
-    unmountFilmstrip();
-    rectSpy.mockRestore();
+    for (const [vw, vh] of [
+      [1280, 800],
+      [375, 667],
+    ] as const) {
+      const rectSpy = mockCanvasBoundingRect(vw, vh);
+      const { gl: glFilmstrip, mocks: mocksFilmstrip } =
+        createMockWebGL2Context();
+      const { unmount: unmountFilmstrip } = render(
+        <FilmstripMidSlide getWebGL2Context={() => glFilmstrip} />,
+      );
+      const filmstripCanvas = screen.getByTestId("reader-canvas");
+      expect(filmstripCanvas).toHaveAttribute("data-webgl-status", "ready");
+      expect(filmstripCanvas).toHaveAttribute("data-zoom", "1.00");
+      expect(filmstripCanvas).toHaveAttribute("data-pan-x", "0");
+      expect(filmstripCanvas).toHaveAttribute("data-pan-y", "0");
+      expect(filmstripCanvas).toHaveAttribute("data-slide-offset-px", "260");
+      expect(filmstripCanvas).toHaveAttribute("data-filmstrip-active", "true");
+      expect(filmstripCanvas).toHaveAttribute("data-rendered-page", "0");
+      expect(filmstripCanvas).toHaveAttribute("data-rendered-pages", "0");
+      expect(filmstripCanvas).toHaveAttribute(
+        "data-rendered-slots",
+        "center:0",
+      );
+      expect(mocksFilmstrip.drawArrays).toHaveBeenCalledTimes(2);
+      unmountFilmstrip();
+      rectSpy.mockRestore();
+    }
 
     const { gl: glSpread } = createMockWebGL2Context();
     const { unmount: unmountSpread } = render(
