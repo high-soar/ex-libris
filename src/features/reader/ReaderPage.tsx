@@ -910,22 +910,6 @@ export function ReaderPage({
   isSavingSettingsRef.current = isSavingSettings;
 
   useEffect(() => {
-    isMountedRef.current = true;
-    return () => {
-      isMountedRef.current = false;
-      if (cameraAnimationRef.current !== null) {
-        window.cancelAnimationFrame(cameraAnimationRef.current.rafId);
-        cameraAnimationRef.current = null;
-      }
-      isZoomResetAnimatingRef.current = false;
-      if (pendingTapRef.current !== null) {
-        window.clearTimeout(pendingTapRef.current.timerId);
-        pendingTapRef.current = null;
-      }
-    };
-  }, []);
-
-  useEffect(() => {
     setBackBlocked(isSavingSettings);
     return () => {
       setBackBlocked(false);
@@ -974,6 +958,15 @@ export function ReaderPage({
     }
   }, []);
 
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      cancelCameraAnimation();
+      clearPendingTapTimer();
+    };
+  }, [cancelCameraAnimation, clearPendingTapTimer]);
+
   const applyLiveCamera = useCallback((nextRaw: ReaderCameraTransform) => {
     const next = normalizeCameraTransform(nextRaw);
     const prevZoom = cameraRef.current.zoom;
@@ -1004,6 +997,45 @@ export function ReaderPage({
     applyLiveCamera(DEFAULT_CAMERA_TRANSFORM);
   }, [applyLiveCamera, cancelCameraAnimation, clearPendingTapTimer]);
 
+  const startCameraRafAnimation = useCallback(
+    (params: {
+      readonly animState: CameraAnimationState;
+      readonly fromCamera: ReaderCameraTransform;
+      readonly targetCamera: ReaderCameraTransform;
+      readonly durationMs: number;
+      readonly isZoomReset?: boolean;
+      readonly onComplete?: () => void;
+    }) => {
+      isZoomResetAnimatingRef.current = params.isZoomReset === true;
+      const startTime = performance.now();
+      cameraAnimationRef.current = params.animState;
+
+      const step = (now: number) => {
+        const progress = Math.min(
+          1,
+          Math.max(0, (now - startTime) / params.durationMs),
+        );
+        applyLiveCamera(
+          interpolateCameraTransform(
+            params.fromCamera,
+            params.targetCamera,
+            easeOutCubic(progress),
+          ),
+        );
+        if (progress >= 1) {
+          cameraAnimationRef.current = null;
+          isZoomResetAnimatingRef.current = false;
+          params.onComplete?.();
+          return;
+        }
+        params.animState.rafId = window.requestAnimationFrame(step);
+      };
+
+      params.animState.rafId = window.requestAnimationFrame(step);
+    },
+    [applyLiveCamera],
+  );
+
   const startZoomAnimation = useCallback(
     (targetCamera: ReaderCameraTransform, isZoomReset: boolean) => {
       cancelCameraAnimation();
@@ -1013,37 +1045,18 @@ export function ReaderPage({
         return;
       }
 
-      isZoomResetAnimatingRef.current = isZoomReset;
-      const startTime = performance.now();
-      const animState: CameraAnimationState = {
-        kind: "zoom",
-        rafId: 0,
-      };
-      cameraAnimationRef.current = animState;
-
-      const step = (now: number) => {
-        const progress = Math.min(
-          1,
-          Math.max(0, (now - startTime) / ZOOM_ANIMATION_DURATION_MS),
-        );
-        applyLiveCamera(
-          interpolateCameraTransform(
-            fromCamera,
-            targetCamera,
-            easeOutCubic(progress),
-          ),
-        );
-        if (progress >= 1) {
-          cameraAnimationRef.current = null;
-          isZoomResetAnimatingRef.current = false;
-          return;
-        }
-        animState.rafId = window.requestAnimationFrame(step);
-      };
-
-      animState.rafId = window.requestAnimationFrame(step);
+      startCameraRafAnimation({
+        animState: {
+          kind: "zoom",
+          rafId: 0,
+        },
+        fromCamera,
+        targetCamera,
+        durationMs: ZOOM_ANIMATION_DURATION_MS,
+        isZoomReset,
+      });
     },
-    [applyLiveCamera, cancelCameraAnimation],
+    [applyLiveCamera, cancelCameraAnimation, startCameraRafAnimation],
   );
 
   const isSurfaceGestureBlocked = useCallback((): boolean => {
@@ -2680,52 +2693,34 @@ export function ReaderPage({
         return;
       }
 
-      const fromCamera: ReaderCameraTransform = {
-        ...DEFAULT_CAMERA_TRANSFORM,
-        slideOffsetPx: startOffsetPx,
-      };
-      const targetCamera: ReaderCameraTransform = {
-        ...DEFAULT_CAMERA_TRANSFORM,
-        slideOffsetPx: targetOffsetPx,
-      };
-      const startTime = performance.now();
-      const animState: CameraAnimationState = {
-        kind: "slide-commit",
-        rafId: 0,
-        action,
-        transition,
-      };
-      cameraAnimationRef.current = animState;
-
-      const step = (now: number) => {
-        const progress = Math.min(
-          1,
-          Math.max(0, (now - startTime) / durationMs),
-        );
-        applyLiveCamera(
-          interpolateCameraTransform(
-            fromCamera,
-            targetCamera,
-            easeOutCubic(progress),
-          ),
-        );
-        if (progress >= 1) {
-          cameraAnimationRef.current = null;
+      startCameraRafAnimation({
+        animState: {
+          kind: "slide-commit",
+          rafId: 0,
+          action,
+          transition,
+        },
+        fromCamera: {
+          ...DEFAULT_CAMERA_TRANSFORM,
+          slideOffsetPx: startOffsetPx,
+        },
+        targetCamera: {
+          ...DEFAULT_CAMERA_TRANSFORM,
+          slideOffsetPx: targetOffsetPx,
+        },
+        durationMs,
+        onComplete: () => {
           applyResolvedNavigation(action, transition);
-          return;
-        }
-        animState.rafId = window.requestAnimationFrame(step);
-      };
-
-      animState.rafId = window.requestAnimationFrame(step);
+        },
+      });
     },
     [
-      applyLiveCamera,
       applyResolvedNavigation,
       cancelCameraAnimation,
       flushInFlightSlideCommitIfNeeded,
       resetCameraImmediate,
       resolveNavigationStep,
+      startCameraRafAnimation,
     ],
   );
 
@@ -2743,39 +2738,20 @@ export function ReaderPage({
         return;
       }
 
-      const fromCamera: ReaderCameraTransform = {
-        ...DEFAULT_CAMERA_TRANSFORM,
-        slideOffsetPx: fromOffsetPx,
-      };
-      const startTime = performance.now();
-      const animState: CameraAnimationState = {
-        kind: "slide-cancel",
-        rafId: 0,
-      };
-      cameraAnimationRef.current = animState;
-
-      const step = (now: number) => {
-        const progress = Math.min(
-          1,
-          Math.max(0, (now - startTime) / durationMs),
-        );
-        applyLiveCamera(
-          interpolateCameraTransform(
-            fromCamera,
-            DEFAULT_CAMERA_TRANSFORM,
-            easeOutCubic(progress),
-          ),
-        );
-        if (progress >= 1) {
-          cameraAnimationRef.current = null;
-          return;
-        }
-        animState.rafId = window.requestAnimationFrame(step);
-      };
-
-      animState.rafId = window.requestAnimationFrame(step);
+      startCameraRafAnimation({
+        animState: {
+          kind: "slide-cancel",
+          rafId: 0,
+        },
+        fromCamera: {
+          ...DEFAULT_CAMERA_TRANSFORM,
+          slideOffsetPx: fromOffsetPx,
+        },
+        targetCamera: DEFAULT_CAMERA_TRANSFORM,
+        durationMs,
+      });
     },
-    [applyLiveCamera, cancelCameraAnimation],
+    [applyLiveCamera, cancelCameraAnimation, startCameraRafAnimation],
   );
 
   const goNextPage = useCallback(() => {
@@ -3048,15 +3024,13 @@ export function ReaderPage({
         return;
       }
 
-      if (!g.ignoreUntilAllPointersUp) {
-        if (cameraAnimationRef.current?.kind === "slide-cancel") {
-          cancelCameraAnimation();
-        }
-        g.mode = "pending";
-        g.panOrigin = null;
-        g.pinchState = null;
-        g.slideSamples = [{ x: event.clientX, timeMs: performance.now() }];
+      if (cameraAnimationRef.current?.kind === "slide-cancel") {
+        cancelCameraAnimation();
       }
+      g.mode = "pending";
+      g.panOrigin = null;
+      g.pinchState = null;
+      g.slideSamples = [{ x: event.clientX, timeMs: performance.now() }];
     },
     [
       applyLiveCamera,

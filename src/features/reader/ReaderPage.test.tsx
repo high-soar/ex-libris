@@ -9251,9 +9251,15 @@ describe("ReaderPage", () => {
       getLatestHudProps().onNextPage(); // 0->1 アニメ開始
       getLatestHudProps().onNextPage(); // 即 1 確定 & 1->2 アニメ開始
     });
+    await act(async () => {
+      await flushMicrotasks();
+    });
     expect(getLatestHudProps().currentPageIndex).toBe(1);
     act(() => {
       getLatestHudProps().onNextPage(); // 即 2 確定、最終頁なので次ステップなし
+    });
+    await act(async () => {
+      await flushMicrotasks();
     });
     expect(getLatestHudProps().currentPageIndex).toBe(2);
 
@@ -9276,9 +9282,15 @@ describe("ReaderPage", () => {
       act(() => {
         getLatestHudProps().onPrevPage();
       });
+      await act(async () => {
+        await flushMicrotasks();
+      });
       expect(getLatestHudProps().currentPageIndex).toBe(1);
       act(() => {
         getLatestHudProps().onCommitSeek?.(0);
+      });
+      await act(async () => {
+        await flushMicrotasks();
       });
       expect(getLatestHudProps().currentPageIndex).toBe(0);
 
@@ -9800,6 +9812,230 @@ describe("ReaderPage", () => {
     });
     expect(mockSession2.api.closeArchive).toHaveBeenCalledTimes(1);
     unmount2();
+    vi.useRealTimers();
+  });
+
+  it("ジェスチャー競合・スロップ未達・ブロック中タイマー発火・サイズ0矩形・アンマウント時の全防御分岐を網羅すること (AC-RD-26, AC-RD-27, AC-RD-28, AC-RD-29)", async () => {
+    setWindowSize(375, 667);
+    const setCameraTransform = vi.fn();
+    const { unmount } = renderWithSession(
+      {},
+      () => createMockCoordinatorSession().handle,
+    );
+    act(() => {
+      getLatestCanvasProps().onRendererReady?.({
+        deletePageTexture: vi.fn(),
+        clearAllTextures: vi.fn(),
+        setCameraTransform,
+      });
+    });
+    await waitFor(() => {
+      expect(getLatestCanvasProps().slots).toHaveLength(1);
+    });
+
+    const surface = screen.getByTestId("reader-interaction-surface");
+    enableGestureFakeTimers();
+
+    // 1. rect.width=0 / height=0 の場合のフォールバック寸法計算 (Ctrl+Wheel)
+    mockSurfaceRect(surface, { left: 0, width: 0, top: 0, height: 0 });
+    act(() => {
+      surface.dispatchEvent(
+        new WheelEvent("wheel", {
+          bubbles: true,
+          cancelable: true,
+          ctrlKey: true,
+          deltaY: -120,
+          clientX: 187,
+          clientY: 333,
+        }),
+      );
+    });
+    expect(getLatestZoomPillProps().zoom).toBeGreaterThan(1);
+
+    mockSurfaceRect(surface, { left: 0, width: 375, top: 0, height: 667 });
+
+    // 2. 拡大中に ArrowLeft / HUD 次へ -> 即座に 1.0x へリセットしてからスライドページ送り
+    fireEvent.keyDown(window, { key: "ArrowLeft" });
+    await advanceSlideAnimation();
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(getLatestZoomPillProps().zoom).toBe(1);
+    expect(getLatestHudProps().currentPageIndex).toBe(1);
+
+    // 3. 等倍でのスロップ未達 move (<= 10px) -> 離指時にタップとして確定
+    dispatchPointer(surface, "pointerdown", {
+      pointerId: 1,
+      clientX: 187,
+      clientY: 300,
+    });
+    dispatchPointer(surface, "pointermove", {
+      pointerId: 1,
+      clientX: 192,
+      clientY: 302,
+    });
+    dispatchPointer(surface, "pointerup", {
+      pointerId: 1,
+      clientX: 192,
+      clientY: 302,
+    });
+    await advanceTapDelay();
+    expect(getLatestHudProps().isOpen).toBe(true);
+
+    // 4. スライド中 (slideOffsetPx !== 0) に2本目着地 -> slideOffsetPx=0 へリセットしピンチ移行
+    dispatchPointer(surface, "pointerdown", {
+      pointerId: 1,
+      clientX: 100,
+      clientY: 300,
+    });
+    dispatchPointer(surface, "pointermove", {
+      pointerId: 1,
+      clientX: 145,
+      clientY: 300,
+    });
+    expect(
+      (setCameraTransform.mock.calls.at(-1)?.[0] as { slideOffsetPx: number })
+        .slideOffsetPx,
+    ).not.toBe(0);
+    dispatchPointer(surface, "pointerdown", {
+      pointerId: 2,
+      clientX: 250,
+      clientY: 300,
+    });
+    expect(
+      (setCameraTransform.mock.calls.at(-1)?.[0] as { slideOffsetPx: number })
+        .slideOffsetPx,
+    ).toBe(0);
+    dispatchPointer(surface, "pointerup", {
+      pointerId: 1,
+      clientX: 145,
+      clientY: 300,
+    });
+    dispatchPointer(surface, "pointerup", {
+      pointerId: 2,
+      clientX: 250,
+      clientY: 300,
+    });
+
+    // 5. slide-cancel アニメ途中で 1 本指タッチ -> slide-cancel 即停止
+    dispatchPointer(surface, "pointerdown", {
+      pointerId: 1,
+      clientX: 100,
+      clientY: 300,
+    });
+    dispatchPointer(surface, "pointermove", {
+      pointerId: 1,
+      clientX: 180,
+      clientY: 300,
+    });
+    dispatchPointer(surface, "pointerup", {
+      pointerId: 1,
+      clientX: 180,
+      clientY: 300,
+    });
+    await advanceGestureTimers(16);
+    dispatchPointer(surface, "pointerdown", {
+      pointerId: 1,
+      clientX: 187,
+      clientY: 300,
+    });
+    dispatchPointer(surface, "pointerup", {
+      pointerId: 1,
+      clientX: 187,
+      clientY: 300,
+    });
+    await advanceTapDelay();
+
+    // 6. slide-commit アニメ途中で1本指スライドドラッグ開始 -> 先行コミット即時確定してから新スライドへ移行
+    act(() => {
+      getLatestHudProps().onNextPage(); // 1 -> 2 slide-commit 開始
+    });
+    await advanceGestureTimers(32);
+    dispatchPointer(surface, "pointerdown", {
+      pointerId: 1,
+      clientX: 200,
+      clientY: 300,
+    });
+    dispatchPointer(surface, "pointermove", {
+      pointerId: 1,
+      clientX: 185,
+      clientY: 300,
+    });
+    expect(getLatestHudProps().currentPageIndex).toBe(2);
+    dispatchPointer(surface, "pointerup", {
+      pointerId: 1,
+      clientX: 185,
+      clientY: 300,
+    });
+    await advanceSlideAnimation();
+    await act(async () => {
+      await flushMicrotasks();
+    });
+
+    // 7. ズーム中のスロップ未達 move (<= 6px) -> タップとして HUD トグルのみ
+    fireEvent.click(surface, { clientX: 187, clientY: 300 });
+    await advanceGestureTimers(60);
+    fireEvent.click(surface, { clientX: 187, clientY: 300 });
+    await advanceGestureTimers(200);
+    const hudBeforeSmallZoomTap = getLatestHudProps().isOpen;
+    dispatchPointer(surface, "pointerdown", {
+      pointerId: 1,
+      clientX: 187,
+      clientY: 300,
+    });
+    dispatchPointer(surface, "pointermove", {
+      pointerId: 1,
+      clientX: 189,
+      clientY: 301,
+    });
+    dispatchPointer(surface, "pointerup", {
+      pointerId: 1,
+      clientX: 189,
+      clientY: 301,
+    });
+    await advanceTapDelay();
+    expect(getLatestHudProps().isOpen).toBe(!hudBeforeSmallZoomTap);
+
+    // 8. 保留シングルタップ発火前にシートを開いた場合タイマー発火がブロックされ、シート表示中の pointerdown も無視される
+    fireEvent.click(surface, { clientX: 187, clientY: 300 });
+    act(() => {
+      getLatestHudProps().onOpenShaderSheet?.();
+    });
+    expect(getLatestHudProps().isOpen).toBe(false);
+    dispatchPointer(surface, "pointerdown", {
+      pointerId: 1,
+      clientX: 187,
+      clientY: 300,
+    });
+    await advanceTapDelay();
+    expect(getLatestHudProps().isOpen).toBe(false);
+    act(() => {
+      getLatestShaderSheetProps().onClose();
+    });
+
+    // 9. rAF アニメーションと保留タップタイマーが同時に生存した状態で unmount -> クリーンアップ実行
+    act(() => {
+      getLatestHudProps().onNextPage(); // slide-commit rAF 起動
+    });
+    fireEvent.click(surface, { clientX: 187, clientY: 300 }); // pendingTap タイマー起動
+    unmount();
+    vi.useRealTimers();
+
+    // 10. totalPages === 0 かつ !isOpening 時の中央下部タップは canNavigatePages()=false で安全に no-op
+    window.history.replaceState(null, "", "/read/local");
+    const { unmount: unmountZero } = renderWithSession({
+      initialSnapshot: {
+        totalPages: 0,
+        isOpening: false,
+      },
+    });
+    const surfaceZero = screen.getByTestId("reader-interaction-surface");
+    mockSurfaceRect(surfaceZero, { left: 0, width: 375, top: 0, height: 667 });
+    enableGestureFakeTimers();
+    fireEvent.click(surfaceZero, { clientX: 187, clientY: 560 });
+    await advanceTapDelay();
+    expect(getLatestHudProps().isTempSpreadActive).toBe(false);
+    unmountZero();
     vi.useRealTimers();
   });
 });
