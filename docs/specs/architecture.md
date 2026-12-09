@@ -80,6 +80,8 @@ related_tests:
   - src/features/bookshelf/bookshelfUiStateStore.test.ts
   - src/features/reader/localReaderSessionStore.test.ts
   - src/features/reader/spreadLayout.test.ts
+  - src/features/reader/readerGesture.test.ts
+  - src/features/reader/ReaderZoomResetPill.test.tsx
   - src/features/reader/ReaderHudOverlay.test.tsx
   - src/features/reader/ReaderShaderSheet.test.tsx
   - src/features/reader/ReaderPage.test.tsx
@@ -140,6 +142,7 @@ related_tests:
   - src/features/settings/SettingsPage.test.tsx
   - src/webgl/ReaderCanvas.test.tsx
   - src/webgl/WebGLRendererCore.test.ts
+  - src/webgl/cameraTransform.test.ts
   - src/webgl/l1PageCache.test.ts
   - src/webgl/shaderParams.test.ts
   - src/webgl/shaders.test.ts
@@ -157,6 +160,7 @@ related_tests:
   - test/it/library-kinetic-bookcase.spec.ts
   - test/it/library-virtual-shelf-warp.spec.ts
   - test/it/reader-layout-autocrop-preset.spec.ts
+  - test/it/reader-slide-zoom.spec.ts
 ---
 
 # ExLibris 4層＋マルチスレッドアーキテクチャと共通インターフェース契約

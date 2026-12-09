@@ -49,6 +49,8 @@ related_tests:
   - src/engine/io/GoogleDriveRangeReader.test.ts
   - src/engine/workers/CoordinatorCore.test.ts
   - src/features/reader/spreadLayout.test.ts
+  - src/features/reader/readerGesture.test.ts
+  - src/features/reader/ReaderZoomResetPill.test.tsx
   - src/features/reader/ReaderPage.test.tsx
   - src/features/reader/ReaderHudOverlay.test.tsx
   - src/features/reader/ReaderShaderSheet.test.tsx
@@ -78,6 +80,7 @@ related_tests:
   - test/it/library-virtual-shelf-warp.spec.ts
   - test/it/secret-wing-isolation.spec.ts
   - test/it/reader-layout-autocrop-preset.spec.ts
+  - test/it/reader-slide-zoom.spec.ts
 ---
 
 # WebGL2 ストリーミングリーダー画面仕様書（`SCR-03`: Reader）
