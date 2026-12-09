@@ -311,7 +311,10 @@ export function ReaderHudOverlay({
         data-testid="reader-hud-top"
         onClick={stopEventPropagation}
         onPointerDown={stopEventPropagation}
+        onPointerMove={stopEventPropagation}
         onPointerUp={stopEventPropagation}
+        onPointerCancel={stopEventPropagation}
+        onWheel={stopEventPropagation}
         style={{ paddingTop: "calc(0.75rem + env(safe-area-inset-top, 0px))" }}
         className="absolute inset-x-0 top-0 z-20 flex items-center gap-2 border-b border-slate-800/80 bg-slate-950/90 px-4 py-3 text-slate-100 backdrop-blur-sm sm:gap-3"
       >
@@ -357,7 +360,10 @@ export function ReaderHudOverlay({
         data-testid="reader-hud-bottom"
         onClick={stopEventPropagation}
         onPointerDown={stopEventPropagation}
+        onPointerMove={stopEventPropagation}
         onPointerUp={stopEventPropagation}
+        onPointerCancel={stopEventPropagation}
+        onWheel={stopEventPropagation}
         style={{
           paddingBottom: "calc(0.75rem + env(safe-area-inset-bottom, 0px))",
         }}
