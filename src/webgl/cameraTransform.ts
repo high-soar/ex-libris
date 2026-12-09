@@ -39,10 +39,33 @@ function isPositiveFinite(value: number): boolean {
   return Number.isFinite(value) && value > 0;
 }
 
+function clampZoom(zoom: number | undefined): number {
+  if (zoom === undefined || !Number.isFinite(zoom)) {
+    return MIN_ZOOM;
+  }
+  return Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, zoom));
+}
+
 function safeFinite(value: number | undefined): number {
   return value !== undefined && Number.isFinite(value)
     ? normalizeZero(value)
     : 0;
+}
+
+function clampPanAxisPx(
+  rawPanPx: number,
+  axisSign: 1 | -1,
+  zoom: number,
+  boundsMinNdc: number,
+  boundsMaxNdc: number,
+  viewportPx: number,
+): number {
+  const safePan = Number.isFinite(rawPanPx) ? rawPanPx : 0;
+  const minPanNdc = Math.min(0, 1 - boundsMaxNdc * zoom);
+  const maxPanNdc = Math.max(0, -1 - boundsMinNdc * zoom);
+  const rawNdc = ((safePan * 2) / viewportPx) * axisSign;
+  const clampedNdc = Math.min(maxPanNdc, Math.max(minPanNdc, rawNdc));
+  return normalizeZero(((clampedNdc * viewportPx) / 2) * axisSign);
 }
 
 export function normalizeCameraTransform(
@@ -51,10 +74,7 @@ export function normalizeCameraTransform(
   if (raw === undefined || raw === null) {
     return { ...DEFAULT_CAMERA_TRANSFORM };
   }
-  const zoom =
-    raw.zoom !== undefined && Number.isFinite(raw.zoom)
-      ? Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, raw.zoom))
-      : MIN_ZOOM;
+  const zoom = clampZoom(raw.zoom);
   if (zoom <= MIN_ZOOM) {
     return {
       zoom: MIN_ZOOM,
@@ -122,26 +142,23 @@ export function clampPanToContentBounds(
     return { panX: 0, panY: 0 };
   }
 
-  const safePanX = Number.isFinite(panX) ? panX : 0;
-  const safePanY = Number.isFinite(panY) ? panY : 0;
-
-  const scaledXMin = contentBounds.xMin * zoom;
-  const scaledXMax = contentBounds.xMax * zoom;
-  const minPanNdcX = Math.min(0, 1 - scaledXMax);
-  const maxPanNdcX = Math.max(0, -1 - scaledXMin);
-  const rawNdcX = (safePanX * 2) / viewportWidth;
-  const clampedNdcX = Math.min(maxPanNdcX, Math.max(minPanNdcX, rawNdcX));
-
-  const scaledYMin = contentBounds.yMin * zoom;
-  const scaledYMax = contentBounds.yMax * zoom;
-  const minPanNdcY = Math.min(0, 1 - scaledYMax);
-  const maxPanNdcY = Math.max(0, -1 - scaledYMin);
-  const rawNdcY = (-safePanY * 2) / viewportHeight;
-  const clampedNdcY = Math.min(maxPanNdcY, Math.max(minPanNdcY, rawNdcY));
-
   return {
-    panX: normalizeZero((clampedNdcX * viewportWidth) / 2),
-    panY: normalizeZero((-clampedNdcY * viewportHeight) / 2),
+    panX: clampPanAxisPx(
+      panX,
+      1,
+      zoom,
+      contentBounds.xMin,
+      contentBounds.xMax,
+      viewportWidth,
+    ),
+    panY: clampPanAxisPx(
+      panY,
+      -1,
+      zoom,
+      contentBounds.yMin,
+      contentBounds.yMax,
+      viewportHeight,
+    ),
   };
 }
 
@@ -160,9 +177,7 @@ export function computeZoomAroundFocalPoint(
     targetFocalY,
   } = params;
 
-  const clampedZoom = Number.isFinite(nextZoom)
-    ? Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, nextZoom))
-    : MIN_ZOOM;
+  const clampedZoom = clampZoom(nextZoom);
   if (clampedZoom <= MIN_ZOOM) {
     return { ...DEFAULT_CAMERA_TRANSFORM };
   }
@@ -267,8 +282,5 @@ export function isRectVisibleInNdc(rect: {
 }
 
 export function formatZoomLabel(zoom: number): string {
-  const clamped = Number.isFinite(zoom)
-    ? Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, zoom))
-    : MIN_ZOOM;
-  return `${clamped.toFixed(1)}×`;
+  return `${clampZoom(zoom).toFixed(1)}×`;
 }

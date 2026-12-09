@@ -40,6 +40,9 @@ describe("cameraTransform", () => {
     it("未指定・null・非有限値をデフォルトまたは有限範囲に正規化し、等倍時はpanを0・拡大時はslideOffsetPxを0にする相互排他不変条件を満たすこと (AC-GL-11)", () => {
       expect(normalizeCameraTransform()).toEqual(DEFAULT_CAMERA_TRANSFORM);
       expect(normalizeCameraTransform(null)).toEqual(DEFAULT_CAMERA_TRANSFORM);
+      expect(normalizeCameraTransform({ panX: 25 })).toEqual(
+        DEFAULT_CAMERA_TRANSFORM,
+      );
 
       // 等倍以下クランプ & panX/panY 強制ゼロ化 & -0 正規化
       const atMin = normalizeCameraTransform({

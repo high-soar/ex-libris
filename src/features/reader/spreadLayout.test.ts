@@ -1600,6 +1600,42 @@ describe("spreadLayout", () => {
           { pageIndex: 2, position: "center", cropHalf: "left" },
         ],
       });
+
+      // 横長全幅一時見開き [2] -> next は [3] (自動単頁解除), prev は [1] (2/2)
+      const fullWidthTempSpread = computeAdjacentViewportSlots({
+        currentPageIndex: 2,
+        totalPages: 6,
+        effectiveSpreadMode: "single",
+        readingDirection: "rtl",
+        spreadPageOffset: 0,
+        knownDimensions: dims,
+        splitSpreadPages: true,
+        isTempSpreadActive: true,
+      });
+      expect(fullWidthTempSpread.nextSlots).toEqual([
+        { pageIndex: 3, position: "center" },
+      ]);
+      expect(fullWidthTempSpread.prevSlots).toEqual([
+        { pageIndex: 1, position: "center", cropHalf: "left" },
+      ]);
+
+      // 前頁(0)の寸法未知時は pendingSplitHalfLanding 経由で安全に単一通常スロットを返すこと
+      const unknownPrevDims = new Map<number, PageDimensions>([
+        [1, { width: 1600, height: 1000 }],
+      ]);
+      const unknownPrev = computeAdjacentViewportSlots({
+        currentPageIndex: 1,
+        totalPages: 6,
+        effectiveSpreadMode: "single",
+        readingDirection: "rtl",
+        spreadPageOffset: 0,
+        knownDimensions: unknownPrevDims,
+        splitSpreadPages: true,
+        splitHalfStep: 0,
+      });
+      expect(unknownPrev.prevSlots).toEqual([
+        { pageIndex: 0, position: "center" },
+      ]);
     });
   });
 });

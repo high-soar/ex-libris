@@ -1995,6 +1995,26 @@ describe("WebGLRendererCore", () => {
     );
     expect(leftOnlyBounds!.xMin).toBeCloseTo(-8 / 9, 5);
     expect(leftOnlyBounds!.xMax).toBe(0);
+
+    // 半裁 + autoCrop ON の有効アスペクト比反映 (2000x1000 -> left half 1000x1000 -> leftHalfOuter 0.1/0.1/0/0 -> 800x1000 in 1000x1000 -> [-0.8, 0.8])
+    const autoCropSplitBounds = computeSlotsContentBounds(
+      [
+        {
+          slot: { pageIndex: 3, position: "center", cropHalf: "left" },
+          frame: createReadyFrame(3, createFakeBitmap(2000, 1000), 1, {
+            outer: { left: 0, right: 0, top: 0, bottom: 0 },
+            darkOnly: { left: 0, right: 0, top: 0, bottom: 0 },
+            leftHalfOuter: { left: 0.1, right: 0.1, top: 0, bottom: 0 },
+          }),
+        },
+      ],
+      1000,
+      1000,
+      true,
+    );
+    expect(autoCropSplitBounds).not.toBeNull();
+    expect(autoCropSplitBounds!.xMin).toBeCloseTo(-0.8, 5);
+    expect(autoCropSplitBounds!.xMax).toBeCloseTo(0.8, 5);
   });
 
   it("setCameraTransform/getCameraTransformとresizeのCSS寸法保持が正規化・変化判定・contextlost跨ぎ保持を満たすこと (AC-GL-05, AC-GL-11)", () => {
@@ -2311,7 +2331,39 @@ describe("WebGLRendererCore", () => {
       }),
     ).toEqual([]);
 
-    // 8. current が画面外カリングされた場合も戻り値には含まれない
+    // 8. zoom > 1 時は隣接スロットが渡されても描画されないこと & 空配列隣接スロットの安全処理
+    renderer.setCameraTransform({
+      zoom: 2,
+      panX: 0,
+      panY: 0,
+      slideOffsetPx: 0,
+    });
+    mocks.drawArrays.mockClear();
+    expect(
+      renderer.renderScene({
+        currentSlots: [currentSlotFrame],
+        leftNeighborSlots: [leftSlotFrame],
+        rightNeighborSlots: [rightSlotFrame],
+      }),
+    ).toEqual([{ pageIndex: 0, position: "center" }]);
+    expect(mocks.drawArrays).toHaveBeenCalledTimes(1);
+
+    renderer.setCameraTransform({
+      zoom: 1,
+      panX: 0,
+      panY: 0,
+      slideOffsetPx: 100,
+    });
+    mocks.drawArrays.mockClear();
+    expect(
+      renderer.renderScene({
+        currentSlots: [currentSlotFrame],
+        leftNeighborSlots: [],
+      }),
+    ).toEqual([{ pageIndex: 0, position: "center" }]);
+    expect(mocks.drawArrays).toHaveBeenCalledTimes(1);
+
+    // 9. current が画面外カリングされた場合も戻り値には含まれない
     renderer.setCameraTransform({
       zoom: 1,
       panX: 0,

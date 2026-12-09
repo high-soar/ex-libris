@@ -619,6 +619,33 @@ function resolveSlotDrawJobs(
   ];
 }
 
+interface SceneDrawJob extends SlotDrawJob {
+  readonly viewOffsetPx: number;
+  readonly isCurrent: boolean;
+}
+
+function appendSceneJobs(
+  target: SceneDrawJob[],
+  slots: readonly RenderSlotFrame[] | undefined,
+  refCssWidth: number,
+  refCssHeight: number,
+  autoCrop: boolean,
+  viewOffsetPx: number,
+  isCurrent: boolean,
+): void {
+  if (slots === undefined || slots.length === 0) {
+    return;
+  }
+  for (const job of resolveSlotDrawJobs(
+    slots,
+    refCssWidth,
+    refCssHeight,
+    autoCrop,
+  )) {
+    target.push({ ...job, viewOffsetPx, isCurrent });
+  }
+}
+
 export function computeSlotsContentBounds(
   slots: readonly RenderSlotFrame[],
   viewportWidth: number,
@@ -801,24 +828,16 @@ export class WebGLRendererCore {
     const refCssWidth = this.cssWidth > 0 ? this.cssWidth : vpWidth;
     const refCssHeight = this.cssHeight > 0 ? this.cssHeight : vpHeight;
 
-    const sceneJobs: Array<
-      SlotDrawJob & {
-        readonly viewOffsetPx: number;
-        readonly isCurrent: boolean;
-      }
-    > = [];
-
-    if (scene.currentSlots.length > 0) {
-      const currentJobs = resolveSlotDrawJobs(
-        scene.currentSlots,
-        refCssWidth,
-        refCssHeight,
-        this.autoCrop,
-      );
-      for (const job of currentJobs) {
-        sceneJobs.push({ ...job, viewOffsetPx: 0, isCurrent: true });
-      }
-    }
+    const sceneJobs: SceneDrawJob[] = [];
+    appendSceneJobs(
+      sceneJobs,
+      scene.currentSlots,
+      refCssWidth,
+      refCssHeight,
+      this.autoCrop,
+      0,
+      true,
+    );
 
     if (
       this.cameraTransform.zoom === MIN_ZOOM &&
@@ -826,25 +845,15 @@ export class WebGLRendererCore {
     ) {
       const stridePx = computeFilmstripStridePx(refCssWidth);
       const isSlidingRight = this.cameraTransform.slideOffsetPx > 0;
-      const neighborSlots = isSlidingRight
-        ? scene.leftNeighborSlots
-        : scene.rightNeighborSlots;
-      if (neighborSlots !== undefined && neighborSlots.length > 0) {
-        const neighborOffsetPx = isSlidingRight ? -stridePx : stridePx;
-        const neighborJobs = resolveSlotDrawJobs(
-          neighborSlots,
-          refCssWidth,
-          refCssHeight,
-          this.autoCrop,
-        );
-        for (const job of neighborJobs) {
-          sceneJobs.push({
-            ...job,
-            viewOffsetPx: neighborOffsetPx,
-            isCurrent: false,
-          });
-        }
-      }
+      appendSceneJobs(
+        sceneJobs,
+        isSlidingRight ? scene.leftNeighborSlots : scene.rightNeighborSlots,
+        refCssWidth,
+        refCssHeight,
+        this.autoCrop,
+        isSlidingRight ? -stridePx : stridePx,
+        false,
+      );
     }
 
     if (sceneJobs.length === 0) {

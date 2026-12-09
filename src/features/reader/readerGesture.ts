@@ -72,10 +72,6 @@ function isPositiveFinite(value: number): boolean {
   return Number.isFinite(value) && value > 0;
 }
 
-function normalizeZero(value: number): number {
-  return value === 0 ? 0 : value;
-}
-
 export function easeOutCubic(t: number): number {
   if (!Number.isFinite(t) || t <= 0) {
     return 0;
@@ -103,7 +99,7 @@ export function computeRubberBandOffsetPx(
   const damped =
     (maxOffset * absDelta * RUBBER_BAND_RESISTANCE) /
     (maxOffset + absDelta * RUBBER_BAND_RESISTANCE);
-  return normalizeZero(rawDeltaPx > 0 ? damped : -damped);
+  return rawDeltaPx > 0 ? damped : -damped;
 }
 
 export function getSlideSignForNavigation(
@@ -154,7 +150,7 @@ export function computeDragSlideOffsetPx(
     return computeRubberBandOffsetPx(rawDeltaX, viewportWidth);
   }
   const stridePx = computeFilmstripStridePx(viewportWidth);
-  return normalizeZero(Math.max(-stridePx, Math.min(stridePx, rawDeltaX)));
+  return Math.max(-stridePx, Math.min(stridePx, rawDeltaX));
 }
 
 export function evaluateSlideRelease(

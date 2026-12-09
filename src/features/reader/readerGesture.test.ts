@@ -323,6 +323,23 @@ describe("readerGesture", () => {
           baseDurationMs: 0,
         }),
       ).toBe(0);
+      expect(
+        computeRemainingSlideDurationMs({
+          fromOffsetPx: -50,
+          toOffsetPx: 408,
+          viewportWidth: 400,
+          prefersReducedMotion: false,
+          baseDurationMs: -10,
+        }),
+      ).toBe(0);
+      expect(
+        computeRemainingSlideDurationMs({
+          fromOffsetPx: -50,
+          toOffsetPx: 408,
+          viewportWidth: 400,
+          prefersReducedMotion: false,
+        }),
+      ).toBe(190);
     });
   });
 
