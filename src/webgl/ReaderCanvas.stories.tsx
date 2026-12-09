@@ -202,16 +202,12 @@ function StorySlotsCanvas({
     <ReaderCanvas
       {...canvasProps}
       slots={resolvedSlots}
-      leftNeighborSlots={
-        leftNeighborSpecs !== undefined
-          ? (leftResolved ?? undefined)
-          : undefined
-      }
-      rightNeighborSlots={
-        rightNeighborSpecs !== undefined
-          ? (rightResolved ?? undefined)
-          : undefined
-      }
+      {...(leftNeighborSpecs !== undefined && leftResolved !== null
+        ? { leftNeighborSlots: leftResolved }
+        : {})}
+      {...(rightNeighborSpecs !== undefined && rightResolved !== null
+        ? { rightNeighborSlots: rightResolved }
+        : {})}
     />
   );
 }

@@ -83,6 +83,22 @@ function flushMicrotasks(): Promise<void> {
   });
 }
 
+function mockCanvasBoundingRect(width: number, height: number) {
+  return vi
+    .spyOn(HTMLCanvasElement.prototype, "getBoundingClientRect")
+    .mockReturnValue({
+      width,
+      height,
+      top: 0,
+      left: 0,
+      bottom: height,
+      right: width,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    });
+}
+
 interface MockCanvasGLOptions {
   failCompile?: boolean;
   throwNonErrorOnCreateShader?: boolean;
@@ -348,19 +364,7 @@ describe("ReaderCanvas", () => {
     );
     unmountShader();
 
-    const zoomRectSpy = vi
-      .spyOn(HTMLCanvasElement.prototype, "getBoundingClientRect")
-      .mockReturnValue({
-        width: 1280,
-        height: 800,
-        top: 0,
-        left: 0,
-        bottom: 800,
-        right: 1280,
-        x: 0,
-        y: 0,
-        toJSON: () => ({}),
-      });
+    const zoomRectSpy = mockCanvasBoundingRect(1280, 800);
     const { gl: glZoomed, mocks: mocksZoomed } = createMockWebGL2Context();
     const { unmount: unmountZoomed } = render(
       <Zoomed2x getWebGL2Context={() => glZoomed} />,
@@ -378,19 +382,7 @@ describe("ReaderCanvas", () => {
     unmountZoomed();
     zoomRectSpy.mockRestore();
 
-    const rectSpy = vi
-      .spyOn(HTMLCanvasElement.prototype, "getBoundingClientRect")
-      .mockReturnValue({
-        width: 375,
-        height: 667,
-        top: 0,
-        left: 0,
-        bottom: 667,
-        right: 375,
-        x: 0,
-        y: 0,
-        toJSON: () => ({}),
-      });
+    const rectSpy = mockCanvasBoundingRect(375, 667);
     const { gl: glFilmstrip, mocks: mocksFilmstrip } =
       createMockWebGL2Context();
     const { unmount: unmountFilmstrip } = render(
@@ -1429,20 +1421,7 @@ describe("ReaderCanvas", () => {
   });
 
   it("handle.setCameraTransformでReact再レンダーゼロの60fps命令的カメラ更新・DOM属性即時同期・renderScene再描画・アンマウント後安全呼び出しを行えること (AC-GL-11)", () => {
-    vi.spyOn(
-      HTMLCanvasElement.prototype,
-      "getBoundingClientRect",
-    ).mockReturnValue({
-      width: 400,
-      height: 600,
-      top: 0,
-      left: 0,
-      bottom: 600,
-      right: 400,
-      x: 0,
-      y: 0,
-      toJSON: () => ({}),
-    });
+    mockCanvasBoundingRect(400, 600);
 
     const renderSceneSpy = vi.spyOn(
       WebGLRendererCoreModule.WebGLRendererCore.prototype,
@@ -1582,20 +1561,7 @@ describe("ReaderCanvas", () => {
   });
 
   it("liveCameraRefとprevCameraPropRefによりslots・隣接スロット更新時のカメラ巻き戻りを防ぎつつcameraTransform Prop変更時のみ追従すること (AC-GL-11)", () => {
-    vi.spyOn(
-      HTMLCanvasElement.prototype,
-      "getBoundingClientRect",
-    ).mockReturnValue({
-      width: 400,
-      height: 600,
-      top: 0,
-      left: 0,
-      bottom: 600,
-      right: 400,
-      x: 0,
-      y: 0,
-      toJSON: () => ({}),
-    });
+    mockCanvasBoundingRect(400, 600);
 
     const renderSceneSpy = vi.spyOn(
       WebGLRendererCoreModule.WebGLRendererCore.prototype,
@@ -1773,20 +1739,7 @@ describe("ReaderCanvas", () => {
   });
 
   it("webglcontextlost中のcameraTransform・setCameraTransform同期とwebglcontextrestored自動再描画復帰およびgl=null時カメラ属性同期を行うこと (AC-GL-05, AC-GL-11)", () => {
-    vi.spyOn(
-      HTMLCanvasElement.prototype,
-      "getBoundingClientRect",
-    ).mockReturnValue({
-      width: 400,
-      height: 600,
-      top: 0,
-      left: 0,
-      bottom: 600,
-      right: 400,
-      x: 0,
-      y: 0,
-      toJSON: () => ({}),
-    });
+    mockCanvasBoundingRect(400, 600);
 
     const setCameraSpy = vi.spyOn(
       WebGLRendererCoreModule.WebGLRendererCore.prototype,

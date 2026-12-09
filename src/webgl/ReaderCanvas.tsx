@@ -96,19 +96,14 @@ function syncCanvasCameraAttributes(
   camera: ReaderCameraTransform,
 ): void {
   const normalized = normalizeCameraTransform(camera);
+  const roundedSlideOffsetPx = Math.round(normalized.slideOffsetPx);
   canvas.setAttribute("data-zoom", normalized.zoom.toFixed(2));
   canvas.setAttribute("data-pan-x", String(Math.round(normalized.panX)));
   canvas.setAttribute("data-pan-y", String(Math.round(normalized.panY)));
-  canvas.setAttribute(
-    "data-slide-offset-px",
-    String(Math.round(normalized.slideOffsetPx)),
-  );
+  canvas.setAttribute("data-slide-offset-px", String(roundedSlideOffsetPx));
   canvas.setAttribute(
     "data-filmstrip-active",
-    String(
-      normalized.zoom === MIN_ZOOM &&
-        Math.round(normalized.slideOffsetPx) !== 0,
-    ),
+    String(normalized.zoom === MIN_ZOOM && roundedSlideOffsetPx !== 0),
   );
 }
 
