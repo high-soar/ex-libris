@@ -348,6 +348,19 @@ describe("ReaderCanvas", () => {
     );
     unmountShader();
 
+    const zoomRectSpy = vi
+      .spyOn(HTMLCanvasElement.prototype, "getBoundingClientRect")
+      .mockReturnValue({
+        width: 1280,
+        height: 800,
+        top: 0,
+        left: 0,
+        bottom: 800,
+        right: 1280,
+        x: 0,
+        y: 0,
+        toJSON: () => ({}),
+      });
     const { gl: glZoomed, mocks: mocksZoomed } = createMockWebGL2Context();
     const { unmount: unmountZoomed } = render(
       <Zoomed2x getWebGL2Context={() => glZoomed} />,
@@ -363,6 +376,7 @@ describe("ReaderCanvas", () => {
     expect(zoomedCanvas).toHaveAttribute("data-rendered-slots", "center:0");
     expect(mocksZoomed.drawArrays).toHaveBeenCalledTimes(1);
     unmountZoomed();
+    zoomRectSpy.mockRestore();
 
     const rectSpy = vi
       .spyOn(HTMLCanvasElement.prototype, "getBoundingClientRect")
@@ -1510,6 +1524,7 @@ describe("ReaderCanvas", () => {
     expect(canvas).toHaveAttribute("data-filmstrip-active", "false");
 
     // フィルムストリップ等倍スライド時も React 再レンダーゼロで現在頁＋左隣接スロットを並列描画する
+    // （初出現の左隣接スロットのみ初回アップロードされ、以降の 60fps スライドフレームでは texImage2D 0 回）
     mocks.drawArrays.mockClear();
     handleRef.current?.setCameraTransform({
       zoom: 1,
@@ -1519,7 +1534,7 @@ describe("ReaderCanvas", () => {
     });
 
     expect(onProfilerRender).not.toHaveBeenCalled();
-    expect(mocks.texImage2D).not.toHaveBeenCalled();
+    expect(mocks.texImage2D).toHaveBeenCalledTimes(1);
     expect(mocks.drawArrays).toHaveBeenCalledTimes(2);
     expect(canvas).toHaveAttribute("data-zoom", "1.00");
     expect(canvas).toHaveAttribute("data-pan-x", "0");
@@ -1527,6 +1542,20 @@ describe("ReaderCanvas", () => {
     expect(canvas).toHaveAttribute("data-slide-offset-px", "140");
     expect(canvas).toHaveAttribute("data-filmstrip-active", "true");
     expect(canvas).toHaveAttribute("data-rendered-slots", "center:0");
+
+    mocks.texImage2D.mockClear();
+    mocks.drawArrays.mockClear();
+    handleRef.current?.setCameraTransform({
+      zoom: 1,
+      panX: 0,
+      panY: 0,
+      slideOffsetPx: 180,
+    });
+    expect(onProfilerRender).not.toHaveBeenCalled();
+    expect(mocks.texImage2D).not.toHaveBeenCalled();
+    expect(mocks.drawArrays).toHaveBeenCalledTimes(2);
+    expect(canvas).toHaveAttribute("data-slide-offset-px", "180");
+    expect(canvas).toHaveAttribute("data-filmstrip-active", "true");
 
     // 四捨五入で 0px となる微小スライド時は data-filmstrip-active="false"
     handleRef.current?.setCameraTransform({
