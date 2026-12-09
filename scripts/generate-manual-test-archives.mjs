@@ -742,6 +742,598 @@ export function buildHo08ShaderSeekTestArchive() {
   return buildDeterministicStoreZip(entries);
 }
 
+/**
+ * @param {Uint8Array} raw
+ * @param {number} width
+ * @param {number} height
+ * @param {number} x0
+ * @param {number} y0
+ * @param {number} x1
+ * @param {number} y1
+ * @param {number} frameWidth
+ * @param {readonly [number, number, number, number]} frameRgba
+ * @param {readonly [number, number, number, number]} interiorRgba
+ * @param {number} dotCount
+ */
+function drawContentPanelWithDots(
+  raw,
+  width,
+  height,
+  x0,
+  y0,
+  x1,
+  y1,
+  frameWidth,
+  frameRgba,
+  interiorRgba,
+  dotCount,
+) {
+  fillRgbaRect(raw, width, height, x0, y0, x1, y1, frameRgba);
+  const ix0 = x0 + frameWidth;
+  const iy0 = y0 + frameWidth;
+  const ix1 = x1 - frameWidth;
+  const iy1 = y1 - frameWidth;
+  fillRgbaRect(raw, width, height, ix0, iy0, ix1, iy1, interiorRgba);
+
+  const innerW = ix1 - ix0;
+  const innerH = iy1 - iy0;
+  const panelMargin = Math.max(16, Math.round(innerW * 0.08));
+  const topBoxH = Math.round(innerH * 0.36);
+  const botBoxY = iy0 + panelMargin + topBoxH + panelMargin;
+  const botBoxH = Math.max(40, iy1 - panelMargin - botBoxY);
+
+  // 上段コマ枠
+  fillRgbaRect(
+    raw,
+    width,
+    height,
+    ix0 + panelMargin,
+    iy0 + panelMargin,
+    ix1 - panelMargin,
+    iy0 + panelMargin + topBoxH,
+    [255, 255, 255, 255],
+  );
+  fillRgbaRect(
+    raw,
+    width,
+    height,
+    ix0 + panelMargin,
+    iy0 + panelMargin,
+    ix1 - panelMargin,
+    iy0 + panelMargin + 6,
+    frameRgba,
+  );
+  fillRgbaRect(
+    raw,
+    width,
+    height,
+    ix0 + panelMargin,
+    iy0 + panelMargin + topBoxH - 6,
+    ix1 - panelMargin,
+    iy0 + panelMargin + topBoxH,
+    frameRgba,
+  );
+  fillRgbaRect(
+    raw,
+    width,
+    height,
+    ix0 + panelMargin,
+    iy0 + panelMargin,
+    ix0 + panelMargin + 6,
+    iy0 + panelMargin + topBoxH,
+    frameRgba,
+  );
+  fillRgbaRect(
+    raw,
+    width,
+    height,
+    ix1 - panelMargin - 6,
+    iy0 + panelMargin,
+    ix1 - panelMargin,
+    iy0 + panelMargin + topBoxH,
+    frameRgba,
+  );
+
+  // 下段コマ枠
+  fillRgbaRect(
+    raw,
+    width,
+    height,
+    ix0 + panelMargin,
+    botBoxY,
+    ix1 - panelMargin,
+    botBoxY + botBoxH,
+    [255, 255, 255, 255],
+  );
+  fillRgbaRect(
+    raw,
+    width,
+    height,
+    ix0 + panelMargin,
+    botBoxY,
+    ix1 - panelMargin,
+    botBoxY + 6,
+    frameRgba,
+  );
+  fillRgbaRect(
+    raw,
+    width,
+    height,
+    ix0 + panelMargin,
+    botBoxY + botBoxH - 6,
+    ix1 - panelMargin,
+    botBoxY + botBoxH,
+    frameRgba,
+  );
+  fillRgbaRect(
+    raw,
+    width,
+    height,
+    ix0 + panelMargin,
+    botBoxY,
+    ix0 + panelMargin + 6,
+    botBoxY + botBoxH,
+    frameRgba,
+  );
+  fillRgbaRect(
+    raw,
+    width,
+    height,
+    ix1 - panelMargin - 6,
+    botBoxY,
+    ix1 - panelMargin,
+    botBoxY + botBoxH,
+    frameRgba,
+  );
+
+  // 識別用ページ番号ドット（上段コマ中央）
+  const dotSize = Math.min(28, Math.max(16, Math.round(innerW * 0.055)));
+  const dotGap = Math.max(10, Math.round(dotSize * 0.5));
+  const totalDotsW = dotCount * dotSize + (dotCount - 1) * dotGap;
+  const startDotX = Math.round((ix0 + ix1 - totalDotsW) / 2);
+  const dotY = Math.round(iy0 + panelMargin + (topBoxH - dotSize) / 2);
+  for (let i = 0; i < dotCount; i += 1) {
+    const dx = startDotX + i * (dotSize + dotGap);
+    fillRgbaRect(
+      raw,
+      width,
+      height,
+      dx,
+      dotY,
+      dx + dotSize,
+      dotY + dotSize,
+      frameRgba,
+    );
+  }
+}
+
+/**
+ * 単ページ（複数マージン構成対応）PNG を決定論的に生成する
+ * @param {{
+ *   width: number;
+ *   height: number;
+ *   darkLeft: number;
+ *   darkRight: number;
+ *   darkTop: number;
+ *   darkBottom: number;
+ *   whiteLeft: number;
+ *   whiteRight: number;
+ *   whiteTop: number;
+ *   whiteBottom: number;
+ *   frameRgba: readonly [number, number, number, number];
+ *   interiorRgba: readonly [number, number, number, number];
+ *   dotCount: number;
+ *   onPaintExtras?: (raw: Uint8Array, width: number, height: number, content: { x0: number; y0: number; x1: number; y1: number }) => void;
+ * }} opts
+ */
+function createHo28SinglePagePng(opts) {
+  const { width, height } = opts;
+  const darkRgba = /** @type {const} */ ([12, 12, 14, 255]);
+  const whiteRgba = /** @type {const} */ ([252, 252, 252, 255]);
+  const raw = createBlankRgbaRaw(width, height);
+  fillRgbaRect(raw, width, height, 0, 0, width, height, whiteRgba);
+
+  if (opts.darkLeft > 0) {
+    fillRgbaRect(raw, width, height, 0, 0, opts.darkLeft, height, darkRgba);
+  }
+  if (opts.darkRight > 0) {
+    fillRgbaRect(
+      raw,
+      width,
+      height,
+      width - opts.darkRight,
+      0,
+      width,
+      height,
+      darkRgba,
+    );
+  }
+  if (opts.darkTop > 0) {
+    fillRgbaRect(raw, width, height, 0, 0, width, opts.darkTop, darkRgba);
+  }
+  if (opts.darkBottom > 0) {
+    fillRgbaRect(
+      raw,
+      width,
+      height,
+      0,
+      height - opts.darkBottom,
+      width,
+      height,
+      darkRgba,
+    );
+  }
+
+  const content = {
+    x0: opts.darkLeft + opts.whiteLeft,
+    y0: opts.darkTop + opts.whiteTop,
+    x1: width - opts.darkRight - opts.whiteRight,
+    y1: height - opts.darkBottom - opts.whiteBottom,
+  };
+  drawContentPanelWithDots(
+    raw,
+    width,
+    height,
+    content.x0,
+    content.y0,
+    content.x1,
+    content.y1,
+    16,
+    opts.frameRgba,
+    opts.interiorRgba,
+    opts.dotCount,
+  );
+  if (opts.onPaintExtras !== undefined) {
+    opts.onPaintExtras(raw, width, height, content);
+  }
+  return encodeRgbaRawToPng(width, height, raw);
+}
+
+/**
+ * 横長見開き半裁用 PNG（1024x768 等、左右各半面に独立余白）を決定論的に生成する
+ * @param {{
+ *   width: number;
+ *   height: number;
+ *   left: {
+ *     darkX: number;
+ *     whiteX: number;
+ *     darkY: number;
+ *     whiteY: number;
+ *     frameRgba: readonly [number, number, number, number];
+ *     interiorRgba: readonly [number, number, number, number];
+ *     dotCount: number;
+ *   };
+ *   right: {
+ *     darkX: number;
+ *     whiteX: number;
+ *     darkY: number;
+ *     whiteY: number;
+ *     frameRgba: readonly [number, number, number, number];
+ *     interiorRgba: readonly [number, number, number, number];
+ *     dotCount: number;
+ *   };
+ * }} opts
+ */
+function createHo28SplitSpreadPng(opts) {
+  const { width, height, left, right } = opts;
+  const midX = Math.floor(width / 2);
+  const darkRgba = /** @type {const} */ ([12, 12, 14, 255]);
+  const whiteRgba = /** @type {const} */ ([252, 252, 252, 255]);
+  const raw = createBlankRgbaRaw(width, height);
+  fillRgbaRect(raw, width, height, 0, 0, width, height, whiteRgba);
+
+  const paintHalf = (halfX0, halfX1, spec) => {
+    if (spec.darkX > 0) {
+      fillRgbaRect(
+        raw,
+        width,
+        height,
+        halfX0,
+        0,
+        halfX0 + spec.darkX,
+        height,
+        darkRgba,
+      );
+      fillRgbaRect(
+        raw,
+        width,
+        height,
+        halfX1 - spec.darkX,
+        0,
+        halfX1,
+        height,
+        darkRgba,
+      );
+    }
+    if (spec.darkY > 0) {
+      fillRgbaRect(raw, width, height, halfX0, 0, halfX1, spec.darkY, darkRgba);
+      fillRgbaRect(
+        raw,
+        width,
+        height,
+        halfX0,
+        height - spec.darkY,
+        halfX1,
+        height,
+        darkRgba,
+      );
+    }
+    drawContentPanelWithDots(
+      raw,
+      width,
+      height,
+      halfX0 + spec.darkX + spec.whiteX,
+      spec.darkY + spec.whiteY,
+      halfX1 - spec.darkX - spec.whiteX,
+      height - spec.darkY - spec.whiteY,
+      16,
+      spec.frameRgba,
+      spec.interiorRgba,
+      spec.dotCount,
+    );
+  };
+
+  paintHalf(0, midX, left);
+  paintHalf(midX, width, right);
+  return encodeRgbaRawToPng(width, height, raw);
+}
+
+/**
+ * HO-28 実機検証用: オートクロップ（外周/15%上限/見開きノド保護/非対称保護/半裁各半面）＆半裁確認用 7 ページ CBZ を生成する
+ * @returns {Buffer}
+ */
+export function buildHo28LayoutAutocropTestArchive() {
+  const redMarker = /** @type {const} */ ([220, 38, 38, 255]);
+  const blueMarker = /** @type {const} */ ([37, 99, 235, 255]);
+  const coralBar = /** @type {const} */ ([249, 115, 22, 255]);
+  const yellowBar = /** @type {const} */ ([234, 179, 8, 255]);
+
+  return buildDeterministicStoreZip([
+    {
+      // p.1: 4辺均等 断裁黒影(4.6875%) + 白余白(7.8125%) = 12.5% → outer=0.12 (15%未満全辺カット)
+      name: "001_cover_outer_crop.png",
+      data: createHo28SinglePagePng({
+        width: 768,
+        height: 1024,
+        darkLeft: 36,
+        darkRight: 36,
+        darkTop: 48,
+        darkBottom: 48,
+        whiteLeft: 60,
+        whiteRight: 60,
+        whiteTop: 80,
+        whiteBottom: 80,
+        frameRgba: [37, 99, 235, 255],
+        interiorRgba: [219, 234, 254, 255],
+        dotCount: 1,
+      }),
+    },
+    {
+      // p.2: rtl 見開き右頁（左辺ノド側に広い白72px + 黒影36px → 見開き時ノドはdarkOnly.left=0.046875のみカット）
+      name: "002_spread_right_gutter.png",
+      data: createHo28SinglePagePng({
+        width: 768,
+        height: 1024,
+        darkLeft: 36,
+        darkRight: 36,
+        darkTop: 48,
+        darkBottom: 48,
+        whiteLeft: 72,
+        whiteRight: 60,
+        whiteTop: 80,
+        whiteBottom: 80,
+        frameRgba: [16, 185, 129, 255],
+        interiorRgba: [209, 250, 229, 255],
+        dotCount: 2,
+        onPaintExtras: (raw, width, height, content) => {
+          // ノド側（左端）赤帯 & 外周側（右端）青帯 + 位置合わせコーラル帯
+          fillRgbaRect(
+            raw,
+            width,
+            height,
+            content.x0,
+            content.y0,
+            content.x0 + 16,
+            content.y1,
+            redMarker,
+          );
+          fillRgbaRect(
+            raw,
+            width,
+            height,
+            content.x1 - 16,
+            content.y0,
+            content.x1,
+            content.y1,
+            blueMarker,
+          );
+          for (const barY of [260, 480, 700]) {
+            fillRgbaRect(
+              raw,
+              width,
+              height,
+              content.x0,
+              barY,
+              content.x0 + 76,
+              barY + 60,
+              coralBar,
+            );
+          }
+        },
+      }),
+    },
+    {
+      // p.3: rtl 見開き左頁（右辺ノド側に広い白72px + 黒影36px → 見開き時ノドはdarkOnly.right=0.046875のみカット）
+      name: "003_spread_left_gutter.png",
+      data: createHo28SinglePagePng({
+        width: 768,
+        height: 1024,
+        darkLeft: 36,
+        darkRight: 36,
+        darkTop: 48,
+        darkBottom: 48,
+        whiteLeft: 60,
+        whiteRight: 72,
+        whiteTop: 80,
+        whiteBottom: 80,
+        frameRgba: [245, 158, 11, 255],
+        interiorRgba: [254, 243, 199, 255],
+        dotCount: 3,
+        onPaintExtras: (raw, width, height, content) => {
+          // 外周側（左端）青帯 & ノド側（右端）赤帯 + 位置合わせコーラル帯
+          fillRgbaRect(
+            raw,
+            width,
+            height,
+            content.x0,
+            content.y0,
+            content.x0 + 16,
+            content.y1,
+            blueMarker,
+          );
+          fillRgbaRect(
+            raw,
+            width,
+            height,
+            content.x1 - 16,
+            content.y0,
+            content.x1,
+            content.y1,
+            redMarker,
+          );
+          for (const barY of [260, 480, 700]) {
+            fillRgbaRect(
+              raw,
+              width,
+              height,
+              content.x1 - 76,
+              barY,
+              content.x1,
+              barY + 60,
+              coralBar,
+            );
+          }
+        },
+      }),
+    },
+    {
+      // p.4: 白大余白扉絵（全辺28.125%白余白 → 各辺最大15%上限クランプで中央紫カードが過拡大されないこと）
+      name: "004_clamp15_title_page.png",
+      data: createHo28SinglePagePng({
+        width: 768,
+        height: 1024,
+        darkLeft: 0,
+        darkRight: 0,
+        darkTop: 0,
+        darkBottom: 0,
+        whiteLeft: 216,
+        whiteRight: 216,
+        whiteTop: 288,
+        whiteBottom: 288,
+        frameRgba: [147, 51, 234, 255],
+        interiorRgba: [243, 232, 255, 255],
+        dotCount: 4,
+        onPaintExtras: (raw, width, height, content) => {
+          fillRgbaRect(
+            raw,
+            width,
+            height,
+            content.x0 + 36,
+            Math.round((content.y0 + content.y1) / 2) - 24,
+            content.x1 - 36,
+            Math.round((content.y0 + content.y1) / 2) + 24,
+            yellowBar,
+          );
+        },
+      }),
+    },
+    {
+      // p.5: 非対称4辺（上=9.375%通常 / 左=12.5%通常 / 下=28.125%上限15%クランプ / 右=0%余白なし保護）
+      name: "005_asymmetric_edges.png",
+      data: createHo28SinglePagePng({
+        width: 768,
+        height: 1024,
+        darkLeft: 36,
+        darkRight: 0,
+        darkTop: 32,
+        darkBottom: 0,
+        whiteLeft: 60,
+        whiteRight: 0,
+        whiteTop: 64,
+        whiteBottom: 288,
+        frameRgba: [236, 72, 153, 255],
+        interiorRgba: [252, 231, 243, 255],
+        dotCount: 5,
+        onPaintExtras: (raw, width, height, content) => {
+          // 右端 x=752..768 に黄色バーを接辺配置し、右辺 0% 保護で欠けないことを視覚確認
+          fillRgbaRect(
+            raw,
+            width,
+            height,
+            content.x1 - 16,
+            content.y0,
+            content.x1,
+            content.y1,
+            yellowBar,
+          );
+        },
+      }),
+    },
+    {
+      // p.6: 横長見開き半裁対象（1024x768, 1.333 >= 1.2）左右で異なる余白幅 → 各半面外周を独立トリミング
+      name: "006_half_split_spread.png",
+      data: createHo28SplitSpreadPng({
+        width: 1024,
+        height: 768,
+        left: {
+          darkX: 24,
+          whiteX: 48,
+          darkY: 24,
+          whiteY: 84,
+          frameRgba: [244, 63, 94, 255],
+          interiorRgba: [255, 228, 230, 255],
+          dotCount: 2,
+        },
+        right: {
+          darkX: 16,
+          whiteX: 40,
+          darkY: 24,
+          whiteY: 60,
+          frameRgba: [6, 182, 212, 255],
+          interiorRgba: [207, 250, 254, 255],
+          dotCount: 1,
+        },
+      }),
+    },
+    {
+      // p.7: 最終頁横長見開き半裁対象（1024x768）左半面=全辺0.12、右半面=左右0.104375 & 上下25%→15%上限クランプ
+      name: "007_half_split_clamp_end.png",
+      data: createHo28SplitSpreadPng({
+        width: 1024,
+        height: 768,
+        left: {
+          darkX: 24,
+          whiteX: 40,
+          darkY: 36,
+          whiteY: 60,
+          frameRgba: [20, 184, 166, 255],
+          interiorRgba: [204, 251, 241, 255],
+          dotCount: 2,
+        },
+        right: {
+          darkX: 24,
+          whiteX: 32,
+          darkY: 0,
+          whiteY: 192,
+          frameRgba: [99, 102, 241, 255],
+          interiorRgba: [224, 231, 255, 255],
+          dotCount: 1,
+        },
+      }),
+    },
+  ]);
+}
+
 export const MANUAL_TEST_ARCHIVES = [
   {
     filename: "ho05-cp932-zip64-test.cbz",
@@ -754,6 +1346,10 @@ export const MANUAL_TEST_ARCHIVES = [
   {
     filename: "ho08-shader-seek-test.cbz",
     build: buildHo08ShaderSeekTestArchive,
+  },
+  {
+    filename: "ho28-layout-autocrop-test.cbz",
+    build: buildHo28LayoutAutocropTestArchive,
   },
 ];
 

@@ -37,6 +37,8 @@ export function buildHo07MaxTextureTestArchive(): Buffer;
 
 export function buildHo08ShaderSeekTestArchive(): Buffer;
 
+export function buildHo28LayoutAutocropTestArchive(): Buffer;
+
 export const MANUAL_TEST_ARCHIVES: readonly ManualArchiveSpec[];
 
 export function writeManualTestArchives(outputDir?: string): string[];
