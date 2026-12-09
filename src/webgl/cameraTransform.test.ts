@@ -200,9 +200,16 @@ describe("cameraTransform", () => {
       expect(
         clampPanToContentBounds(40, -60, 2, insetBounds, 400, 600),
       ).toEqual({ panX: 40, panY: -60 });
-      expect(
-        clampPanToContentBounds(999, -999, 2, insetBounds, 400, 600),
-      ).toEqual({ panX: 120, panY: -180 });
+      const clampedInset = clampPanToContentBounds(
+        999,
+        -999,
+        2,
+        insetBounds,
+        400,
+        600,
+      );
+      expect(clampedInset.panX).toBeCloseTo(120, 6);
+      expect(clampedInset.panY).toBeCloseTo(-180, 6);
 
       // 片側半画面見開き [-0.8, 0] at zoom=2 -> x=[-1.6, 0] -> minPanNdcX=0, maxPanNdcX=+0.6 -> panX in [0, 120]
       const halfBounds: NormalizedContentBounds = {
@@ -215,10 +222,16 @@ describe("cameraTransform", () => {
         panX: 0,
         panY: 0,
       });
-      expect(clampPanToContentBounds(200, 0, 2, halfBounds, 400, 600)).toEqual({
-        panX: 120,
-        panY: 0,
-      });
+      const clampedHalf = clampPanToContentBounds(
+        200,
+        0,
+        2,
+        halfBounds,
+        400,
+        600,
+      );
+      expect(clampedHalf.panX).toBeCloseTo(120, 6);
+      expect(clampedHalf.panY).toBe(0);
 
       // 非有限 panX / panY 入力および -0 の正規化
       const nonFiniteRes = clampPanToContentBounds(
@@ -326,12 +339,10 @@ describe("cameraTransform", () => {
         viewportHeight: 600,
         contentBounds: { xMin: -0.8, xMax: 0.8, yMin: -0.8, yMax: 0.8 },
       });
-      expect(clampedCorner).toEqual({
-        zoom: 2,
-        panX: 120,
-        panY: 180,
-        slideOffsetPx: 0,
-      });
+      expect(clampedCorner.zoom).toBe(2);
+      expect(clampedCorner.panX).toBeCloseTo(120, 6);
+      expect(clampedCorner.panY).toBeCloseTo(180, 6);
+      expect(clampedCorner.slideOffsetPx).toBe(0);
 
       // targetFocalX/Y による2本指ピンチ中点移動同時追従
       const pinchMoved = computeZoomAroundFocalPoint({

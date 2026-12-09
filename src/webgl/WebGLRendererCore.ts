@@ -5,6 +5,15 @@ import type {
   DecodedPageFrame,
   PageCropMetrics,
 } from "../engine/types";
+import {
+  DEFAULT_CAMERA_TRANSFORM,
+  MIN_ZOOM,
+  areCameraTransformsEqual,
+  computeFilmstripStridePx,
+  isRectVisibleInNdc,
+  normalizeCameraTransform,
+  transformNdcRectForCamera,
+} from "./cameraTransform";
 import type { ReadyPageFrame } from "./l1PageCache";
 import {
   DEFAULT_SHADER_CORRECTION_PARAMS,
@@ -611,12 +620,41 @@ function resolveSlotDrawJobs(
 }
 
 export function computeSlotsContentBounds(
-  _slots: readonly RenderSlotFrame[],
-  _viewportWidth: number,
-  _viewportHeight: number,
-  _autoCrop: boolean,
+  slots: readonly RenderSlotFrame[],
+  viewportWidth: number,
+  viewportHeight: number,
+  autoCrop: boolean,
 ): NormalizedContentBounds | null {
-  throw new Error("Not implemented");
+  if (
+    slots.length === 0 ||
+    !isPositiveFinite(viewportWidth) ||
+    !isPositiveFinite(viewportHeight)
+  ) {
+    return null;
+  }
+
+  const drawJobs = resolveSlotDrawJobs(
+    slots,
+    viewportWidth,
+    viewportHeight,
+    autoCrop,
+  );
+  if (drawJobs.length === 0) {
+    return null;
+  }
+
+  let xMin = drawJobs[0].rect.xMin;
+  let xMax = drawJobs[0].rect.xMax;
+  let yMin = drawJobs[0].rect.yMin;
+  let yMax = drawJobs[0].rect.yMax;
+  for (let i = 1; i < drawJobs.length; i += 1) {
+    const rect = drawJobs[i].rect;
+    xMin = Math.min(xMin, rect.xMin);
+    xMax = Math.max(xMax, rect.xMax);
+    yMin = Math.min(yMin, rect.yMin);
+    yMax = Math.max(yMax, rect.yMax);
+  }
+  return { xMin, xMax, yMin, yMax };
 }
 
 export class WebGLRendererCore {
@@ -629,6 +667,8 @@ export class WebGLRendererCore {
   private maxTextureSize = DEFAULT_MAX_TEXTURE_SIZE;
   private viewportWidth = 0;
   private viewportHeight = 0;
+  private cssWidth = 0;
+  private cssHeight = 0;
   private contextGeneration = 0;
   private disposed = false;
   private readonly textures = new Map<number, TextureEntry>();
@@ -638,6 +678,9 @@ export class WebGLRendererCore {
     ...DEFAULT_SHADER_CORRECTION_PARAMS,
   };
   private autoCrop = false;
+  private cameraTransform: ReaderCameraTransform = {
+    ...DEFAULT_CAMERA_TRANSFORM,
+  };
 
   constructor(
     gl: WebGL2RenderingContext,
@@ -680,11 +723,16 @@ export class WebGLRendererCore {
   }
 
   getCameraTransform(): ReaderCameraTransform {
-    throw new Error("Not implemented");
+    return { ...this.cameraTransform };
   }
 
-  setCameraTransform(_transform: ReaderCameraTransform): boolean {
-    throw new Error("Not implemented");
+  setCameraTransform(transform: ReaderCameraTransform): boolean {
+    const next = normalizeCameraTransform(transform);
+    if (areCameraTransformsEqual(this.cameraTransform, next)) {
+      return false;
+    }
+    this.cameraTransform = next;
+    return true;
   }
 
   notifyContextLost(): void {
@@ -703,6 +751,8 @@ export class WebGLRendererCore {
       return false;
     }
 
+    const nextCssWidth = isPositiveFinite(cssWidth) ? cssWidth : 0;
+    const nextCssHeight = isPositiveFinite(cssHeight) ? cssHeight : 0;
     const { width, height } = clampViewportDimensions(
       cssWidth,
       cssHeight,
@@ -710,10 +760,17 @@ export class WebGLRendererCore {
       this.maxViewportDims,
     );
 
-    if (this.viewportWidth === width && this.viewportHeight === height) {
+    if (
+      this.viewportWidth === width &&
+      this.viewportHeight === height &&
+      this.cssWidth === nextCssWidth &&
+      this.cssHeight === nextCssHeight
+    ) {
       return false;
     }
 
+    this.cssWidth = nextCssWidth;
+    this.cssHeight = nextCssHeight;
     this.viewportWidth = width;
     this.viewportHeight = height;
 
@@ -725,11 +782,7 @@ export class WebGLRendererCore {
     return true;
   }
 
-  renderScene(_scene: ReaderRenderScene): readonly ViewportSlot[] {
-    throw new Error("Not implemented");
-  }
-
-  renderSlots(slots: readonly RenderSlotFrame[]): readonly ViewportSlot[] {
+  renderScene(scene: ReaderRenderScene): readonly ViewportSlot[] {
     if (
       this.disposed ||
       this.pipeline === null ||
@@ -741,21 +794,60 @@ export class WebGLRendererCore {
     this.gl.clearColor(0, 0, 0, 1);
     this.gl.clear(this.gl.COLOR_BUFFER_BIT);
 
-    if (slots.length === 0) {
-      return [];
-    }
-
     const vpWidth =
       this.viewportWidth > 0 ? this.viewportWidth : this.gl.canvas.width;
     const vpHeight =
       this.viewportHeight > 0 ? this.viewportHeight : this.gl.canvas.height;
-    const drawJobs = resolveSlotDrawJobs(
-      slots,
-      vpWidth,
-      vpHeight,
-      this.autoCrop,
-    );
-    if (drawJobs.length === 0) {
+    const refCssWidth = this.cssWidth > 0 ? this.cssWidth : vpWidth;
+    const refCssHeight = this.cssHeight > 0 ? this.cssHeight : vpHeight;
+
+    const sceneJobs: Array<
+      SlotDrawJob & {
+        readonly viewOffsetPx: number;
+        readonly isCurrent: boolean;
+      }
+    > = [];
+
+    if (scene.currentSlots.length > 0) {
+      const currentJobs = resolveSlotDrawJobs(
+        scene.currentSlots,
+        refCssWidth,
+        refCssHeight,
+        this.autoCrop,
+      );
+      for (const job of currentJobs) {
+        sceneJobs.push({ ...job, viewOffsetPx: 0, isCurrent: true });
+      }
+    }
+
+    if (
+      this.cameraTransform.zoom === MIN_ZOOM &&
+      this.cameraTransform.slideOffsetPx !== 0
+    ) {
+      const stridePx = computeFilmstripStridePx(refCssWidth);
+      const isSlidingRight = this.cameraTransform.slideOffsetPx > 0;
+      const neighborSlots = isSlidingRight
+        ? scene.leftNeighborSlots
+        : scene.rightNeighborSlots;
+      if (neighborSlots !== undefined && neighborSlots.length > 0) {
+        const neighborOffsetPx = isSlidingRight ? -stridePx : stridePx;
+        const neighborJobs = resolveSlotDrawJobs(
+          neighborSlots,
+          refCssWidth,
+          refCssHeight,
+          this.autoCrop,
+        );
+        for (const job of neighborJobs) {
+          sceneJobs.push({
+            ...job,
+            viewOffsetPx: neighborOffsetPx,
+            isCurrent: false,
+          });
+        }
+      }
+    }
+
+    if (sceneJobs.length === 0) {
       return [];
     }
 
@@ -764,16 +856,28 @@ export class WebGLRendererCore {
       readonly tiles: readonly TileTexture[];
       readonly rect: NdcRect;
       readonly uvRect: NormalizedUvRect;
+      readonly isCurrent: boolean;
     }> = [];
 
-    for (const job of drawJobs) {
+    for (const job of sceneJobs) {
+      const transformedRect = transformNdcRectForCamera(
+        job.rect,
+        this.cameraTransform,
+        refCssWidth,
+        refCssHeight,
+        job.viewOffsetPx,
+      );
+      if (!isRectVisibleInNdc(transformedRect)) {
+        continue;
+      }
       const tiles = this.ensurePageTexture(job.frame);
       if (tiles !== null) {
         preparedJobs.push({
           slot: job.slot,
           tiles,
-          rect: job.rect,
+          rect: transformedRect,
           uvRect: job.uvRect,
+          isCurrent: job.isCurrent,
         });
       }
     }
@@ -796,11 +900,17 @@ export class WebGLRendererCore {
         prepared.rect,
         prepared.uvRect,
       );
-      renderedSlots.push(prepared.slot);
+      if (prepared.isCurrent) {
+        renderedSlots.push(prepared.slot);
+      }
     }
 
     this.gl.bindVertexArray(null);
     return renderedSlots;
+  }
+
+  renderSlots(slots: readonly RenderSlotFrame[]): readonly ViewportSlot[] {
+    return this.renderScene({ currentSlots: slots });
   }
 
   renderFrame(frame: DecodedPageFrame | null): void {

@@ -80,7 +80,11 @@ export class L1PageCache {
   }
 
   getSnapshot(): Readonly<Record<number, DecodedPageFrame>> {
-    throw new Error("Not implemented");
+    const snapshot: Record<number, DecodedPageFrame> = {};
+    for (const [pageIndex, entry] of this.entries.entries()) {
+      snapshot[pageIndex] = entry;
+    }
+    return snapshot;
   }
 
   getReadyEntries(): ReadyPageFrame[] {
