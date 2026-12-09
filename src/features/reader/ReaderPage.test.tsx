@@ -61,6 +61,7 @@ import * as ReaderCanvasModule from "../../webgl/ReaderCanvas";
 import {
   DEFAULT_CAMERA_TRANSFORM,
   computeFilmstripStridePx,
+  formatZoomLabel,
 } from "../../webgl/cameraTransform";
 import { L1PageCache } from "../../webgl/l1PageCache";
 import { DEFAULT_SHADER_CORRECTION_PARAMS } from "../../webgl/shaderParams";
@@ -8881,17 +8882,16 @@ describe("ReaderPage", () => {
     enableGestureFakeTimers();
     const surface = screen.getByTestId("reader-interaction-surface");
     mockSurfaceRect(surface, { left: 0, width: 375, top: 0, height: 667 });
-    fireEvent.click(surface, { clientX: 187, clientY: 560 }); // 表紙0で一時見開き [1, 0]
+    fireEvent.click(surface, { clientX: 187, clientY: 560 }); // 表紙0で一時見開き [1, 0] (epoch=2)
     await advanceTapDelay();
     await act(async () => {
       await flushMicrotasks();
     });
     expect(getLatestCanvasProps().leftNeighborSlots).toEqual([
-      { slot: { pageIndex: 3, position: "left" }, frame: expect.anything() },
-      { slot: { pageIndex: 2, position: "right" }, frame: frame2 },
+      { slot: { pageIndex: 2, position: "center" }, frame: frame2 },
     ]);
 
-    // 半裁 ON にして page 3 (1/2) へ移動 -> leftNeighbor は同一頁の cropHalf: "left"
+    // 半裁 ON にして page 3 (1/2) へ移動 (epoch=3) -> leftNeighbor は同一頁の cropHalf: "left"
     act(() => {
       getLatestShaderSheetProps().onToggleSplitSpreadPages?.();
     });
@@ -8915,10 +8915,45 @@ describe("ReaderPage", () => {
     // 4. Epoch 変化後に旧 neighbor promise が解決しても現在 snapshot を汚染しない
     const slotsBeforeStale = getLatestCanvasProps().slots;
     await act(async () => {
-      staleNeighborDeferred.resolve([createReadyFrame(5, 1)]);
+      staleNeighborDeferred.resolve([createReadyFrame(5, 2)]);
       await flushMicrotasks();
     });
     expect(getLatestCanvasProps().slots).toBe(slotsBeforeStale);
+
+    // 4b. 見開きモード (spread) では隣接スロットに 2 枚ペア ([2, 1]) や横長見開き単独頁 ([3]) が正しく渡されること
+    act(() => {
+      getLatestShaderSheetProps().onToggleSplitSpreadPages?.();
+      getLatestHudProps().onCycleSpreadMode?.(); // auto -> spread
+    });
+    await act(async () => {
+      getLatestHudProps().onCommitSeek?.(0); // cover [0]
+      await flushMicrotasks();
+    });
+    expect(getLatestCanvasProps().leftNeighborSlots).toEqual([
+      { slot: { pageIndex: 2, position: "left" }, frame: frame2 },
+      { slot: { pageIndex: 1, position: "right" }, frame: frame1 },
+    ]);
+    expect(getLatestCanvasProps().rightNeighborSlots).toEqual([]);
+
+    act(() => {
+      getLatestHudProps().onNextPage(); // [0] -> [2, 1]
+    });
+    await advanceSlideAnimation();
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(getLatestCanvasProps().leftNeighborSlots).toEqual([
+      {
+        slot: { pageIndex: 3, position: "center" },
+        frame: expect.objectContaining({ status: "ready", pageIndex: 3 }),
+      },
+    ]);
+    expect(getLatestCanvasProps().rightNeighborSlots).toEqual([
+      {
+        slot: { pageIndex: 0, position: "center" },
+        frame: expect.objectContaining({ status: "ready", pageIndex: 0 }),
+      },
+    ]);
 
     // 5. runtime 解放（エラー終了等）後に遅延 neighbor promise が解決しても安全に無視される
     const lateNeighbor1 = createDeferred<DecodedPageFrame[]>();
@@ -9222,9 +9257,10 @@ describe("ReaderPage", () => {
     });
     expect(getLatestHudProps().currentPageIndex).toBe(2);
 
-    // 9. prefers-reduced-motion: reduce 時は 0ms 即確定、シークバーも 0ms 即確定
-    vi.spyOn(window, "matchMedia").mockImplementation(
-      (query) =>
+    // 9. prefers-reduced-motion: reduce 時は 0ms 即確定（slide/cancel/zoom/シークバー）
+    vi.stubGlobal(
+      "matchMedia",
+      (query: string) =>
         ({
           matches: query === "(prefers-reduced-motion: reduce)",
           media: query,
@@ -9236,14 +9272,43 @@ describe("ReaderPage", () => {
           dispatchEvent: vi.fn(),
         }) as unknown as MediaQueryList,
     );
-    act(() => {
-      getLatestHudProps().onPrevPage();
-    });
-    expect(getLatestHudProps().currentPageIndex).toBe(1);
-    act(() => {
-      getLatestHudProps().onCommitSeek?.(0);
-    });
-    expect(getLatestHudProps().currentPageIndex).toBe(0);
+    try {
+      act(() => {
+        getLatestHudProps().onPrevPage();
+      });
+      expect(getLatestHudProps().currentPageIndex).toBe(1);
+      act(() => {
+        getLatestHudProps().onCommitSeek?.(0);
+      });
+      expect(getLatestHudProps().currentPageIndex).toBe(0);
+
+      // reduced-motion 中の小ドラッグキャンセルとピルリセットも 0ms 即時完了
+      dispatchPointer(surface, "pointerdown", {
+        pointerId: 1,
+        clientX: 200,
+        clientY: 300,
+      });
+      dispatchPointer(surface, "pointermove", {
+        pointerId: 1,
+        clientX: 185,
+        clientY: 300,
+      });
+      dispatchPointer(surface, "pointerup", {
+        pointerId: 1,
+        clientX: 185,
+        clientY: 300,
+      });
+      expect(setCameraTransform).toHaveBeenLastCalledWith(
+        DEFAULT_CAMERA_TRANSFORM,
+      );
+
+      act(() => {
+        getLatestZoomPillProps().onResetZoom();
+      });
+      expect(getLatestZoomPillProps().zoom).toBe(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
     vi.useRealTimers();
   });
 
@@ -9272,7 +9337,10 @@ describe("ReaderPage", () => {
     fireEvent.click(surface, { clientX: 35, clientY: 305 });
     await advanceGestureTimers(200);
     expect(getLatestHudProps().currentPageIndex).toBe(0);
-    expect(getLatestZoomPillProps().zoom).toBeCloseTo(2, 5);
+    expect(
+      (setCameraTransform.mock.calls.at(-1)?.[0] as { zoom: number }).zoom,
+    ).toBeCloseTo(2, 5);
+    expect(formatZoomLabel(getLatestZoomPillProps().zoom)).toBe("2.0×");
     expect(getLatestZoomPillProps().isHudOpen).toBe(false);
 
     // 2. ズーム中 (> 1.0x) は左端・右端・中央下部どこをタップしても HUD トグルのみ（ページ送り・一時見開き不可）
@@ -9433,12 +9501,12 @@ describe("ReaderPage", () => {
     });
     dispatchPointer(surface, "pointermove", {
       pointerId: 3,
-      clientX: 149.25,
+      clientX: 186,
       clientY: 300,
     });
     dispatchPointer(surface, "pointerup", {
       pointerId: 3,
-      clientX: 149.25,
+      clientX: 186,
       clientY: 300,
     });
     dispatchPointer(surface, "pointerup", {
@@ -9580,7 +9648,10 @@ describe("ReaderPage", () => {
       await advanceGestureTimers(60);
       fireEvent.click(surface, { clientX: 187, clientY: 333 });
       await advanceGestureTimers(200);
-      expect(getLatestZoomPillProps().zoom).toBeCloseTo(2, 5);
+      expect(
+        (setCameraTransform.mock.calls.at(-1)?.[0] as { zoom: number }).zoom,
+      ).toBeCloseTo(2, 5);
+      expect(formatZoomLabel(getLatestZoomPillProps().zoom)).toBe("2.0×");
     };
     await zoomTo2x();
 
@@ -9635,7 +9706,7 @@ describe("ReaderPage", () => {
         gamma: 0.95,
       });
     });
-    expect(getLatestZoomPillProps().zoom).toBeCloseTo(2, 5);
+    expect(formatZoomLabel(getLatestZoomPillProps().zoom)).toBe("2.0×");
 
     act(() => {
       getLatestShaderSheetProps().onToggleAutoCrop?.();
@@ -9650,13 +9721,13 @@ describe("ReaderPage", () => {
 
     await zoomTo2x();
     act(() => {
-      getLatestHudProps().onToggleSpreadPageOffset?.();
+      getLatestHudProps().onCycleSpreadMode?.(); // auto -> spread
     });
     expect(getLatestZoomPillProps().zoom).toBe(1);
 
     await zoomTo2x();
     act(() => {
-      getLatestHudProps().onCycleSpreadMode?.();
+      getLatestHudProps().onToggleSpreadPageOffset?.();
     });
     expect(getLatestZoomPillProps().zoom).toBe(1);
 
@@ -9689,7 +9760,7 @@ describe("ReaderPage", () => {
       fireEvent.keyDown(window, { key: "Escape" }); // 優先度2: シートを閉じる
     });
     expect(getLatestShaderSheetProps().isOpen).toBe(false);
-    expect(getLatestZoomPillProps().zoom).toBeCloseTo(2, 5);
+    expect(formatZoomLabel(getLatestZoomPillProps().zoom)).toBe("2.0×");
 
     act(() => {
       fireEvent.keyDown(window, { key: "Escape" }); // 優先度2.5: 1.0x縮小アニメ開始
@@ -9722,7 +9793,7 @@ describe("ReaderPage", () => {
     await advanceGestureTimers(60);
     fireEvent.click(surface2, { clientX: 187, clientY: 333 });
     await advanceGestureTimers(200);
-    expect(getLatestZoomPillProps().zoom).toBeCloseTo(2, 5);
+    expect(formatZoomLabel(getLatestZoomPillProps().zoom)).toBe("2.0×");
 
     act(() => {
       getLatestHudProps().onClose();
