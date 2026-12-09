@@ -4,6 +4,7 @@ import {
   type ReactNode,
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
@@ -40,6 +41,17 @@ import {
   type ReaderCanvasHandle,
   type WebGLFatalErrorCode,
 } from "../../webgl/ReaderCanvas";
+import { computeSlotsContentBounds } from "../../webgl/WebGLRendererCore";
+import {
+  DEFAULT_CAMERA_TRANSFORM,
+  DOUBLE_TAP_ZOOM,
+  MIN_ZOOM,
+  clampPanToContentBounds,
+  computeFilmstripStridePx,
+  computeZoomAroundFocalPoint,
+  formatZoomLabel,
+  normalizeCameraTransform,
+} from "../../webgl/cameraTransform";
 import { L1PageCache } from "../../webgl/l1PageCache";
 import {
   DEFAULT_SHADER_CORRECTION_PARAMS,
@@ -48,6 +60,7 @@ import {
 import type {
   EffectiveSpreadMode,
   PageDimensions,
+  ReaderCameraTransform,
   ReaderSettings,
   ReadingDirection,
   RenderSlotFrame,
@@ -60,6 +73,7 @@ import type {
 import { ReaderErrorView } from "./ReaderErrorView";
 import { ReaderHudOverlay } from "./ReaderHudOverlay";
 import { ReaderShaderSheet, type ShaderSaveStatus } from "./ReaderShaderSheet";
+import { ReaderZoomResetPill } from "./ReaderZoomResetPill";
 import {
   type LocalReaderSession,
   useLocalReaderSessionStore,
@@ -70,6 +84,23 @@ import {
   extractReaderError,
   getReaderErrorMessage,
 } from "./readerErrors";
+import {
+  DOUBLE_TAP_DELAY_MS,
+  PAN_DRAG_START_SLOP_PX,
+  SLIDE_DRAG_START_SLOP_PX,
+  SLIDE_FLICK_MIN_DISTANCE_PX,
+  ZOOM_ANIMATION_DURATION_MS,
+  computeDragSlideOffsetPx,
+  computeRemainingSlideDurationMs,
+  computeWheelNextZoom,
+  easeOutCubic,
+  evaluateSlideRelease,
+  getSlideSignForNavigation,
+  interpolateCameraTransform,
+  isWithinDoubleTapThreshold,
+  resolveNavigationDirectionForDragX,
+  shouldSnapPinchZoomToOne,
+} from "./readerGesture";
 import {
   DEFAULT_READER_SETTINGS,
   type ReaderSettingsSource,
@@ -87,6 +118,7 @@ import {
   buildSpreadProtectedWindow,
   canNavigateNextPage,
   canNavigatePrevPage,
+  computeAdjacentViewportSlots,
   computeNextReaderNavigation,
   computePrevReaderNavigation,
   computeShiftedAnchorOnOffsetToggle,
@@ -94,7 +126,6 @@ import {
   formatPageIndicator,
   getCandidateFetchPages,
   resolveDirectionActionForKey,
-  resolveDirectionActionForSwipe,
   resolveDirectionActionForTapRatio,
   resolveEffectiveSpreadMode,
   resolvePendingSplitHalfLanding,
@@ -126,6 +157,7 @@ export interface ReaderPageInitialSnapshot {
   readonly shaderSaveStatus?: ShaderSaveStatus;
   readonly displayTitle?: string;
   readonly errorBackLabel?: string;
+  readonly cameraTransform?: ReaderCameraTransform;
 }
 
 export interface ReaderPageProps {
@@ -270,18 +302,96 @@ function resolveSortedVisiblePages(input: {
     .sort((a, b) => a - b);
 }
 
-function buildFramesRecord(
-  pageIndices: readonly number[],
-  lookupFrame: (pageIndex: number) => DecodedPageFrame | undefined,
-): Record<number, DecodedPageFrame> {
-  const frames: Record<number, DecodedPageFrame> = {};
-  for (const pageIndex of pageIndices) {
-    const frame = lookupFrame(pageIndex);
-    if (frame !== undefined) {
-      frames[pageIndex] = frame;
+const VELOCITY_WINDOW_MS = 100;
+
+interface ActivePointerPoint {
+  readonly pointerId: number;
+  readonly startX: number;
+  readonly startY: number;
+  readonly x: number;
+  readonly y: number;
+}
+
+interface PinchTrackState {
+  readonly prevMidX: number;
+  readonly prevMidY: number;
+  readonly prevDistance: number;
+}
+
+interface GestureSessionState {
+  readonly activePointers: Map<number, ActivePointerPoint>;
+  mode: "idle" | "pending" | "slide" | "pan" | "pinch" | "vertical-ignore";
+  ignoreUntilAllPointersUp: boolean;
+  panOrigin: {
+    readonly x: number;
+    readonly y: number;
+    readonly panX: number;
+    readonly panY: number;
+  } | null;
+  slideSamples: Array<{ readonly x: number; readonly timeMs: number }>;
+  pinchState: PinchTrackState | null;
+}
+
+interface PendingTapState {
+  readonly x: number;
+  readonly y: number;
+  readonly timeMs: number;
+  readonly rect: DOMRect;
+  readonly timerId: number;
+}
+
+type CameraAnimationState =
+  | {
+      readonly kind: "slide-commit";
+      rafId: number;
+      readonly action: "next" | "prev";
+      readonly transition: ReaderNavigationTransition;
     }
+  | {
+      readonly kind: "slide-cancel";
+      rafId: number;
+    }
+  | {
+      readonly kind: "zoom";
+      rafId: number;
+    };
+
+function isReducedMotionPreferred(): boolean {
+  return (
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches
+  );
+}
+
+function isInteractiveOverlayTarget(target: EventTarget | null): boolean {
+  return (
+    target instanceof Element &&
+    target.closest(
+      '[data-testid="reader-hud-top"], [data-testid="reader-hud-bottom"], [data-testid="reader-zoom-reset-pill"]',
+    ) !== null
+  );
+}
+
+function resolveSurfaceViewportDimensions(
+  rect: DOMRect,
+  fallbackSize: { readonly width: number; readonly height: number },
+): { readonly width: number; readonly height: number } {
+  return {
+    width: rect.width > 0 ? rect.width : Math.max(1, fallbackSize.width),
+    height: rect.height > 0 ? rect.height : Math.max(1, fallbackSize.height),
+  };
+}
+
+function pushVelocitySample(
+  samples: Array<{ readonly x: number; readonly timeMs: number }>,
+  x: number,
+  timeMs: number,
+): void {
+  samples.push({ x, timeMs });
+  const cutoff = timeMs - VELOCITY_WINDOW_MS;
+  while (samples.length > 1 && samples[0].timeMs < cutoff) {
+    samples.shift();
   }
-  return frames;
 }
 
 function resolveAxisTapRatio(
@@ -694,6 +804,17 @@ export function ReaderPage({
     initialSnapshot?.saveStatusMessage ?? null,
   );
 
+  const initialCameraTransform = useMemo(
+    () => normalizeCameraTransform(initialSnapshot?.cameraTransform),
+    [initialSnapshot?.cameraTransform],
+  );
+  const [zoomPillValue, setZoomPillValue] = useState<number>(
+    initialCameraTransform.zoom,
+  );
+  const [peekedSpreadAnchor, setPeekedSpreadAnchor] = useState<number | null>(
+    null,
+  );
+
   const effectiveSpreadMode = resolveEffectiveSpreadMode(
     spreadMode,
     viewportSize.width,
@@ -701,14 +822,28 @@ export function ReaderPage({
   );
 
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const surfaceRef = useRef<HTMLDivElement | null>(null);
   const runtimeRef = useRef<ReaderRuntime | null>(null);
   const fallbackSeriesIdRef = useRef<string | null>(null);
   const rendererHandleRef = useRef<ReaderCanvasHandle | null>(null);
   const epochRef = useRef(0);
   const isClosingRef = useRef(false);
   const isMountedRef = useRef(true);
-  const pointerStartRef = useRef<{ x: number; y: number } | null>(null);
-  const suppressNextClickRef = useRef(false);
+  const cameraRef = useRef<ReaderCameraTransform>(initialCameraTransform);
+  const zoomPillValueRef = useRef<number>(initialCameraTransform.zoom);
+  const cameraAnimationRef = useRef<CameraAnimationState | null>(null);
+  const isZoomResetAnimatingRef = useRef(false);
+  const pendingTapRef = useRef<PendingTapState | null>(null);
+  const suppressClickDeadlineRef = useRef<number | null>(null);
+  const renderSlotsRef = useRef<readonly RenderSlotFrame[]>([]);
+  const gestureRef = useRef<GestureSessionState>({
+    activePointers: new Map(),
+    mode: "idle",
+    ignoreUntilAllPointersUp: false,
+    panOrigin: null,
+    slideSamples: [],
+    pinchState: null,
+  });
   const spreadHistoryRef = useRef<number[]>([]);
   const knownDimensionsRef = useRef<Map<number, PageDimensions>>(
     extractDimensionsFromFrames(initialSnapshot?.framesByPage),
@@ -775,13 +910,6 @@ export function ReaderPage({
   isSavingSettingsRef.current = isSavingSettings;
 
   useEffect(() => {
-    isMountedRef.current = true;
-    return () => {
-      isMountedRef.current = false;
-    };
-  }, []);
-
-  useEffect(() => {
     setBackBlocked(isSavingSettings);
     return () => {
       setBackBlocked(false);
@@ -799,17 +927,158 @@ export function ReaderPage({
     pendingSplitHalfLandingRef.current = null;
   }, []);
 
+  const clearSpreadHistory = useCallback(() => {
+    spreadHistoryRef.current = [];
+    setPeekedSpreadAnchor(null);
+  }, []);
+
+  const pushSpreadHistory = useCallback((anchor: number) => {
+    spreadHistoryRef.current.push(anchor);
+    setPeekedSpreadAnchor(anchor);
+  }, []);
+
+  const popSpreadHistory = useCallback((): number | undefined => {
+    const popped = spreadHistoryRef.current.pop();
+    setPeekedSpreadAnchor(spreadHistoryRef.current.at(-1) ?? null);
+    return popped;
+  }, []);
+
+  const cancelCameraAnimation = useCallback(() => {
+    if (cameraAnimationRef.current !== null) {
+      window.cancelAnimationFrame(cameraAnimationRef.current.rafId);
+      cameraAnimationRef.current = null;
+    }
+    isZoomResetAnimatingRef.current = false;
+  }, []);
+
+  const clearPendingTapTimer = useCallback(() => {
+    if (pendingTapRef.current !== null) {
+      window.clearTimeout(pendingTapRef.current.timerId);
+      pendingTapRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      cancelCameraAnimation();
+      clearPendingTapTimer();
+    };
+  }, [cancelCameraAnimation, clearPendingTapTimer]);
+
+  const applyLiveCamera = useCallback((nextRaw: ReaderCameraTransform) => {
+    const next = normalizeCameraTransform(nextRaw);
+    const prevZoom = cameraRef.current.zoom;
+    cameraRef.current = next;
+    rendererHandleRef.current?.setCameraTransform(next);
+
+    const wasZoomed = prevZoom > MIN_ZOOM;
+    const isZoomed = next.zoom > MIN_ZOOM;
+    if (
+      wasZoomed !== isZoomed ||
+      formatZoomLabel(zoomPillValueRef.current) !== formatZoomLabel(next.zoom)
+    ) {
+      zoomPillValueRef.current = next.zoom;
+      setZoomPillValue(next.zoom);
+    }
+  }, []);
+
+  const resetCameraImmediate = useCallback(() => {
+    cancelCameraAnimation();
+    clearPendingTapTimer();
+    const g = gestureRef.current;
+    g.activePointers.clear();
+    g.mode = "idle";
+    g.ignoreUntilAllPointersUp = false;
+    g.panOrigin = null;
+    g.slideSamples = [];
+    g.pinchState = null;
+    applyLiveCamera(DEFAULT_CAMERA_TRANSFORM);
+  }, [applyLiveCamera, cancelCameraAnimation, clearPendingTapTimer]);
+
+  const startCameraRafAnimation = useCallback(
+    (params: {
+      readonly animState: CameraAnimationState;
+      readonly fromCamera: ReaderCameraTransform;
+      readonly targetCamera: ReaderCameraTransform;
+      readonly durationMs: number;
+      readonly isZoomReset?: boolean;
+      readonly onComplete?: () => void;
+    }) => {
+      isZoomResetAnimatingRef.current = params.isZoomReset === true;
+      const startTime = performance.now();
+      cameraAnimationRef.current = params.animState;
+
+      const step = (now: number) => {
+        const progress = Math.min(
+          1,
+          Math.max(0, (now - startTime) / params.durationMs),
+        );
+        applyLiveCamera(
+          interpolateCameraTransform(
+            params.fromCamera,
+            params.targetCamera,
+            easeOutCubic(progress),
+          ),
+        );
+        if (progress >= 1) {
+          cameraAnimationRef.current = null;
+          isZoomResetAnimatingRef.current = false;
+          params.onComplete?.();
+          return;
+        }
+        params.animState.rafId = window.requestAnimationFrame(step);
+      };
+
+      params.animState.rafId = window.requestAnimationFrame(step);
+    },
+    [applyLiveCamera],
+  );
+
+  const startZoomAnimation = useCallback(
+    (targetCamera: ReaderCameraTransform, isZoomReset: boolean) => {
+      cancelCameraAnimation();
+      const fromCamera = cameraRef.current;
+      if (isReducedMotionPreferred()) {
+        applyLiveCamera(targetCamera);
+        return;
+      }
+
+      startCameraRafAnimation({
+        animState: {
+          kind: "zoom",
+          rafId: 0,
+        },
+        fromCamera,
+        targetCamera,
+        durationMs: ZOOM_ANIMATION_DURATION_MS,
+        isZoomReset,
+      });
+    },
+    [applyLiveCamera, cancelCameraAnimation, startCameraRafAnimation],
+  );
+
+  const isSurfaceGestureBlocked = useCallback((): boolean => {
+    return (
+      webglFatalErrorRef.current !== null ||
+      archiveErrorRef.current !== null ||
+      isOpeningRef.current ||
+      isShaderSheetOpenRef.current
+    );
+  }, []);
+
   const normalizeStateForEffectiveSpreadChange = useCallback(
     (nextEffective: EffectiveSpreadMode) => {
       if (nextEffective === "single") {
-        spreadHistoryRef.current = [];
+        clearSpreadHistory();
       } else {
         isTempSpreadActiveRef.current = false;
         setIsTempSpreadActive(false);
         resetSplitStepState();
       }
     },
-    [resetSplitStepState],
+    [clearSpreadHistory, resetSplitStepState],
   );
 
   const runExclusiveSettingsSave = useCallback(
@@ -930,6 +1199,7 @@ export function ReaderPage({
   }, []);
 
   const releaseResources = useCallback(() => {
+    resetCameraImmediate();
     const runtime = runtimeRef.current;
     if (runtime !== null) {
       releaseRuntime(runtime);
@@ -937,7 +1207,7 @@ export function ReaderPage({
       epochRef.current += 1;
       rendererHandleRef.current?.clearAllTextures();
     }
-  }, [releaseRuntime]);
+  }, [releaseRuntime, resetCameraImmediate]);
 
   const reportArchiveError = useCallback(
     (errorState: ExtractedReaderError, detail: string) => {
@@ -987,16 +1257,22 @@ export function ReaderPage({
     if (isSavingSettingsRef.current) {
       return;
     }
-    if (
-      webglFatalErrorRef.current === null &&
-      archiveErrorRef.current === null &&
-      isShaderSheetOpenRef.current
-    ) {
+    const noFatalError =
+      webglFatalErrorRef.current === null && archiveErrorRef.current === null;
+    if (noFatalError && isShaderSheetOpenRef.current) {
       handleCloseShaderSheet();
       return;
     }
+    if (
+      noFatalError &&
+      cameraRef.current.zoom > MIN_ZOOM &&
+      !isZoomResetAnimatingRef.current
+    ) {
+      startZoomAnimation(DEFAULT_CAMERA_TRANSFORM, true);
+      return;
+    }
     handleClose();
-  }, [handleClose, handleCloseShaderSheet]);
+  }, [handleClose, handleCloseShaderSheet, startZoomAnimation]);
 
   const handleOpenShaderSheet = useCallback(() => {
     setIsHudOpen(false);
@@ -1047,7 +1323,7 @@ export function ReaderPage({
       knownDimensionsRef.current = new Map();
       setKnownDimensions(new Map());
       setFramesByPage({});
-      spreadHistoryRef.current = [];
+      clearSpreadHistory();
       resetSplitStepState();
       isOpeningRef.current = true;
       setIsOpening(true);
@@ -1129,6 +1405,7 @@ export function ReaderPage({
     },
     [
       applyOpenedArchiveAnchor,
+      clearSpreadHistory,
       reportArchiveError,
       resetSplitStepState,
       zipIndexCacheRepo,
@@ -1299,9 +1576,20 @@ export function ReaderPage({
         }
       };
 
+      const applyL1Snapshot = (
+        fallbackFrames?: Readonly<Record<number, DecodedPageFrame>>,
+      ) => {
+        const snapshot = runtime.l1Cache.getSnapshot();
+        setFramesByPage(
+          fallbackFrames !== undefined
+            ? { ...fallbackFrames, ...snapshot }
+            : snapshot,
+        );
+      };
+
       const scheduleVisibleWindowAndNeighbors = (
         includePrefetch: boolean,
-        lookupFrame: (targetPageIndex: number) => DecodedPageFrame | undefined,
+        fallbackFrames?: Readonly<Record<number, DecodedPageFrame>>,
       ) => {
         const visiblePageIndices = resolveSortedVisiblePages({
           currentPageIndex: pageIndex,
@@ -1314,7 +1602,7 @@ export function ReaderPage({
           splitHalfStep: splitHalfStepRef.current,
           knownDimensions: knownDimensionsRef.current,
         });
-        setFramesByPage(buildFramesRecord(visiblePageIndices, lookupFrame));
+        applyL1Snapshot(fallbackFrames);
 
         const protectedPages = buildSpreadProtectedWindow(
           visiblePageIndices,
@@ -1343,16 +1631,21 @@ export function ReaderPage({
             epoch,
             protectedPages,
             visiblePageIndices,
-          );
+          ).then(() => {
+            if (
+              isMountedRef.current &&
+              runtimeRef.current === runtime &&
+              epoch === epochRef.current
+            ) {
+              applyL1Snapshot(fallbackFrames);
+            }
+          });
         }
       };
 
       if (missingVisible.length === 0) {
         applyPendingLandingIfNeeded();
-        scheduleVisibleWindowAndNeighbors(
-          true,
-          (targetPageIndex) => cachedFrames[targetPageIndex],
-        );
+        scheduleVisibleWindowAndNeighbors(true, cachedFrames);
         persistCurrentProgress();
         return;
       }
@@ -1381,9 +1674,7 @@ export function ReaderPage({
       }
 
       applyPendingLandingIfNeeded();
-      scheduleVisibleWindowAndNeighbors(false, (targetPageIndex) =>
-        runtime.l1Cache.peek(targetPageIndex),
-      );
+      scheduleVisibleWindowAndNeighbors(false);
       persistCurrentProgress();
     },
     [fetchAndStorePages, persistCurrentProgress],
@@ -1433,7 +1724,9 @@ export function ReaderPage({
     (nextSettings: ReaderSettings, resyncOnDirectionOrSplitChange: boolean) => {
       const normalized = normalizeReaderSettings(nextSettings);
       const prevDirection = readingDirectionRef.current;
+      const prevSpreadMode = spreadModeRef.current;
       const prevSplitSpreadPages = splitSpreadPagesRef.current;
+      const prevAutoCrop = autoCropRef.current;
       const prevEffective = effectiveSpreadModeRef.current;
       const nextEffective = resolveEffectiveSpreadMode(
         normalized.spreadMode,
@@ -1452,6 +1745,16 @@ export function ReaderPage({
       shaderParamsRef.current = normalized.shader;
       setShaderParams(normalized.shader);
       effectiveSpreadModeRef.current = nextEffective;
+
+      const layoutChanged =
+        normalized.readingDirection !== prevDirection ||
+        normalized.spreadMode !== prevSpreadMode ||
+        normalized.splitSpreadPages !== prevSplitSpreadPages ||
+        normalized.autoCrop !== prevAutoCrop ||
+        nextEffective !== prevEffective;
+      if (layoutChanged) {
+        resetCameraImmediate();
+      }
 
       if (nextEffective !== prevEffective) {
         normalizeStateForEffectiveSpreadChange(nextEffective);
@@ -1478,6 +1781,7 @@ export function ReaderPage({
     },
     [
       normalizeStateForEffectiveSpreadChange,
+      resetCameraImmediate,
       resetSplitStepState,
       resyncCurrentWindow,
     ],
@@ -1501,17 +1805,19 @@ export function ReaderPage({
       }
       modifiedFieldsRef.current.add("readingDirection");
       clearSheetFeedback();
+      resetCameraImmediate();
       readingDirectionRef.current = nextDirection;
       setReadingDirection(nextDirection);
       resetSplitStepState();
     },
-    [clearSheetFeedback, resetSplitStepState],
+    [clearSheetFeedback, resetCameraImmediate, resetSplitStepState],
   );
 
   const applySpreadMode = useCallback(
     (nextMode: SpreadMode) => {
       modifiedFieldsRef.current.add("spreadMode");
       clearSheetFeedback();
+      const modeChanged = nextMode !== spreadModeRef.current;
       const prevEffective = effectiveSpreadModeRef.current;
       const nextEffective = resolveEffectiveSpreadMode(
         nextMode,
@@ -1520,6 +1826,9 @@ export function ReaderPage({
       );
       spreadModeRef.current = nextMode;
       setSpreadMode(nextMode);
+      if (modeChanged) {
+        resetCameraImmediate();
+      }
       if (nextEffective !== prevEffective) {
         effectiveSpreadModeRef.current = nextEffective;
         normalizeStateForEffectiveSpreadChange(nextEffective);
@@ -1533,6 +1842,7 @@ export function ReaderPage({
     [
       clearSheetFeedback,
       normalizeStateForEffectiveSpreadChange,
+      resetCameraImmediate,
       resyncCurrentWindow,
     ],
   );
@@ -1540,19 +1850,21 @@ export function ReaderPage({
   const handleToggleSplitSpreadPages = useCallback(() => {
     modifiedFieldsRef.current.add("splitSpreadPages");
     clearSheetFeedback();
+    resetCameraImmediate();
     const next = !splitSpreadPagesRef.current;
     splitSpreadPagesRef.current = next;
     setSplitSpreadPages(next);
     resetSplitStepState();
-  }, [clearSheetFeedback, resetSplitStepState]);
+  }, [clearSheetFeedback, resetCameraImmediate, resetSplitStepState]);
 
   const handleToggleAutoCrop = useCallback(() => {
     modifiedFieldsRef.current.add("autoCrop");
     clearSheetFeedback();
+    resetCameraImmediate();
     const next = !autoCropRef.current;
     autoCropRef.current = next;
     setAutoCrop(next);
-  }, [clearSheetFeedback]);
+  }, [clearSheetFeedback, resetCameraImmediate]);
 
   const handleResetReaderSettings = useCallback(() => {
     modifiedFieldsRef.current.add("readingDirection");
@@ -1562,7 +1874,8 @@ export function ReaderPage({
     modifiedFieldsRef.current.add("shader");
     clearSheetFeedback();
     applySessionReaderSettings(DEFAULT_READER_SETTINGS, false);
-  }, [applySessionReaderSettings, clearSheetFeedback]);
+    resetCameraImmediate();
+  }, [applySessionReaderSettings, clearSheetFeedback, resetCameraImmediate]);
 
   const handleSaveDefaultSettings = useCallback(async () => {
     await runExclusiveSettingsSave(async () => {
@@ -1724,6 +2037,7 @@ export function ReaderPage({
       }
       viewportSizeRef.current = nextSize;
       setViewportSize(nextSize);
+      resetCameraImmediate();
 
       const prevEffective = effectiveSpreadModeRef.current;
       const nextEffective = resolveEffectiveSpreadMode(
@@ -1765,6 +2079,7 @@ export function ReaderPage({
     hasActiveReaderTarget,
     initialSnapshot?.viewportSize,
     normalizeStateForEffectiveSpreadChange,
+    resetCameraImmediate,
     resyncCurrentWindow,
   ]);
 
@@ -1832,7 +2147,7 @@ export function ReaderPage({
     resetSplitStepState();
     isTempSpreadActiveRef.current = false;
     setIsTempSpreadActive(false);
-    spreadHistoryRef.current = [];
+    clearSpreadHistory();
     knownDimensionsRef.current = new Map();
     setKnownDimensions(new Map());
     setFramesByPage({});
@@ -2148,6 +2463,7 @@ export function ReaderPage({
     applySessionReaderSettings,
     buildCurrentReaderSettings,
     clearSheetFeedback,
+    clearSpreadHistory,
     createCoordinatorSession,
     zipIndexCacheRepo,
     readingProgressRepo,
@@ -2276,11 +2592,8 @@ export function ReaderPage({
     [persistCurrentProgress, resyncCurrentWindow],
   );
 
-  const goNextPage = useCallback(() => {
-    if (!canNavigatePages()) {
-      return;
-    }
-    const transition = computeNextReaderNavigation({
+  const buildNavInputFromRefs = useCallback(
+    () => ({
       currentPageIndex: currentPageIndexRef.current,
       totalPages: totalPagesRef.current,
       effectiveSpreadMode: effectiveSpreadModeRef.current,
@@ -2289,45 +2602,165 @@ export function ReaderPage({
       splitSpreadPages: splitSpreadPagesRef.current,
       splitHalfStep: splitHalfStepRef.current,
       knownDimensions: knownDimensionsRef.current,
-    });
-    if (transition === null) {
-      return;
+    }),
+    [],
+  );
+
+  const resolveNavigationStep = useCallback(
+    (action: "next" | "prev"): ReaderNavigationTransition | null => {
+      if (!canNavigatePages()) {
+        return null;
+      }
+      const baseInput = buildNavInputFromRefs();
+      if (action === "next") {
+        return computeNextReaderNavigation(baseInput);
+      }
+      const peekedAnchor =
+        effectiveSpreadModeRef.current === "spread"
+          ? spreadHistoryRef.current.at(-1)
+          : undefined;
+      return computePrevReaderNavigation({
+        ...baseInput,
+        poppedSpreadAnchor: peekedAnchor,
+      });
+    },
+    [buildNavInputFromRefs, canNavigatePages],
+  );
+
+  const applyResolvedNavigation = useCallback(
+    (action: "next" | "prev", transition: ReaderNavigationTransition) => {
+      if (action === "next") {
+        if (transition.pushSpreadHistoryPageIndex !== null) {
+          pushSpreadHistory(transition.pushSpreadHistoryPageIndex);
+        } else if (effectiveSpreadModeRef.current === "single") {
+          clearSpreadHistory();
+        }
+      } else if (effectiveSpreadModeRef.current === "spread") {
+        popSpreadHistory();
+      } else {
+        clearSpreadHistory();
+      }
+      applyNavigationTransition(transition);
+      applyLiveCamera(DEFAULT_CAMERA_TRANSFORM);
+    },
+    [
+      applyLiveCamera,
+      applyNavigationTransition,
+      clearSpreadHistory,
+      popSpreadHistory,
+      pushSpreadHistory,
+    ],
+  );
+
+  const flushInFlightSlideCommitIfNeeded = useCallback(() => {
+    const activeAnim = cameraAnimationRef.current;
+    if (activeAnim?.kind === "slide-commit") {
+      cancelCameraAnimation();
+      applyResolvedNavigation(activeAnim.action, activeAnim.transition);
+      return true;
     }
-    if (transition.pushSpreadHistoryPageIndex !== null) {
-      spreadHistoryRef.current.push(transition.pushSpreadHistoryPageIndex);
-    } else if (effectiveSpreadModeRef.current === "single") {
-      spreadHistoryRef.current = [];
-    }
-    applyNavigationTransition(transition);
-  }, [applyNavigationTransition, canNavigatePages]);
+    return false;
+  }, [applyResolvedNavigation, cancelCameraAnimation]);
+
+  const startSlideNavigation = useCallback(
+    (action: "next" | "prev", startOffsetPx = 0) => {
+      const committedInFlight = flushInFlightSlideCommitIfNeeded();
+      if (!committedInFlight) {
+        cancelCameraAnimation();
+      }
+
+      const transition = resolveNavigationStep(action);
+      if (transition === null) {
+        return;
+      }
+      if (cameraRef.current.zoom > MIN_ZOOM) {
+        resetCameraImmediate();
+      }
+
+      const viewportWidth = Math.max(1, viewportSizeRef.current.width);
+      const stridePx = computeFilmstripStridePx(viewportWidth);
+      const targetOffsetPx =
+        getSlideSignForNavigation(action, readingDirectionRef.current) *
+        stridePx;
+      const durationMs = computeRemainingSlideDurationMs({
+        fromOffsetPx: startOffsetPx,
+        toOffsetPx: targetOffsetPx,
+        viewportWidth,
+        prefersReducedMotion: isReducedMotionPreferred(),
+      });
+      if (durationMs <= 0) {
+        applyResolvedNavigation(action, transition);
+        return;
+      }
+
+      startCameraRafAnimation({
+        animState: {
+          kind: "slide-commit",
+          rafId: 0,
+          action,
+          transition,
+        },
+        fromCamera: {
+          ...DEFAULT_CAMERA_TRANSFORM,
+          slideOffsetPx: startOffsetPx,
+        },
+        targetCamera: {
+          ...DEFAULT_CAMERA_TRANSFORM,
+          slideOffsetPx: targetOffsetPx,
+        },
+        durationMs,
+        onComplete: () => {
+          applyResolvedNavigation(action, transition);
+        },
+      });
+    },
+    [
+      applyResolvedNavigation,
+      cancelCameraAnimation,
+      flushInFlightSlideCommitIfNeeded,
+      resetCameraImmediate,
+      resolveNavigationStep,
+      startCameraRafAnimation,
+    ],
+  );
+
+  const startSlideCancelAnimation = useCallback(
+    (fromOffsetPx: number) => {
+      cancelCameraAnimation();
+      const durationMs = computeRemainingSlideDurationMs({
+        fromOffsetPx,
+        toOffsetPx: 0,
+        viewportWidth: Math.max(1, viewportSizeRef.current.width),
+        prefersReducedMotion: isReducedMotionPreferred(),
+      });
+      if (durationMs <= 0) {
+        applyLiveCamera(DEFAULT_CAMERA_TRANSFORM);
+        return;
+      }
+
+      startCameraRafAnimation({
+        animState: {
+          kind: "slide-cancel",
+          rafId: 0,
+        },
+        fromCamera: {
+          ...DEFAULT_CAMERA_TRANSFORM,
+          slideOffsetPx: fromOffsetPx,
+        },
+        targetCamera: DEFAULT_CAMERA_TRANSFORM,
+        durationMs,
+      });
+    },
+    [applyLiveCamera, cancelCameraAnimation, startCameraRafAnimation],
+  );
+
+  const goNextPage = useCallback(() => {
+    startSlideNavigation("next");
+  }, [startSlideNavigation]);
 
   const goPrevPage = useCallback(() => {
-    if (!canNavigatePages()) {
-      return;
-    }
-    const poppedSpreadAnchor =
-      effectiveSpreadModeRef.current === "spread"
-        ? spreadHistoryRef.current.pop()
-        : undefined;
-    if (effectiveSpreadModeRef.current === "single") {
-      spreadHistoryRef.current = [];
-    }
-    const transition = computePrevReaderNavigation({
-      currentPageIndex: currentPageIndexRef.current,
-      totalPages: totalPagesRef.current,
-      effectiveSpreadMode: effectiveSpreadModeRef.current,
-      isTempSpreadActive: isTempSpreadActiveRef.current,
-      spreadPageOffset: spreadPageOffsetRef.current,
-      splitSpreadPages: splitSpreadPagesRef.current,
-      splitHalfStep: splitHalfStepRef.current,
-      knownDimensions: knownDimensionsRef.current,
-      poppedSpreadAnchor,
-    });
-    if (transition === null) {
-      return;
-    }
-    applyNavigationTransition(transition);
-  }, [applyNavigationTransition, canNavigatePages]);
+    startSlideNavigation("prev");
+  }, [startSlideNavigation]);
 
   const handleCycleSpreadMode = useCallback(() => {
     applySpreadMode(NEXT_SPREAD_MODE[spreadModeRef.current]);
@@ -2342,6 +2775,7 @@ export function ReaderPage({
     ) {
       return;
     }
+    resetCameraImmediate();
     const nextOffset: SpreadPageOffset =
       spreadPageOffsetRef.current === 0 ? 1 : 0;
     const nextAnchor = computeShiftedAnchorOnOffsetToggle(
@@ -2350,7 +2784,7 @@ export function ReaderPage({
       totalPagesRef.current,
       isTempSpreadActiveRef.current,
     );
-    spreadHistoryRef.current = [];
+    clearSpreadHistory();
     resetSplitStepState();
     spreadPageOffsetRef.current = nextOffset;
     setSpreadPageOffset(nextOffset);
@@ -2360,7 +2794,9 @@ export function ReaderPage({
     resyncCurrentWindow(nextAnchor, effectiveSpreadModeRef.current, nextOffset);
   }, [
     canNavigatePages,
+    clearSpreadHistory,
     persistCurrentProgress,
+    resetCameraImmediate,
     resetSplitStepState,
     resyncCurrentWindow,
   ]);
@@ -2370,9 +2806,10 @@ export function ReaderPage({
       if (!canNavigatePages()) {
         return;
       }
+      resetCameraImmediate();
       const total = totalPagesRef.current;
       const clamped = Math.min(total - 1, Math.max(0, targetIndex));
-      spreadHistoryRef.current = [];
+      clearSpreadHistory();
       applyNavigationTransition({
         nextPageIndex: clamped,
         nextSplitHalfStep: 0,
@@ -2381,7 +2818,12 @@ export function ReaderPage({
         pushSpreadHistoryPageIndex: null,
       });
     },
-    [applyNavigationTransition, canNavigatePages],
+    [
+      applyNavigationTransition,
+      canNavigatePages,
+      clearSpreadHistory,
+      resetCameraImmediate,
+    ],
   );
 
   const handleToggleReadingDirection = useCallback(() => {
@@ -2389,6 +2831,11 @@ export function ReaderPage({
       readingDirectionRef.current === "rtl" ? "ltr" : "rtl",
     );
   }, [applyReadingDirection]);
+
+  const handleResetZoomFromPill = useCallback(() => {
+    clearPendingTapTimer();
+    startZoomAnimation(DEFAULT_CAMERA_TRANSFORM, true);
+  }, [clearPendingTapTimer, startZoomAnimation]);
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -2423,12 +2870,13 @@ export function ReaderPage({
     };
   }, [goNextPage, goPrevPage, handleExitRequest]);
 
-  const handleTapAt = useCallback(
+  const executeConfirmedSingleTap = useCallback(
     (clientX: number, clientY: number, rect: DOMRect) => {
-      if (
-        webglFatalErrorRef.current !== null ||
-        archiveErrorRef.current !== null
-      ) {
+      if (isSurfaceGestureBlocked()) {
+        return;
+      }
+      if (cameraRef.current.zoom > MIN_ZOOM) {
+        setIsHudOpen((prev) => !prev);
         return;
       }
       const xRatio = resolveAxisTapRatio(clientX, rect.left, rect.width);
@@ -2440,11 +2888,11 @@ export function ReaderPage({
         effectiveSpreadModeRef.current,
       );
       if (action === "next") {
-        goNextPage();
+        startSlideNavigation("next");
         return;
       }
       if (action === "prev") {
-        goPrevPage();
+        startSlideNavigation("prev");
         return;
       }
       if (action === "toggle-temp-spread") {
@@ -2463,69 +2911,503 @@ export function ReaderPage({
       }
       setIsHudOpen((prev) => !prev);
     },
-    [canNavigatePages, goNextPage, goPrevPage, resyncCurrentWindow],
+    [
+      canNavigatePages,
+      isSurfaceGestureBlocked,
+      resyncCurrentWindow,
+      startSlideNavigation,
+    ],
+  );
+
+  const executeDoubleTapZoom = useCallback(
+    (clientX: number, clientY: number, rect: DOMRect) => {
+      setIsHudOpen(false);
+      if (cameraRef.current.zoom > MIN_ZOOM) {
+        startZoomAnimation(DEFAULT_CAMERA_TRANSFORM, true);
+        return;
+      }
+      const viewport = resolveSurfaceViewportDimensions(
+        rect,
+        viewportSizeRef.current,
+      );
+      const contentBounds = computeSlotsContentBounds(
+        renderSlotsRef.current,
+        viewport.width,
+        viewport.height,
+        autoCropRef.current,
+      );
+      const targetCamera = computeZoomAroundFocalPoint({
+        current: cameraRef.current,
+        nextZoom: DOUBLE_TAP_ZOOM,
+        focalX: clientX - rect.left,
+        focalY: clientY - rect.top,
+        viewportWidth: viewport.width,
+        viewportHeight: viewport.height,
+        contentBounds,
+      });
+      startZoomAnimation(targetCamera, false);
+    },
+    [startZoomAnimation],
+  );
+
+  const handleTapCandidate = useCallback(
+    (clientX: number, clientY: number, rect: DOMRect) => {
+      const now = performance.now();
+      const pending = pendingTapRef.current;
+      if (pending !== null) {
+        window.clearTimeout(pending.timerId);
+        pendingTapRef.current = null;
+        if (
+          isWithinDoubleTapThreshold(
+            { x: pending.x, y: pending.y, timeMs: pending.timeMs },
+            { x: clientX, y: clientY, timeMs: now },
+          )
+        ) {
+          executeDoubleTapZoom(clientX, clientY, rect);
+          return;
+        }
+        executeConfirmedSingleTap(pending.x, pending.y, pending.rect);
+      }
+
+      const timerId = window.setTimeout(() => {
+        pendingTapRef.current = null;
+        executeConfirmedSingleTap(clientX, clientY, rect);
+      }, DOUBLE_TAP_DELAY_MS);
+      pendingTapRef.current = {
+        x: clientX,
+        y: clientY,
+        timeMs: now,
+        rect,
+        timerId,
+      };
+    },
+    [executeConfirmedSingleTap, executeDoubleTapZoom],
   );
 
   const handlePointerDown = useCallback(
     (event: PointerEvent<HTMLDivElement>) => {
-      suppressNextClickRef.current = false;
-      pointerStartRef.current = { x: event.clientX, y: event.clientY };
+      suppressClickDeadlineRef.current = null;
+      if (isSurfaceGestureBlocked()) {
+        return;
+      }
+      try {
+        event.currentTarget.setPointerCapture?.(event.pointerId);
+      } catch {
+        // 合成ポインターイベントや JSDOM 環境では setPointerCapture が失敗する場合がある
+      }
+
+      const g = gestureRef.current;
+      g.activePointers.set(event.pointerId, {
+        pointerId: event.pointerId,
+        startX: event.clientX,
+        startY: event.clientY,
+        x: event.clientX,
+        y: event.clientY,
+      });
+
+      if (g.activePointers.size >= 2) {
+        clearPendingTapTimer();
+        cancelCameraAnimation();
+        if (cameraRef.current.slideOffsetPx !== 0) {
+          applyLiveCamera({ ...cameraRef.current, slideOffsetPx: 0 });
+        }
+        setIsHudOpen(false);
+        g.mode = "pinch";
+        g.ignoreUntilAllPointersUp = false;
+        g.panOrigin = null;
+        const [p1, p2] = Array.from(g.activePointers.values());
+        g.pinchState = {
+          prevMidX: (p1.x + p2.x) / 2,
+          prevMidY: (p1.y + p2.y) / 2,
+          prevDistance: Math.hypot(p2.x - p1.x, p2.y - p1.y),
+        };
+        return;
+      }
+
+      if (cameraAnimationRef.current?.kind === "slide-cancel") {
+        cancelCameraAnimation();
+      }
+      g.mode = "pending";
+      g.panOrigin = null;
+      g.pinchState = null;
+      g.slideSamples = [{ x: event.clientX, timeMs: performance.now() }];
     },
-    [],
+    [
+      applyLiveCamera,
+      cancelCameraAnimation,
+      clearPendingTapTimer,
+      isSurfaceGestureBlocked,
+    ],
   );
 
-  const handlePointerCancel = useCallback(() => {
-    pointerStartRef.current = null;
-  }, []);
-
-  const handlePointerUp = useCallback(
+  const handlePointerMove = useCallback(
     (event: PointerEvent<HTMLDivElement>) => {
-      const start = pointerStartRef.current;
-      pointerStartRef.current = null;
-      if (start === null) {
+      const g = gestureRef.current;
+      const tracked = g.activePointers.get(event.pointerId);
+      if (tracked === undefined || isSurfaceGestureBlocked()) {
         return;
       }
 
-      suppressNextClickRef.current = true;
-      const dx = event.clientX - start.x;
-      const dy = event.clientY - start.y;
-      const swipeAction = resolveDirectionActionForSwipe(
-        dx,
-        dy,
-        readingDirectionRef.current,
+      const updated: ActivePointerPoint = {
+        ...tracked,
+        x: event.clientX,
+        y: event.clientY,
+      };
+      g.activePointers.set(event.pointerId, updated);
+
+      if (g.ignoreUntilAllPointersUp || g.mode === "vertical-ignore") {
+        return;
+      }
+
+      if (g.mode === "pinch") {
+        const [p1, p2] = Array.from(g.activePointers.values());
+        const prev = g.pinchState!;
+        const currMidX = (p1.x + p2.x) / 2;
+        const currMidY = (p1.y + p2.y) / 2;
+        const currDist = Math.hypot(p2.x - p1.x, p2.y - p1.y);
+        if (prev.prevDistance > 0 && currDist > 0) {
+          const rect = event.currentTarget.getBoundingClientRect();
+          const viewport = resolveSurfaceViewportDimensions(
+            rect,
+            viewportSizeRef.current,
+          );
+          const nextZoom =
+            cameraRef.current.zoom * (currDist / prev.prevDistance);
+          const contentBounds = computeSlotsContentBounds(
+            renderSlotsRef.current,
+            viewport.width,
+            viewport.height,
+            autoCropRef.current,
+          );
+          const nextCamera = computeZoomAroundFocalPoint({
+            current: cameraRef.current,
+            nextZoom,
+            focalX: prev.prevMidX - rect.left,
+            focalY: prev.prevMidY - rect.top,
+            targetFocalX: currMidX - rect.left,
+            targetFocalY: currMidY - rect.top,
+            viewportWidth: viewport.width,
+            viewportHeight: viewport.height,
+            contentBounds,
+          });
+          applyLiveCamera(nextCamera);
+        }
+        g.pinchState = {
+          prevMidX: currMidX,
+          prevMidY: currMidY,
+          prevDistance: currDist,
+        };
+        return;
+      }
+
+      const dx = event.clientX - updated.startX;
+      const dy = event.clientY - updated.startY;
+      if (g.mode === "pending") {
+        if (cameraRef.current.zoom > MIN_ZOOM) {
+          if (Math.hypot(dx, dy) > PAN_DRAG_START_SLOP_PX) {
+            clearPendingTapTimer();
+            cancelCameraAnimation();
+            setIsHudOpen(false);
+            g.mode = "pan";
+            g.panOrigin = {
+              x: updated.startX,
+              y: updated.startY,
+              panX: cameraRef.current.panX,
+              panY: cameraRef.current.panY,
+            };
+          } else {
+            return;
+          }
+        } else {
+          if (
+            Math.abs(dy) > SLIDE_DRAG_START_SLOP_PX &&
+            Math.abs(dy) >= Math.abs(dx)
+          ) {
+            clearPendingTapTimer();
+            g.mode = "vertical-ignore";
+            return;
+          }
+          if (
+            Math.abs(dx) > SLIDE_DRAG_START_SLOP_PX &&
+            Math.abs(dx) > Math.abs(dy)
+          ) {
+            clearPendingTapTimer();
+            if (!flushInFlightSlideCommitIfNeeded()) {
+              cancelCameraAnimation();
+            }
+            setIsHudOpen(false);
+            g.mode = "slide";
+          } else {
+            return;
+          }
+        }
+      }
+
+      if (g.mode === "pan") {
+        const origin = g.panOrigin!;
+        const rect = event.currentTarget.getBoundingClientRect();
+        const viewport = resolveSurfaceViewportDimensions(
+          rect,
+          viewportSizeRef.current,
+        );
+        const contentBounds = computeSlotsContentBounds(
+          renderSlotsRef.current,
+          viewport.width,
+          viewport.height,
+          autoCropRef.current,
+        );
+        const clamped = clampPanToContentBounds(
+          origin.panX + (event.clientX - origin.x),
+          origin.panY + (event.clientY - origin.y),
+          cameraRef.current.zoom,
+          contentBounds,
+          viewport.width,
+          viewport.height,
+        );
+        applyLiveCamera({
+          ...cameraRef.current,
+          panX: clamped.panX,
+          panY: clamped.panY,
+          slideOffsetPx: 0,
+        });
+        return;
+      }
+
+      const now = performance.now();
+      pushVelocitySample(g.slideSamples, event.clientX, now);
+      const rect = event.currentTarget.getBoundingClientRect();
+      const viewport = resolveSurfaceViewportDimensions(
+        rect,
+        viewportSizeRef.current,
       );
-      if (swipeAction === "next") {
-        goNextPage();
+      const navInput = buildNavInputFromRefs();
+      const offsetPx = computeDragSlideOffsetPx({
+        rawDeltaX: dx,
+        readingDirection: readingDirectionRef.current,
+        canNavigatePrev: canNavigatePrevPage(navInput),
+        canNavigateNext: canNavigateNextPage(navInput),
+        viewportWidth: viewport.width,
+      });
+      applyLiveCamera({ ...DEFAULT_CAMERA_TRANSFORM, slideOffsetPx: offsetPx });
+    },
+    [
+      applyLiveCamera,
+      buildNavInputFromRefs,
+      cancelCameraAnimation,
+      clearPendingTapTimer,
+      flushInFlightSlideCommitIfNeeded,
+      isSurfaceGestureBlocked,
+    ],
+  );
+
+  const finishPointerGesture = useCallback(
+    (event: PointerEvent<HTMLDivElement>, isCancel: boolean) => {
+      const g = gestureRef.current;
+      const tracked = g.activePointers.get(event.pointerId);
+      if (tracked === undefined) {
         return;
       }
-      if (swipeAction === "prev") {
-        goPrevPage();
+      g.activePointers.delete(event.pointerId);
+
+      if (!isCancel) {
+        suppressClickDeadlineRef.current = performance.now() + 50;
+      }
+
+      if (g.mode === "pinch") {
+        if (g.activePointers.size < 2) {
+          g.pinchState = null;
+          if (shouldSnapPinchZoomToOne(cameraRef.current.zoom)) {
+            startZoomAnimation(DEFAULT_CAMERA_TRANSFORM, true);
+          }
+          g.ignoreUntilAllPointersUp = g.activePointers.size > 0;
+          g.mode = "idle";
+        }
         return;
       }
 
-      handleTapAt(
+      if (g.ignoreUntilAllPointersUp) {
+        g.ignoreUntilAllPointersUp = false;
+        g.mode = "idle";
+        return;
+      }
+
+      const previousMode = g.mode;
+      g.mode = "idle";
+      g.panOrigin = null;
+
+      if (isCancel) {
+        if (previousMode === "slide") {
+          startSlideCancelAnimation(cameraRef.current.slideOffsetPx);
+        }
+        return;
+      }
+
+      if (previousMode === "vertical-ignore" || previousMode === "pan") {
+        return;
+      }
+
+      if (previousMode === "slide") {
+        const now = performance.now();
+        pushVelocitySample(g.slideSamples, event.clientX, now);
+        const first = g.slideSamples[0];
+        const last = g.slideSamples[g.slideSamples.length - 1];
+        const dt = last.timeMs - first.timeMs;
+        const velocityPxPerMs = dt > 0 ? (last.x - first.x) / dt : 0;
+        const rect = event.currentTarget.getBoundingClientRect();
+        const viewport = resolveSurfaceViewportDimensions(
+          rect,
+          viewportSizeRef.current,
+        );
+        const navInput = buildNavInputFromRefs();
+        const decision = evaluateSlideRelease({
+          rawDeltaX: event.clientX - tracked.startX,
+          velocityPxPerMs,
+          viewportWidth: viewport.width,
+          readingDirection: readingDirectionRef.current,
+          canNavigatePrev: canNavigatePrevPage(navInput),
+          canNavigateNext: canNavigateNextPage(navInput),
+        });
+        if (decision.commit) {
+          startSlideNavigation(
+            decision.action,
+            cameraRef.current.slideOffsetPx,
+          );
+        } else {
+          startSlideCancelAnimation(cameraRef.current.slideOffsetPx);
+        }
+        return;
+      }
+
+      const dx = event.clientX - tracked.startX;
+      const dy = event.clientY - tracked.startY;
+      if (cameraRef.current.zoom <= MIN_ZOOM) {
+        if (
+          Math.abs(dy) > SLIDE_DRAG_START_SLOP_PX &&
+          Math.abs(dy) >= Math.abs(dx)
+        ) {
+          return;
+        }
+        if (
+          Math.abs(dx) >= SLIDE_FLICK_MIN_DISTANCE_PX &&
+          Math.abs(dx) > Math.abs(dy)
+        ) {
+          clearPendingTapTimer();
+          setIsHudOpen(false);
+          startSlideNavigation(
+            resolveNavigationDirectionForDragX(
+              dx,
+              readingDirectionRef.current,
+            )!,
+          );
+          return;
+        }
+      }
+
+      handleTapCandidate(
         event.clientX,
         event.clientY,
         event.currentTarget.getBoundingClientRect(),
       );
     },
-    [goNextPage, goPrevPage, handleTapAt],
+    [
+      buildNavInputFromRefs,
+      clearPendingTapTimer,
+      handleTapCandidate,
+      startSlideCancelAnimation,
+      startSlideNavigation,
+      startZoomAnimation,
+    ],
+  );
+
+  const handlePointerUp = useCallback(
+    (event: PointerEvent<HTMLDivElement>) => {
+      finishPointerGesture(event, false);
+    },
+    [finishPointerGesture],
+  );
+
+  const handlePointerCancel = useCallback(
+    (event: PointerEvent<HTMLDivElement>) => {
+      finishPointerGesture(event, true);
+    },
+    [finishPointerGesture],
   );
 
   const handleClick = useCallback(
     (event: MouseEvent<HTMLDivElement>) => {
-      if (suppressNextClickRef.current) {
-        suppressNextClickRef.current = false;
+      const deadline = suppressClickDeadlineRef.current;
+      suppressClickDeadlineRef.current = null;
+      if (deadline !== null && performance.now() <= deadline) {
         return;
       }
-      handleTapAt(
+      if (isSurfaceGestureBlocked()) {
+        return;
+      }
+      handleTapCandidate(
         event.clientX,
         event.clientY,
         event.currentTarget.getBoundingClientRect(),
       );
     },
-    [handleTapAt],
+    [handleTapCandidate, isSurfaceGestureBlocked],
   );
+
+  useEffect(() => {
+    const surface = surfaceRef.current;
+    if (!hasActiveReaderTarget || surface === null) {
+      return;
+    }
+
+    const handleNativeWheel = (event: WheelEvent) => {
+      if (
+        !event.ctrlKey ||
+        isSurfaceGestureBlocked() ||
+        isInteractiveOverlayTarget(event.target)
+      ) {
+        return;
+      }
+      event.preventDefault();
+      clearPendingTapTimer();
+      cancelCameraAnimation();
+      setIsHudOpen(false);
+
+      const current = cameraRef.current;
+      const nextZoom = computeWheelNextZoom(current.zoom, event.deltaY);
+      const rect = surface.getBoundingClientRect();
+      const viewport = resolveSurfaceViewportDimensions(
+        rect,
+        viewportSizeRef.current,
+      );
+      const contentBounds = computeSlotsContentBounds(
+        renderSlotsRef.current,
+        viewport.width,
+        viewport.height,
+        autoCropRef.current,
+      );
+      const nextCamera = computeZoomAroundFocalPoint({
+        current,
+        nextZoom,
+        focalX: event.clientX - rect.left,
+        focalY: event.clientY - rect.top,
+        viewportWidth: viewport.width,
+        viewportHeight: viewport.height,
+        contentBounds,
+      });
+      applyLiveCamera(nextCamera);
+    };
+
+    surface.addEventListener("wheel", handleNativeWheel, { passive: false });
+    return () => {
+      surface.removeEventListener("wheel", handleNativeWheel);
+    };
+  }, [
+    applyLiveCamera,
+    cancelCameraAnimation,
+    clearPendingTapTimer,
+    hasActiveReaderTarget,
+    isSecretVisible,
+    isSurfaceGestureBlocked,
+  ]);
 
   const handleRendererReady = useCallback(
     (handle: ReaderCanvasHandle | null) => {
@@ -2589,6 +3471,31 @@ export function ReaderPage({
     slot,
     frame: framesByPage[slot.pageIndex] ?? null,
   }));
+  renderSlotsRef.current = renderSlots;
+
+  const adjacentLayout = computeAdjacentViewportSlots({
+    currentPageIndex,
+    totalPages,
+    effectiveSpreadMode,
+    readingDirection,
+    spreadPageOffset,
+    knownDimensions,
+    isTempSpreadActive,
+    splitSpreadPages,
+    splitHalfStep,
+    peekedSpreadAnchor,
+  });
+  const leftNeighborSlotFrames: RenderSlotFrame[] =
+    adjacentLayout.leftNeighborSlots.map((slot) => ({
+      slot,
+      frame: framesByPage[slot.pageIndex] ?? null,
+    }));
+  const rightNeighborSlotFrames: RenderSlotFrame[] =
+    adjacentLayout.rightNeighborSlots.map((slot) => ({
+      slot,
+      frame: framesByPage[slot.pageIndex] ?? null,
+    }));
+
   const pageIndicatorText = formatPageIndicator(
     slotLayout.slots,
     totalPages,
@@ -2649,9 +3556,11 @@ export function ReaderPage({
       className="relative h-screen w-screen overflow-hidden bg-black select-none"
     >
       <div
+        ref={surfaceRef}
         data-testid="reader-interaction-surface"
         inert={isShaderSheetVisible}
         onPointerDown={handlePointerDown}
+        onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
         onPointerCancel={handlePointerCancel}
         onClick={handleClick}
@@ -2659,6 +3568,9 @@ export function ReaderPage({
       >
         <ReaderCanvas
           slots={renderSlots}
+          leftNeighborSlots={leftNeighborSlotFrames}
+          rightNeighborSlots={rightNeighborSlotFrames}
+          cameraTransform={initialCameraTransform}
           shaderParams={shaderParams}
           autoCrop={autoCrop}
           onRendererReady={handleRendererReady}
@@ -2716,6 +3628,12 @@ export function ReaderPage({
           }
           onOpenShaderSheet={handleOpenShaderSheet}
           onCommitSeek={handleCommitSeek}
+        />
+
+        <ReaderZoomResetPill
+          zoom={zoomPillValue}
+          isHudOpen={activeFatalError === null && isHudOpen}
+          onResetZoom={handleResetZoomFromPill}
         />
       </div>
 

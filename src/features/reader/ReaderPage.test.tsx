@@ -58,6 +58,11 @@ import type {
   VolumeRecord,
 } from "../../storage/types";
 import * as ReaderCanvasModule from "../../webgl/ReaderCanvas";
+import {
+  DEFAULT_CAMERA_TRANSFORM,
+  computeFilmstripStridePx,
+  formatZoomLabel,
+} from "../../webgl/cameraTransform";
 import { L1PageCache } from "../../webgl/l1PageCache";
 import { DEFAULT_SHADER_CORRECTION_PARAMS } from "../../webgl/shaderParams";
 import type { ReaderSettings, ShaderCorrectionParams } from "../../webgl/types";
@@ -78,6 +83,7 @@ import * as ReaderHudOverlayModule from "./ReaderHudOverlay";
 import { ReaderPage, type ReaderPageProps } from "./ReaderPage";
 import * as stories from "./ReaderPage.stories";
 import * as ReaderShaderSheetModule from "./ReaderShaderSheet";
+import * as ReaderZoomResetPillModule from "./ReaderZoomResetPill";
 import { useLocalReaderSessionStore } from "./localReaderSessionStore";
 
 const {
@@ -95,6 +101,9 @@ const {
   SplitHalfHudOpen,
   TempSpreadHudOpen,
   SeriesPresetSheetOpen,
+  Zoomed2xWithPill,
+  Zoomed2xWithHudOpen,
+  FilmstripSlidePreview,
 } = composeStories(stories);
 
 function createFakeBitmap(width = 800, height = 1200): ImageBitmap {
@@ -146,9 +155,42 @@ function createDeferred<T>() {
 }
 
 function flushMicrotasks(): Promise<void> {
+  if (vi.isFakeTimers()) {
+    return vi.advanceTimersByTimeAsync(0).then(() => undefined);
+  }
   return new Promise((resolve) => {
     setTimeout(resolve, 0);
   });
+}
+
+function enableGestureFakeTimers(): void {
+  vi.useFakeTimers({
+    toFake: [
+      "setTimeout",
+      "clearTimeout",
+      "requestAnimationFrame",
+      "cancelAnimationFrame",
+      "performance",
+    ],
+  });
+}
+
+async function advanceGestureTimers(ms: number): Promise<void> {
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(ms);
+  });
+}
+
+async function advanceTapDelay(): Promise<void> {
+  await advanceGestureTimers(210);
+}
+
+async function advanceSlideAnimation(): Promise<void> {
+  await advanceGestureTimers(210);
+}
+
+async function advanceTapAndSlide(): Promise<void> {
+  await advanceGestureTimers(430);
 }
 
 function createSampleZipEntries(count = 2): ZipPageEntry[] {
@@ -215,8 +257,8 @@ function createMockReaderSettingsRepo(
 
 function dispatchPointer(
   target: HTMLElement,
-  type: "pointerdown" | "pointerup" | "pointercancel",
-  coords: { clientX?: number; clientY?: number } = {},
+  type: "pointerdown" | "pointermove" | "pointerup" | "pointercancel",
+  coords: { clientX?: number; clientY?: number; pointerId?: number } = {},
 ): void {
   const event = new MouseEvent(type, {
     bubbles: true,
@@ -224,6 +266,12 @@ function dispatchPointer(
     clientX: coords.clientX ?? 0,
     clientY: coords.clientY ?? 0,
   });
+  if (coords.pointerId !== undefined) {
+    Object.defineProperty(event, "pointerId", {
+      configurable: true,
+      value: coords.pointerId,
+    });
+  }
   fireEvent(target, event);
 }
 
@@ -321,6 +369,9 @@ describe("ReaderPage", () => {
     typeof ReaderShaderSheetModule.ReaderShaderSheet
   >;
   let errorViewSpy: MockInstance<typeof ReaderErrorViewModule.ReaderErrorView>;
+  let zoomResetPillSpy: MockInstance<
+    typeof ReaderZoomResetPillModule.ReaderZoomResetPill
+  >;
 
   beforeEach(async () => {
     await resetTestDb();
@@ -343,9 +394,13 @@ describe("ReaderPage", () => {
     errorViewSpy = vi
       .spyOn(ReaderErrorViewModule, "ReaderErrorView")
       .mockImplementation(() => null);
+    zoomResetPillSpy = vi
+      .spyOn(ReaderZoomResetPillModule, "ReaderZoomResetPill")
+      .mockImplementation(() => null);
   });
 
   afterEach(async () => {
+    vi.useRealTimers();
     cleanup();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
@@ -387,6 +442,13 @@ describe("ReaderPage", () => {
       return lastCall![0] as ReaderErrorViewModule.ReaderErrorViewProps;
     };
 
+  const getLatestZoomPillProps =
+    (): ReaderZoomResetPillModule.ReaderZoomResetPillProps => {
+      const lastCall = zoomResetPillSpy.mock.calls.at(-1);
+      expect(lastCall).toBeDefined();
+      return lastCall![0] as ReaderZoomResetPillModule.ReaderZoomResetPillProps;
+    };
+
   const renderWithSession = (
     props: ReaderPageProps = {},
     sessionFactory?: () => CoordinatorSessionHandle,
@@ -412,17 +474,25 @@ describe("ReaderPage", () => {
     );
   };
 
-  it("全Storybookストーリーを決定論的に描画し直下子コンポーネントへ期待Propsを渡すこと (AC-RD-02, AC-RD-06, AC-RD-07, AC-RD-10, AC-RD-11, AC-RD-12, AC-RD-13, AC-RD-22, AC-RD-23, AC-RD-25)", () => {
+  it("全Storybookストーリーを決定論的に描画し直下子コンポーネントへ期待Propsを渡すこと (AC-RD-02, AC-RD-06, AC-RD-07, AC-RD-10, AC-RD-11, AC-RD-12, AC-RD-13, AC-RD-22, AC-RD-23, AC-RD-25, AC-RD-26, AC-RD-29)", async () => {
     const { unmount: unmountFullscreen } = render(<FullscreenCanvas />);
     expect(screen.getByTestId("reader-page")).toBeVisible();
     expect(screen.getByTestId("reader-loading")).toBeVisible();
     expect(getLatestCanvasProps().slots).toEqual([
       { slot: { pageIndex: 0, position: "center" }, frame: null },
     ]);
+    expect(getLatestCanvasProps().cameraTransform).toEqual(
+      DEFAULT_CAMERA_TRANSFORM,
+    );
     expect(getLatestCanvasProps().shaderParams).toEqual(
       DEFAULT_SHADER_CORRECTION_PARAMS,
     );
     expect(getLatestCanvasProps().autoCrop).toBe(false);
+    expect(getLatestZoomPillProps()).toEqual({
+      zoom: 1,
+      isHudOpen: false,
+      onResetZoom: expect.any(Function),
+    });
     expect(getLatestHudProps()).toEqual({
       isOpen: false,
       fileName: "sample-comic-vol01.cbz",
@@ -475,6 +545,7 @@ describe("ReaderPage", () => {
     unmountFullscreen();
 
     errorViewSpy.mockClear();
+    enableGestureFakeTimers();
     const { unmount: unmountHud } = render(<HudOpen />);
     expect(getLatestHudProps()).toMatchObject({
       isOpen: true,
@@ -491,14 +562,21 @@ describe("ReaderPage", () => {
     act(() => {
       getLatestHudProps().onNextPage();
     });
+    await advanceSlideAnimation();
     expect(getLatestHudProps().currentPageIndex).toBe(13);
     unmountHud();
+    vi.useRealTimers();
 
     errorViewSpy.mockClear();
     const { unmount: unmountArchiveError } = render(<ArchiveError />);
     expect(screen.queryByTestId("reader-loading")).not.toBeInTheDocument();
     expect(getLatestHudProps().isOpen).toBe(false);
     expect(getLatestShaderSheetProps().isOpen).toBe(false);
+    expect(getLatestZoomPillProps()).toEqual({
+      zoom: 1,
+      isHudOpen: false,
+      onResetZoom: expect.any(Function),
+    });
     expect(getLatestErrorViewProps()).toEqual({
       mode: "archive",
       message: "ZIP ファイルが破損しているため開けませんでした",
@@ -692,7 +770,7 @@ describe("ReaderPage", () => {
     });
     unmountTempSpread();
 
-    render(<SeriesPresetSheetOpen />);
+    const { unmount: unmountSeriesPreset } = render(<SeriesPresetSheetOpen />);
     expect(getLatestCanvasProps().autoCrop).toBe(true);
     expect(getLatestHudProps()).toMatchObject({
       isOpen: false,
@@ -711,6 +789,56 @@ describe("ReaderPage", () => {
       isSavingSettings: false,
       saveStatus: "saved",
       saveStatusMessage: "作品別設定を保存しました",
+    });
+    unmountSeriesPreset();
+
+    const { unmount: unmountZoomedPill } = render(<Zoomed2xWithPill />);
+    expect(getLatestCanvasProps().cameraTransform).toEqual({
+      zoom: 2,
+      panX: -70,
+      panY: 60,
+      slideOffsetPx: 0,
+    });
+    expect(getLatestZoomPillProps()).toEqual({
+      zoom: 2,
+      isHudOpen: false,
+      onResetZoom: expect.any(Function),
+    });
+    unmountZoomedPill();
+
+    const { unmount: unmountZoomedHud } = render(<Zoomed2xWithHudOpen />);
+    expect(getLatestCanvasProps().cameraTransform).toEqual({
+      zoom: 2,
+      panX: -70,
+      panY: 60,
+      slideOffsetPx: 0,
+    });
+    expect(getLatestHudProps().isOpen).toBe(true);
+    expect(getLatestZoomPillProps()).toEqual({
+      zoom: 2,
+      isHudOpen: true,
+      onResetZoom: expect.any(Function),
+    });
+    unmountZoomedHud();
+
+    render(<FilmstripSlidePreview />);
+    expect(getLatestCanvasProps().cameraTransform).toEqual({
+      zoom: 1,
+      panX: 0,
+      panY: 0,
+      slideOffsetPx: 260,
+    });
+    expect(getLatestCanvasProps().leftNeighborSlots).toEqual([
+      {
+        slot: { pageIndex: 1, position: "center" },
+        frame: expect.objectContaining({ status: "ready", pageIndex: 1 }),
+      },
+    ]);
+    expect(getLatestCanvasProps().rightNeighborSlots).toEqual([]);
+    expect(getLatestZoomPillProps()).toEqual({
+      zoom: 1,
+      isHudOpen: false,
+      onResetZoom: expect.any(Function),
     });
   });
 
@@ -855,9 +983,11 @@ describe("ReaderPage", () => {
       await flushMicrotasks();
     });
 
+    enableGestureFakeTimers();
     act(() => {
       getLatestHudProps().onNextPage();
     });
+    await advanceSlideAnimation();
     expect(singleSession.api.cancelEpochBelow).toHaveBeenCalledWith(2);
     expect(getLatestCanvasProps().slots).toEqual([
       { slot: { pageIndex: 1, position: "center" }, frame: frame1 },
@@ -874,6 +1004,7 @@ describe("ReaderPage", () => {
       await flushMicrotasks();
     });
     unmountSingle();
+    vi.useRealTimers();
 
     // 2. 横向き(1280x800 -> spread) で見開き候補 [3, 4] の 1バッチ Fast-Path ＆ L1全ヒット補充を検証
     setWindowSize(1280, 800);
@@ -907,8 +1038,12 @@ describe("ReaderPage", () => {
     );
 
     // 0 -> [1, 2] へ移動: [1, 2] はL1全ヒットのため即描画＆近傍 [3, 4] と先読み [3..9, 0] を1回で要求
-    await act(async () => {
+    enableGestureFakeTimers();
+    act(() => {
       getLatestHudProps().onNextPage();
+    });
+    await advanceSlideAnimation();
+    await act(async () => {
       await flushMicrotasks();
     });
     expect(getLatestHudProps().pageIndicatorText).toBe("2-3 / 10");
@@ -963,10 +1098,15 @@ describe("ReaderPage", () => {
     expect(getLatestHudProps().effectiveSpreadMode).toBe("single");
 
     // ページ 0 -> 1 へ移動（singleモード）
-    await act(async () => {
+    enableGestureFakeTimers();
+    act(() => {
       getLatestHudProps().onNextPage();
+    });
+    await advanceSlideAnimation();
+    await act(async () => {
       await flushMicrotasks();
     });
+    vi.useRealTimers();
     expect(getLatestHudProps().currentPageIndex).toBe(1);
     expect(getLatestHudProps().pageIndicatorText).toBe("2 / 6");
 
@@ -1135,18 +1275,20 @@ describe("ReaderPage", () => {
       ]);
     });
 
+    enableGestureFakeTimers();
+
     // 0 -> [1, 2]
-    await act(async () => {
+    act(() => {
       getLatestHudProps().onNextPage();
-      await flushMicrotasks();
     });
+    await advanceSlideAnimation();
     expect(getLatestHudProps().pageIndicatorText).toBe("2-3 / 7");
 
     // [1, 2] -> 3 (Fast-Path [3, 4] 要求後、4が横長のため 3単独表示へフォールバック)
-    await act(async () => {
+    act(() => {
       getLatestHudProps().onNextPage();
-      await flushMicrotasks();
     });
+    await advanceSlideAnimation();
     expect(getLatestHudProps().currentPageIndex).toBe(3);
     expect(getLatestHudProps().pageIndicatorText).toBe("4 / 7");
     expect(getLatestCanvasProps().slots).toEqual([
@@ -1157,10 +1299,10 @@ describe("ReaderPage", () => {
     ]);
 
     // 3 -> 4 (横長画像自身も単独中央表示)
-    await act(async () => {
+    act(() => {
       getLatestHudProps().onNextPage();
-      await flushMicrotasks();
     });
+    await advanceSlideAnimation();
     expect(getLatestHudProps().currentPageIndex).toBe(4);
     expect(getLatestHudProps().pageIndicatorText).toBe("5 / 7");
     expect(getLatestCanvasProps().slots).toEqual([
@@ -1171,10 +1313,10 @@ describe("ReaderPage", () => {
     ]);
 
     // 4 -> [5, 6] (自動再ペアリング、maxDisplayedPageIndex = 6 === totalPages - 1)
-    await act(async () => {
+    act(() => {
       getLatestHudProps().onNextPage();
-      await flushMicrotasks();
     });
+    await advanceSlideAnimation();
     expect(getLatestHudProps().currentPageIndex).toBe(5);
     expect(getLatestHudProps().maxDisplayedPageIndex).toBe(6);
     expect(getLatestHudProps().pageIndicatorText).toBe("6-7 / 7");
@@ -1190,6 +1332,7 @@ describe("ReaderPage", () => {
       dispatchPointer(surface, "pointerup", { clientX: 300, clientY: 200 }); // rtl 左→右=next
       fireEvent.keyDown(window, { key: "ArrowLeft" }); // rtl ArrowLeft=next
     });
+    await advanceTapAndSlide();
     expect(getLatestHudProps().currentPageIndex).toBe(5);
     expect(mockSession.api.cancelEpochBelow).toHaveBeenCalledTimes(
       epochCallsAtEnd,
@@ -1197,20 +1340,22 @@ describe("ReaderPage", () => {
 
     // 戻る操作で spreadHistory により往路厳密一致で戻る (5 -> 4 -> 3 -> 1 -> 0)
     for (const expectedPrev of [4, 3, 1, 0]) {
-      await act(async () => {
+      act(() => {
         getLatestHudProps().onPrevPage();
-        await flushMicrotasks();
       });
+      await advanceSlideAnimation();
       expect(getLatestHudProps().currentPageIndex).toBe(expectedPrev);
     }
 
     // single切替で履歴クリア後に再見開き戻した際は computePreviousAnchorIndex で戻る
-    await act(async () => {
+    act(() => {
       getLatestHudProps().onNextPage(); // 0 -> 1
-      await flushMicrotasks();
-      getLatestHudProps().onNextPage(); // 1 -> 3 (history: [0, 1])
-      await flushMicrotasks();
     });
+    await advanceSlideAnimation();
+    act(() => {
+      getLatestHudProps().onNextPage(); // 1 -> 3 (history: [0, 1])
+    });
+    await advanceSlideAnimation();
     expect(getLatestHudProps().currentPageIndex).toBe(3);
 
     // spread -> single -> auto(spread) で履歴クリア
@@ -1221,12 +1366,13 @@ describe("ReaderPage", () => {
       getLatestHudProps().onCycleSpreadMode?.(); // single -> auto (spread)
       await flushMicrotasks();
     });
-    await act(async () => {
+    act(() => {
       getLatestHudProps().onPrevPage(); // computePreviousAnchorIndex(3, "spread", 0) -> 1
-      await flushMicrotasks();
     });
+    await advanceSlideAnimation();
     expect(getLatestHudProps().currentPageIndex).toBe(1);
     unmount();
+    vi.useRealTimers();
 
     // 5ページ本最終見開き [3, 4] でも全入力次頁 no-op
     const fiveSession = createMockCoordinatorSession({
@@ -1240,17 +1386,21 @@ describe("ReaderPage", () => {
     await waitFor(() => {
       expect(getLatestCanvasProps().slots).toHaveLength(1);
     });
-    await act(async () => {
+    enableGestureFakeTimers();
+    act(() => {
       getLatestHudProps().onNextPage(); // 0 -> 1
-      await flushMicrotasks();
-      getLatestHudProps().onNextPage(); // 1 -> 3 ([3,4], maxDisplayed=4)
-      await flushMicrotasks();
     });
+    await advanceSlideAnimation();
+    act(() => {
+      getLatestHudProps().onNextPage(); // 1 -> 3 ([3,4], maxDisplayed=4)
+    });
+    await advanceSlideAnimation();
     expect(getLatestHudProps().currentPageIndex).toBe(3);
     expect(getLatestHudProps().maxDisplayedPageIndex).toBe(4);
     act(() => {
       getLatestHudProps().onNextPage();
     });
+    await advanceSlideAnimation();
     expect(getLatestHudProps().currentPageIndex).toBe(3);
   });
 
@@ -1314,44 +1464,35 @@ describe("ReaderPage", () => {
     ]);
 
     // 3. 左開き (ltr) 入力反転（右タップ=次、左タップ=前、右→左スワイプ=次、左→右スワイプ=前、ArrowRight=次、ArrowLeft=前）
+    enableGestureFakeTimers();
     const surface = screen.getByTestId("reader-interaction-surface");
     mockSurfaceRect(surface, { left: 0, width: 1000 });
 
     // 右タップ (clientX=850) -> 次 ([0,1] -> [2,3])
-    await act(async () => {
-      fireEvent.click(surface, { clientX: 850 });
-      await flushMicrotasks();
-    });
+    fireEvent.click(surface, { clientX: 850 });
+    await advanceTapAndSlide();
     expect(getLatestHudProps().currentPageIndex).toBe(2);
 
     // 左タップ (clientX=150) -> 前 ([2,3] -> [0,1])
-    await act(async () => {
-      fireEvent.click(surface, { clientX: 150 });
-      await flushMicrotasks();
-    });
+    fireEvent.click(surface, { clientX: 150 });
+    await advanceTapAndSlide();
     expect(getLatestHudProps().currentPageIndex).toBe(0);
 
     // 右→左スワイプ (dx=-60) -> 次 ([0,1] -> [2,3])
-    await act(async () => {
-      dispatchPointer(surface, "pointerdown", { clientX: 600, clientY: 300 });
-      dispatchPointer(surface, "pointerup", { clientX: 540, clientY: 305 });
-      await flushMicrotasks();
-    });
+    dispatchPointer(surface, "pointerdown", { clientX: 600, clientY: 300 });
+    dispatchPointer(surface, "pointerup", { clientX: 540, clientY: 305 });
+    await advanceSlideAnimation();
     expect(getLatestHudProps().currentPageIndex).toBe(2);
 
     // 左→右スワイプ (dx=+60) -> 前 ([2,3] -> [0,1])
-    await act(async () => {
-      dispatchPointer(surface, "pointerdown", { clientX: 500, clientY: 300 });
-      dispatchPointer(surface, "pointerup", { clientX: 560, clientY: 305 });
-      await flushMicrotasks();
-    });
+    dispatchPointer(surface, "pointerdown", { clientX: 500, clientY: 300 });
+    dispatchPointer(surface, "pointerup", { clientX: 560, clientY: 305 });
+    await advanceSlideAnimation();
     expect(getLatestHudProps().currentPageIndex).toBe(0);
 
     // ArrowRight -> 次 ([0,1] -> [2,3]), ArrowLeft -> 前 ([2,3] -> [0,1])
-    await act(async () => {
-      fireEvent.keyDown(window, { key: "ArrowRight" });
-      await flushMicrotasks();
-    });
+    fireEvent.keyDown(window, { key: "ArrowRight" });
+    await advanceSlideAnimation();
     expect(getLatestHudProps().currentPageIndex).toBe(2);
 
     // 4. 中間ページ(2)で1ページずらし OFF (1->0): 2 -> 1 へシフトし履歴もクリアされる
@@ -1380,6 +1521,7 @@ describe("ReaderPage", () => {
     });
     expect(getLatestHudProps().readingDirection).toBe("rtl");
     unmount();
+    vi.useRealTimers();
 
     // 1ページ本での onToggleSpreadPageOffset ガード
     const onePageSession = createMockCoordinatorSession({
@@ -1475,18 +1617,19 @@ describe("ReaderPage", () => {
       ]);
     });
 
-    await act(async () => {
+    enableGestureFakeTimers();
+    act(() => {
       getLatestHudProps().onNextPage();
-      await flushMicrotasks();
     });
+    await advanceSlideAnimation();
     expect(getLatestCanvasProps().slots).toEqual([
       { slot: { pageIndex: 1, position: "center" }, frame: frame1 },
     ]);
 
-    await act(async () => {
+    act(() => {
       getLatestHudProps().onNextPage();
-      await flushMicrotasks();
     });
+    await advanceSlideAnimation();
     expect(getLatestCanvasProps().slots).toEqual([
       { slot: { pageIndex: 2, position: "center" }, frame: frame2 },
     ]);
@@ -1499,10 +1642,10 @@ describe("ReaderPage", () => {
     expect(staleReadyBitmap.close).toHaveBeenCalledTimes(1);
 
     for (const expectedPage of [3, 4, 5, 6]) {
-      await act(async () => {
+      act(() => {
         getLatestHudProps().onNextPage();
-        await flushMicrotasks();
       });
+      await advanceSlideAnimation();
       expect(getLatestHudProps().currentPageIndex).toBe(expectedPage);
     }
 
@@ -1533,85 +1676,77 @@ describe("ReaderPage", () => {
       expect(screen.queryByTestId("reader-loading")).not.toBeInTheDocument();
     });
 
+    enableGestureFakeTimers();
     const surface = screen.getByTestId("reader-interaction-surface");
 
     mockSurfaceRect(surface, { left: 0, width: 0 });
     fireEvent.click(surface, { clientX: 10 });
+    await advanceTapDelay();
     expect(getLatestHudProps().isOpen).toBe(true);
 
     mockSurfaceRect(surface, { left: 100, width: 1000 });
 
-    await act(async () => {
-      fireEvent.click(surface, { clientX: 399 });
-      await flushMicrotasks();
-    });
+    fireEvent.click(surface, { clientX: 399 });
+    await advanceTapAndSlide();
     expect(getLatestHudProps().currentPageIndex).toBe(1);
 
     fireEvent.click(surface, { clientX: 400 });
+    await advanceTapDelay();
     expect(getLatestHudProps().isOpen).toBe(false);
     fireEvent.click(surface, { clientX: 800 });
+    await advanceTapDelay();
     expect(getLatestHudProps().isOpen).toBe(true);
 
-    await act(async () => {
-      fireEvent.click(surface, { clientX: 801 });
-      await flushMicrotasks();
-    });
+    fireEvent.click(surface, { clientX: 801 });
+    await advanceTapAndSlide();
     expect(getLatestHudProps().currentPageIndex).toBe(0);
 
     fireEvent.click(surface, { clientX: 900 });
+    await advanceTapDelay();
     expect(getLatestHudProps().currentPageIndex).toBe(0);
 
-    await act(async () => {
-      dispatchPointer(surface, "pointerdown", { clientX: 200, clientY: 300 });
-      dispatchPointer(surface, "pointerup", { clientX: 205, clientY: 302 });
-      fireEvent.click(surface, { clientX: 205, clientY: 302 });
-      await flushMicrotasks();
-    });
+    dispatchPointer(surface, "pointerdown", { clientX: 200, clientY: 300 });
+    dispatchPointer(surface, "pointerup", { clientX: 205, clientY: 302 });
+    fireEvent.click(surface, { clientX: 205, clientY: 302 });
+    await advanceTapAndSlide();
     expect(getLatestHudProps().currentPageIndex).toBe(1);
 
     dispatchPointer(surface, "pointerdown", { clientX: 200, clientY: 300 });
     dispatchPointer(surface, "pointercancel");
     dispatchPointer(surface, "pointerup", { clientX: 350, clientY: 300 });
+    await advanceTapDelay();
     expect(getLatestHudProps().currentPageIndex).toBe(1);
 
-    await act(async () => {
-      dispatchPointer(surface, "pointerdown", { clientX: 500, clientY: 300 });
-      dispatchPointer(surface, "pointerup", { clientX: 560, clientY: 310 });
-      await flushMicrotasks();
-    });
+    dispatchPointer(surface, "pointerdown", { clientX: 500, clientY: 300 });
+    dispatchPointer(surface, "pointerup", { clientX: 560, clientY: 310 });
+    await advanceSlideAnimation();
     expect(getLatestHudProps().currentPageIndex).toBe(2);
 
-    await act(async () => {
-      dispatchPointer(surface, "pointerdown", { clientX: 560, clientY: 300 });
-      dispatchPointer(surface, "pointerup", { clientX: 500, clientY: 310 });
-      await flushMicrotasks();
-    });
+    dispatchPointer(surface, "pointerdown", { clientX: 560, clientY: 300 });
+    dispatchPointer(surface, "pointerup", { clientX: 500, clientY: 310 });
+    await advanceSlideAnimation();
     expect(getLatestHudProps().currentPageIndex).toBe(1);
 
     dispatchPointer(surface, "pointerdown", { clientX: 600, clientY: 200 });
     dispatchPointer(surface, "pointerup", { clientX: 650, clientY: 260 });
+    await advanceTapDelay();
     expect(getLatestHudProps().isOpen).toBe(false);
 
     fireEvent.keyDown(window, { key: "Enter" });
     expect(getLatestHudProps().currentPageIndex).toBe(1);
 
-    await act(async () => {
-      fireEvent.keyDown(window, { key: "ArrowLeft" });
-      await flushMicrotasks();
-    });
+    fireEvent.keyDown(window, { key: "ArrowLeft" });
+    await advanceSlideAnimation();
     expect(getLatestHudProps().currentPageIndex).toBe(2);
-    await act(async () => {
-      fireEvent.keyDown(window, { key: "ArrowLeft" });
-      await flushMicrotasks();
-    });
+    fireEvent.keyDown(window, { key: "ArrowLeft" });
+    await advanceSlideAnimation();
     expect(getLatestHudProps().currentPageIndex).toBe(3);
     fireEvent.keyDown(window, { key: "ArrowLeft" });
+    await advanceSlideAnimation();
     expect(getLatestHudProps().currentPageIndex).toBe(3);
 
-    await act(async () => {
-      fireEvent.keyDown(window, { key: "ArrowRight" });
-      await flushMicrotasks();
-    });
+    fireEvent.keyDown(window, { key: "ArrowRight" });
+    await advanceSlideAnimation();
     expect(getLatestHudProps().currentPageIndex).toBe(2);
   });
 
@@ -1740,9 +1875,13 @@ describe("ReaderPage", () => {
       message: "ページの画像デコードに失敗しました",
       errorCode: "DECODE_FAILED",
     });
+    enableGestureFakeTimers();
 
-    await act(async () => {
+    act(() => {
       getLatestHudProps().onNextPage();
+    });
+    await advanceSlideAnimation();
+    await act(async () => {
       await flushMicrotasks();
     });
     expect(getLatestHudProps().currentPageIndex).toBe(1);
@@ -1753,8 +1892,11 @@ describe("ReaderPage", () => {
       errorCode: "CORRUPT_ZIP",
     });
 
-    await act(async () => {
+    act(() => {
       getLatestHudProps().onNextPage();
+    });
+    await advanceSlideAnimation();
+    await act(async () => {
       await flushMicrotasks();
     });
     expect(getLatestHudProps().currentPageIndex).toBe(2);
@@ -1765,6 +1907,7 @@ describe("ReaderPage", () => {
       },
     ]);
     unmountSingle();
+    vi.useRealTimers();
 
     // 2. 見開き片側エラー (rtl: left=page 2 error, right=page 1 ready) & 両側エラー (center代表選出)
     setWindowSize(1280, 800);
@@ -1804,11 +1947,15 @@ describe("ReaderPage", () => {
     await waitFor(() => {
       expect(getLatestCanvasProps().slots).toHaveLength(1);
     });
+    enableGestureFakeTimers();
 
     // 0 -> [1 (ready), 2 (error)] -> left半面エラー (p.3) + right正常描画
     errorViewSpy.mockClear();
-    await act(async () => {
+    act(() => {
       getLatestHudProps().onNextPage();
+    });
+    await advanceSlideAnimation();
+    await act(async () => {
       await flushMicrotasks();
     });
     expect(getLatestCanvasProps().slots).toEqual([
@@ -1832,8 +1979,11 @@ describe("ReaderPage", () => {
 
     // [1, 2] -> [3 (error), 4 (error)] -> 全スロットエラーのため center (pageNumber 省略、基準ページ3=CORRUPT_ZIP代表) を1枚表示
     errorViewSpy.mockClear();
-    await act(async () => {
+    act(() => {
       getLatestHudProps().onNextPage();
+    });
+    await advanceSlideAnimation();
+    await act(async () => {
       await flushMicrotasks();
     });
     expect(errorViewSpy).toHaveBeenCalledTimes(1);
@@ -1844,6 +1994,7 @@ describe("ReaderPage", () => {
       errorCode: "CORRUPT_ZIP",
     });
     unmountSpread();
+    vi.useRealTimers();
 
     // 3. initialSnapshot 境界外 currentPageIndex 時も errorSlots[0] フォールバックが安全動作すること
     errorViewSpy.mockClear();
@@ -2721,10 +2872,14 @@ describe("ReaderPage", () => {
       1,
       { visiblePageIndices: [0] },
     );
+    enableGestureFakeTimers();
 
     for (const targetPage of [1, 2, 3]) {
-      await act(async () => {
+      act(() => {
         getLatestHudProps().onNextPage();
+      });
+      await advanceSlideAnimation();
+      await act(async () => {
         await flushMicrotasks();
       });
       expect(getLatestHudProps().currentPageIndex).toBe(targetPage);
@@ -2742,6 +2897,7 @@ describe("ReaderPage", () => {
       { visiblePageIndices: [3] },
     );
     unmount30();
+    vi.useRealTimers();
 
     const frame0 = createReadyFrame(0, 1);
     const frame1 = createReadyFrame(1, 1);
@@ -2774,9 +2930,13 @@ describe("ReaderPage", () => {
     await act(async () => {
       await flushMicrotasks();
     });
+    enableGestureFakeTimers();
 
-    await act(async () => {
+    act(() => {
       getLatestHudProps().onNextPage();
+    });
+    await advanceSlideAnimation();
+    await act(async () => {
       await flushMicrotasks();
     });
     expect(hitSession.api.requestVisiblePages).toHaveBeenNthCalledWith(
@@ -2787,8 +2947,11 @@ describe("ReaderPage", () => {
       { visiblePageIndices: [1] },
     );
 
-    await act(async () => {
+    act(() => {
       getLatestHudProps().onNextPage();
+    });
+    await advanceSlideAnimation();
+    await act(async () => {
       await flushMicrotasks();
     });
     expect(getLatestCanvasProps().slots).toEqual([
@@ -2802,6 +2965,7 @@ describe("ReaderPage", () => {
       { visiblePageIndices: [2] },
     );
     unmountHit();
+    vi.useRealTimers();
 
     // 1ページL1ヒット時はRPCを呼ばない
     const spyCachedFrame = createReadyFrame(0, 1);
@@ -2873,8 +3037,12 @@ describe("ReaderPage", () => {
       ]),
     );
 
-    await act(async () => {
+    enableGestureFakeTimers();
+    act(() => {
       getLatestHudProps().onNextPage();
+    });
+    await advanceSlideAnimation();
+    await act(async () => {
       await flushMicrotasks();
     });
     expect(getLatestErrorViewProps()).toEqual({
@@ -2885,8 +3053,11 @@ describe("ReaderPage", () => {
       errorCode: "READ_ERROR",
     });
 
-    await act(async () => {
+    act(() => {
       getLatestHudProps().onNextPage();
+    });
+    await advanceSlideAnimation();
+    await act(async () => {
       await flushMicrotasks();
     });
     expect(getLatestErrorViewProps()).toEqual({
@@ -2897,6 +3068,7 @@ describe("ReaderPage", () => {
       errorCode: "READ_ERROR",
     });
     unmount();
+    vi.useRealTimers();
 
     diagnosticLogger.clear();
     errorViewSpy.mockClear();
@@ -2934,8 +3106,12 @@ describe("ReaderPage", () => {
       await flushMicrotasks();
     });
 
-    await act(async () => {
+    enableGestureFakeTimers();
+    act(() => {
       getLatestHudProps().onNextPage();
+    });
+    await advanceSlideAnimation();
+    await act(async () => {
       await flushMicrotasks();
     });
     expect(getLatestCanvasProps().slots).toEqual([
@@ -2946,8 +3122,11 @@ describe("ReaderPage", () => {
     ]);
     expect(errorViewSpy).not.toHaveBeenCalled();
 
-    await act(async () => {
+    act(() => {
       getLatestHudProps().onNextPage();
+    });
+    await advanceSlideAnimation();
+    await act(async () => {
       await flushMicrotasks();
     });
     expect(getLatestErrorViewProps()).toEqual({
@@ -2957,6 +3136,7 @@ describe("ReaderPage", () => {
       errorCode: "DECODE_FAILED",
     });
     unmountPartial();
+    vi.useRealTimers();
   });
 
   it("リーダー既定設定読込・手動変更先行保護・リセット・保存(成功/失敗/アンマウント)とHUD連携が仕様通り動作すること (AC-RD-13, AC-RD-25)", async () => {
@@ -3286,10 +3466,14 @@ describe("ReaderPage", () => {
     expect(getLatestCanvasProps().shaderParams).toEqual(
       DEFAULT_SHADER_CORRECTION_PARAMS,
     );
+    enableGestureFakeTimers();
 
     // ページ遷移で epochRef を 1 -> 2 へ進める
-    await act(async () => {
+    act(() => {
       getLatestHudProps().onNextPage();
+    });
+    await advanceSlideAnimation();
+    await act(async () => {
       await flushMicrotasks();
     });
     expect(getLatestHudProps().currentPageIndex).toBe(1);
@@ -3312,6 +3496,7 @@ describe("ReaderPage", () => {
     expect(getLatestCanvasProps().shaderParams).toEqual(savedDefaults1.shader);
     expect(getLatestHudProps().shaderModified).toBe(true);
     unmount1();
+    vi.useRealTimers();
 
     // 2. TR-08 (onClose) でセッション終了後の遅延 resolve / reject は適用も警告ログ記録も行わない
     window.history.replaceState(null, "", "/read/local");
@@ -3519,11 +3704,14 @@ describe("ReaderPage", () => {
     await waitFor(() => {
       expect(getLatestCanvasProps().slots).toHaveLength(1);
     });
+    enableGestureFakeTimers();
 
     // HUD を開いて input フォーカス時の ArrowLeft でページ送り・preventDefault が起きないこと
     fireEvent.click(screen.getByTestId("reader-interaction-surface"), {
       clientX: 180,
     });
+    await advanceTapDelay();
+    vi.useRealTimers();
     expect(getLatestHudProps().isOpen).toBe(true);
     const mockInput = screen.getByTestId("mock-seek-input");
     const inputArrowEvent = new KeyboardEvent("keydown", {
@@ -3669,6 +3857,7 @@ describe("ReaderPage", () => {
     await waitFor(() => {
       expect(getLatestCanvasProps().slots).toHaveLength(1);
     });
+    enableGestureFakeTimers();
 
     // 1ページずらし ON、かつ 0 -> 2 -> 4 へ進めて spreadHistory を積む
     await act(async () => {
@@ -3676,10 +3865,18 @@ describe("ReaderPage", () => {
       await flushMicrotasks();
     });
     expect(getLatestHudProps().spreadPageOffset).toBe(1);
-    await act(async () => {
+    act(() => {
       getLatestHudProps().onNextPage(); // 0 -> 2
+    });
+    await advanceSlideAnimation();
+    await act(async () => {
       await flushMicrotasks();
+    });
+    act(() => {
       getLatestHudProps().onNextPage(); // 2 -> 4 (history: [0, 2])
+    });
+    await advanceSlideAnimation();
+    await act(async () => {
       await flushMicrotasks();
     });
     expect(getLatestHudProps().currentPageIndex).toBe(4);
@@ -3699,11 +3896,15 @@ describe("ReaderPage", () => {
     );
 
     // シークで履歴クリアされたため onPrevPage は computePreviousAnchorIndex(3, "spread", 1) -> 1 へ戻る
-    await act(async () => {
+    act(() => {
       getLatestHudProps().onPrevPage();
+    });
+    await advanceSlideAnimation();
+    await act(async () => {
       await flushMicrotasks();
     });
     expect(getLatestHudProps().currentPageIndex).toBe(1);
+    vi.useRealTimers();
   });
 
   it("readingProgress自動レジュームでreading/completed双方・1頁本ずらし正規化・取得失敗フォールバック・レース中止を正しく処理すること (AC-RD-15)", async () => {
@@ -4228,14 +4429,19 @@ describe("ReaderPage", () => {
     await waitFor(() => {
       expect(getLatestCanvasProps().slots).toHaveLength(1);
     });
-    await act(async () => {
+    enableGestureFakeTimers();
+    act(() => {
       getLatestHudProps().onNextPage(); // 0 -> 1
+    });
+    await advanceSlideAnimation();
+    await act(async () => {
       await flushMicrotasks();
       getLatestHudProps().onToggleSpreadPageOffset?.(); // offset=1, page=2
       await flushMicrotasks();
     });
     expect(getLatestHudProps().currentPageIndex).toBe(2);
     expect(getLatestHudProps().spreadPageOffset).toBe(1);
+    vi.useRealTimers();
 
     // onClose -> "/" へ戻り、同一 ServiceProvider (FIFO 直列化済み DexieReadingProgressRepository) 上で再オープン
     act(() => {
@@ -4435,10 +4641,14 @@ describe("ReaderPage", () => {
         },
       ]);
     });
+    enableGestureFakeTimers();
 
     const putCallsBeforeMove = progressPutCalls2.length;
-    await act(async () => {
+    act(() => {
       getLatestHudProps().onNextPage(); // 0 -> [1, 2]
+    });
+    await advanceSlideAnimation();
+    await act(async () => {
       await flushMicrotasks();
     });
 
@@ -4468,6 +4678,7 @@ describe("ReaderPage", () => {
     // 外側の旧 epoch loadPageWindow が完了時保存を実行せず、修復後の再ロード確定時のみ進捗更新される
     expect(progressPutCalls2.slice(putCallsBeforeMove)).toEqual([1, 1]);
     unmount2();
+    vi.useRealTimers();
 
     // 3. requestVisiblePages 例外(ZipArchiveError CORRUPT_ZIP)検知での自己修復、修復後例外のループ抑止、および READ_ERROR 非トリガー検証
     setWindowSize(375, 667);
@@ -4550,13 +4761,18 @@ describe("ReaderPage", () => {
     await waitFor(() => {
       expect(errorViewSpy).toHaveBeenCalled();
     });
-    await act(async () => {
+    enableGestureFakeTimers();
+    act(() => {
       getLatestHudProps().onNextPage();
+    });
+    await advanceSlideAnimation();
+    await act(async () => {
       await flushMicrotasks();
     });
     expect(repo4.delete).not.toHaveBeenCalled();
     expect(session4.api.openArchive).toHaveBeenCalledTimes(1);
     unmount4();
+    vi.useRealTimers();
   });
 
   it("zipIndexCache自己修復時のdelete失敗続行・ページ数減少クランプ(spreadPageOffset正規化含む)・openArchive失敗/0頁/Abort処理を検証すること (R1-06)", async () => {
@@ -4601,14 +4817,21 @@ describe("ReaderPage", () => {
     await waitFor(() => {
       expect(getLatestCanvasProps().slots).toHaveLength(1);
     });
+    enableGestureFakeTimers();
 
     // 0 -> 1 -> 3 (spreadHistory に [0, 1] を積む) -> epoch=3 で修復発火
-    await act(async () => {
+    act(() => {
       getLatestHudProps().onNextPage(); // 0 -> 1 (epoch=2)
+    });
+    await advanceSlideAnimation();
+    await act(async () => {
       await flushMicrotasks();
     });
-    await act(async () => {
+    act(() => {
       getLatestHudProps().onNextPage(); // 1 -> 3 (epoch=3 -> CORRUPT_ZIP 修復 -> epoch=4)
+    });
+    await advanceSlideAnimation();
+    await act(async () => {
       await flushMicrotasks();
     });
 
@@ -4625,12 +4848,16 @@ describe("ReaderPage", () => {
     expect(getLatestHudProps().currentPageIndex).toBe(1);
 
     // spreadHistory がリセットされているため onPrevPage() は computePreviousAnchorIndex(1) -> 0 へ戻る (旧履歴 1 に留まらない)
-    await act(async () => {
+    act(() => {
       getLatestHudProps().onPrevPage();
+    });
+    await advanceSlideAnimation();
+    await act(async () => {
       await flushMicrotasks();
     });
     expect(getLatestHudProps().currentPageIndex).toBe(0);
     unmountClamp1();
+    vi.useRealTimers();
 
     // 2. 修復後 pageCount === 1 のときは currentPageIndex=0 かつ spreadPageOffset=0 へ正規化されること
     const stale4 = createSampleZipEntries(4);
@@ -4666,19 +4893,24 @@ describe("ReaderPage", () => {
     await waitFor(() => {
       expect(getLatestCanvasProps().slots).toHaveLength(1);
     });
+    enableGestureFakeTimers();
     await act(async () => {
       getLatestHudProps().onToggleSpreadPageOffset?.(); // offset=1, page=0 (epoch=2)
       await flushMicrotasks();
     });
     expect(getLatestHudProps().spreadPageOffset).toBe(1);
-    await act(async () => {
+    act(() => {
       getLatestHudProps().onNextPage(); // 0 -> 2 (epoch=3 -> DECODE_FAILED 修復 -> pageCount=1)
+    });
+    await advanceSlideAnimation();
+    await act(async () => {
       await flushMicrotasks();
     });
     expect(getLatestHudProps().totalPages).toBe(1);
     expect(getLatestHudProps().currentPageIndex).toBe(0);
     expect(getLatestHudProps().spreadPageOffset).toBe(0);
     unmountClampOne();
+    vi.useRealTimers();
 
     // 3. 修復時 openArchive が pageCount=0 のとき EMPTY_ARCHIVE エラー画面を表示する
     errorViewSpy.mockClear();
@@ -6986,10 +7218,12 @@ describe("ReaderPage", () => {
     await waitFor(() => {
       expect(getLatestCanvasProps().slots).toHaveLength(1);
     });
+    enableGestureFakeTimers();
     const surface3 = screen.getByTestId("reader-interaction-surface");
     mockSurfaceRect(surface3, { left: 0, width: 375, top: 0, height: 667 });
+    fireEvent.click(surface3, { clientX: 187, clientY: 560 });
+    await advanceTapDelay();
     await act(async () => {
-      fireEvent.click(surface3, { clientX: 187, clientY: 560 });
       await flushMicrotasks();
     });
     expect(getLatestHudProps().isTempSpreadActive).toBe(true);
@@ -7003,6 +7237,7 @@ describe("ReaderPage", () => {
     expect(getLatestHudProps().effectiveSpreadMode).toBe("spread");
     expect(getLatestHudProps().isTempSpreadActive).toBe(false);
     unmountPre3();
+    vi.useRealTimers();
   });
 
   it("Drive巻オープン時にgetDefaultSettings()がseriesRepo.getByIdと並行起動され、有効な作品別プリセットが未解決段階から即時適用されて重複resyncが発生しないこと (AC-RD-25)", async () => {
@@ -7435,6 +7670,7 @@ describe("ReaderPage", () => {
       isPrevDisabled: true,
       isNextDisabled: false,
     });
+    enableGestureFakeTimers();
 
     // 2. 1/2 -> 2/2: Worker 通信ゼロの UV 切替 (cropHalf: "left"), 先頭頁でも 2/2 は前へ有効
     const rpcBeforeHalf = mockSession.api.requestVisiblePages.mock.calls.length;
@@ -7443,6 +7679,7 @@ describe("ReaderPage", () => {
     act(() => {
       getLatestHudProps().onNextPage();
     });
+    await advanceSlideAnimation();
     expect(mockSession.api.requestVisiblePages).toHaveBeenCalledTimes(
       rpcBeforeHalf,
     );
@@ -7467,6 +7704,7 @@ describe("ReaderPage", () => {
     act(() => {
       getLatestHudProps().onPrevPage();
     });
+    await advanceSlideAnimation();
     expect(mockSession.api.requestVisiblePages).toHaveBeenCalledTimes(
       rpcBeforeHalf,
     );
@@ -7477,6 +7715,7 @@ describe("ReaderPage", () => {
     act(() => {
       getLatestHudProps().onNextPage(); // 0 (2/2)
     });
+    await advanceSlideAnimation();
     expect(getLatestHudProps().pageIndicatorText).toBe("1 (2/2) / 4");
     act(() => {
       getLatestHudProps().onToggleReadingDirection?.(); // rtl -> ltr -> step 0 ("left")
@@ -7496,6 +7735,7 @@ describe("ReaderPage", () => {
     });
     expect(getLatestHudProps().pageIndicatorText).toBe("1 (1/2) / 4");
     unmount();
+    vi.useRealTimers();
 
     // 5. 未知寸法の前頁戻り遅延 2/2 着地 & 最終頁 1/2->2/2 完了境界 & L1キャッシュヒット遅延解決 & repairFromIndexCache リセット
     window.history.replaceState(null, "", "/read/local");
@@ -7569,11 +7809,13 @@ describe("ReaderPage", () => {
       currentPageIndex: 3,
       readStatus: "reading",
     });
+    enableGestureFakeTimers();
 
     // 最終頁 3 (1/2) -> 3 (2/2): completed かつ 次へ disabled
     act(() => {
       getLatestHudProps().onNextPage();
     });
+    await advanceSlideAnimation();
     expect(getLatestHudProps()).toMatchObject({
       currentPageIndex: 3,
       pageIndicatorText: "4 (2/2) / 4",
@@ -7588,8 +7830,12 @@ describe("ReaderPage", () => {
     act(() => {
       getLatestHudProps().onPrevPage(); // 3 (1/2)
     });
-    await act(async () => {
+    await advanceSlideAnimation();
+    act(() => {
       getLatestHudProps().onPrevPage(); // -> 2 (pendingSplitHalfLanding="second" -> resolved step=1)
+    });
+    await advanceSlideAnimation();
+    await act(async () => {
       await flushMicrotasks();
     });
     expect(getLatestHudProps()).toMatchObject({
@@ -7601,8 +7847,12 @@ describe("ReaderPage", () => {
     act(() => {
       getLatestHudProps().onPrevPage(); // 2 (1/2)
     });
-    await act(async () => {
+    await advanceSlideAnimation();
+    act(() => {
       getLatestHudProps().onPrevPage(); // -> 1 (800x1200 portrait -> step=0)
+    });
+    await advanceSlideAnimation();
+    await act(async () => {
       await flushMicrotasks();
     });
     expect(getLatestHudProps()).toMatchObject({
@@ -7613,12 +7863,16 @@ describe("ReaderPage", () => {
     // 1 -> 0: L1 キャッシュヒット経路の resolvePendingSplitHalfLanding も検証
     const spyL1Page0 = createReadyFrame(0, 1, createFakeBitmap(1600, 1000));
     vi.spyOn(L1PageCache.prototype, "get").mockReturnValueOnce(spyL1Page0);
-    await act(async () => {
+    act(() => {
       getLatestHudProps().onPrevPage(); // -> 0 (L1ヒット -> step=1 "1 (2/2) / 4")
+    });
+    await advanceSlideAnimation();
+    await act(async () => {
       await flushMicrotasks();
     });
     expect(getLatestHudProps().pageIndicatorText).toBe("1 (2/2) / 4");
     unmount2();
+    vi.useRealTimers();
 
     // 6. repairFromIndexCache 時に splitHalfStep=0 へリセットされること
     window.history.replaceState(null, "", "/read/local");
@@ -7653,15 +7907,21 @@ describe("ReaderPage", () => {
     await waitFor(() => {
       expect(getLatestCanvasProps().slots).toHaveLength(1);
     });
+    enableGestureFakeTimers();
     act(() => {
       getLatestHudProps().onNextPage(); // 0 (2/2)
     });
+    await advanceSlideAnimation();
     expect(getLatestHudProps().pageIndicatorText).toBe("1 (2/2) / 4");
-    await act(async () => {
+    act(() => {
       getLatestHudProps().onNextPage(); // -> 1 (CORRUPT_ZIP -> repair -> step=0)
+    });
+    await advanceSlideAnimation();
+    await act(async () => {
       await flushMicrotasks();
     });
     expect(getLatestHudProps().currentPageIndex).toBe(1);
+    vi.useRealTimers();
   });
 
   it("2D固定タップ領域とワンタップ一時見開き（表紙強制ペア・1ページずらし・半裁一時解除・手動復帰・自動解除・isOpeningガード）が仕様通り動作すること (AC-RD-23)", async () => {
@@ -7719,15 +7979,18 @@ describe("ReaderPage", () => {
     await waitFor(() => {
       expect(getLatestCanvasProps().slots).toHaveLength(1);
     });
+    enableGestureFakeTimers();
 
     // 2. 単ページ中: 中央上部(y=0.5)タップ -> HUD開閉、中央下部(y=0.85)タップ -> 一時見開きON ([1, 0])
     fireEvent.click(surface, { clientX: 187, clientY: 300 });
+    await advanceTapDelay();
     expect(getLatestHudProps().isOpen).toBe(true);
     expect(getLatestHudProps().isTempSpreadActive).toBe(false);
 
     mockSession.api.requestVisiblePages.mockClear();
+    fireEvent.click(surface, { clientX: 187, clientY: 560 });
+    await advanceTapDelay();
     await act(async () => {
-      fireEvent.click(surface, { clientX: 187, clientY: 560 });
       await flushMicrotasks();
     });
     expect(getLatestHudProps()).toMatchObject({
@@ -7771,8 +8034,9 @@ describe("ReaderPage", () => {
     );
 
     // 再タップで手動解除 -> 単ページ [1] へ戻る
+    fireEvent.click(surface, { clientX: 187, clientY: 560 });
+    await advanceTapDelay();
     await act(async () => {
-      fireEvent.click(surface, { clientX: 187, clientY: 560 });
       await flushMicrotasks();
     });
     expect(getLatestHudProps()).toMatchObject({
@@ -7789,10 +8053,12 @@ describe("ReaderPage", () => {
     act(() => {
       getLatestHudProps().onNextPage(); // 3 (2/2)
     });
+    await advanceSlideAnimation();
     expect(getLatestHudProps().pageIndicatorText).toBe("4 (2/2) / 6");
 
+    fireEvent.click(surface, { clientX: 187, clientY: 560 });
+    await advanceTapDelay();
     await act(async () => {
-      fireEvent.click(surface, { clientX: 187, clientY: 560 });
       await flushMicrotasks();
     });
     expect(getLatestHudProps().isTempSpreadActive).toBe(true);
@@ -7803,8 +8069,9 @@ describe("ReaderPage", () => {
       },
     ]);
 
+    fireEvent.click(surface, { clientX: 187, clientY: 560 });
+    await advanceTapDelay();
     await act(async () => {
-      fireEvent.click(surface, { clientX: 187, clientY: 560 });
       await flushMicrotasks();
     });
     expect(getLatestHudProps()).toMatchObject({
@@ -7814,12 +8081,16 @@ describe("ReaderPage", () => {
     expect(getLatestCanvasProps().slots[0]?.slot.cropHalf).toBe("left");
 
     // 5. 半裁ページで一時見開きON -> 次へで page 4 進みつつ自動解除
+    fireEvent.click(surface, { clientX: 187, clientY: 560 });
+    await advanceTapDelay();
     await act(async () => {
-      fireEvent.click(surface, { clientX: 187, clientY: 560 });
       await flushMicrotasks();
     });
-    await act(async () => {
+    act(() => {
       getLatestHudProps().onNextPage();
+    });
+    await advanceSlideAnimation();
+    await act(async () => {
       await flushMicrotasks();
     });
     expect(getLatestHudProps()).toMatchObject({
@@ -7829,13 +8100,17 @@ describe("ReaderPage", () => {
     });
 
     // 6. 2枚一時見開き [4, 5] 中に前へ -> page 3 (2/2) へ移動し自動解除、シークでも自動解除
+    fireEvent.click(surface, { clientX: 187, clientY: 560 });
+    await advanceTapDelay();
     await act(async () => {
-      fireEvent.click(surface, { clientX: 187, clientY: 560 });
       await flushMicrotasks();
     });
     expect(getLatestHudProps().pageIndicatorText).toBe("5-6 / 6");
-    await act(async () => {
+    act(() => {
       getLatestHudProps().onPrevPage();
+    });
+    await advanceSlideAnimation();
+    await act(async () => {
       await flushMicrotasks();
     });
     expect(getLatestHudProps()).toMatchObject({
@@ -7844,8 +8119,9 @@ describe("ReaderPage", () => {
       pageIndicatorText: "4 (2/2) / 6",
     });
 
+    fireEvent.click(surface, { clientX: 187, clientY: 560 });
+    await advanceTapDelay();
     await act(async () => {
-      fireEvent.click(surface, { clientX: 187, clientY: 560 });
       await flushMicrotasks();
     });
     await act(async () => {
@@ -7858,8 +8134,9 @@ describe("ReaderPage", () => {
     });
 
     // 7. 一時見開き中に表示モード循環で spread へ切替 -> 自動解除、見開き中の中央下部タップは HUD 開閉
+    fireEvent.click(surface, { clientX: 187, clientY: 560 });
+    await advanceTapDelay();
     await act(async () => {
-      fireEvent.click(surface, { clientX: 187, clientY: 560 });
       await flushMicrotasks();
     });
     expect(getLatestHudProps().isTempSpreadActive).toBe(true);
@@ -7873,6 +8150,7 @@ describe("ReaderPage", () => {
     });
     const hudBeforeSpreadBottomTap = getLatestHudProps().isOpen;
     fireEvent.click(surface, { clientX: 187, clientY: 560 });
+    await advanceTapDelay();
     expect(getLatestHudProps().isTempSpreadActive).toBe(false);
     expect(getLatestHudProps().isOpen).toBe(!hudBeforeSpreadBottomTap);
 
@@ -7881,8 +8159,9 @@ describe("ReaderPage", () => {
       getLatestHudProps().onCycleSpreadMode?.(); // spread -> single
       await flushMicrotasks();
     });
+    fireEvent.click(surface, { clientX: 187, clientY: 560 });
+    await advanceTapDelay();
     await act(async () => {
-      fireEvent.click(surface, { clientX: 187, clientY: 560 });
       await flushMicrotasks();
     });
     expect(getLatestHudProps().isTempSpreadActive).toBe(true);
@@ -7897,6 +8176,7 @@ describe("ReaderPage", () => {
       isTempSpreadActive: false,
     });
     unmount();
+    vi.useRealTimers();
 
     // 9. 一時見開き中の近傍先読み last+2 (N+3) と 5 枚保護ウィンドウ (L1_MAX_PAGES) 維持を検証
     setWindowSize(375, 667);
@@ -7931,12 +8211,14 @@ describe("ReaderPage", () => {
       getLatestHudProps().onCommitSeek?.(2);
       await flushMicrotasks();
     });
+    enableGestureFakeTimers();
     const putSpyHit = vi.spyOn(L1PageCache.prototype, "put");
     sessionHit8.api.requestVisiblePages.mockClear();
     const surfaceHit8 = screen.getByTestId("reader-interaction-surface");
     mockSurfaceRect(surfaceHit8, { left: 0, width: 375, top: 0, height: 667 });
+    fireEvent.click(surfaceHit8, { clientX: 187, clientY: 560 });
+    await advanceTapDelay();
     await act(async () => {
-      fireEvent.click(surfaceHit8, { clientX: 187, clientY: 560 });
       await flushMicrotasks();
     });
     expect(sessionHit8.api.requestVisiblePages).toHaveBeenCalledWith(
@@ -7956,6 +8238,7 @@ describe("ReaderPage", () => {
     }
     putSpyHit.mockRestore();
     unmountHit8();
+    vi.useRealTimers();
 
     // 9b. missingVisible 経路 (preliminaryProtected) でも 5 枚保護ウィンドウが維持され last+2 が退避されないこと
     setWindowSize(375, 667);
@@ -7996,6 +8279,7 @@ describe("ReaderPage", () => {
     expect(bitmapsPrelim.get(0)!.close).toHaveBeenCalledTimes(1);
     expect(bitmapsPrelim.get(5)!.close).not.toHaveBeenCalled();
 
+    enableGestureFakeTimers();
     allowNeighborFetch = true;
     const putSpyPrelim = vi.spyOn(L1PageCache.prototype, "put");
     const surfacePrelim = screen.getByTestId("reader-interaction-surface");
@@ -8005,8 +8289,9 @@ describe("ReaderPage", () => {
       top: 0,
       height: 667,
     });
+    fireEvent.click(surfacePrelim, { clientX: 187, clientY: 560 });
+    await advanceTapDelay();
     await act(async () => {
-      fireEvent.click(surfacePrelim, { clientX: 187, clientY: 560 });
       await flushMicrotasks();
     });
     expect(Array.from(putSpyPrelim.mock.calls[0]?.[1] ?? [])).toEqual([
@@ -8022,6 +8307,7 @@ describe("ReaderPage", () => {
     }
     putSpyPrelim.mockRestore();
     unmountPrelim();
+    vi.useRealTimers();
   });
 
   it("表示・画質設定シート統合（autoCrop即時反映・全項目変更・リセット・作品別保存/解除・失敗/アンマウント・優先度1戻るブロック）が仕様通り動作すること (AC-RD-24, AC-RD-25)", async () => {
@@ -8530,5 +8816,1226 @@ describe("ReaderPage", () => {
       await getLatestShaderSheetProps().onClearSeriesPreset?.();
     });
     expect(getLatestShaderSheetProps().canSaveSeriesPreset).toBe(false);
+  });
+
+  it("L1スナップショット共有でバックグラウンド隣接フレーム到着が即座に隣接スロットへ反映され、アンマウント・エポック失効・runtime置換時は安全に無視されること (AC-RD-26)", async () => {
+    setWindowSize(375, 667);
+    const frame0 = createReadyFrame(0, 1, createFakeBitmap(800, 1200));
+    const frame1 = createReadyFrame(1, 1, createFakeBitmap(800, 1200));
+    const frame2 = createReadyFrame(2, 1, createFakeBitmap(800, 1200));
+    const frame3 = createReadyFrame(3, 1, createFakeBitmap(1600, 1000));
+    const frame4 = createReadyFrame(4, 2, createFakeBitmap(800, 1200));
+    const neighborDeferred1 = createDeferred<DecodedPageFrame[]>();
+    const staleNeighborDeferred = createDeferred<DecodedPageFrame[]>();
+
+    let neighborRequestCount = 0;
+    const mockSession = createMockCoordinatorSession({
+      openArchive: vi.fn(async () => ({
+        pageCount: 6,
+        entries: [],
+        fromIndexCache: false,
+      })),
+      requestVisiblePages: vi.fn(async (pageIndices, prefetch, epoch) => {
+        if (epoch === 1 && pageIndices.length === 1 && pageIndices[0] === 0) {
+          return [frame0];
+        }
+        if (epoch === 1 && prefetch.length === 0) {
+          neighborRequestCount += 1;
+          return neighborRequestCount === 1
+            ? neighborDeferred1.promise
+            : staleNeighborDeferred.promise;
+        }
+        if (epoch === 2 && prefetch.length === 0) {
+          return staleNeighborDeferred.promise;
+        }
+        return pageIndices.map((idx: number) =>
+          createReadyFrame(
+            idx,
+            epoch,
+            idx === 3 ? frame3.bitmap : idx === 4 ? frame4.bitmap : undefined,
+          ),
+        );
+      }),
+    });
+
+    const { unmount } = renderWithSession({}, () => mockSession.handle);
+
+    // 1. page 0 到着時点で隣接スロット枠は確保され、frame は null のまま先に描画される
+    await waitFor(() => {
+      expect(mockSession.api.requestVisiblePages).toHaveBeenCalledTimes(2);
+    });
+    expect(getLatestCanvasProps().leftNeighborSlots).toEqual([
+      { slot: { pageIndex: 1, position: "center" }, frame: null },
+    ]);
+    expect(getLatestCanvasProps().rightNeighborSlots).toEqual([]);
+
+    // 2. バックグラウンド neighbor 解決と同時に再描画され leftNeighborSlots へ frame1 が即反映される
+    await act(async () => {
+      neighborDeferred1.resolve([frame1, frame2]);
+      await flushMicrotasks();
+    });
+    expect(getLatestCanvasProps().leftNeighborSlots).toEqual([
+      { slot: { pageIndex: 1, position: "center" }, frame: frame1 },
+    ]);
+
+    // 3. 見開き + 1ページずらし / 一時見開き / 半裁時の隣接スロット連動確認
+    enableGestureFakeTimers();
+    const surface = screen.getByTestId("reader-interaction-surface");
+    mockSurfaceRect(surface, { left: 0, width: 375, top: 0, height: 667 });
+    fireEvent.click(surface, { clientX: 187, clientY: 560 }); // 表紙0で一時見開き [1, 0] (epoch=2)
+    await advanceTapDelay();
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(getLatestCanvasProps().leftNeighborSlots).toEqual([
+      { slot: { pageIndex: 2, position: "center" }, frame: frame2 },
+    ]);
+
+    // 半裁 ON にして page 3 (1/2) へ移動 (epoch=3) -> leftNeighbor は同一頁の cropHalf: "left"
+    act(() => {
+      getLatestShaderSheetProps().onToggleSplitSpreadPages?.();
+    });
+    await act(async () => {
+      getLatestHudProps().onCommitSeek?.(3);
+      await flushMicrotasks();
+    });
+    expect(getLatestCanvasProps().leftNeighborSlots).toEqual([
+      {
+        slot: { pageIndex: 3, position: "center", cropHalf: "left" },
+        frame: expect.objectContaining({ status: "ready", pageIndex: 3 }),
+      },
+    ]);
+    expect(getLatestCanvasProps().rightNeighborSlots).toEqual([
+      {
+        slot: { pageIndex: 2, position: "center" },
+        frame: frame2,
+      },
+    ]);
+
+    // 4. Epoch 変化後に旧 neighbor promise が解決しても現在 snapshot を汚染しない
+    const slotsBeforeStale = getLatestCanvasProps().slots;
+    await act(async () => {
+      staleNeighborDeferred.resolve([createReadyFrame(5, 2)]);
+      await flushMicrotasks();
+    });
+    expect(getLatestCanvasProps().slots).toBe(slotsBeforeStale);
+
+    // 4b. 見開きモード (spread) では隣接スロットに 2 枚ペア ([2, 1]) や横長見開き単独頁 ([3]) が正しく渡されること
+    act(() => {
+      getLatestShaderSheetProps().onToggleSplitSpreadPages?.();
+      getLatestHudProps().onCycleSpreadMode?.(); // auto -> spread
+    });
+    await act(async () => {
+      getLatestHudProps().onCommitSeek?.(0); // cover [0]
+      await flushMicrotasks();
+    });
+    expect(getLatestCanvasProps().leftNeighborSlots).toEqual([
+      { slot: { pageIndex: 2, position: "left" }, frame: frame2 },
+      { slot: { pageIndex: 1, position: "right" }, frame: frame1 },
+    ]);
+    expect(getLatestCanvasProps().rightNeighborSlots).toEqual([]);
+
+    act(() => {
+      getLatestHudProps().onNextPage(); // [0] -> [2, 1]
+    });
+    await advanceSlideAnimation();
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(getLatestCanvasProps().leftNeighborSlots).toEqual([
+      {
+        slot: { pageIndex: 3, position: "center" },
+        frame: expect.objectContaining({ status: "ready", pageIndex: 3 }),
+      },
+    ]);
+    expect(getLatestCanvasProps().rightNeighborSlots).toEqual([
+      {
+        slot: { pageIndex: 0, position: "center" },
+        frame: expect.objectContaining({ status: "ready", pageIndex: 0 }),
+      },
+    ]);
+
+    // 5. runtime 解放（エラー終了等）後に遅延 neighbor promise が解決しても安全に無視される
+    const lateNeighbor1 = createDeferred<DecodedPageFrame[]>();
+    const lateSession = createMockCoordinatorSession({
+      requestVisiblePages: vi.fn(async (pageIndices, prefetch, epoch) => {
+        if (prefetch.length === 0) return lateNeighbor1.promise;
+        return pageIndices.map((idx: number) => createReadyFrame(idx, epoch));
+      }),
+    });
+    unmount();
+    vi.useRealTimers();
+
+    window.history.replaceState(null, "", "/read/local");
+    const { unmount: unmountLate } = renderWithSession(
+      {},
+      () => lateSession.handle,
+    );
+    await waitFor(() => {
+      expect(lateSession.api.requestVisiblePages).toHaveBeenCalledTimes(2);
+    });
+    act(() => {
+      getLatestCanvasProps().onFatalError?.("WEBGL_INIT_FAILED", "lost");
+    });
+    await act(async () => {
+      lateNeighbor1.resolve([createReadyFrame(1, 1)]);
+      await flushMicrotasks();
+    });
+    unmountLate();
+
+    // 6. アンマウント後に遅延 neighbor promise が解決しても安全に無視される
+    const unmountNeighbor = createDeferred<DecodedPageFrame[]>();
+    const unmountSession = createMockCoordinatorSession({
+      requestVisiblePages: vi.fn(async (pageIndices, prefetch, epoch) => {
+        if (prefetch.length === 0) return unmountNeighbor.promise;
+        return pageIndices.map((idx: number) => createReadyFrame(idx, epoch));
+      }),
+    });
+    window.history.replaceState(null, "", "/read/local");
+    const { unmount: unmountAfterRender } = renderWithSession(
+      {},
+      () => unmountSession.handle,
+    );
+    await waitFor(() => {
+      expect(unmountSession.api.requestVisiblePages).toHaveBeenCalledTimes(2);
+    });
+    unmountAfterRender();
+    await act(async () => {
+      unmountNeighbor.resolve([createReadyFrame(1, 1)]);
+      await flushMicrotasks();
+    });
+  });
+
+  it("指追従フィルムストリップスライド（RTL/LTR方向・22%確定・速度フリック・取消復帰・端ラバーバンド・縦操作無視・pointercancel・連打即時確定・reduced-motion/シーク0ms）を検証すること (AC-RD-26)", async () => {
+    setWindowSize(375, 667);
+    const setCameraTransform = vi.fn();
+    const mockSession = createMockCoordinatorSession({
+      openArchive: vi.fn(async () => ({
+        pageCount: 3,
+        entries: [],
+        fromIndexCache: false,
+      })),
+    });
+
+    renderWithSession({}, () => mockSession.handle);
+    act(() => {
+      getLatestCanvasProps().onRendererReady?.({
+        deletePageTexture: vi.fn(),
+        clearAllTextures: vi.fn(),
+        setCameraTransform,
+      });
+    });
+    await waitFor(() => {
+      expect(getLatestCanvasProps().slots).toHaveLength(1);
+    });
+    expect(getLatestCanvasProps().cameraTransform).toEqual(
+      DEFAULT_CAMERA_TRANSFORM,
+    );
+
+    const surface = screen.getByTestId("reader-interaction-surface");
+    mockSurfaceRect(surface, { left: 0, width: 375, top: 0, height: 667 });
+    enableGestureFakeTimers();
+
+    // 1. HUDを開いてから右ドラッグ開始（RTL次ページ方向）でHUD自動非表示 & 1:1追従 & 22%超え確定
+    fireEvent.click(surface, { clientX: 187, clientY: 300 });
+    await advanceTapDelay();
+    expect(getLatestHudProps().isOpen).toBe(true);
+
+    setCameraTransform.mockClear();
+    dispatchPointer(surface, "pointerdown", {
+      pointerId: 1,
+      clientX: 100,
+      clientY: 300,
+    });
+    dispatchPointer(surface, "pointermove", {
+      pointerId: 1,
+      clientX: 115,
+      clientY: 300,
+    });
+    expect(getLatestHudProps().isOpen).toBe(false);
+    expect(setCameraTransform).toHaveBeenLastCalledWith({
+      zoom: 1,
+      panX: 0,
+      panY: 0,
+      slideOffsetPx: 15,
+    });
+
+    await advanceGestureTimers(250);
+    dispatchPointer(surface, "pointermove", {
+      pointerId: 1,
+      clientX: 200,
+      clientY: 300,
+    });
+    dispatchPointer(surface, "pointerup", {
+      pointerId: 1,
+      clientX: 200,
+      clientY: 300,
+    });
+    // 途中フレームに中間オフセットが流れた後、完了時にページ1へ確定しカメラ0リセットされる
+    await advanceGestureTimers(80);
+    const midSlideCall = setCameraTransform.mock.calls
+      .map((c) => c[0] as { slideOffsetPx: number })
+      .find(
+        (t) =>
+          t.slideOffsetPx > 100 &&
+          t.slideOffsetPx < computeFilmstripStridePx(375),
+      );
+    expect(midSlideCall).toBeDefined();
+
+    await advanceGestureTimers(140);
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(getLatestHudProps().currentPageIndex).toBe(1);
+    expect(setCameraTransform).toHaveBeenLastCalledWith(
+      DEFAULT_CAMERA_TRANSFORM,
+    );
+
+    // 2. 低距離でも同方向高速フリックでRTL前ページ (1 -> 0) 確定
+    dispatchPointer(surface, "pointerdown", {
+      pointerId: 1,
+      clientX: 200,
+      clientY: 300,
+    });
+    await advanceGestureTimers(10);
+    dispatchPointer(surface, "pointermove", {
+      pointerId: 1,
+      clientX: 160,
+      clientY: 300,
+    });
+    dispatchPointer(surface, "pointerup", {
+      pointerId: 1,
+      clientX: 150,
+      clientY: 300,
+    });
+    await advanceSlideAnimation();
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(getLatestHudProps().currentPageIndex).toBe(0);
+
+    // 3. 境界端（page 0 で RTL prev 方向＝左へドラッグ）はラバーバンド減衰＋離すと 0 復帰
+    setCameraTransform.mockClear();
+    dispatchPointer(surface, "pointerdown", {
+      pointerId: 1,
+      clientX: 300,
+      clientY: 300,
+    });
+    await advanceGestureTimers(200);
+    dispatchPointer(surface, "pointermove", {
+      pointerId: 1,
+      clientX: 150,
+      clientY: 300,
+    });
+    const edgeTransform = setCameraTransform.mock.calls.at(-1)?.[0] as {
+      slideOffsetPx: number;
+    };
+    expect(edgeTransform.slideOffsetPx).toBeLessThan(0);
+    expect(edgeTransform.slideOffsetPx).toBeGreaterThan(-150);
+    dispatchPointer(surface, "pointerup", {
+      pointerId: 1,
+      clientX: 150,
+      clientY: 300,
+    });
+    await advanceSlideAnimation();
+    expect(getLatestHudProps().currentPageIndex).toBe(0);
+    expect(setCameraTransform).toHaveBeenLastCalledWith(
+      DEFAULT_CAMERA_TRANSFORM,
+    );
+
+    // 4. 22%超ドラッグでも逆方向フリック時はキャンセル復帰アニメでページ unchanged
+    dispatchPointer(surface, "pointerdown", {
+      pointerId: 1,
+      clientX: 50,
+      clientY: 300,
+    });
+    await advanceGestureTimers(300);
+    dispatchPointer(surface, "pointermove", {
+      pointerId: 1,
+      clientX: 160,
+      clientY: 300,
+    });
+    await advanceGestureTimers(10);
+    dispatchPointer(surface, "pointermove", {
+      pointerId: 1,
+      clientX: 140,
+      clientY: 300,
+    });
+    dispatchPointer(surface, "pointerup", {
+      pointerId: 1,
+      clientX: 140,
+      clientY: 300,
+    });
+    await advanceSlideAnimation();
+    expect(getLatestHudProps().currentPageIndex).toBe(0);
+
+    // 5. pointercancel 中断時も安全にスライド戻し
+    dispatchPointer(surface, "pointerdown", {
+      pointerId: 1,
+      clientX: 100,
+      clientY: 300,
+    });
+    dispatchPointer(surface, "pointermove", {
+      pointerId: 1,
+      clientX: 170,
+      clientY: 300,
+    });
+    dispatchPointer(surface, "pointercancel", { pointerId: 1 });
+    await advanceSlideAnimation();
+    expect(getLatestHudProps().currentPageIndex).toBe(0);
+    expect(setCameraTransform).toHaveBeenLastCalledWith(
+      DEFAULT_CAMERA_TRANSFORM,
+    );
+
+    // 6. 縦方向優位ドラッグは vertical-ignore となりスライドもタップも発火しない
+    dispatchPointer(surface, "pointerdown", {
+      pointerId: 1,
+      clientX: 200,
+      clientY: 200,
+    });
+    dispatchPointer(surface, "pointermove", {
+      pointerId: 1,
+      clientX: 205,
+      clientY: 225,
+    });
+    dispatchPointer(surface, "pointermove", {
+      pointerId: 1,
+      clientX: 280,
+      clientY: 230,
+    });
+    dispatchPointer(surface, "pointerup", {
+      pointerId: 1,
+      clientX: 280,
+      clientY: 230,
+    });
+    await advanceTapDelay();
+    expect(getLatestHudProps().currentPageIndex).toBe(0);
+    expect(getLatestHudProps().isOpen).toBe(false);
+
+    // 7. LTR へ切替時は左ドラッグ (dx < 0) が次ページ確定になる
+    act(() => {
+      getLatestHudProps().onToggleReadingDirection?.();
+    });
+    expect(getLatestHudProps().readingDirection).toBe("ltr");
+    dispatchPointer(surface, "pointerdown", {
+      pointerId: 1,
+      clientX: 250,
+      clientY: 300,
+    });
+    await advanceGestureTimers(250);
+    dispatchPointer(surface, "pointermove", {
+      pointerId: 1,
+      clientX: 150,
+      clientY: 300,
+    });
+    dispatchPointer(surface, "pointerup", {
+      pointerId: 1,
+      clientX: 150,
+      clientY: 300,
+    });
+    await advanceSlideAnimation();
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(getLatestHudProps().currentPageIndex).toBe(1);
+
+    // 8. スライドアニメ中の連打（1->2 進行中に再度 next -> 即 1->2 確定し、さらに境界端なら no-op）と 0->2 連打即時確定
+    act(() => {
+      getLatestHudProps().onCommitSeek?.(0);
+    });
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(getLatestHudProps().currentPageIndex).toBe(0);
+    act(() => {
+      getLatestHudProps().onNextPage(); // 0->1 アニメ開始
+      getLatestHudProps().onNextPage(); // 即 1 確定 & 1->2 アニメ開始
+    });
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(getLatestHudProps().currentPageIndex).toBe(1);
+    act(() => {
+      getLatestHudProps().onNextPage(); // 即 2 確定、最終頁なので次ステップなし
+    });
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(getLatestHudProps().currentPageIndex).toBe(2);
+
+    // 9. prefers-reduced-motion: reduce 時は 0ms 即確定（slide/cancel/zoom/シークバー）
+    vi.stubGlobal(
+      "matchMedia",
+      (query: string) =>
+        ({
+          matches: query === "(prefers-reduced-motion: reduce)",
+          media: query,
+          onchange: null,
+          addListener: vi.fn(),
+          removeListener: vi.fn(),
+          addEventListener: vi.fn(),
+          removeEventListener: vi.fn(),
+          dispatchEvent: vi.fn(),
+        }) as unknown as MediaQueryList,
+    );
+    try {
+      act(() => {
+        getLatestHudProps().onPrevPage();
+      });
+      await act(async () => {
+        await flushMicrotasks();
+      });
+      expect(getLatestHudProps().currentPageIndex).toBe(1);
+      act(() => {
+        getLatestHudProps().onCommitSeek?.(0);
+      });
+      await act(async () => {
+        await flushMicrotasks();
+      });
+      expect(getLatestHudProps().currentPageIndex).toBe(0);
+
+      // reduced-motion 中の小ドラッグキャンセルとピルリセットも 0ms 即時完了
+      dispatchPointer(surface, "pointerdown", {
+        pointerId: 1,
+        clientX: 200,
+        clientY: 300,
+      });
+      dispatchPointer(surface, "pointermove", {
+        pointerId: 1,
+        clientX: 185,
+        clientY: 300,
+      });
+      dispatchPointer(surface, "pointerup", {
+        pointerId: 1,
+        clientX: 185,
+        clientY: 300,
+      });
+      expect(setCameraTransform).toHaveBeenLastCalledWith(
+        DEFAULT_CAMERA_TRANSFORM,
+      );
+
+      act(() => {
+        getLatestZoomPillProps().onResetZoom();
+      });
+      expect(getLatestZoomPillProps().zoom).toBe(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    vi.useRealTimers();
+  });
+
+  it("画面全域ダブルタップ（200ms・24px以内で1.0x⇔2.0x切替）と24px超分離タップの先行確定・ズーム中全域HUDトグル・拡大中一時見開き抑制を検証すること (AC-RD-27)", async () => {
+    setWindowSize(375, 667);
+    const setCameraTransform = vi.fn();
+    renderWithSession({}, () => createMockCoordinatorSession().handle);
+    act(() => {
+      getLatestCanvasProps().onRendererReady?.({
+        deletePageTexture: vi.fn(),
+        clearAllTextures: vi.fn(),
+        setCameraTransform,
+      });
+    });
+    await waitFor(() => {
+      expect(getLatestCanvasProps().slots).toHaveLength(1);
+    });
+
+    const surface = screen.getByTestId("reader-interaction-surface");
+    mockSurfaceRect(surface, { left: 0, width: 375, top: 0, height: 667 });
+    enableGestureFakeTimers();
+
+    // 1. 左端（通常タップではページ送り領域）でのダブルタップでページ移動せず 2.0x へ拡大アニメ
+    fireEvent.click(surface, { clientX: 30, clientY: 300 });
+    await advanceGestureTimers(80);
+    fireEvent.click(surface, { clientX: 35, clientY: 305 });
+    await advanceGestureTimers(200);
+    expect(getLatestHudProps().currentPageIndex).toBe(0);
+    expect(
+      (setCameraTransform.mock.calls.at(-1)?.[0] as { zoom: number }).zoom,
+    ).toBeCloseTo(2, 5);
+    expect(formatZoomLabel(getLatestZoomPillProps().zoom)).toBe("2.0×");
+    expect(getLatestZoomPillProps().isHudOpen).toBe(false);
+
+    // 2. ズーム中 (> 1.0x) は左端・右端・中央下部どこをタップしても HUD トグルのみ（ページ送り・一時見開き不可）
+    fireEvent.click(surface, { clientX: 25, clientY: 300 });
+    await advanceTapDelay();
+    expect(getLatestHudProps().isOpen).toBe(true);
+    expect(getLatestHudProps().currentPageIndex).toBe(0);
+
+    fireEvent.click(surface, { clientX: 187, clientY: 600 });
+    await advanceTapDelay();
+    expect(getLatestHudProps().isOpen).toBe(false);
+    expect(getLatestHudProps().isTempSpreadActive).toBe(false);
+
+    // 3. ズーム中のダブルタップで 1.0x リセット（かつHUD自動非表示）
+    fireEvent.click(surface, { clientX: 187, clientY: 300 });
+    await advanceTapDelay();
+    expect(getLatestHudProps().isOpen).toBe(true);
+
+    dispatchPointer(surface, "pointerdown", {
+      pointerId: 1,
+      clientX: 180,
+      clientY: 400,
+    });
+    dispatchPointer(surface, "pointerup", {
+      pointerId: 1,
+      clientX: 180,
+      clientY: 400,
+    });
+    await advanceGestureTimers(80);
+    dispatchPointer(surface, "pointerdown", {
+      pointerId: 1,
+      clientX: 184,
+      clientY: 402,
+    });
+    dispatchPointer(surface, "pointerup", {
+      pointerId: 1,
+      clientX: 184,
+      clientY: 402,
+    });
+    await advanceGestureTimers(200);
+    expect(getLatestZoomPillProps().zoom).toBe(1);
+    expect(getLatestHudProps().isOpen).toBe(false);
+
+    // 4. <= 200ms かつ > 24px 離れた 2 打目は先行シングルタップを即時実行し、2 打目が新規 200ms 待機になる
+    fireEvent.click(surface, { clientX: 187, clientY: 300 }); // 1打目: 中央 -> HUD ON 予定
+    await advanceGestureTimers(50);
+    fireEvent.click(surface, { clientX: 30, clientY: 300 }); // 2打目 (距離157px > 24px): 先行 HUD ON 即時確定
+    expect(getLatestHudProps().isOpen).toBe(true);
+    expect(getLatestHudProps().currentPageIndex).toBe(0);
+
+    await advanceTapAndSlide(); // 2打目確定 -> 左端 RTL next でページ 1 へ
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(getLatestHudProps().currentPageIndex).toBe(1);
+    vi.useRealTimers();
+  });
+
+  it("2本指ピンチ（1.0x〜4.0x範囲・1.05未満吸着・残指誤操作抑止・setPointerCapture例外許容）および非パッシブCtrl+Wheel（カーソル中心拡大縮小・HUD/ピル/シート/エラー上除外）が仕様通り動作すること (AC-RD-28)", async () => {
+    setWindowSize(375, 667);
+    const setCameraTransform = vi.fn();
+    renderWithSession({}, () => createMockCoordinatorSession().handle);
+    act(() => {
+      getLatestCanvasProps().onRendererReady?.({
+        deletePageTexture: vi.fn(),
+        clearAllTextures: vi.fn(),
+        setCameraTransform,
+      });
+    });
+    await waitFor(() => {
+      expect(getLatestCanvasProps().slots).toHaveLength(1);
+    });
+
+    const surface = screen.getByTestId("reader-interaction-surface");
+    mockSurfaceRect(surface, { left: 0, width: 375, top: 0, height: 667 });
+    surface.setPointerCapture = vi.fn(() => {
+      throw new DOMException("no active pointer", "NotFoundError");
+    });
+    enableGestureFakeTimers();
+
+    // 1. 1本目待機タイマー中に 2 本目着地でピンチ開始・HUD自動非表示・setPointerCapture例外無視・距離0保護
+    fireEvent.click(surface, { clientX: 187, clientY: 300 });
+    await advanceTapDelay();
+    expect(getLatestHudProps().isOpen).toBe(true);
+
+    dispatchPointer(surface, "pointerdown", {
+      pointerId: 1,
+      clientX: 150,
+      clientY: 300,
+    });
+    dispatchPointer(surface, "pointerdown", {
+      pointerId: 2,
+      clientX: 225,
+      clientY: 300,
+    });
+    expect(getLatestHudProps().isOpen).toBe(false);
+
+    // 2点距離を 75 -> 150 (2.0x) に拡大
+    dispatchPointer(surface, "pointermove", {
+      pointerId: 1,
+      clientX: 112.5,
+      clientY: 300,
+    });
+    dispatchPointer(surface, "pointermove", {
+      pointerId: 2,
+      clientX: 262.5,
+      clientY: 300,
+    });
+    expect(getLatestZoomPillProps().zoom).toBeCloseTo(2, 5);
+
+    // 1本離しても zoom >= 1.05 は維持、残指の移動・離脱は ignoreUntilAllPointersUp で無反応
+    dispatchPointer(surface, "pointerup", {
+      pointerId: 1,
+      clientX: 112.5,
+      clientY: 300,
+    });
+    const zoomAfterFirstLift = (
+      setCameraTransform.mock.calls.at(-1)?.[0] as { zoom: number }
+    ).zoom;
+    expect(zoomAfterFirstLift).toBeGreaterThanOrEqual(1.05);
+    dispatchPointer(surface, "pointermove", {
+      pointerId: 2,
+      clientX: 350,
+      clientY: 300,
+    });
+    dispatchPointer(surface, "pointerup", {
+      pointerId: 2,
+      clientX: 350,
+      clientY: 300,
+    });
+    expect(getLatestHudProps().currentPageIndex).toBe(0);
+    expect(getLatestHudProps().isOpen).toBe(false);
+
+    // 未知 pointerId の move/up/cancel は安全に無視
+    dispatchPointer(surface, "pointermove", {
+      pointerId: 99,
+      clientX: 10,
+      clientY: 10,
+    });
+    dispatchPointer(surface, "pointerup", {
+      pointerId: 99,
+      clientX: 10,
+      clientY: 10,
+    });
+    dispatchPointer(surface, "pointercancel", { pointerId: 99 });
+
+    // 2. ピンチ縮小で 1.05 未満 (例: 1.02x) にすると離指時に 1.0x へスナップ吸着
+    // 2.0x から 150 -> 76.5 へ縮小 (2 * 76.5 / 150 = 1.02)
+    dispatchPointer(surface, "pointerdown", {
+      pointerId: 3,
+      clientX: 112.5,
+      clientY: 300,
+    });
+    dispatchPointer(surface, "pointerdown", {
+      pointerId: 4,
+      clientX: 262.5,
+      clientY: 300,
+    });
+    dispatchPointer(surface, "pointermove", {
+      pointerId: 3,
+      clientX: 186,
+      clientY: 300,
+    });
+    dispatchPointer(surface, "pointerup", {
+      pointerId: 3,
+      clientX: 186,
+      clientY: 300,
+    });
+    dispatchPointer(surface, "pointerup", {
+      pointerId: 4,
+      clientX: 262.5,
+      clientY: 300,
+    });
+    await advanceGestureTimers(200);
+    expect(getLatestZoomPillProps().zoom).toBe(1);
+
+    // 2点同一座標 (prevDist === 0) 開始からのピンチ移動も安全処理
+    dispatchPointer(surface, "pointerdown", {
+      pointerId: 5,
+      clientX: 187,
+      clientY: 300,
+    });
+    dispatchPointer(surface, "pointerdown", {
+      pointerId: 6,
+      clientX: 187,
+      clientY: 300,
+    });
+    dispatchPointer(surface, "pointermove", {
+      pointerId: 6,
+      clientX: 227,
+      clientY: 300,
+    });
+    dispatchPointer(surface, "pointerup", {
+      pointerId: 5,
+      clientX: 187,
+      clientY: 300,
+    });
+    dispatchPointer(surface, "pointerup", {
+      pointerId: 6,
+      clientX: 227,
+      clientY: 300,
+    });
+
+    // 3. 非パッシブ Ctrl + Wheel（通常ホイールは無視、Ctrl+Wheel は preventDefault してカーソル中心拡大、HUD/ピル/シート上は無視）
+    const plainWheel = new WheelEvent("wheel", {
+      bubbles: true,
+      cancelable: true,
+      ctrlKey: false,
+      deltaY: -120,
+    });
+    act(() => {
+      surface.dispatchEvent(plainWheel);
+    });
+    expect(plainWheel.defaultPrevented).toBe(false);
+    expect(getLatestZoomPillProps().zoom).toBe(1);
+
+    const ctrlWheelZoomIn = new WheelEvent("wheel", {
+      bubbles: true,
+      cancelable: true,
+      ctrlKey: true,
+      deltaY: -120,
+      clientX: 250,
+      clientY: 200,
+    });
+    act(() => {
+      surface.dispatchEvent(ctrlWheelZoomIn);
+    });
+    expect(ctrlWheelZoomIn.defaultPrevented).toBe(true);
+    expect(getLatestZoomPillProps().zoom).toBeGreaterThan(1);
+
+    // ピル要素上の Ctrl+Wheel はネイティブバブリング段階でも無視する
+    zoomResetPillSpy.mockImplementation((props) => (
+      <button
+        data-testid="reader-zoom-reset-pill"
+        type="button"
+        onClick={props.onResetZoom}
+      >
+        {`${props.zoom.toFixed(1)}x`}
+      </button>
+    ));
+    act(() => {
+      getLatestHudProps().onToggleReadingDirection?.(); // 描画更新してモックピルをマウント（ついでに自動リセット確認）
+    });
+    const zoomAfterReset = getLatestZoomPillProps().zoom;
+    expect(zoomAfterReset).toBe(1);
+    const pillWheel = new WheelEvent("wheel", {
+      bubbles: true,
+      cancelable: true,
+      ctrlKey: true,
+      deltaY: -120,
+    });
+    act(() => {
+      screen.getByTestId("reader-zoom-reset-pill").dispatchEvent(pillWheel);
+    });
+    expect(pillWheel.defaultPrevented).toBe(false);
+    expect(getLatestZoomPillProps().zoom).toBe(1);
+    zoomResetPillSpy.mockImplementation(() => null);
+
+    // シート表示中・致命的エラー時は Ctrl+Wheel を無視
+    act(() => {
+      getLatestHudProps().onOpenShaderSheet?.();
+    });
+    const sheetWheel = new WheelEvent("wheel", {
+      bubbles: true,
+      cancelable: true,
+      ctrlKey: true,
+      deltaY: -120,
+    });
+    act(() => {
+      surface.dispatchEvent(sheetWheel);
+    });
+    expect(sheetWheel.defaultPrevented).toBe(false);
+    vi.useRealTimers();
+  });
+
+  it("拡大パン（端クランプ・端到達時ページめくり抑止）・ズームピルクリックリセット・設定変更/リサイズ時自動リセット（画質4スライダー維持）・優先度2.5戻る（連続押下直接終了含む）・HUD戻る即時終了を検証すること (AC-RD-28, AC-RD-29)", async () => {
+    setWindowSize(375, 667);
+    const setCameraTransform = vi.fn();
+    const mockSession = createMockCoordinatorSession({
+      openArchive: vi.fn(async () => ({
+        pageCount: 4,
+        entries: [],
+        fromIndexCache: false,
+      })),
+    });
+    const { unmount } = renderWithSession({}, () => mockSession.handle);
+    act(() => {
+      getLatestCanvasProps().onRendererReady?.({
+        deletePageTexture: vi.fn(),
+        clearAllTextures: vi.fn(),
+        setCameraTransform,
+      });
+    });
+    await waitFor(() => {
+      expect(getLatestCanvasProps().slots).toHaveLength(1);
+    });
+
+    const surface = screen.getByTestId("reader-interaction-surface");
+    mockSurfaceRect(surface, { left: 0, width: 375, top: 0, height: 667 });
+    enableGestureFakeTimers();
+
+    // 1. 2.0x へダブルタップズーム -> 1本指パンドラッグ（6px超でHUD非表示・端クランプ・離指でめくらない）
+    const zoomTo2x = async () => {
+      fireEvent.click(surface, { clientX: 187, clientY: 333 });
+      await advanceGestureTimers(60);
+      fireEvent.click(surface, { clientX: 187, clientY: 333 });
+      await advanceGestureTimers(200);
+      expect(
+        (setCameraTransform.mock.calls.at(-1)?.[0] as { zoom: number }).zoom,
+      ).toBeCloseTo(2, 5);
+      expect(formatZoomLabel(getLatestZoomPillProps().zoom)).toBe("2.0×");
+    };
+    await zoomTo2x();
+
+    fireEvent.click(surface, { clientX: 187, clientY: 333 });
+    await advanceTapDelay();
+    expect(getLatestHudProps().isOpen).toBe(true);
+
+    dispatchPointer(surface, "pointerdown", {
+      pointerId: 1,
+      clientX: 180,
+      clientY: 300,
+    });
+    dispatchPointer(surface, "pointermove", {
+      pointerId: 1,
+      clientX: 195,
+      clientY: 300,
+    });
+    expect(getLatestHudProps().isOpen).toBe(false);
+    dispatchPointer(surface, "pointermove", {
+      pointerId: 1,
+      clientX: 2500,
+      clientY: 300,
+    });
+    const clampedPan = setCameraTransform.mock.calls.at(-1)?.[0] as {
+      panX: number;
+      zoom: number;
+    };
+    expect(clampedPan.zoom).toBeCloseTo(2, 5);
+    expect(clampedPan.panX).toBeLessThan(1000);
+    dispatchPointer(surface, "pointerup", {
+      pointerId: 1,
+      clientX: 2500,
+      clientY: 300,
+    });
+    await advanceSlideAnimation();
+    expect(getLatestHudProps().currentPageIndex).toBe(0);
+
+    // 2. 倍率ピルクリックで 1.0x 復帰
+    act(() => {
+      getLatestZoomPillProps().onResetZoom();
+    });
+    await advanceGestureTimers(200);
+    expect(getLatestZoomPillProps().zoom).toBe(1);
+
+    // 3. 画質補正 4 スライダー単体変更ではズーム維持、レイアウト/方向/offset/split/autoCrop/reset/リサイズで自動リセット
+    await zoomTo2x();
+    act(() => {
+      getLatestShaderSheetProps().onChangeShaderParams({
+        sharpness: 0.4,
+        whitePoint: 0.9,
+        blackPoint: 0.1,
+        gamma: 0.95,
+      });
+    });
+    expect(formatZoomLabel(getLatestZoomPillProps().zoom)).toBe("2.0×");
+
+    act(() => {
+      getLatestShaderSheetProps().onToggleAutoCrop?.();
+    });
+    expect(getLatestZoomPillProps().zoom).toBe(1);
+
+    await zoomTo2x();
+    act(() => {
+      getLatestShaderSheetProps().onToggleSplitSpreadPages?.();
+    });
+    expect(getLatestZoomPillProps().zoom).toBe(1);
+
+    await zoomTo2x();
+    act(() => {
+      getLatestHudProps().onCycleSpreadMode?.(); // auto -> spread
+    });
+    expect(getLatestZoomPillProps().zoom).toBe(1);
+
+    await zoomTo2x();
+    act(() => {
+      getLatestHudProps().onToggleSpreadPageOffset?.();
+    });
+    expect(getLatestZoomPillProps().zoom).toBe(1);
+
+    await zoomTo2x();
+    act(() => {
+      getLatestShaderSheetProps().onReset();
+    });
+    expect(getLatestZoomPillProps().zoom).toBe(1);
+
+    await zoomTo2x();
+    act(() => {
+      setWindowSize(800, 1200);
+      window.dispatchEvent(new Event("resize"));
+    });
+    expect(getLatestZoomPillProps().zoom).toBe(1);
+
+    // 4. 優先度 2（シート閉） -> 優先度 2.5（1.0xリセットアニメ開始） -> 縮小アニメ中の連続戻るで優先度 3 直接終了
+    setWindowSize(375, 667);
+    act(() => {
+      window.dispatchEvent(new Event("resize"));
+    });
+    await zoomTo2x();
+    act(() => {
+      getLatestHudProps().onOpenShaderSheet?.();
+    });
+    expect(getLatestShaderSheetProps().isOpen).toBe(true);
+
+    const pushStateSpy = vi.spyOn(window.history, "back");
+    act(() => {
+      fireEvent.keyDown(window, { key: "Escape" }); // 優先度2: シートを閉じる
+    });
+    expect(getLatestShaderSheetProps().isOpen).toBe(false);
+    expect(formatZoomLabel(getLatestZoomPillProps().zoom)).toBe("2.0×");
+
+    act(() => {
+      fireEvent.keyDown(window, { key: "Escape" }); // 優先度2.5: 1.0x縮小アニメ開始
+    });
+    expect(mockSession.api.closeArchive).not.toHaveBeenCalled();
+    await advanceGestureTimers(60); // アニメ途中 (isZoomResetAnimatingRef === true)
+
+    act(() => {
+      fireEvent.keyDown(window, { key: "Escape" }); // 縮小アニメ中の連続戻る -> 直接終了 (優先度3)
+    });
+    expect(mockSession.api.closeArchive).toHaveBeenCalledTimes(1);
+    pushStateSpy.mockRestore();
+    unmount();
+    vi.useRealTimers();
+
+    // 5. 縮小アニメ完了後の再戻る ＆ 上部HUD「戻る」ボタンは拡大中でも直接終了
+    window.history.replaceState(null, "", "/read/local");
+    const mockSession2 = createMockCoordinatorSession();
+    const { unmount: unmount2 } = renderWithSession(
+      {},
+      () => mockSession2.handle,
+    );
+    await waitFor(() => {
+      expect(getLatestCanvasProps().slots).toHaveLength(1);
+    });
+    const surface2 = screen.getByTestId("reader-interaction-surface");
+    mockSurfaceRect(surface2, { left: 0, width: 375, top: 0, height: 667 });
+    enableGestureFakeTimers();
+    fireEvent.click(surface2, { clientX: 187, clientY: 333 });
+    await advanceGestureTimers(60);
+    fireEvent.click(surface2, { clientX: 187, clientY: 333 });
+    await advanceGestureTimers(200);
+    expect(formatZoomLabel(getLatestZoomPillProps().zoom)).toBe("2.0×");
+
+    act(() => {
+      getLatestHudProps().onClose();
+    });
+    expect(mockSession2.api.closeArchive).toHaveBeenCalledTimes(1);
+    unmount2();
+    vi.useRealTimers();
+  });
+
+  it("ジェスチャー競合・スロップ未達・ブロック中タイマー発火・サイズ0矩形・アンマウント時の全防御分岐を網羅すること (AC-RD-26, AC-RD-27, AC-RD-28, AC-RD-29)", async () => {
+    setWindowSize(375, 667);
+    const setCameraTransform = vi.fn();
+    const { unmount } = renderWithSession(
+      {},
+      () => createMockCoordinatorSession().handle,
+    );
+    act(() => {
+      getLatestCanvasProps().onRendererReady?.({
+        deletePageTexture: vi.fn(),
+        clearAllTextures: vi.fn(),
+        setCameraTransform,
+      });
+    });
+    await waitFor(() => {
+      expect(getLatestCanvasProps().slots).toHaveLength(1);
+    });
+
+    const surface = screen.getByTestId("reader-interaction-surface");
+    enableGestureFakeTimers();
+
+    // 1. rect.width=0 / height=0 の場合のフォールバック寸法計算 (Ctrl+Wheel)
+    mockSurfaceRect(surface, { left: 0, width: 0, top: 0, height: 0 });
+    act(() => {
+      surface.dispatchEvent(
+        new WheelEvent("wheel", {
+          bubbles: true,
+          cancelable: true,
+          ctrlKey: true,
+          deltaY: -120,
+          clientX: 187,
+          clientY: 333,
+        }),
+      );
+    });
+    expect(getLatestZoomPillProps().zoom).toBeGreaterThan(1);
+
+    mockSurfaceRect(surface, { left: 0, width: 375, top: 0, height: 667 });
+
+    // 2. 拡大中に ArrowLeft / HUD 次へ -> 即座に 1.0x へリセットしてからスライドページ送り
+    fireEvent.keyDown(window, { key: "ArrowLeft" });
+    await advanceSlideAnimation();
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(getLatestZoomPillProps().zoom).toBe(1);
+    expect(getLatestHudProps().currentPageIndex).toBe(1);
+
+    // 3. 等倍でのスロップ未達 move (<= 10px) -> 離指時にタップとして確定
+    dispatchPointer(surface, "pointerdown", {
+      pointerId: 1,
+      clientX: 187,
+      clientY: 300,
+    });
+    dispatchPointer(surface, "pointermove", {
+      pointerId: 1,
+      clientX: 192,
+      clientY: 302,
+    });
+    dispatchPointer(surface, "pointerup", {
+      pointerId: 1,
+      clientX: 192,
+      clientY: 302,
+    });
+    await advanceTapDelay();
+    expect(getLatestHudProps().isOpen).toBe(true);
+
+    // 4. スライド中 (slideOffsetPx !== 0) に2本目着地 -> slideOffsetPx=0 へリセットしピンチ移行
+    dispatchPointer(surface, "pointerdown", {
+      pointerId: 1,
+      clientX: 100,
+      clientY: 300,
+    });
+    dispatchPointer(surface, "pointermove", {
+      pointerId: 1,
+      clientX: 145,
+      clientY: 300,
+    });
+    expect(
+      (setCameraTransform.mock.calls.at(-1)?.[0] as { slideOffsetPx: number })
+        .slideOffsetPx,
+    ).not.toBe(0);
+    dispatchPointer(surface, "pointerdown", {
+      pointerId: 2,
+      clientX: 250,
+      clientY: 300,
+    });
+    expect(
+      (setCameraTransform.mock.calls.at(-1)?.[0] as { slideOffsetPx: number })
+        .slideOffsetPx,
+    ).toBe(0);
+    dispatchPointer(surface, "pointerup", {
+      pointerId: 1,
+      clientX: 145,
+      clientY: 300,
+    });
+    dispatchPointer(surface, "pointerup", {
+      pointerId: 2,
+      clientX: 250,
+      clientY: 300,
+    });
+
+    // 5. slide-cancel アニメ途中で 1 本指タッチ -> slide-cancel 即停止
+    dispatchPointer(surface, "pointerdown", {
+      pointerId: 1,
+      clientX: 100,
+      clientY: 300,
+    });
+    dispatchPointer(surface, "pointermove", {
+      pointerId: 1,
+      clientX: 180,
+      clientY: 300,
+    });
+    dispatchPointer(surface, "pointerup", {
+      pointerId: 1,
+      clientX: 180,
+      clientY: 300,
+    });
+    await advanceGestureTimers(16);
+    dispatchPointer(surface, "pointerdown", {
+      pointerId: 1,
+      clientX: 187,
+      clientY: 300,
+    });
+    dispatchPointer(surface, "pointerup", {
+      pointerId: 1,
+      clientX: 187,
+      clientY: 300,
+    });
+    await advanceTapDelay();
+
+    // 6. slide-commit アニメ途中で1本指スライドドラッグ開始 -> 先行コミット即時確定してから新スライドへ移行
+    act(() => {
+      getLatestHudProps().onNextPage(); // 1 -> 2 slide-commit 開始
+    });
+    await advanceGestureTimers(32);
+    dispatchPointer(surface, "pointerdown", {
+      pointerId: 1,
+      clientX: 200,
+      clientY: 300,
+    });
+    dispatchPointer(surface, "pointermove", {
+      pointerId: 1,
+      clientX: 185,
+      clientY: 300,
+    });
+    expect(getLatestHudProps().currentPageIndex).toBe(2);
+    dispatchPointer(surface, "pointerup", {
+      pointerId: 1,
+      clientX: 185,
+      clientY: 300,
+    });
+    await advanceSlideAnimation();
+    await act(async () => {
+      await flushMicrotasks();
+    });
+
+    // 7. ズーム中のスロップ未達 move (<= 6px) -> タップとして HUD トグルのみ
+    fireEvent.click(surface, { clientX: 187, clientY: 300 });
+    await advanceGestureTimers(60);
+    fireEvent.click(surface, { clientX: 187, clientY: 300 });
+    await advanceGestureTimers(200);
+    const hudBeforeSmallZoomTap = getLatestHudProps().isOpen;
+    dispatchPointer(surface, "pointerdown", {
+      pointerId: 1,
+      clientX: 187,
+      clientY: 300,
+    });
+    dispatchPointer(surface, "pointermove", {
+      pointerId: 1,
+      clientX: 189,
+      clientY: 301,
+    });
+    dispatchPointer(surface, "pointerup", {
+      pointerId: 1,
+      clientX: 189,
+      clientY: 301,
+    });
+    await advanceTapDelay();
+    expect(getLatestHudProps().isOpen).toBe(!hudBeforeSmallZoomTap);
+
+    // 8. 保留シングルタップ発火前にシートを開いた場合タイマー発火がブロックされ、シート表示中の pointerdown も無視される
+    fireEvent.click(surface, { clientX: 187, clientY: 300 });
+    act(() => {
+      getLatestHudProps().onOpenShaderSheet?.();
+    });
+    expect(getLatestHudProps().isOpen).toBe(false);
+    dispatchPointer(surface, "pointerdown", {
+      pointerId: 1,
+      clientX: 187,
+      clientY: 300,
+    });
+    await advanceTapDelay();
+    expect(getLatestHudProps().isOpen).toBe(false);
+    act(() => {
+      getLatestShaderSheetProps().onClose();
+    });
+
+    // 9. rAF アニメーションと保留タップタイマーが同時に生存した状態で unmount -> クリーンアップ実行
+    act(() => {
+      getLatestHudProps().onNextPage(); // slide-commit rAF 起動
+    });
+    fireEvent.click(surface, { clientX: 187, clientY: 300 }); // pendingTap タイマー起動
+    unmount();
+    vi.useRealTimers();
+
+    // 10. totalPages === 0 かつ !isOpening 時の中央下部タップは canNavigatePages()=false で安全に no-op
+    window.history.replaceState(null, "", "/read/local");
+    const { unmount: unmountZero } = renderWithSession({
+      initialSnapshot: {
+        totalPages: 0,
+        isOpening: false,
+      },
+    });
+    const surfaceZero = screen.getByTestId("reader-interaction-surface");
+    mockSurfaceRect(surfaceZero, { left: 0, width: 375, top: 0, height: 667 });
+    enableGestureFakeTimers();
+    fireEvent.click(surfaceZero, { clientX: 187, clientY: 560 });
+    await advanceTapDelay();
+    expect(getLatestHudProps().isTempSpreadActive).toBe(false);
+    unmountZero();
+    vi.useRealTimers();
   });
 });
