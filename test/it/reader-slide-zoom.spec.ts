@@ -195,33 +195,345 @@ async function closeShaderSheet(page: Page): Promise<void> {
 }
 
 async function doubleTapAt(page: Page, x: number, y: number): Promise<number> {
-  await page.evaluate(() => {
-    const win = window as unknown as { __scn15DblTapUps?: number[] };
-    const times: number[] = [];
-    win.__scn15DblTapUps = times;
-    const surface = document.querySelector(
-      '[data-testid="reader-interaction-surface"]',
-    );
-    if (!surface) {
-      return;
-    }
-    const onUp = () => {
-      times.push(performance.now());
-      if (times.length >= 2) {
-        surface.removeEventListener("pointerup", onUp, true);
+  return page.evaluate(
+    async ({ tapX, tapY }) => {
+      const surface = document.querySelector(
+        '[data-testid="reader-interaction-surface"]',
+      );
+      if (!surface) {
+        throw new Error("reader-interaction-surface not found");
       }
-    };
-    surface.addEventListener("pointerup", onUp, true);
-  });
-  await page.mouse.dblclick(x, y);
-  return await page.evaluate(() => {
-    const win = window as unknown as { __scn15DblTapUps?: number[] };
-    const times = win.__scn15DblTapUps ?? [];
-    if (times.length < 2) {
-      return Number.POSITIVE_INFINITY;
-    }
-    return times[1] - times[0];
-  });
+      const dispatchPointer = (
+        eventType: "pointerdown" | "pointerup",
+      ): void => {
+        surface.dispatchEvent(
+          new PointerEvent(eventType, {
+            bubbles: true,
+            cancelable: true,
+            pointerId: 1,
+            pointerType: "touch",
+            isPrimary: true,
+            clientX: tapX,
+            clientY: tapY,
+          }),
+        );
+      };
+      dispatchPointer("pointerdown");
+      dispatchPointer("pointerup");
+      const firstUpMs = performance.now();
+      await new Promise<void>((resolve) => {
+        window.setTimeout(resolve, 12);
+      });
+      dispatchPointer("pointerdown");
+      dispatchPointer("pointerup");
+      const secondUpMs = performance.now();
+      return secondUpMs - firstUpMs;
+    },
+    { tapX: x, tapY: y },
+  );
+}
+
+interface DeterministicDragStep {
+  readonly x: number;
+  readonly y: number;
+  readonly delayBeforeMs?: number;
+}
+
+async function dispatchDeterministicPointerDrag(
+  page: Page,
+  startX: number,
+  startY: number,
+  steps: readonly DeterministicDragStep[],
+  releaseDelayMs = 0,
+): Promise<void> {
+  await page.evaluate(
+    async ({ sX, sY, dragSteps, relDelay }) => {
+      const surface = document.querySelector(
+        '[data-testid="reader-interaction-surface"]',
+      );
+      if (!surface) {
+        throw new Error("reader-interaction-surface not found");
+      }
+      const dispatchPointer = (
+        eventType: "pointerdown" | "pointermove" | "pointerup",
+        clientX: number,
+        clientY: number,
+      ): void => {
+        surface.dispatchEvent(
+          new PointerEvent(eventType, {
+            bubbles: true,
+            cancelable: true,
+            pointerId: 1,
+            pointerType: "touch",
+            isPrimary: true,
+            clientX,
+            clientY,
+          }),
+        );
+      };
+      dispatchPointer("pointerdown", sX, sY);
+      let lastX = sX;
+      let lastY = sY;
+      for (const step of dragSteps) {
+        if ((step.delayBeforeMs ?? 0) > 0) {
+          await new Promise<void>((resolve) => {
+            window.setTimeout(resolve, step.delayBeforeMs);
+          });
+        }
+        dispatchPointer("pointermove", step.x, step.y);
+        lastX = step.x;
+        lastY = step.y;
+      }
+      if (relDelay > 0) {
+        await new Promise<void>((resolve) => {
+          window.setTimeout(resolve, relDelay);
+        });
+      }
+      dispatchPointer("pointerup", lastX, lastY);
+    },
+    { sX: startX, sY: startY, dragSteps: steps, relDelay: releaseDelayMs },
+  );
+}
+
+async function measureSingleTapArbitrationDelay(
+  page: Page,
+  x: number,
+  y: number,
+): Promise<{
+  readonly immediatePage: string | null;
+  readonly immediateFilmstrip: string | null;
+  readonly slideStartDelayMs: number;
+}> {
+  return page.evaluate(
+    async ({ tapX, tapY }) => {
+      const surface = document.querySelector(
+        '[data-testid="reader-interaction-surface"]',
+      );
+      const canvas = document.querySelector('[data-testid="reader-canvas"]');
+      if (!surface || !canvas) {
+        throw new Error("reader interaction surface or canvas not found");
+      }
+      let startMs = 0;
+      let initialPage: string | null = null;
+      const delayPromise = new Promise<number>((resolve, reject) => {
+        const timeoutId = window.setTimeout(() => {
+          observer.disconnect();
+          reject(
+            new Error(
+              "Timed out waiting for single-tap arbitration slide start",
+            ),
+          );
+        }, 3000);
+        const observer = new MutationObserver(() => {
+          const active = canvas.getAttribute("data-filmstrip-active");
+          const offset = canvas.getAttribute("data-slide-offset-px");
+          const renderedPage = canvas.getAttribute("data-rendered-page");
+          if (
+            active === "true" ||
+            (offset !== null && offset !== "0") ||
+            (initialPage !== null && renderedPage !== initialPage)
+          ) {
+            window.clearTimeout(timeoutId);
+            observer.disconnect();
+            resolve(performance.now() - startMs);
+          }
+        });
+        observer.observe(canvas, {
+          attributes: true,
+          attributeFilter: [
+            "data-filmstrip-active",
+            "data-slide-offset-px",
+            "data-rendered-page",
+          ],
+        });
+      });
+
+      const dispatchPointer = (
+        eventType: "pointerdown" | "pointerup",
+      ): void => {
+        surface.dispatchEvent(
+          new PointerEvent(eventType, {
+            bubbles: true,
+            cancelable: true,
+            pointerId: 1,
+            pointerType: "touch",
+            isPrimary: true,
+            clientX: tapX,
+            clientY: tapY,
+          }),
+        );
+      };
+      dispatchPointer("pointerdown");
+      dispatchPointer("pointerup");
+      startMs = performance.now();
+      const immediatePage = canvas.getAttribute("data-rendered-page");
+      initialPage = immediatePage;
+      const immediateFilmstrip = canvas.getAttribute("data-filmstrip-active");
+      const slideStartDelayMs = await delayPromise;
+      return {
+        immediatePage,
+        immediateFilmstrip,
+        slideStartDelayMs,
+      };
+    },
+    { tapX: x, tapY: y },
+  );
+}
+
+async function dispatchDistantTwoTaps(
+  page: Page,
+  firstX: number,
+  firstY: number,
+  secondX: number,
+  secondY: number,
+): Promise<{
+  readonly intervalMs: number;
+  readonly flushedOnSecondTap: boolean;
+}> {
+  return page.evaluate(
+    async ({ x1, y1, x2, y2 }) => {
+      const surface = document.querySelector(
+        '[data-testid="reader-interaction-surface"]',
+      );
+      const canvas = document.querySelector('[data-testid="reader-canvas"]');
+      if (!surface || !canvas) {
+        throw new Error("reader interaction surface or canvas not found");
+      }
+      const initialPage = canvas.getAttribute("data-rendered-page");
+      const dispatchPointer = (
+        eventType: "pointerdown" | "pointerup",
+        clientX: number,
+        clientY: number,
+      ): void => {
+        surface.dispatchEvent(
+          new PointerEvent(eventType, {
+            bubbles: true,
+            cancelable: true,
+            pointerId: 1,
+            pointerType: "touch",
+            isPrimary: true,
+            clientX,
+            clientY,
+          }),
+        );
+      };
+
+      dispatchPointer("pointerdown", x1, y1);
+      dispatchPointer("pointerup", x1, y1);
+      const firstUpMs = performance.now();
+      await new Promise<void>((resolve) => {
+        window.setTimeout(resolve, 32);
+      });
+
+      const flushPromise = new Promise<boolean>((resolve) => {
+        const timeoutId = window.setTimeout(() => {
+          observer.disconnect();
+          resolve(false);
+        }, 120);
+        const observer = new MutationObserver(() => {
+          const active = canvas.getAttribute("data-filmstrip-active");
+          const offset = canvas.getAttribute("data-slide-offset-px");
+          const renderedPage = canvas.getAttribute("data-rendered-page");
+          if (
+            active === "true" ||
+            (offset !== null && offset !== "0") ||
+            renderedPage !== initialPage
+          ) {
+            window.clearTimeout(timeoutId);
+            observer.disconnect();
+            resolve(performance.now() - firstUpMs < 180);
+          }
+        });
+        observer.observe(canvas, {
+          attributes: true,
+          attributeFilter: [
+            "data-filmstrip-active",
+            "data-slide-offset-px",
+            "data-rendered-page",
+          ],
+        });
+      });
+
+      dispatchPointer("pointerdown", x2, y2);
+      dispatchPointer("pointerup", x2, y2);
+      const secondUpMs = performance.now();
+      const flushedOnSecondTap = await flushPromise;
+      return {
+        intervalMs: secondUpMs - firstUpMs,
+        flushedOnSecondTap,
+      };
+    },
+    { x1: firstX, y1: firstY, x2: secondX, y2: secondY },
+  );
+}
+
+async function triggerMidSlideKeyInterruption(
+  page: Page,
+  key: "ArrowLeft" | "ArrowRight",
+  expectedStartPage: string,
+): Promise<{
+  readonly sawMidSlideFilmstrip: boolean;
+  readonly pageBeforeSecondPress: string | null;
+}> {
+  return page.evaluate(
+    async ({ keyName, startPage }) => {
+      const canvas = document.querySelector('[data-testid="reader-canvas"]');
+      if (!canvas) {
+        throw new Error("reader-canvas not found");
+      }
+      if (canvas.getAttribute("data-rendered-page") !== startPage) {
+        throw new Error(
+          `Expected start page ${startPage}, got ${canvas.getAttribute("data-rendered-page")}`,
+        );
+      }
+      const interruptPromise = new Promise<{
+        readonly sawMidSlideFilmstrip: boolean;
+        readonly pageBeforeSecondPress: string | null;
+      }>((resolve, reject) => {
+        const timeoutId = window.setTimeout(() => {
+          observer.disconnect();
+          reject(
+            new Error(
+              `Timed out waiting for mid-slide filmstrip on ${keyName}`,
+            ),
+          );
+        }, 2500);
+        const observer = new MutationObserver(() => {
+          if (canvas.getAttribute("data-filmstrip-active") === "true") {
+            const pageBeforeSecondPress =
+              canvas.getAttribute("data-rendered-page");
+            window.clearTimeout(timeoutId);
+            observer.disconnect();
+            window.dispatchEvent(
+              new KeyboardEvent("keydown", {
+                key: keyName,
+                bubbles: true,
+                cancelable: true,
+              }),
+            );
+            resolve({
+              sawMidSlideFilmstrip: true,
+              pageBeforeSecondPress,
+            });
+          }
+        });
+        observer.observe(canvas, {
+          attributes: true,
+          attributeFilter: ["data-filmstrip-active", "data-rendered-page"],
+        });
+      });
+
+      window.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: keyName,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+      return interruptPromise;
+    },
+    { keyName: key, startPage: expectedStartPage },
+  );
 }
 
 async function ensureZoom2x(page: Page, canvas: Locator): Promise<void> {
@@ -506,22 +818,19 @@ test.describe("SCN-15: Kindle風指追従スライドめくり＆ピンチ/ダ�
     await expect(canvas).toHaveAttribute("data-rendered-page", "1");
 
     // 5. 高速フリック (>= 0.45 px/ms && >= 24px, < 22%) で次ページ確定 (1 -> 2)
-    await page.mouse.move(portraitBox.x + 80, midY);
-    await page.mouse.down();
-    await page.mouse.move(portraitBox.x + 145, midY); // dx = +65px (< 82.5px)
-    await page.mouse.up();
+    await dispatchDeterministicPointerDrag(page, portraitBox.x + 80, midY, [
+      { x: portraitBox.x + 145, y: midY, delayBeforeMs: 12 }, // dx = +65px (< 82.5px)
+    ]);
     await expect(canvas).toHaveAttribute("data-rendered-page", "2");
     await expect(canvas).toHaveAttribute("data-slide-offset-px", "0");
 
     // 6. >= 22% まで引いた後、強い逆フリックで取消復帰 (Page 2 維持)
-    await page.mouse.move(portraitBox.x + 40, midY);
-    await page.mouse.down();
-    await page.mouse.move(portraitBox.x + 210, midY, { steps: 4 }); // dx = +170
-    const beforeReverseMs = await page.evaluate(() => performance.now());
-    await waitAtLeastFrom(page, beforeReverseMs, 120);
-    await page.mouse.move(portraitBox.x + 205, midY); // 新しい100msウィンドウ内アンカー
-    await page.mouse.move(portraitBox.x + 135, midY); // 依然 dx = +95 (>= 82.5) だが強逆フリック (-70px)
-    await page.mouse.up();
+    await dispatchDeterministicPointerDrag(page, portraitBox.x + 40, midY, [
+      { x: portraitBox.x + 125, y: midY, delayBeforeMs: 8 },
+      { x: portraitBox.x + 210, y: midY, delayBeforeMs: 8 }, // dx = +170
+      { x: portraitBox.x + 205, y: midY, delayBeforeMs: 120 }, // 100ms ウィンドウクリア後のアンカー
+      { x: portraitBox.x + 135, y: midY, delayBeforeMs: 12 }, // 依然 dx = +95 (>= 82.5) だが強逆フリック (-70px)
+    ]);
     await expect(canvas).toHaveAttribute("data-slide-offset-px", "0");
     await expect(canvas).toHaveAttribute("data-filmstrip-active", "false");
     await expect(canvas).toHaveAttribute("data-rendered-page", "2");
@@ -847,7 +1156,6 @@ test.describe("SCN-15: Kindle風指追従スライドめくり＆ピンチ/ダ�
     await page.mouse.move(splitBox.x + 40, sMidY);
     await page.mouse.down();
     await page.mouse.move(splitBox.x + 100, sMidY, { steps: 4 }); // dx = +60
-    const splitPreviewMs = await page.evaluate(() => performance.now());
     const splitDragOff = Number(
       await splitCanvas.getAttribute("data-slide-offset-px"),
     );
@@ -867,6 +1175,7 @@ test.describe("SCN-15: Kindle風指追従スライドめくり＆ピンチ/ダ�
     );
     // >= 22% まで引き切って 2 (2/2) へ確定
     await page.mouse.move(splitBox.x + 155, sMidY, { steps: 4 });
+    const splitPreviewMs = await page.evaluate(() => performance.now());
     await waitAtLeastFrom(page, splitPreviewMs, 120);
     await page.mouse.up();
     await expect(splitCanvas).toHaveAttribute(
@@ -912,7 +1221,6 @@ test.describe("SCN-15: Kindle風指追従スライドめくり＆ピンチ/ダ�
     await page.mouse.move(splitBox.x + 40, sMidY);
     await page.mouse.down();
     await page.mouse.move(splitBox.x + 100, sMidY, { steps: 4 });
-    const tempHalfPreviewMs = await page.evaluate(() => performance.now());
     const tempHalfOff = Number(
       await splitCanvas.getAttribute("data-slide-offset-px"),
     );
@@ -922,6 +1230,7 @@ test.describe("SCN-15: Kindle風指追従スライドめくり＆ピンチ/ダ�
       readPngPixelAtRatio(tempHalfShot, (tempHalfOff - pGutter) / 2 / 375, 0.5),
     );
     await page.mouse.move(splitBox.x + 155, sMidY, { steps: 4 });
+    const tempHalfPreviewMs = await page.evaluate(() => performance.now());
     await waitAtLeastFrom(page, tempHalfPreviewMs, 120);
     await page.mouse.up();
     await expect(splitCanvas).toHaveAttribute("data-rendered-page", "3");
@@ -1048,13 +1357,23 @@ test.describe("SCN-15: Kindle風指追従スライドめくり＆ピンチ/ダ�
     await expect(canvas).toHaveAttribute("data-rendered-page", "0");
     expect((await readSlideOffsetHistory(page)).some((v) => v < 0)).toBe(true);
 
-    await page.keyboard.press("ArrowLeft");
-    await page.keyboard.press("ArrowLeft");
+    const leftInterrupt = await triggerMidSlideKeyInterruption(
+      page,
+      "ArrowLeft",
+      "0",
+    );
+    expect(leftInterrupt.sawMidSlideFilmstrip).toBe(true);
+    expect(leftInterrupt.pageBeforeSecondPress).toBe("0");
     await expect(canvas).toHaveAttribute("data-rendered-page", "2");
     await expect(canvas).toHaveAttribute("data-slide-offset-px", "0");
 
-    await page.keyboard.press("ArrowRight");
-    await page.keyboard.press("ArrowRight");
+    const rightInterrupt = await triggerMidSlideKeyInterruption(
+      page,
+      "ArrowRight",
+      "2",
+    );
+    expect(rightInterrupt.sawMidSlideFilmstrip).toBe(true);
+    expect(rightInterrupt.pageBeforeSecondPress).toBe("2");
     await expect(canvas).toHaveAttribute("data-rendered-page", "0");
 
     // 4. prefers-reduced-motion: reduce 時は矢印キー／タップとも 0ms 即時確定 (非0スライドなし)
@@ -1129,11 +1448,11 @@ test.describe("SCN-15: Kindle風指追従スライドめくり＆ピンチ/ダ�
     expectGreen(readPngPixelAtRatio(initShot, 0.6, 0.3));
     expectYellow(readPngPixelAtRatio(initShot, 0.12, 0.12));
 
-    // 1. 左30%めくり領域上 (0.12, 0.12) でダブルタップ (<= 120ms, <= 10px) -> めくり不発で 2.00 焦点拡大
+    // 1. 左30%めくり領域上 (0.12, 0.12) でダブルタップ (<= 200ms, <= 24px) -> めくり不発で 2.00 焦点拡大
     const tapX = box.x + box.width * 0.12;
     const tapY = box.y + box.height * 0.12;
     const dblDurationMs = await doubleTapAt(page, tapX, tapY);
-    expect(dblDurationMs).toBeLessThanOrEqual(120);
+    expect(dblDurationMs).toBeLessThanOrEqual(200);
 
     await expect(canvas).toHaveAttribute("data-zoom", "2.00");
     await expect(canvas).toHaveAttribute("data-rendered-page", "0");
@@ -1156,17 +1475,29 @@ test.describe("SCN-15: Kindle風指追従スライドめくり＆ピンチ/ダ�
     await expect(canvas).toHaveAttribute("data-pan-y", "0");
     expectGreen(readPngPixelAtRatio(await canvas.screenshot(), 0.6, 0.3));
 
-    // 3. シングルタップは 200ms 待機後に確定（< 100ms では未遷移、その後確定）
-    await page.mouse.click(box.x + box.width * 0.15, box.y + box.height * 0.5);
-    expect(await canvas.getAttribute("data-rendered-page")).toBe("0");
-    expect(await canvas.getAttribute("data-filmstrip-active")).toBe("false");
+    // 3. シングルタップは 200ms 調停待機後に確定（即時では未遷移、約200ms後にスライド開始→確定）
+    const singleTapTiming = await measureSingleTapArbitrationDelay(
+      page,
+      box.x + box.width * 0.15,
+      box.y + box.height * 0.5,
+    );
+    expect(singleTapTiming.immediatePage).toBe("0");
+    expect(singleTapTiming.immediateFilmstrip).toBe("false");
+    expect(singleTapTiming.slideStartDelayMs).toBeGreaterThanOrEqual(170);
     await expect(canvas).toHaveAttribute("data-rendered-page", "1");
 
-    // ページ0へ戻し、24px超別座標の2打目で1打目シングルが即時確定することも確認
+    // ページ0へ戻し、24px超別座標の2打目 (< 200ms) で1打目シングルが即時確定することも確認
     await page.keyboard.press("ArrowRight");
     await expect(canvas).toHaveAttribute("data-rendered-page", "0");
-    await page.mouse.click(box.x + box.width * 0.15, box.y + box.height * 0.5);
-    await page.mouse.click(box.x + box.width * 0.5, box.y + box.height * 0.5);
+    const distantTapResult = await dispatchDistantTwoTaps(
+      page,
+      box.x + box.width * 0.15,
+      box.y + box.height * 0.5,
+      box.x + box.width * 0.5,
+      box.y + box.height * 0.5,
+    );
+    expect(distantTapResult.intervalMs).toBeLessThan(200);
+    expect(distantTapResult.flushedOnSecondTap).toBe(true);
     await expect(canvas).toHaveAttribute("data-rendered-page", "1");
     await expect(canvas).toHaveAttribute("data-zoom", "1.00");
     await expect(page.getByTestId("reader-hud-top")).toBeVisible();
@@ -1285,6 +1616,11 @@ test.describe("SCN-15: Kindle風指追従スライドめくり＆ピンチ/ダ�
     const openPillBox = await pill.boundingBox();
     expect(openPillBox).not.toBeNull();
     expect(openPillBox!.y).toBeGreaterThan(closedPillBox!.y);
+    const hudTopBox = await page.getByTestId("reader-hud-top").boundingBox();
+    expect(hudTopBox).not.toBeNull();
+    expect(openPillBox!.y).toBeGreaterThanOrEqual(
+      hudTopBox!.y + hudTopBox!.height,
+    );
 
     // 3. HUD 表示中に各種ジェスチャーを開始すると HUD が自動非表示になること
     // 3-a) 拡大中パン開始で HUD 非表示
@@ -1467,6 +1803,13 @@ test.describe("SCN-15: Kindle風指追従スライドめくり＆ピンチ/ダ�
     await ensureZoom2x(page, resetCanvas);
     await ensureHudOpen(page);
     await page.getByTestId("reader-direction-button").click();
+    await expect(resetCanvas).toHaveAttribute("data-zoom", "1.00");
+    await expect(page.getByTestId("reader-zoom-reset-pill")).toHaveCount(0);
+
+    // 3-d2) 1ページずらし切替（spreadPageOffset）で 1.00 リセット
+    await ensureZoom2x(page, resetCanvas);
+    await ensureHudOpen(page);
+    await page.getByTestId("reader-offset-toggle-button").click();
     await expect(resetCanvas).toHaveAttribute("data-zoom", "1.00");
     await expect(page.getByTestId("reader-zoom-reset-pill")).toHaveCount(0);
 

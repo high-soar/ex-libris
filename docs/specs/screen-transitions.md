@@ -53,6 +53,8 @@ related_tests:
   - src/features/bookshelf/bookshelfUiStateStore.test.ts
   - src/features/bookshelf/bookshelfViewModel.test.ts
   - src/features/reader/spreadLayout.test.ts
+  - src/features/reader/readerGesture.test.ts
+  - src/features/reader/ReaderZoomResetPill.test.tsx
   - src/features/reader/ReaderErrorView.test.tsx
   - src/features/reader/ReaderHudOverlay.test.tsx
   - src/features/reader/ReaderShaderSheet.test.tsx
