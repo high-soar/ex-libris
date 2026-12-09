@@ -6,11 +6,17 @@ import {
   WebGLRendererCore,
   clampViewportDimensions,
   computeAspectFitScale,
+  computeSlotsContentBounds,
   formatRenderedUvRectsAttribute,
   resolveSlotUvRect,
 } from "./WebGLRendererCore";
+import { DEFAULT_CAMERA_TRANSFORM } from "./cameraTransform";
 import { DEFAULT_SHADER_CORRECTION_PARAMS } from "./shaderParams";
-import type { RenderSlotFrame, ShaderCorrectionParams } from "./types";
+import type {
+  ReaderCameraTransform,
+  RenderSlotFrame,
+  ShaderCorrectionParams,
+} from "./types";
 
 function createFakeBitmap(width = 800, height = 1200): ImageBitmap {
   return {
@@ -1886,6 +1892,438 @@ describe("WebGLRendererCore", () => {
       expect.closeTo(0, 5),
       expect.closeTo(0, 5),
     );
+  });
+
+  it("computeSlotsContentBoundsが単頁・半裁・autoCrop・2頁見開き・片側欠損のNDC外接矩形を算出し、無効入力時はnullを返すこと (AC-GL-11)", () => {
+    expect(computeSlotsContentBounds([], 400, 600, false)).toBeNull();
+    expect(
+      computeSlotsContentBounds(
+        [{ slot: { pageIndex: 0, position: "center" }, frame: null }],
+        400,
+        600,
+        false,
+      ),
+    ).toBeNull();
+    expect(
+      computeSlotsContentBounds(
+        [
+          {
+            slot: { pageIndex: 0, position: "center" },
+            frame: createErrorFrame(0),
+          },
+        ],
+        400,
+        600,
+        false,
+      ),
+    ).toBeNull();
+    expect(
+      computeSlotsContentBounds(
+        [
+          {
+            slot: { pageIndex: 0, position: "center" },
+            frame: createReadyFrame(0, createFakeBitmap(800, 1200)),
+          },
+        ],
+        0,
+        600,
+        false,
+      ),
+    ).toBeNull();
+    expect(
+      computeSlotsContentBounds(
+        [
+          {
+            slot: { pageIndex: 0, position: "center" },
+            frame: createReadyFrame(0, createFakeBitmap(800, 1200)),
+          },
+        ],
+        400,
+        Number.NaN,
+        false,
+      ),
+    ).toBeNull();
+
+    // 単頁 800x1200 in 1200x1200 -> [-2/3, 2/3] x [-1, 1]
+    const singleBounds = computeSlotsContentBounds(
+      [
+        {
+          slot: { pageIndex: 0, position: "center" },
+          frame: createReadyFrame(0, createFakeBitmap(800, 1200)),
+        },
+      ],
+      1200,
+      1200,
+      false,
+    );
+    expect(singleBounds).not.toBeNull();
+    expect(singleBounds!.xMin).toBeCloseTo(-2 / 3, 5);
+    expect(singleBounds!.xMax).toBeCloseTo(2 / 3, 5);
+    expect(singleBounds!.yMin).toBe(-1);
+    expect(singleBounds!.yMax).toBe(1);
+
+    // 2スロット見開き (左 600x1200, 右 900x1200 in 1250x1000) -> 結合 [-1, 1] x [-1, 1]
+    const spreadBounds = computeSlotsContentBounds(
+      [
+        {
+          slot: { pageIndex: 2, position: "left" },
+          frame: createReadyFrame(2, createFakeBitmap(600, 1200)),
+        },
+        {
+          slot: { pageIndex: 1, position: "right" },
+          frame: createReadyFrame(1, createFakeBitmap(900, 1200)),
+        },
+      ],
+      1250,
+      1000,
+      false,
+    );
+    expect(spreadBounds).toEqual({ xMin: -1, xMax: 1, yMin: -1, yMax: 1 });
+
+    // 片側欠損時は有効側半画面矩形のみ
+    const leftOnlyBounds = computeSlotsContentBounds(
+      [
+        {
+          slot: { pageIndex: 2, position: "left" },
+          frame: createReadyFrame(2, createFakeBitmap(800, 1200)),
+        },
+        { slot: { pageIndex: 1, position: "right" }, frame: null },
+      ],
+      1200,
+      800,
+      false,
+    );
+    expect(leftOnlyBounds!.xMin).toBeCloseTo(-8 / 9, 5);
+    expect(leftOnlyBounds!.xMax).toBe(0);
+  });
+
+  it("setCameraTransform/getCameraTransformとresizeのCSS寸法保持が正規化・変化判定・contextlost跨ぎ保持を満たすこと (AC-GL-05, AC-GL-11)", () => {
+    const { gl, mocks } = createMockWebGL2Context({
+      canvasWidth: 400,
+      canvasHeight: 600,
+    });
+    const renderer = new WebGLRendererCore(gl);
+
+    const initialCam = renderer.getCameraTransform();
+    expect(initialCam).toEqual(DEFAULT_CAMERA_TRANSFORM);
+    (initialCam as { zoom: number }).zoom = 3;
+    expect(renderer.getCameraTransform()).toEqual(DEFAULT_CAMERA_TRANSFORM);
+
+    // 正規化後に同一値なら false
+    expect(renderer.setCameraTransform(DEFAULT_CAMERA_TRANSFORM)).toBe(false);
+    expect(
+      renderer.setCameraTransform({
+        zoom: 0.5,
+        panX: 50,
+        panY: -50,
+        slideOffsetPx: -0,
+      }),
+    ).toBe(false);
+
+    // 変化時のみ true & 相互排他正規化
+    const nextZoomed: ReaderCameraTransform = {
+      zoom: 2,
+      panX: 40,
+      panY: -20,
+      slideOffsetPx: 99,
+    };
+    expect(renderer.setCameraTransform(nextZoomed)).toBe(true);
+    expect(renderer.getCameraTransform()).toEqual({
+      zoom: 2,
+      panX: 40,
+      panY: -20,
+      slideOffsetPx: 0,
+    });
+    expect(
+      renderer.setCameraTransform({
+        zoom: 2,
+        panX: 40,
+        panY: -20,
+        slideOffsetPx: 0,
+      }),
+    ).toBe(false);
+
+    // contextlost / restored を跨いでも cameraTransform が保持されること
+    renderer.notifyContextLost();
+    expect(renderer.getCameraTransform()).toEqual({
+      zoom: 2,
+      panX: 40,
+      panY: -20,
+      slideOffsetPx: 0,
+    });
+    renderer.reinitializeAfterContextLost();
+    expect(renderer.getCameraTransform()).toEqual({
+      zoom: 2,
+      panX: 40,
+      panY: -20,
+      slideOffsetPx: 0,
+    });
+
+    // 物理サイズが同じでも CSS 寸法 (400x600@2x -> 800x1200@1x) が変われば resize が true を返すこと
+    expect(renderer.resize(400, 600, 2)).toBe(true);
+    expect(mocks.canvas.width).toBe(800);
+    expect(mocks.canvas.height).toBe(1200);
+    expect(renderer.resize(800, 1200, 1)).toBe(true);
+    expect(renderer.resize(800, 1200, 1)).toBe(false);
+
+    // 非正 CSS 寸法時は cssWidth/cssHeight を 0 に正規化し、renderScene で物理サイズへフォールバックすること
+    expect(renderer.resize(0, -10, 1)).toBe(true);
+    renderer.setCameraTransform({
+      zoom: 1,
+      panX: 0,
+      panY: 0,
+      slideOffsetPx: 0,
+    });
+    expect(
+      renderer.renderScene({
+        currentSlots: [
+          {
+            slot: { pageIndex: 0, position: "center" },
+            frame: createReadyFrame(0, createFakeBitmap(100, 100)),
+          },
+        ],
+      }),
+    ).toEqual([{ pageIndex: 0, position: "center" }]);
+  });
+
+  it("renderSceneがdpr=3環境でCSS基準のズーム/パン変換・コンテキスト復帰描画・カリング・半裁同一テクスチャ再利用・隣接L1未着挙動を正しく実行すること (AC-GL-05, AC-GL-11)", () => {
+    const { gl, mocks } = createMockWebGL2Context({
+      canvasWidth: 400,
+      canvasHeight: 600,
+    });
+    const renderer = new WebGLRendererCore(gl);
+
+    // 1. dpr=3 (CSS 400x600 -> 物理 1200x1800) で zoom=2, panX=50, panY=-30 -> CSS基準 NDC (+0.25, +0.10)
+    renderer.resize(400, 600, 3);
+    expect(mocks.canvas.width).toBe(1200);
+    expect(mocks.canvas.height).toBe(1800);
+    const frame0 = createReadyFrame(0, createFakeBitmap(400, 600));
+    renderer.setCameraTransform({
+      zoom: 2,
+      panX: 50,
+      panY: -30,
+      slideOffsetPx: 0,
+    });
+    mocks.uniform2f.mockClear();
+    mocks.drawArrays.mockClear();
+    expect(
+      renderer.renderScene({
+        currentSlots: [
+          { slot: { pageIndex: 0, position: "center" }, frame: frame0 },
+        ],
+      }),
+    ).toEqual([{ pageIndex: 0, position: "center" }]);
+    expect(mocks.uniform2f).toHaveBeenCalledWith(
+      expect.objectContaining({ name: "u_scale" }),
+      expect.closeTo(2, 5),
+      expect.closeTo(2, 5),
+    );
+    expect(mocks.uniform2f).toHaveBeenCalledWith(
+      expect.objectContaining({ name: "u_offset" }),
+      expect.closeTo(0.25, 5),
+      expect.closeTo(0.1, 5),
+    );
+
+    // 2. contextlost / restored 後も保持中の cameraTransform (zoom=2, pan) で再描画されること
+    renderer.notifyContextLost();
+    renderer.reinitializeAfterContextLost();
+    mocks.uniform2f.mockClear();
+    renderer.renderScene({
+      currentSlots: [
+        { slot: { pageIndex: 0, position: "center" }, frame: frame0 },
+      ],
+    });
+    expect(mocks.uniform2f).toHaveBeenCalledWith(
+      expect.objectContaining({ name: "u_scale" }),
+      expect.closeTo(2, 5),
+      expect.closeTo(2, 5),
+    );
+    expect(mocks.uniform2f).toHaveBeenCalledWith(
+      expect.objectContaining({ name: "u_offset" }),
+      expect.closeTo(0.25, 5),
+      expect.closeTo(0.1, 5),
+    );
+
+    // 3. フィルムストリップ並列描画: slideOffsetPx=+100 (leftNeighbor 描画・黒ガター 8px・current のみ返却)
+    const leftBitmap = createFakeBitmap(400, 600);
+    const rightBitmap = createFakeBitmap(400, 600);
+    const leftSlotFrame: RenderSlotFrame = {
+      slot: { pageIndex: 1, position: "center" },
+      frame: createReadyFrame(1, leftBitmap),
+    };
+    const rightSlotFrame: RenderSlotFrame = {
+      slot: { pageIndex: 2, position: "center" },
+      frame: createReadyFrame(2, rightBitmap),
+    };
+    const currentSlotFrame: RenderSlotFrame = {
+      slot: { pageIndex: 0, position: "center" },
+      frame: frame0,
+    };
+
+    renderer.setCameraTransform({
+      zoom: 1,
+      panX: 0,
+      panY: 0,
+      slideOffsetPx: 100,
+    });
+    mocks.drawArrays.mockClear();
+    mocks.uniform2f.mockClear();
+    const slideRightRes = renderer.renderScene({
+      currentSlots: [currentSlotFrame],
+      leftNeighborSlots: [leftSlotFrame],
+      rightNeighborSlots: [rightSlotFrame],
+    });
+    expect(slideRightRes).toEqual([{ pageIndex: 0, position: "center" }]);
+    expect(mocks.drawArrays).toHaveBeenCalledTimes(2);
+    // current: +100px -> +0.5 NDC, leftNeighbor: +100 - 408 = -308px -> -1.54 NDC
+    expect(mocks.uniform2f).toHaveBeenCalledWith(
+      expect.objectContaining({ name: "u_offset" }),
+      expect.closeTo(0.5, 5),
+      0,
+    );
+    expect(mocks.uniform2f).toHaveBeenCalledWith(
+      expect.objectContaining({ name: "u_offset" }),
+      expect.closeTo(-1.54, 5),
+      0,
+    );
+
+    // 4. slideOffsetPx=-100 (rightNeighbor 描画・+408 stride)
+    renderer.setCameraTransform({
+      zoom: 1,
+      panX: 0,
+      panY: 0,
+      slideOffsetPx: -100,
+    });
+    mocks.drawArrays.mockClear();
+    mocks.uniform2f.mockClear();
+    const slideLeftRes = renderer.renderScene({
+      currentSlots: [currentSlotFrame],
+      leftNeighborSlots: [leftSlotFrame],
+      rightNeighborSlots: [rightSlotFrame],
+    });
+    expect(slideLeftRes).toEqual([{ pageIndex: 0, position: "center" }]);
+    expect(mocks.drawArrays).toHaveBeenCalledTimes(2);
+    expect(mocks.uniform2f).toHaveBeenCalledWith(
+      expect.objectContaining({ name: "u_offset" }),
+      expect.closeTo(-0.5, 5),
+      0,
+    );
+    expect(mocks.uniform2f).toHaveBeenCalledWith(
+      expect.objectContaining({ name: "u_offset" }),
+      expect.closeTo(1.54, 5),
+      0,
+    );
+
+    // 5. 画面外カリング: ガター幅内の狭い隣接スライド (slideOffsetPx=+5, 隣接は幅50%=[-0.5,0.5]) は非可視スキップ
+    const narrowBitmap = createFakeBitmap(200, 600);
+    renderer.setCameraTransform({
+      zoom: 1,
+      panX: 0,
+      panY: 0,
+      slideOffsetPx: 5,
+    });
+    mocks.drawArrays.mockClear();
+    mocks.texImage2D.mockClear();
+    expect(
+      renderer.renderScene({
+        currentSlots: [currentSlotFrame],
+        leftNeighborSlots: [
+          {
+            slot: { pageIndex: 9, position: "center" },
+            frame: createReadyFrame(9, narrowBitmap),
+          },
+        ],
+      }),
+    ).toEqual([{ pageIndex: 0, position: "center" }]);
+    expect(mocks.drawArrays).toHaveBeenCalledTimes(1);
+    expect(mocks.texImage2D).not.toHaveBeenCalled();
+
+    // 6. 半裁 1/2 <-> 2/2 スライドで同一 pageIndex・同一 bitmap は gl.texImage2D を 0 回再呼び出し
+    const splitBitmap = createFakeBitmap(800, 600);
+    const splitFrame = createReadyFrame(4, splitBitmap);
+    renderer.setCameraTransform(DEFAULT_CAMERA_TRANSFORM);
+    renderer.renderScene({
+      currentSlots: [
+        {
+          slot: { pageIndex: 4, position: "center", cropHalf: "right" },
+          frame: splitFrame,
+        },
+      ],
+    });
+    mocks.texImage2D.mockClear();
+    mocks.drawArrays.mockClear();
+    renderer.setCameraTransform({
+      zoom: 1,
+      panX: 0,
+      panY: 0,
+      slideOffsetPx: 120,
+    });
+    expect(
+      renderer.renderScene({
+        currentSlots: [
+          {
+            slot: { pageIndex: 4, position: "center", cropHalf: "right" },
+            frame: splitFrame,
+          },
+        ],
+        leftNeighborSlots: [
+          {
+            slot: { pageIndex: 4, position: "center", cropHalf: "left" },
+            frame: splitFrame,
+          },
+        ],
+      }),
+    ).toEqual([{ pageIndex: 4, position: "center", cropHalf: "right" }]);
+    expect(mocks.texImage2D).not.toHaveBeenCalled();
+    expect(mocks.drawArrays).toHaveBeenCalledTimes(2);
+
+    // 7. 隣接L1未着（null / error / undefined）時は current のみ描画返却、current 空・未準備は [] 返却
+    mocks.drawArrays.mockClear();
+    expect(
+      renderer.renderScene({
+        currentSlots: [currentSlotFrame],
+        leftNeighborSlots: [
+          { slot: { pageIndex: 1, position: "center" }, frame: null },
+        ],
+      }),
+    ).toEqual([{ pageIndex: 0, position: "center" }]);
+    expect(mocks.drawArrays).toHaveBeenCalledTimes(1);
+
+    mocks.drawArrays.mockClear();
+    expect(
+      renderer.renderScene({
+        currentSlots: [currentSlotFrame],
+      }),
+    ).toEqual([{ pageIndex: 0, position: "center" }]);
+    expect(mocks.drawArrays).toHaveBeenCalledTimes(1);
+
+    expect(
+      renderer.renderScene({
+        currentSlots: [],
+        leftNeighborSlots: [leftSlotFrame],
+      }),
+    ).toEqual([]);
+    expect(
+      renderer.renderScene({
+        currentSlots: [
+          { slot: { pageIndex: 0, position: "center" }, frame: null },
+        ],
+      }),
+    ).toEqual([]);
+
+    // 8. current が画面外カリングされた場合も戻り値には含まれない
+    renderer.setCameraTransform({
+      zoom: 1,
+      panX: 0,
+      panY: 0,
+      slideOffsetPx: 500,
+    });
+    expect(
+      renderer.renderScene({
+        currentSlots: [currentSlotFrame],
+        leftNeighborSlots: [leftSlotFrame],
+      }),
+    ).toEqual([]);
   });
 });
 

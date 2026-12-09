@@ -13,8 +13,11 @@ import {
 } from "./shaderParams";
 import { FRAGMENT_SHADER_SOURCE, VERTEX_SHADER_SOURCE } from "./shaders";
 import type {
+  NormalizedContentBounds,
   NormalizedUvRect,
   PageDimensions,
+  ReaderCameraTransform,
+  ReaderRenderScene,
   RenderSlotFrame,
   ShaderCorrectionParams,
   ViewportSlot,
@@ -607,6 +610,15 @@ function resolveSlotDrawJobs(
   ];
 }
 
+export function computeSlotsContentBounds(
+  _slots: readonly RenderSlotFrame[],
+  _viewportWidth: number,
+  _viewportHeight: number,
+  _autoCrop: boolean,
+): NormalizedContentBounds | null {
+  throw new Error("Not implemented");
+}
+
 export class WebGLRendererCore {
   private readonly gl: WebGL2RenderingContext;
   private readonly onAsyncTextureReady?: (pageIndex: number) => void;
@@ -667,6 +679,14 @@ export class WebGLRendererCore {
     return true;
   }
 
+  getCameraTransform(): ReaderCameraTransform {
+    throw new Error("Not implemented");
+  }
+
+  setCameraTransform(_transform: ReaderCameraTransform): boolean {
+    throw new Error("Not implemented");
+  }
+
   notifyContextLost(): void {
     if (this.disposed) {
       return;
@@ -703,6 +723,10 @@ export class WebGLRendererCore {
     }
     this.gl.viewport(0, 0, width, height);
     return true;
+  }
+
+  renderScene(_scene: ReaderRenderScene): readonly ViewportSlot[] {
+    throw new Error("Not implemented");
   }
 
   renderSlots(slots: readonly RenderSlotFrame[]): readonly ViewportSlot[] {

@@ -79,6 +79,10 @@ export class L1PageCache {
     return this.entries.get(pageIndex);
   }
 
+  getSnapshot(): Readonly<Record<number, DecodedPageFrame>> {
+    throw new Error("Not implemented");
+  }
+
   getReadyEntries(): ReadyPageFrame[] {
     const ready: ReadyPageFrame[] = [];
     for (const entry of this.entries.values()) {

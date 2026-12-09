@@ -812,3 +812,22 @@ export function resolveReadingProgressStatus(
   }
   return "completed";
 }
+
+export interface AdjacentViewportSlotsParams extends ViewportSlotLayoutParams {
+  readonly peekedSpreadAnchor?: number | null;
+}
+
+export interface AdjacentViewportSlotsResult {
+  readonly prevSlots: readonly ViewportSlot[];
+  readonly nextSlots: readonly ViewportSlot[];
+  readonly canNavigatePrev: boolean;
+  readonly canNavigateNext: boolean;
+  readonly leftNeighborSlots: readonly ViewportSlot[];
+  readonly rightNeighborSlots: readonly ViewportSlot[];
+}
+
+export function computeAdjacentViewportSlots(
+  _params: AdjacentViewportSlotsParams,
+): AdjacentViewportSlotsResult {
+  throw new Error("Not implemented");
+}

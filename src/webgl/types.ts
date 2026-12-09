@@ -52,3 +52,23 @@ export interface ReaderSettings {
   readonly autoCrop: boolean;
   readonly shader: ShaderCorrectionParams;
 }
+
+export interface ReaderCameraTransform {
+  readonly zoom: number;
+  readonly panX: number;
+  readonly panY: number;
+  readonly slideOffsetPx: number;
+}
+
+export interface NormalizedContentBounds {
+  readonly xMin: number;
+  readonly xMax: number;
+  readonly yMin: number;
+  readonly yMax: number;
+}
+
+export interface ReaderRenderScene {
+  readonly currentSlots: readonly RenderSlotFrame[];
+  readonly leftNeighborSlots?: readonly RenderSlotFrame[];
+  readonly rightNeighborSlots?: readonly RenderSlotFrame[];
+}
