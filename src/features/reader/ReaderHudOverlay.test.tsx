@@ -556,13 +556,19 @@ describe("ReaderHudOverlay", () => {
     const onOpenShaderSheet = vi.fn();
     const parentClick = vi.fn();
     const parentPointerDown = vi.fn();
+    const parentPointerMove = vi.fn();
     const parentPointerUp = vi.fn();
+    const parentPointerCancel = vi.fn();
+    const parentWheel = vi.fn();
 
     render(
       <div
         onClick={parentClick}
         onPointerDown={parentPointerDown}
+        onPointerMove={parentPointerMove}
         onPointerUp={parentPointerUp}
+        onPointerCancel={parentPointerCancel}
+        onWheel={parentWheel}
       >
         <OpenSpreadRtl
           onClose={onClose}
@@ -589,11 +595,17 @@ describe("ReaderHudOverlay", () => {
     const directionButton = screen.getByTestId("reader-direction-button");
 
     fireEvent.pointerDown(topBar);
+    fireEvent.pointerMove(topBar);
     fireEvent.pointerUp(topBar);
+    fireEvent.pointerCancel(topBar);
+    fireEvent.wheel(topBar);
     fireEvent.click(topBar);
 
     fireEvent.pointerDown(bottomBar);
+    fireEvent.pointerMove(bottomBar);
     fireEvent.pointerUp(bottomBar);
+    fireEvent.pointerCancel(bottomBar);
+    fireEvent.wheel(bottomBar);
     fireEvent.click(bottomBar);
 
     await user.click(backButton);
@@ -614,7 +626,10 @@ describe("ReaderHudOverlay", () => {
 
     expect(parentClick).not.toHaveBeenCalled();
     expect(parentPointerDown).not.toHaveBeenCalled();
+    expect(parentPointerMove).not.toHaveBeenCalled();
     expect(parentPointerUp).not.toHaveBeenCalled();
+    expect(parentPointerCancel).not.toHaveBeenCalled();
+    expect(parentWheel).not.toHaveBeenCalled();
   });
 
   it("上下HUDバーがセーフエリア余白を確保し全操作ボタン・シークバーにtouch-manipulationクラスが付与されていること (AC-RD-04, AC-RD-11, AC-RD-13, AC-RD-14)", () => {
