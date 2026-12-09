@@ -55,6 +55,8 @@ related_tests:
   - src/features/reader/ReaderErrorView.test.tsx
   - src/features/reader/localReaderSessionStore.test.ts
   - src/features/reader/readerErrors.test.ts
+  - src/shared/reader/ReaderTapZoneDiagram.test.tsx
+  - src/shared/reader/readerSettings.test.ts
   - src/webgl/shaderParams.test.ts
   - src/webgl/ReaderCanvas.test.tsx
   - src/bridges/app/capacitorAppBridge.test.ts
@@ -75,6 +77,7 @@ related_tests:
   - test/it/library-kinetic-bookcase.spec.ts
   - test/it/library-virtual-shelf-warp.spec.ts
   - test/it/secret-wing-isolation.spec.ts
+  - test/it/reader-layout-autocrop-preset.spec.ts
 ---
 
 # WebGL2 ストリーミングリーダー画面仕様書（`SCR-03`: Reader）

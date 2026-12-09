@@ -32,6 +32,7 @@ related_tests:
   - src/engine/cover/CoverExtractionSchedulerCore.test.ts
   - src/engine/zip/zipParser.test.ts
   - src/engine/workers/CoordinatorCore.test.ts
+  - src/engine/crop/autoCropAnalyzer.test.ts
   - src/providers/filename/mangaFilenameParser.test.ts
   - src/providers/gdrive/driveSyncEngine.test.ts
   - src/providers/metadata/metadataRequestController.test.ts
@@ -49,6 +50,8 @@ related_tests:
   - src/shared/bookshelf/seriesOrdering.test.ts
   - src/shared/bookshelf/virtualShelfMath.test.ts
   - src/shared/bookshelf/wingTheme.test.ts
+  - src/shared/reader/ReaderTapZoneDiagram.test.tsx
+  - src/shared/reader/readerSettings.test.ts
   - src/shared/sync/metadataEnrichmentStateStore.test.ts
   - src/storage/repositories/collectionsRepository.test.ts
   - src/storage/repositories/metadataSettingsRepository.test.ts
@@ -82,6 +85,7 @@ related_tests:
   - src/features/series-detail/metadataDisplay.test.ts
   - src/features/settings/DriveSyncRootsSection.test.tsx
   - src/features/settings/MetadataProviderSection.test.tsx
+  - src/features/settings/ReaderDefaultSettingsSection.test.tsx
   - src/features/settings/SettingsPage.test.tsx
   - test/vrt/vrt.spec.ts
   - test/it/smoke.spec.ts
@@ -97,6 +101,7 @@ related_tests:
   - test/it/library-kinetic-bookcase.spec.ts
   - test/it/library-virtual-shelf-warp.spec.ts
   - test/it/secret-wing-isolation.spec.ts
+  - test/it/reader-layout-autocrop-preset.spec.ts
 ---
 
 # ExLibris 全体要件定義・機能一覧・ミニMilestoneロードマップ

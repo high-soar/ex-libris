@@ -56,6 +56,7 @@ related_tests:
   - src/shared/router/RouterProvider.test.tsx
   - src/shared/router/routeMatcher.test.ts
   - src/shared/router/routerContext.test.ts
+  - src/shared/reader/readerSettings.test.ts
   - src/shared/sync/driveSyncStateStore.test.ts
   - src/shared/ui/CoverThumbnail.test.tsx
   - src/shared/ui/useModalFocusTrap.test.ts
@@ -74,6 +75,7 @@ related_tests:
   - test/it/library-kinetic-bookcase.spec.ts
   - test/it/library-virtual-shelf-warp.spec.ts
   - test/it/secret-wing-isolation.spec.ts
+  - test/it/reader-layout-autocrop-preset.spec.ts
 ---
 
 # シリーズ詳細・巻一覧画面仕様書（`SCR-02`: Series Detail）
