@@ -221,4 +221,58 @@ describe("L1PageCache", () => {
     expect(noCallbackCache.delete(3)).toBe(true);
     expect(frame3.bitmap.close).toHaveBeenCalledTimes(1);
   });
+
+  it("getSnapshotがLRU順序を変更せず生存中エントリの浅いコピー辞書のみを返し、退避・delete・clear・上書き済みを絶対に含めないこと (AC-GL-01)", () => {
+    const cache = new L1PageCache({ maxPages: 3 });
+    expect(cache.getSnapshot()).toEqual({});
+
+    const frame0 = createReadyFrame(0);
+    const frame1 = createErrorFrame(1);
+    const frame2 = createReadyFrame(2);
+    cache.put(frame0);
+    cache.put(frame1);
+    cache.put(frame2);
+
+    const snapshot1 = cache.getSnapshot();
+    expect(snapshot1).toEqual({
+      0: frame0,
+      1: frame1,
+      2: frame2,
+    });
+
+    // 返却辞書への変更が内部 Map へ波及しないこと（浅いコピー）
+    (snapshot1 as Record<number, DecodedPageFrame>)[99] = createErrorFrame(99);
+    expect(cache.peek(99)).toBeUndefined();
+
+    // getSnapshot() は LRU 順序を変更しないため、次挿入で最古の page 0 が退避されること
+    const frame3 = createReadyFrame(3);
+    cache.put(frame3);
+    expect(frame0.bitmap.close).toHaveBeenCalledTimes(1);
+    const snapshot2 = cache.getSnapshot();
+    expect(snapshot2[0]).toBeUndefined();
+    expect(snapshot2).toEqual({
+      1: frame1,
+      2: frame2,
+      3: frame3,
+    });
+
+    // 上書きされた旧フレームは含まれず新フレームのみ含まれること
+    const frame2Next = createReadyFrame(2);
+    cache.put(frame2Next);
+    expect(frame2.bitmap.close).toHaveBeenCalledTimes(1);
+    expect(cache.getSnapshot()[2]).toBe(frame2Next);
+
+    // delete 済みフレームが含まれないこと
+    expect(cache.delete(3)).toBe(true);
+    expect(frame3.bitmap.close).toHaveBeenCalledTimes(1);
+    expect(cache.getSnapshot()).toEqual({
+      1: frame1,
+      2: frame2Next,
+    });
+
+    // clear 後は空辞書を返すこと
+    cache.clear();
+    expect(frame2Next.bitmap.close).toHaveBeenCalledTimes(1);
+    expect(cache.getSnapshot()).toEqual({});
+  });
 });

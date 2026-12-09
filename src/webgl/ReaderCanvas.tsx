@@ -4,12 +4,18 @@ import {
   WebGLRendererCore,
   formatRenderedUvRectsAttribute,
 } from "./WebGLRendererCore";
+import {
+  MIN_ZOOM,
+  areCameraTransformsEqual,
+  normalizeCameraTransform,
+} from "./cameraTransform";
 import type { ReadyPageFrame } from "./l1PageCache";
 import {
   formatShaderParamsAttribute,
   normalizeShaderCorrectionParams,
 } from "./shaderParams";
 import type {
+  ReaderCameraTransform,
   RenderSlotFrame,
   ShaderCorrectionParams,
   ViewportSlot,
@@ -21,10 +27,14 @@ export type WebGLFatalErrorCode = "WEBGL_UNSUPPORTED" | "WEBGL_INIT_FAILED";
 export interface ReaderCanvasHandle {
   deletePageTexture: (pageIndex: number) => void;
   clearAllTextures: () => void;
+  setCameraTransform: (transform: ReaderCameraTransform) => void;
 }
 
 export interface ReaderCanvasProps {
   readonly slots: readonly RenderSlotFrame[];
+  readonly leftNeighborSlots?: readonly RenderSlotFrame[];
+  readonly rightNeighborSlots?: readonly RenderSlotFrame[];
+  readonly cameraTransform?: ReaderCameraTransform;
   readonly shaderParams?: ShaderCorrectionParams;
   readonly autoCrop?: boolean;
   readonly onRendererReady?: (handle: ReaderCanvasHandle | null) => void;
@@ -81,7 +91,26 @@ function readElementCssSize(
   };
 }
 
-function createRendererHandle(renderer: WebGLRendererCore): ReaderCanvasHandle {
+function syncCanvasCameraAttributes(
+  canvas: HTMLCanvasElement,
+  camera: ReaderCameraTransform,
+): void {
+  const normalized = normalizeCameraTransform(camera);
+  const roundedSlideOffsetPx = Math.round(normalized.slideOffsetPx);
+  canvas.setAttribute("data-zoom", normalized.zoom.toFixed(2));
+  canvas.setAttribute("data-pan-x", String(Math.round(normalized.panX)));
+  canvas.setAttribute("data-pan-y", String(Math.round(normalized.panY)));
+  canvas.setAttribute("data-slide-offset-px", String(roundedSlideOffsetPx));
+  canvas.setAttribute(
+    "data-filmstrip-active",
+    String(normalized.zoom === MIN_ZOOM && roundedSlideOffsetPx !== 0),
+  );
+}
+
+function createRendererHandle(
+  renderer: WebGLRendererCore,
+  onSetCameraTransform: (next: ReaderCameraTransform) => void,
+): ReaderCanvasHandle {
   return {
     deletePageTexture: (pageIndex) => {
       renderer.deletePageTexture(pageIndex);
@@ -89,6 +118,7 @@ function createRendererHandle(renderer: WebGLRendererCore): ReaderCanvasHandle {
     clearAllTextures: () => {
       renderer.clearAllTextures();
     },
+    setCameraTransform: onSetCameraTransform,
   };
 }
 
@@ -143,8 +173,22 @@ function useNormalizedShaderParams(
   );
 }
 
+function useNormalizedCameraTransform(
+  cameraTransform: ReaderCameraTransform | undefined,
+): ReaderCameraTransform {
+  const { zoom, panX, panY, slideOffsetPx } =
+    normalizeCameraTransform(cameraTransform);
+  return useMemo<ReaderCameraTransform>(
+    () => ({ zoom, panX, panY, slideOffsetPx }),
+    [zoom, panX, panY, slideOffsetPx],
+  );
+}
+
 export function ReaderCanvas({
   slots,
+  leftNeighborSlots,
+  rightNeighborSlots,
+  cameraTransform,
   shaderParams,
   autoCrop = false,
   onRendererReady,
@@ -162,8 +206,16 @@ export function ReaderCanvas({
   const autoCropRef = useRef(autoCrop);
   autoCropRef.current = autoCrop;
 
+  const normalizedCameraProp = useNormalizedCameraTransform(cameraTransform);
+  const liveCameraRef = useRef<ReaderCameraTransform>(normalizedCameraProp);
+  const prevCameraPropRef = useRef<ReaderCameraTransform>(normalizedCameraProp);
+
   const slotsRef = useRef(slots);
   slotsRef.current = slots;
+  const leftNeighborSlotsRef = useRef(leftNeighborSlots);
+  leftNeighborSlotsRef.current = leftNeighborSlots;
+  const rightNeighborSlotsRef = useRef(rightNeighborSlots);
+  rightNeighborSlotsRef.current = rightNeighborSlots;
   const onRendererReadyRef = useRef(onRendererReady);
   onRendererReadyRef.current = onRendererReady;
   const onFatalErrorRef = useRef(onFatalError);
@@ -174,6 +226,12 @@ export function ReaderCanvas({
   const [status, setStatus] = useState<WebGLStatus>("initializing");
   const [rendered, setRendered] = useState<RenderedState>(EMPTY_RENDERED);
 
+  const syncLiveCameraAttributes = useCallback(() => {
+    if (canvasRef.current !== null) {
+      syncCanvasCameraAttributes(canvasRef.current, liveCameraRef.current);
+    }
+  }, []);
+
   const clearRenderedState = useCallback(() => {
     if (lastRenderedKeyRef.current !== "") {
       lastRenderedKeyRef.current = "";
@@ -181,9 +239,14 @@ export function ReaderCanvas({
     }
   }, []);
 
-  const applySlots = useCallback(
-    (renderer: WebGLRendererCore, nextSlots: readonly RenderSlotFrame[]) => {
-      const renderedSlots = renderer.renderSlots(nextSlots);
+  const applyScene = useCallback(
+    (renderer: WebGLRendererCore) => {
+      const currentSlots = slotsRef.current;
+      const renderedSlots = renderer.renderScene({
+        currentSlots,
+        leftNeighborSlots: leftNeighborSlotsRef.current,
+        rightNeighborSlots: rightNeighborSlotsRef.current,
+      });
       if (renderedSlots.length === 0) {
         clearRenderedState();
         return;
@@ -191,7 +254,7 @@ export function ReaderCanvas({
 
       const nextState = buildRenderedState(
         renderedSlots,
-        nextSlots,
+        currentSlots,
         renderer.getAutoCrop(),
       );
       const nextKey = `${nextState.page}|${nextState.pages}|${nextState.slots}|${nextState.uvRects}|${nextState.epoch}`;
@@ -205,6 +268,8 @@ export function ReaderCanvas({
 
   useEffect(() => {
     const canvas = canvasRef.current as HTMLCanvasElement;
+    syncCanvasCameraAttributes(canvas, liveCameraRef.current);
+
     const reportFatalError = (
       code: WebGLFatalErrorCode,
       logMessage: string,
@@ -238,7 +303,7 @@ export function ReaderCanvas({
           if (rendererRef.current !== renderer || isContextLostRef.current) {
             return;
           }
-          applySlots(renderer, slotsRef.current);
+          applyScene(renderer);
         },
       });
     } catch (error) {
@@ -254,10 +319,19 @@ export function ReaderCanvas({
 
     renderer.setShaderParams(shaderParamsRef.current);
     renderer.setAutoCrop(autoCropRef.current);
+    renderer.setCameraTransform(liveCameraRef.current);
     rendererRef.current = renderer;
     isContextLostRef.current = false;
 
-    const handle = createRendererHandle(renderer);
+    const handle = createRendererHandle(renderer, (next) => {
+      const normalized = normalizeCameraTransform(next);
+      liveCameraRef.current = normalized;
+      renderer.setCameraTransform(normalized);
+      syncLiveCameraAttributes();
+      if (!isContextLostRef.current) {
+        applyScene(renderer);
+      }
+    });
     const readDpr = (): number =>
       window.devicePixelRatio > 0 ? window.devicePixelRatio : 1;
     const syncSize = (entry?: ResizeObserverEntry): boolean => {
@@ -298,7 +372,7 @@ export function ReaderCanvas({
 
       isContextLostRef.current = false;
       syncSize();
-      applySlots(renderer, slotsRef.current);
+      applyScene(renderer);
       setStatus("ready");
       onRendererReadyRef.current?.(handle);
     };
@@ -314,7 +388,7 @@ export function ReaderCanvas({
         }
         const resized = syncSize(entries[0]);
         if (resized) {
-          applySlots(renderer, slotsRef.current);
+          applyScene(renderer);
         }
       });
       observer.observe(canvas);
@@ -330,7 +404,7 @@ export function ReaderCanvas({
     function handleDprChange(): void {
       bindDprListener();
       if (!isContextLostRef.current && syncSize()) {
-        applySlots(renderer, slotsRef.current);
+        applyScene(renderer);
       }
     }
     function bindDprListener(): void {
@@ -351,19 +425,37 @@ export function ReaderCanvas({
       renderer.dispose();
       onRendererReadyRef.current?.(null);
     };
-  }, [applySlots, clearRenderedState]);
+  }, [applyScene, clearRenderedState, syncLiveCameraAttributes]);
 
   useEffect(() => {
+    if (
+      !areCameraTransformsEqual(prevCameraPropRef.current, normalizedCameraProp)
+    ) {
+      prevCameraPropRef.current = normalizedCameraProp;
+      liveCameraRef.current = normalizedCameraProp;
+    }
+    syncLiveCameraAttributes();
+
     const renderer = rendererRef.current;
     if (renderer === null) {
       return;
     }
     renderer.setShaderParams(normalizedShaderParams);
     renderer.setAutoCrop(autoCrop);
+    renderer.setCameraTransform(liveCameraRef.current);
     if (!isContextLostRef.current) {
-      applySlots(renderer, slots);
+      applyScene(renderer);
     }
-  }, [applySlots, autoCrop, normalizedShaderParams, slots]);
+  }, [
+    applyScene,
+    autoCrop,
+    leftNeighborSlots,
+    normalizedCameraProp,
+    normalizedShaderParams,
+    rightNeighborSlots,
+    slots,
+    syncLiveCameraAttributes,
+  ]);
 
   return (
     <canvas

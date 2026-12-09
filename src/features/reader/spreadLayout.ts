@@ -812,3 +812,88 @@ export function resolveReadingProgressStatus(
   }
   return "completed";
 }
+
+export interface AdjacentViewportSlotsParams extends ViewportSlotLayoutParams {
+  readonly peekedSpreadAnchor?: number | null;
+}
+
+export interface AdjacentViewportSlotsResult {
+  readonly prevSlots: readonly ViewportSlot[];
+  readonly nextSlots: readonly ViewportSlot[];
+  readonly canNavigatePrev: boolean;
+  readonly canNavigateNext: boolean;
+  readonly leftNeighborSlots: readonly ViewportSlot[];
+  readonly rightNeighborSlots: readonly ViewportSlot[];
+}
+
+function resolveTransitionSlots(
+  params: AdjacentViewportSlotsParams,
+  transition: ReaderNavigationTransition | null,
+): readonly ViewportSlot[] {
+  if (transition === null) {
+    return [];
+  }
+  return computeViewportSlotLayout({
+    currentPageIndex: transition.nextPageIndex,
+    totalPages: params.totalPages,
+    effectiveSpreadMode: params.effectiveSpreadMode,
+    readingDirection: params.readingDirection,
+    spreadPageOffset: params.spreadPageOffset,
+    knownDimensions: params.knownDimensions,
+    isTempSpreadActive: transition.nextIsTempSpreadActive,
+    splitSpreadPages: params.splitSpreadPages,
+    splitHalfStep: transition.nextSplitHalfStep,
+  }).slots;
+}
+
+export function computeAdjacentViewportSlots(
+  params: AdjacentViewportSlotsParams,
+): AdjacentViewportSlotsResult {
+  const nextTransition = computeNextReaderNavigation({
+    currentPageIndex: params.currentPageIndex,
+    totalPages: params.totalPages,
+    effectiveSpreadMode: params.effectiveSpreadMode,
+    spreadPageOffset: params.spreadPageOffset,
+    knownDimensions: params.knownDimensions,
+    splitSpreadPages: params.splitSpreadPages,
+    splitHalfStep: params.splitHalfStep,
+    isTempSpreadActive: params.isTempSpreadActive,
+  });
+
+  const prevTransition = computePrevReaderNavigation({
+    currentPageIndex: params.currentPageIndex,
+    totalPages: params.totalPages,
+    effectiveSpreadMode: params.effectiveSpreadMode,
+    spreadPageOffset: params.spreadPageOffset,
+    knownDimensions: params.knownDimensions,
+    splitSpreadPages: params.splitSpreadPages,
+    splitHalfStep: params.splitHalfStep,
+    isTempSpreadActive: params.isTempSpreadActive,
+    poppedSpreadAnchor: params.peekedSpreadAnchor,
+  });
+
+  const nextSlots = resolveTransitionSlots(params, nextTransition);
+  const prevSlots = resolveTransitionSlots(params, prevTransition);
+  const canNavigatePrev = prevTransition !== null;
+  const canNavigateNext = nextTransition !== null;
+
+  if (params.readingDirection === "rtl") {
+    return {
+      prevSlots,
+      nextSlots,
+      canNavigatePrev,
+      canNavigateNext,
+      leftNeighborSlots: nextSlots,
+      rightNeighborSlots: prevSlots,
+    };
+  }
+
+  return {
+    prevSlots,
+    nextSlots,
+    canNavigatePrev,
+    canNavigateNext,
+    leftNeighborSlots: prevSlots,
+    rightNeighborSlots: nextSlots,
+  };
+}

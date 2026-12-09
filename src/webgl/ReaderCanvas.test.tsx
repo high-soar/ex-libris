@@ -1,13 +1,19 @@
 import { composeStories } from "@storybook/react";
 import { act, render, screen, waitFor } from "@testing-library/react";
+import { Profiler } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { diagnosticLogger } from "../diagnostics/diagnosticLogger";
 import type { DecodedPageFrame, PageCropMetrics } from "../engine/types";
 import { ReaderCanvas, type ReaderCanvasHandle } from "./ReaderCanvas";
 import * as stories from "./ReaderCanvas.stories";
 import * as WebGLRendererCoreModule from "./WebGLRendererCore";
+import { DEFAULT_CAMERA_TRANSFORM } from "./cameraTransform";
 import { DEFAULT_SHADER_CORRECTION_PARAMS } from "./shaderParams";
-import type { RenderSlotFrame, ShaderCorrectionParams } from "./types";
+import type {
+  ReaderCameraTransform,
+  RenderSlotFrame,
+  ShaderCorrectionParams,
+} from "./types";
 
 const {
   Default,
@@ -15,6 +21,8 @@ const {
   SplitHalfSlot,
   WithAutoCrop,
   WithShaderCorrection,
+  Zoomed2x,
+  FilmstripMidSlide,
   SpreadSlots,
   AsyncOversizedPending,
   ContextLost,
@@ -73,6 +81,22 @@ function flushMicrotasks(): Promise<void> {
   return new Promise((resolve) => {
     setTimeout(resolve, 0);
   });
+}
+
+function mockCanvasBoundingRect(width: number, height: number) {
+  return vi
+    .spyOn(HTMLCanvasElement.prototype, "getBoundingClientRect")
+    .mockReturnValue({
+      width,
+      height,
+      top: 0,
+      left: 0,
+      bottom: height,
+      right: width,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    });
 }
 
 interface MockCanvasGLOptions {
@@ -220,6 +244,11 @@ describe("ReaderCanvas", () => {
       "0.00,1.00,0.00,1.00",
     );
     expect(defaultCanvas).toHaveAttribute("data-auto-crop", "false");
+    expect(defaultCanvas).toHaveAttribute("data-zoom", "1.00");
+    expect(defaultCanvas).toHaveAttribute("data-pan-x", "0");
+    expect(defaultCanvas).toHaveAttribute("data-pan-y", "0");
+    expect(defaultCanvas).toHaveAttribute("data-slide-offset-px", "0");
+    expect(defaultCanvas).toHaveAttribute("data-filmstrip-active", "false");
     expect(defaultCanvas).toHaveAttribute("data-rendered-page", "");
     expect(defaultCanvas).toHaveAttribute("data-rendered-pages", "");
     expect(defaultCanvas).toHaveAttribute("data-rendered-slots", "");
@@ -242,6 +271,11 @@ describe("ReaderCanvas", () => {
       "0.00,1.00,0.00,1.00",
     );
     expect(singleCanvas).toHaveAttribute("data-auto-crop", "false");
+    expect(singleCanvas).toHaveAttribute("data-zoom", "1.00");
+    expect(singleCanvas).toHaveAttribute("data-pan-x", "0");
+    expect(singleCanvas).toHaveAttribute("data-pan-y", "0");
+    expect(singleCanvas).toHaveAttribute("data-slide-offset-px", "0");
+    expect(singleCanvas).toHaveAttribute("data-filmstrip-active", "false");
     expect(singleCanvas).toHaveAttribute("data-rendered-page", "0");
     expect(singleCanvas).toHaveAttribute("data-rendered-pages", "0");
     expect(singleCanvas).toHaveAttribute("data-rendered-slots", "center:0");
@@ -329,6 +363,52 @@ describe("ReaderCanvas", () => {
       0.8,
     );
     unmountShader();
+
+    const zoomRectSpy = mockCanvasBoundingRect(1280, 800);
+    const { gl: glZoomed, mocks: mocksZoomed } = createMockWebGL2Context();
+    const { unmount: unmountZoomed } = render(
+      <Zoomed2x getWebGL2Context={() => glZoomed} />,
+    );
+    const zoomedCanvas = screen.getByTestId("reader-canvas");
+    expect(zoomedCanvas).toHaveAttribute("data-webgl-status", "ready");
+    expect(zoomedCanvas).toHaveAttribute("data-zoom", "2.00");
+    expect(zoomedCanvas).toHaveAttribute("data-pan-x", "-70");
+    expect(zoomedCanvas).toHaveAttribute("data-pan-y", "60");
+    expect(zoomedCanvas).toHaveAttribute("data-slide-offset-px", "0");
+    expect(zoomedCanvas).toHaveAttribute("data-filmstrip-active", "false");
+    expect(zoomedCanvas).toHaveAttribute("data-rendered-page", "0");
+    expect(zoomedCanvas).toHaveAttribute("data-rendered-slots", "center:0");
+    expect(mocksZoomed.drawArrays).toHaveBeenCalledTimes(1);
+    unmountZoomed();
+    zoomRectSpy.mockRestore();
+
+    for (const [vw, vh] of [
+      [1280, 800],
+      [375, 667],
+    ] as const) {
+      const rectSpy = mockCanvasBoundingRect(vw, vh);
+      const { gl: glFilmstrip, mocks: mocksFilmstrip } =
+        createMockWebGL2Context();
+      const { unmount: unmountFilmstrip } = render(
+        <FilmstripMidSlide getWebGL2Context={() => glFilmstrip} />,
+      );
+      const filmstripCanvas = screen.getByTestId("reader-canvas");
+      expect(filmstripCanvas).toHaveAttribute("data-webgl-status", "ready");
+      expect(filmstripCanvas).toHaveAttribute("data-zoom", "1.00");
+      expect(filmstripCanvas).toHaveAttribute("data-pan-x", "0");
+      expect(filmstripCanvas).toHaveAttribute("data-pan-y", "0");
+      expect(filmstripCanvas).toHaveAttribute("data-slide-offset-px", "260");
+      expect(filmstripCanvas).toHaveAttribute("data-filmstrip-active", "true");
+      expect(filmstripCanvas).toHaveAttribute("data-rendered-page", "0");
+      expect(filmstripCanvas).toHaveAttribute("data-rendered-pages", "0");
+      expect(filmstripCanvas).toHaveAttribute(
+        "data-rendered-slots",
+        "center:0",
+      );
+      expect(mocksFilmstrip.drawArrays).toHaveBeenCalledTimes(2);
+      unmountFilmstrip();
+      rectSpy.mockRestore();
+    }
 
     const { gl: glSpread } = createMockWebGL2Context();
     const { unmount: unmountSpread } = render(
@@ -569,9 +649,9 @@ describe("ReaderCanvas", () => {
   });
 
   it("onAsyncTextureReadyがcontext-lost後およびunmount/dispose後に発火しても安全ガードで再描画しないこと (AC-GL-05, AC-GL-07)", () => {
-    const renderSlotsSpy = vi.spyOn(
+    const renderSceneSpy = vi.spyOn(
       WebGLRendererCoreModule.WebGLRendererCore.prototype,
-      "renderSlots",
+      "renderScene",
     );
 
     const { gl } = createMockWebGL2Context();
@@ -584,38 +664,38 @@ describe("ReaderCanvas", () => {
       />,
     );
 
-    const instance = renderSlotsSpy.mock.instances[0] as unknown as
+    const instance = renderSceneSpy.mock.instances[0] as unknown as
       { onAsyncTextureReady?: (pageIndex: number) => void } | undefined;
     const callback = instance?.onAsyncTextureReady;
     expect(callback).toBeTypeOf("function");
-    expect(renderSlotsSpy).toHaveBeenCalledTimes(1);
+    expect(renderSceneSpy).toHaveBeenCalledTimes(1);
 
     // 1. context-lost 中の onAsyncTextureReady はガードによりスキップ
     const canvas = screen.getByTestId("reader-canvas");
     act(() => {
       canvas.dispatchEvent(new Event("webglcontextlost", { cancelable: true }));
     });
-    renderSlotsSpy.mockClear();
+    renderSceneSpy.mockClear();
     act(() => {
       callback?.(0);
     });
-    expect(renderSlotsSpy).not.toHaveBeenCalled();
+    expect(renderSceneSpy).not.toHaveBeenCalled();
 
     // 2. context-restored 後は再び onAsyncTextureReady が動作する
     act(() => {
       canvas.dispatchEvent(new Event("webglcontextrestored"));
     });
-    renderSlotsSpy.mockClear();
+    renderSceneSpy.mockClear();
     act(() => {
       callback?.(0);
     });
-    expect(renderSlotsSpy).toHaveBeenCalledTimes(1);
+    expect(renderSceneSpy).toHaveBeenCalledTimes(1);
 
     // 3. unmount / dispose 後の onAsyncTextureReady もガードによりスキップ
     unmount();
-    renderSlotsSpy.mockClear();
+    renderSceneSpy.mockClear();
     callback?.(0);
-    expect(renderSlotsSpy).not.toHaveBeenCalled();
+    expect(renderSceneSpy).not.toHaveBeenCalled();
   });
 
   it("WebGLRendererCore初期化失敗時にWEBGL_INIT_FAILEDを通知すること（Errorおよび非Error送出含む）", () => {
@@ -888,6 +968,7 @@ describe("ReaderCanvas", () => {
       expect.objectContaining({
         deletePageTexture: expect.any(Function),
         clearAllTextures: expect.any(Function),
+        setCameraTransform: expect.any(Function),
       }),
     );
 
@@ -1345,5 +1426,461 @@ describe("ReaderCanvas", () => {
       "data-rendered-uv-rects",
       "center:1=0.100,0.100,0.900,0.900",
     );
+  });
+
+  it("handle.setCameraTransformでReact再レンダーゼロの60fps命令的カメラ更新・DOM属性即時同期・renderScene再描画・アンマウント後安全呼び出しを行えること (AC-GL-11)", () => {
+    mockCanvasBoundingRect(400, 600);
+
+    const renderSceneSpy = vi.spyOn(
+      WebGLRendererCoreModule.WebGLRendererCore.prototype,
+      "renderScene",
+    );
+
+    const { gl, mocks } = createMockWebGL2Context();
+    const handleRef: { current: ReaderCanvasHandle | null } = { current: null };
+    const onRendererReady = vi.fn((handle: ReaderCanvasHandle | null) => {
+      handleRef.current = handle;
+    });
+    const onProfilerRender = vi.fn();
+
+    const currentSlots: readonly RenderSlotFrame[] = [
+      {
+        slot: { pageIndex: 0, position: "center" },
+        frame: createReadyFrame(0, 1, createFakeBitmap(400, 600)),
+      },
+    ];
+    const leftSlots: readonly RenderSlotFrame[] = [
+      {
+        slot: { pageIndex: 1, position: "center" },
+        frame: createReadyFrame(1, 1, createFakeBitmap(400, 600)),
+      },
+    ];
+    const rightSlots: readonly RenderSlotFrame[] = [
+      {
+        slot: { pageIndex: 2, position: "center" },
+        frame: createReadyFrame(2, 1, createFakeBitmap(400, 600)),
+      },
+    ];
+
+    const { unmount } = render(
+      <Profiler id="reader-canvas" onRender={onProfilerRender}>
+        <ReaderCanvas
+          slots={currentSlots}
+          leftNeighborSlots={leftSlots}
+          rightNeighborSlots={rightSlots}
+          getWebGL2Context={() => gl}
+          onRendererReady={onRendererReady}
+        />
+      </Profiler>,
+    );
+
+    const canvas = screen.getByTestId("reader-canvas");
+    expect(canvas).toHaveAttribute("data-zoom", "1.00");
+    expect(canvas).toHaveAttribute("data-pan-x", "0");
+    expect(canvas).toHaveAttribute("data-pan-y", "0");
+    expect(canvas).toHaveAttribute("data-slide-offset-px", "0");
+    expect(canvas).toHaveAttribute("data-filmstrip-active", "false");
+    expect(handleRef.current).not.toBeNull();
+
+    // 命令的カメラ更新中は React 再レンダー (Profiler onRender) および texImage2D を発生させない
+    onProfilerRender.mockClear();
+    mocks.texImage2D.mockClear();
+    mocks.drawArrays.mockClear();
+    renderSceneSpy.mockClear();
+
+    handleRef.current?.setCameraTransform({
+      zoom: 2.25,
+      panX: -120.4,
+      panY: 60.6,
+      slideOffsetPx: 99,
+    });
+
+    expect(onProfilerRender).not.toHaveBeenCalled();
+    expect(mocks.texImage2D).not.toHaveBeenCalled();
+    expect(renderSceneSpy).toHaveBeenCalledTimes(1);
+    expect(renderSceneSpy).toHaveBeenCalledWith({
+      currentSlots,
+      leftNeighborSlots: leftSlots,
+      rightNeighborSlots: rightSlots,
+    });
+    expect(mocks.drawArrays).toHaveBeenCalledTimes(1);
+    expect(canvas).toHaveAttribute("data-zoom", "2.25");
+    expect(canvas).toHaveAttribute("data-pan-x", "-120");
+    expect(canvas).toHaveAttribute("data-pan-y", "61");
+    expect(canvas).toHaveAttribute("data-slide-offset-px", "0");
+    expect(canvas).toHaveAttribute("data-filmstrip-active", "false");
+
+    // フィルムストリップ等倍スライド時も React 再レンダーゼロで現在頁＋左隣接スロットを並列描画する
+    // （初出現の左隣接スロットのみ初回アップロードされ、以降の 60fps スライドフレームでは texImage2D 0 回）
+    mocks.drawArrays.mockClear();
+    handleRef.current?.setCameraTransform({
+      zoom: 1,
+      panX: 50,
+      panY: -50,
+      slideOffsetPx: 140.4,
+    });
+
+    expect(onProfilerRender).not.toHaveBeenCalled();
+    expect(mocks.texImage2D).toHaveBeenCalledTimes(1);
+    expect(mocks.drawArrays).toHaveBeenCalledTimes(2);
+    expect(canvas).toHaveAttribute("data-zoom", "1.00");
+    expect(canvas).toHaveAttribute("data-pan-x", "0");
+    expect(canvas).toHaveAttribute("data-pan-y", "0");
+    expect(canvas).toHaveAttribute("data-slide-offset-px", "140");
+    expect(canvas).toHaveAttribute("data-filmstrip-active", "true");
+    expect(canvas).toHaveAttribute("data-rendered-slots", "center:0");
+
+    mocks.texImage2D.mockClear();
+    mocks.drawArrays.mockClear();
+    handleRef.current?.setCameraTransform({
+      zoom: 1,
+      panX: 0,
+      panY: 0,
+      slideOffsetPx: 180,
+    });
+    expect(onProfilerRender).not.toHaveBeenCalled();
+    expect(mocks.texImage2D).not.toHaveBeenCalled();
+    expect(mocks.drawArrays).toHaveBeenCalledTimes(2);
+    expect(canvas).toHaveAttribute("data-slide-offset-px", "180");
+    expect(canvas).toHaveAttribute("data-filmstrip-active", "true");
+
+    // 四捨五入で 0px となる微小スライド時は data-filmstrip-active="false"
+    handleRef.current?.setCameraTransform({
+      zoom: 1,
+      panX: 0,
+      panY: 0,
+      slideOffsetPx: 0.4,
+    });
+    expect(onProfilerRender).not.toHaveBeenCalled();
+    expect(canvas).toHaveAttribute("data-slide-offset-px", "0");
+    expect(canvas).toHaveAttribute("data-filmstrip-active", "false");
+
+    // アンマウント後（canvasRef.current === null）に呼ばれても安全に完了する
+    const savedHandle = handleRef.current;
+    unmount();
+    expect(() => {
+      savedHandle?.setCameraTransform({
+        zoom: 2,
+        panX: 10,
+        panY: 10,
+        slideOffsetPx: 0,
+      });
+    }).not.toThrow();
+  });
+
+  it("liveCameraRefとprevCameraPropRefによりslots・隣接スロット更新時のカメラ巻き戻りを防ぎつつcameraTransform Prop変更時のみ追従すること (AC-GL-11)", () => {
+    mockCanvasBoundingRect(400, 600);
+
+    const renderSceneSpy = vi.spyOn(
+      WebGLRendererCoreModule.WebGLRendererCore.prototype,
+      "renderScene",
+    );
+
+    const { gl, mocks } = createMockWebGL2Context();
+    const handleRef: { current: ReaderCanvasHandle | null } = { current: null };
+    const onRendererReady = vi.fn((handle: ReaderCanvasHandle | null) => {
+      handleRef.current = handle;
+    });
+
+    const slot0: readonly RenderSlotFrame[] = [
+      {
+        slot: { pageIndex: 0, position: "center" },
+        frame: createReadyFrame(0, 1, createFakeBitmap(400, 600)),
+      },
+    ];
+    const slot1: readonly RenderSlotFrame[] = [
+      {
+        slot: { pageIndex: 1, position: "center" },
+        frame: createReadyFrame(1, 2, createFakeBitmap(400, 600)),
+      },
+    ];
+    const leftMissing: readonly RenderSlotFrame[] = [
+      { slot: { pageIndex: 2, position: "center" }, frame: null },
+    ];
+    const leftReady: readonly RenderSlotFrame[] = [
+      {
+        slot: { pageIndex: 2, position: "center" },
+        frame: createReadyFrame(2, 2, createFakeBitmap(400, 600)),
+      },
+    ];
+    const rightReady: readonly RenderSlotFrame[] = [
+      {
+        slot: { pageIndex: 3, position: "center" },
+        frame: createReadyFrame(3, 2, createFakeBitmap(400, 600)),
+      },
+    ];
+
+    const { rerender } = render(
+      <ReaderCanvas
+        slots={slot0}
+        leftNeighborSlots={leftMissing}
+        cameraTransform={DEFAULT_CAMERA_TRANSFORM}
+        getWebGL2Context={() => gl}
+        onRendererReady={onRendererReady}
+      />,
+    );
+
+    const canvas = screen.getByTestId("reader-canvas");
+    handleRef.current?.setCameraTransform({
+      zoom: 2,
+      panX: -80,
+      panY: 40,
+      slideOffsetPx: 0,
+    });
+    expect(canvas).toHaveAttribute("data-zoom", "2.00");
+    expect(canvas).toHaveAttribute("data-pan-x", "-80");
+    expect(canvas).toHaveAttribute("data-pan-y", "40");
+
+    // slots / 隣接スロットだけ更新され cameraTransform Prop が同じ正規化値のままなら liveCameraRef を巻き戻さない
+    renderSceneSpy.mockClear();
+    rerender(
+      <ReaderCanvas
+        slots={slot1}
+        leftNeighborSlots={leftReady}
+        rightNeighborSlots={rightReady}
+        cameraTransform={{ ...DEFAULT_CAMERA_TRANSFORM }}
+        getWebGL2Context={() => gl}
+        onRendererReady={onRendererReady}
+      />,
+    );
+
+    expect(canvas).toHaveAttribute("data-zoom", "2.00");
+    expect(canvas).toHaveAttribute("data-pan-x", "-80");
+    expect(canvas).toHaveAttribute("data-pan-y", "40");
+    expect(canvas).toHaveAttribute("data-slide-offset-px", "0");
+    expect(canvas).toHaveAttribute("data-filmstrip-active", "false");
+    expect(canvas).toHaveAttribute("data-rendered-slots", "center:1");
+    expect(renderSceneSpy).toHaveBeenCalledWith({
+      currentSlots: slot1,
+      leftNeighborSlots: leftReady,
+      rightNeighborSlots: rightReady,
+    });
+
+    // ドラッグ途中（slideOffsetPx=180）に隣接スロットが L1 到着で更新されてもスライド量は巻き戻らず即並列描画する
+    rerender(
+      <ReaderCanvas
+        slots={slot1}
+        leftNeighborSlots={leftMissing}
+        cameraTransform={DEFAULT_CAMERA_TRANSFORM}
+        getWebGL2Context={() => gl}
+        onRendererReady={onRendererReady}
+      />,
+    );
+    handleRef.current?.setCameraTransform({
+      zoom: 1,
+      panX: 0,
+      panY: 0,
+      slideOffsetPx: 180,
+    });
+    expect(canvas).toHaveAttribute("data-slide-offset-px", "180");
+    expect(canvas).toHaveAttribute("data-filmstrip-active", "true");
+
+    mocks.drawArrays.mockClear();
+    rerender(
+      <ReaderCanvas
+        slots={slot1}
+        leftNeighborSlots={leftReady}
+        cameraTransform={DEFAULT_CAMERA_TRANSFORM}
+        getWebGL2Context={() => gl}
+        onRendererReady={onRendererReady}
+      />,
+    );
+    expect(canvas).toHaveAttribute("data-slide-offset-px", "180");
+    expect(canvas).toHaveAttribute("data-filmstrip-active", "true");
+    expect(mocks.drawArrays).toHaveBeenCalledTimes(2);
+
+    // cameraTransform Prop 自体が変化したときだけ新しい Prop 値へ更新される
+    const nextPropTransform: ReaderCameraTransform = {
+      zoom: 1.5,
+      panX: 25,
+      panY: -15,
+      slideOffsetPx: 0,
+    };
+    rerender(
+      <ReaderCanvas
+        slots={slot1}
+        leftNeighborSlots={leftReady}
+        cameraTransform={nextPropTransform}
+        getWebGL2Context={() => gl}
+        onRendererReady={onRendererReady}
+      />,
+    );
+    expect(canvas).toHaveAttribute("data-zoom", "1.50");
+    expect(canvas).toHaveAttribute("data-pan-x", "25");
+    expect(canvas).toHaveAttribute("data-pan-y", "-15");
+    expect(canvas).toHaveAttribute("data-slide-offset-px", "0");
+    expect(canvas).toHaveAttribute("data-filmstrip-active", "false");
+
+    // 正規化後が同一な cameraTransform Prop 変化では不要な再描画をスキップする
+    mocks.drawArrays.mockClear();
+    rerender(
+      <ReaderCanvas
+        slots={slot1}
+        leftNeighborSlots={leftReady}
+        cameraTransform={{
+          zoom: 1.5,
+          panX: 25,
+          panY: -15,
+          slideOffsetPx: 99,
+        }}
+        getWebGL2Context={() => gl}
+        onRendererReady={onRendererReady}
+      />,
+    );
+    expect(mocks.drawArrays).not.toHaveBeenCalled();
+
+    // Prop が等倍に戻ったときのみリセットされる
+    rerender(
+      <ReaderCanvas
+        slots={slot1}
+        leftNeighborSlots={leftReady}
+        cameraTransform={DEFAULT_CAMERA_TRANSFORM}
+        getWebGL2Context={() => gl}
+        onRendererReady={onRendererReady}
+      />,
+    );
+    expect(canvas).toHaveAttribute("data-zoom", "1.00");
+    expect(canvas).toHaveAttribute("data-pan-x", "0");
+    expect(canvas).toHaveAttribute("data-pan-y", "0");
+    expect(canvas).toHaveAttribute("data-slide-offset-px", "0");
+    expect(canvas).toHaveAttribute("data-filmstrip-active", "false");
+  });
+
+  it("webglcontextlost中のcameraTransform・setCameraTransform同期とwebglcontextrestored自動再描画復帰およびgl=null時カメラ属性同期を行うこと (AC-GL-05, AC-GL-11)", () => {
+    mockCanvasBoundingRect(400, 600);
+
+    const setCameraSpy = vi.spyOn(
+      WebGLRendererCoreModule.WebGLRendererCore.prototype,
+      "setCameraTransform",
+    );
+
+    const { gl, mocks } = createMockWebGL2Context();
+    const handleRef: { current: ReaderCanvasHandle | null } = { current: null };
+    const onRendererReady = vi.fn((handle: ReaderCanvasHandle | null) => {
+      handleRef.current = handle;
+    });
+
+    const slots: readonly RenderSlotFrame[] = [
+      {
+        slot: { pageIndex: 0, position: "center" },
+        frame: createReadyFrame(0, 1, createFakeBitmap(400, 600)),
+      },
+    ];
+    const leftSlots: readonly RenderSlotFrame[] = [
+      {
+        slot: { pageIndex: 1, position: "center" },
+        frame: createReadyFrame(1, 1, createFakeBitmap(400, 600)),
+      },
+    ];
+
+    const { rerender, unmount } = render(
+      <ReaderCanvas
+        slots={slots}
+        leftNeighborSlots={leftSlots}
+        cameraTransform={{ zoom: 2, panX: -50, panY: 20, slideOffsetPx: 0 }}
+        getWebGL2Context={() => gl}
+        onRendererReady={onRendererReady}
+      />,
+    );
+
+    const canvas = screen.getByTestId("reader-canvas");
+    const savedHandle = handleRef.current;
+    expect(canvas).toHaveAttribute("data-zoom", "2.00");
+
+    // 1. webglcontextlost 発火後もカメラ DOM 属性は維持される
+    act(() => {
+      canvas.dispatchEvent(new Event("webglcontextlost", { cancelable: true }));
+    });
+    expect(canvas).toHaveAttribute("data-webgl-status", "context-lost");
+    expect(canvas).toHaveAttribute("data-zoom", "2.00");
+
+    // ロスト中にハンドル経由で setCameraTransform しても drawArrays は走らず状態・DOM のみ同期
+    setCameraSpy.mockClear();
+    mocks.drawArrays.mockClear();
+    savedHandle?.setCameraTransform({
+      zoom: 1,
+      panX: 0,
+      panY: 0,
+      slideOffsetPx: 150,
+    });
+    expect(setCameraSpy).toHaveBeenCalledWith({
+      zoom: 1,
+      panX: 0,
+      panY: 0,
+      slideOffsetPx: 150,
+    });
+    expect(canvas).toHaveAttribute("data-zoom", "1.00");
+    expect(canvas).toHaveAttribute("data-slide-offset-px", "150");
+    expect(canvas).toHaveAttribute("data-filmstrip-active", "true");
+    expect(mocks.drawArrays).not.toHaveBeenCalled();
+
+    // ロスト中に Prop 経由で cameraTransform を更新しても setCameraTransform と DOM 属性のみ同期
+    setCameraSpy.mockClear();
+    rerender(
+      <ReaderCanvas
+        slots={slots}
+        leftNeighborSlots={leftSlots}
+        cameraTransform={{ zoom: 2.5, panX: 40, panY: -30, slideOffsetPx: 0 }}
+        getWebGL2Context={() => gl}
+        onRendererReady={onRendererReady}
+      />,
+    );
+    expect(setCameraSpy).toHaveBeenCalledWith({
+      zoom: 2.5,
+      panX: 40,
+      panY: -30,
+      slideOffsetPx: 0,
+    });
+    expect(canvas).toHaveAttribute("data-zoom", "2.50");
+    expect(canvas).toHaveAttribute("data-pan-x", "40");
+    expect(canvas).toHaveAttribute("data-pan-y", "-30");
+    expect(canvas).toHaveAttribute("data-slide-offset-px", "0");
+    expect(canvas).toHaveAttribute("data-filmstrip-active", "false");
+    expect(mocks.drawArrays).not.toHaveBeenCalled();
+
+    // 2. webglcontextrestored 発火時にロスト中に同期された最新 cameraTransform (2.5x, +40, -30) で自動再描画される
+    mocks.uniform2f.mockClear();
+    act(() => {
+      canvas.dispatchEvent(new Event("webglcontextrestored"));
+    });
+    expect(canvas).toHaveAttribute("data-webgl-status", "ready");
+    expect(canvas).toHaveAttribute("data-rendered-slots", "center:0");
+    expect(mocks.drawArrays).toHaveBeenCalledTimes(1);
+    expect(mocks.uniform2f).toHaveBeenCalledWith(
+      { name: "u_scale" },
+      expect.closeTo(2.5, 5),
+      expect.closeTo(2.5, 5),
+    );
+    expect(mocks.uniform2f).toHaveBeenCalledWith(
+      { name: "u_offset" },
+      expect.closeTo(0.2, 5),
+      expect.closeTo(0.1, 5),
+    );
+    unmount();
+
+    // 3. gl === null（renderer === null）時も初期・Prop変更でカメラ DOM 属性が同期される
+    const { rerender: rerenderNoGl } = render(
+      <ReaderCanvas
+        slots={[]}
+        cameraTransform={{ zoom: 3, panX: 10, panY: -20, slideOffsetPx: 0 }}
+        getWebGL2Context={() => null}
+      />,
+    );
+    const noGlCanvas = screen.getByTestId("reader-canvas");
+    expect(noGlCanvas).toHaveAttribute("data-webgl-status", "error");
+    expect(noGlCanvas).toHaveAttribute("data-zoom", "3.00");
+    expect(noGlCanvas).toHaveAttribute("data-pan-x", "10");
+    expect(noGlCanvas).toHaveAttribute("data-pan-y", "-20");
+
+    rerenderNoGl(
+      <ReaderCanvas
+        slots={[]}
+        cameraTransform={{ zoom: 1, panX: 0, panY: 0, slideOffsetPx: 90 }}
+        getWebGL2Context={() => null}
+      />,
+    );
+    expect(noGlCanvas).toHaveAttribute("data-zoom", "1.00");
+    expect(noGlCanvas).toHaveAttribute("data-slide-offset-px", "90");
+    expect(noGlCanvas).toHaveAttribute("data-filmstrip-active", "true");
   });
 });

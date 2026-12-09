@@ -79,6 +79,14 @@ export class L1PageCache {
     return this.entries.get(pageIndex);
   }
 
+  getSnapshot(): Readonly<Record<number, DecodedPageFrame>> {
+    const snapshot: Record<number, DecodedPageFrame> = {};
+    for (const [pageIndex, entry] of this.entries.entries()) {
+      snapshot[pageIndex] = entry;
+    }
+    return snapshot;
+  }
+
   getReadyEntries(): ReadyPageFrame[] {
     const ready: ReadyPageFrame[] = [];
     for (const entry of this.entries.values()) {

@@ -6,6 +6,7 @@ import {
   buildSpreadProtectedWindow,
   canNavigateNextPage,
   canNavigatePrevPage,
+  computeAdjacentViewportSlots,
   computeConfirmedMaxDisplayedPageIndex,
   computeNextReaderNavigation,
   computePrevReaderNavigation,
@@ -1408,6 +1409,233 @@ describe("spreadLayout", () => {
           ]),
         }),
       ).toBe(1);
+    });
+  });
+
+  describe("computeAdjacentViewportSlots", () => {
+    it("totalPages<=0時は全スロット空かつ前後遷移不可を返すこと (AC-RD-26)", () => {
+      expect(
+        computeAdjacentViewportSlots({
+          currentPageIndex: 0,
+          totalPages: 0,
+          effectiveSpreadMode: "single",
+          readingDirection: "rtl",
+          spreadPageOffset: 0,
+        }),
+      ).toEqual({
+        prevSlots: [],
+        nextSlots: [],
+        canNavigatePrev: false,
+        canNavigateNext: false,
+        leftNeighborSlots: [],
+        rightNeighborSlots: [],
+      });
+    });
+
+    it("単ページモードでrtl/ltrに応じてleft/rightNeighborSlotsを反転し、先頭・末尾境界を正しく判定すること (AC-RD-26)", () => {
+      const rtlStart = computeAdjacentViewportSlots({
+        currentPageIndex: 0,
+        totalPages: 3,
+        effectiveSpreadMode: "single",
+        readingDirection: "rtl",
+        spreadPageOffset: 0,
+      });
+      expect(rtlStart).toEqual({
+        prevSlots: [],
+        nextSlots: [{ pageIndex: 1, position: "center" }],
+        canNavigatePrev: false,
+        canNavigateNext: true,
+        leftNeighborSlots: [{ pageIndex: 1, position: "center" }],
+        rightNeighborSlots: [],
+      });
+
+      const ltrEnd = computeAdjacentViewportSlots({
+        currentPageIndex: 2,
+        totalPages: 3,
+        effectiveSpreadMode: "single",
+        readingDirection: "ltr",
+        spreadPageOffset: 0,
+      });
+      expect(ltrEnd).toEqual({
+        prevSlots: [{ pageIndex: 1, position: "center" }],
+        nextSlots: [],
+        canNavigatePrev: true,
+        canNavigateNext: false,
+        leftNeighborSlots: [{ pageIndex: 1, position: "center" }],
+        rightNeighborSlots: [],
+      });
+    });
+
+    it("見開きモードでpeekedSpreadAnchorの非破壊参照・表紙/横長再ペアリング・1ページずらしを反映すること (AC-RD-26)", () => {
+      const dims = new Map<number, PageDimensions>([
+        [0, { width: 800, height: 1200 }],
+        [1, { width: 800, height: 1200 }],
+        [2, { width: 800, height: 1200 }],
+        [3, { width: 1600, height: 1000 }], // 横長単独
+        [4, { width: 800, height: 1200 }],
+        [5, { width: 800, height: 1200 }],
+      ]);
+
+      // page 4-5 から peekedSpreadAnchor=3 で戻る先は横長単独 [3]
+      const resRtl = computeAdjacentViewportSlots({
+        currentPageIndex: 4,
+        totalPages: 6,
+        effectiveSpreadMode: "spread",
+        readingDirection: "rtl",
+        spreadPageOffset: 0,
+        knownDimensions: dims,
+        peekedSpreadAnchor: 3,
+      });
+      expect(resRtl).toEqual({
+        prevSlots: [{ pageIndex: 3, position: "center" }],
+        nextSlots: [],
+        canNavigatePrev: true,
+        canNavigateNext: false,
+        leftNeighborSlots: [],
+        rightNeighborSlots: [{ pageIndex: 3, position: "center" }],
+      });
+
+      // 表紙 0 (offset=0) -> rtl next=[2@left, 1@right], offset=1 なら 0-1 -> next=[3@left, 2@right]
+      const coverNextLtr = computeAdjacentViewportSlots({
+        currentPageIndex: 0,
+        totalPages: 6,
+        effectiveSpreadMode: "spread",
+        readingDirection: "ltr",
+        spreadPageOffset: 0,
+        knownDimensions: dims,
+      });
+      expect(coverNextLtr.nextSlots).toEqual([
+        { pageIndex: 1, position: "left" },
+        { pageIndex: 2, position: "right" },
+      ]);
+      expect(coverNextLtr.rightNeighborSlots).toEqual(coverNextLtr.nextSlots);
+
+      const offsetOne = computeAdjacentViewportSlots({
+        currentPageIndex: 0,
+        totalPages: 6,
+        effectiveSpreadMode: "spread",
+        readingDirection: "rtl",
+        spreadPageOffset: 1,
+        knownDimensions: dims,
+      });
+      expect(offsetOne.nextSlots).toEqual([
+        { pageIndex: 2, position: "center" },
+      ]);
+    });
+
+    it("半裁(1/2<->2/2・前後物理頁)およびワンタップ一時見開き解除後スロットと完全一致すること (AC-RD-26)", () => {
+      const dims = new Map<number, PageDimensions>([
+        [0, { width: 800, height: 1200 }],
+        [1, { width: 1600, height: 1000 }], // 半裁対象
+        [2, { width: 1600, height: 1000 }], // 半裁対象
+        [3, { width: 800, height: 1200 }],
+        [4, { width: 800, height: 1200 }],
+        [5, { width: 800, height: 1200 }],
+      ]);
+
+      // page 2 (1/2, rtl) -> prev は page 1 の 2/2 (left), next は page 2 の 2/2 (left)
+      const splitFirstRtl = computeAdjacentViewportSlots({
+        currentPageIndex: 2,
+        totalPages: 6,
+        effectiveSpreadMode: "single",
+        readingDirection: "rtl",
+        spreadPageOffset: 0,
+        knownDimensions: dims,
+        splitSpreadPages: true,
+        splitHalfStep: 0,
+      });
+      expect(splitFirstRtl).toEqual({
+        prevSlots: [{ pageIndex: 1, position: "center", cropHalf: "left" }],
+        nextSlots: [{ pageIndex: 2, position: "center", cropHalf: "left" }],
+        canNavigatePrev: true,
+        canNavigateNext: true,
+        leftNeighborSlots: [
+          { pageIndex: 2, position: "center", cropHalf: "left" },
+        ],
+        rightNeighborSlots: [
+          { pageIndex: 1, position: "center", cropHalf: "left" },
+        ],
+      });
+
+      // page 2 (2/2, ltr) -> prev は page 2 の 1/2 (left), next は page 3 (通常center)
+      const splitSecondLtr = computeAdjacentViewportSlots({
+        currentPageIndex: 2,
+        totalPages: 6,
+        effectiveSpreadMode: "single",
+        readingDirection: "ltr",
+        spreadPageOffset: 0,
+        knownDimensions: dims,
+        splitSpreadPages: true,
+        splitHalfStep: 1,
+      });
+      expect(splitSecondLtr).toEqual({
+        prevSlots: [{ pageIndex: 2, position: "center", cropHalf: "left" }],
+        nextSlots: [{ pageIndex: 3, position: "center" }],
+        canNavigatePrev: true,
+        canNavigateNext: true,
+        leftNeighborSlots: [
+          { pageIndex: 2, position: "center", cropHalf: "left" },
+        ],
+        rightNeighborSlots: [{ pageIndex: 3, position: "center" }],
+      });
+
+      // 一時見開き [3, 4] -> next は page 5 (単ページ自動解除)、prev は page 2 の 2/2 (単ページ自動解除)
+      const tempSpread = computeAdjacentViewportSlots({
+        currentPageIndex: 3,
+        totalPages: 6,
+        effectiveSpreadMode: "single",
+        readingDirection: "rtl",
+        spreadPageOffset: 0,
+        knownDimensions: dims,
+        splitSpreadPages: true,
+        isTempSpreadActive: true,
+      });
+      expect(tempSpread).toEqual({
+        prevSlots: [{ pageIndex: 2, position: "center", cropHalf: "left" }],
+        nextSlots: [{ pageIndex: 5, position: "center" }],
+        canNavigatePrev: true,
+        canNavigateNext: true,
+        leftNeighborSlots: [{ pageIndex: 5, position: "center" }],
+        rightNeighborSlots: [
+          { pageIndex: 2, position: "center", cropHalf: "left" },
+        ],
+      });
+
+      // 横長全幅一時見開き [2] -> next は [3] (自動単頁解除), prev は [1] (2/2)
+      const fullWidthTempSpread = computeAdjacentViewportSlots({
+        currentPageIndex: 2,
+        totalPages: 6,
+        effectiveSpreadMode: "single",
+        readingDirection: "rtl",
+        spreadPageOffset: 0,
+        knownDimensions: dims,
+        splitSpreadPages: true,
+        isTempSpreadActive: true,
+      });
+      expect(fullWidthTempSpread.nextSlots).toEqual([
+        { pageIndex: 3, position: "center" },
+      ]);
+      expect(fullWidthTempSpread.prevSlots).toEqual([
+        { pageIndex: 1, position: "center", cropHalf: "left" },
+      ]);
+
+      // 前頁(0)の寸法未知時は pendingSplitHalfLanding 経由で安全に単一通常スロットを返すこと
+      const unknownPrevDims = new Map<number, PageDimensions>([
+        [1, { width: 1600, height: 1000 }],
+      ]);
+      const unknownPrev = computeAdjacentViewportSlots({
+        currentPageIndex: 1,
+        totalPages: 6,
+        effectiveSpreadMode: "single",
+        readingDirection: "rtl",
+        spreadPageOffset: 0,
+        knownDimensions: unknownPrevDims,
+        splitSpreadPages: true,
+        splitHalfStep: 0,
+      });
+      expect(unknownPrev.prevSlots).toEqual([
+        { pageIndex: 0, position: "center" },
+      ]);
     });
   });
 });
