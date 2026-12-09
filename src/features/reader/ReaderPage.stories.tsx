@@ -613,3 +613,114 @@ export const SeriesPresetSheetOpen: Story = {
     />
   ),
 };
+
+const ZOOMED_2X_SPECS: readonly StoryPageSpec[] = [
+  {
+    pageIndex: 0,
+    width: 900,
+    height: 1000,
+    label: "P.1",
+    accentColor: "#6366f1",
+  },
+];
+
+const FILMSTRIP_SLIDE_SPECS: readonly StoryPageSpec[] = [
+  {
+    pageIndex: 0,
+    width: 1200,
+    height: 750,
+    label: "P.1",
+    accentColor: "#6366f1",
+  },
+  {
+    pageIndex: 1,
+    width: 1200,
+    height: 750,
+    label: "P.2",
+    accentColor: "#38bdf8",
+  },
+];
+
+/** 2.0倍拡大中（HUD非表示）に上部中央へ倍率リセットピルを表示する状態 */
+export const Zoomed2xWithPill: Story = {
+  name: "拡大中2.0x（HUD非表示・倍率ピル表示）",
+  args: {
+    initialSnapshot: {
+      totalPages: 24,
+      currentPageIndex: 0,
+      readingDirection: "rtl",
+      spreadMode: "single",
+      cameraTransform: {
+        zoom: 2.0,
+        panX: -70,
+        panY: 60,
+        slideOffsetPx: 0,
+      },
+      isOpening: false,
+      isHudOpen: false,
+    },
+  },
+  render: (args) => (
+    <StoryPageWithBitmaps
+      specs={ZOOMED_2X_SPECS}
+      snapshot={args.initialSnapshot!}
+      pageProps={args}
+    />
+  ),
+};
+
+/** 2.0倍拡大中かつHUD表示時に倍率リセットピルを上部バー直下へオフセット配置する状態 */
+export const Zoomed2xWithHudOpen: Story = {
+  name: "拡大中2.0x（HUD表示・ピルオフセット配置）",
+  args: {
+    initialSnapshot: {
+      totalPages: 24,
+      currentPageIndex: 0,
+      readingDirection: "rtl",
+      spreadMode: "single",
+      cameraTransform: {
+        zoom: 2.0,
+        panX: -70,
+        panY: 60,
+        slideOffsetPx: 0,
+      },
+      isOpening: false,
+      isHudOpen: true,
+    },
+  },
+  render: (args) => (
+    <StoryPageWithBitmaps
+      specs={ZOOMED_2X_SPECS}
+      snapshot={args.initialSnapshot!}
+      pageProps={args}
+    />
+  ),
+};
+
+/** 等倍指追従フィルムストリップ・スライド途中状態（16:10ページ＋隣接ページ＋黒ガター） */
+export const FilmstripSlidePreview: Story = {
+  name: "指追従スライド途中状態（フィルムストリップ）",
+  args: {
+    initialSnapshot: {
+      totalPages: 24,
+      currentPageIndex: 0,
+      readingDirection: "rtl",
+      spreadMode: "single",
+      cameraTransform: {
+        zoom: 1.0,
+        panX: 0,
+        panY: 0,
+        slideOffsetPx: 260,
+      },
+      isOpening: false,
+      isHudOpen: false,
+    },
+  },
+  render: (args) => (
+    <StoryPageWithBitmaps
+      specs={FILMSTRIP_SLIDE_SPECS}
+      snapshot={args.initialSnapshot!}
+      pageProps={args}
+    />
+  ),
+};

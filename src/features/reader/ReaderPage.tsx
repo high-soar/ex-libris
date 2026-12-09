@@ -48,6 +48,7 @@ import {
 import type {
   EffectiveSpreadMode,
   PageDimensions,
+  ReaderCameraTransform,
   ReaderSettings,
   ReadingDirection,
   RenderSlotFrame,
@@ -126,6 +127,7 @@ export interface ReaderPageInitialSnapshot {
   readonly shaderSaveStatus?: ShaderSaveStatus;
   readonly displayTitle?: string;
   readonly errorBackLabel?: string;
+  readonly cameraTransform?: ReaderCameraTransform;
 }
 
 export interface ReaderPageProps {
