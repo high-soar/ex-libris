@@ -68,7 +68,7 @@ describe("ReaderZoomResetPill", () => {
     );
     unmount();
 
-    render(<ZoomedWithHudOpen />);
+    const { unmount: unmountOpenHud } = render(<ZoomedWithHudOpen />);
     const pillOpenHud = screen.getByTestId("reader-zoom-reset-pill");
     expect(pillOpenHud).toBeVisible();
     expect(pillOpenHud).toHaveAttribute("data-zoom", "2.50");
@@ -80,6 +80,26 @@ describe("ReaderZoomResetPill", () => {
     });
     expect(pillOpenHud.style.top).toContain("4.5rem");
     expect(pillOpenHud.style.top).toContain("safe-area-inset-top");
+    unmountOpenHud();
+
+    // MIN_ZOOM 直上 (1.01) 境界表示と MAX_ZOOM 超 (5.20 -> 4.0×クランプ) 境界確認
+    const { rerender } = render(
+      <ReaderZoomResetPill
+        zoom={1.01}
+        isHudOpen={false}
+        onResetZoom={vi.fn()}
+      />,
+    );
+    const minAbovePill = screen.getByTestId("reader-zoom-reset-pill");
+    expect(minAbovePill).toHaveAttribute("data-zoom", "1.01");
+    expect(minAbovePill).toHaveTextContent("1.0×");
+
+    rerender(
+      <ReaderZoomResetPill zoom={5.2} isHudOpen={true} onResetZoom={vi.fn()} />,
+    );
+    const clampedMaxPill = screen.getByTestId("reader-zoom-reset-pill");
+    expect(clampedMaxPill).toHaveAttribute("data-zoom", "5.20");
+    expect(clampedMaxPill).toHaveTextContent("4.0×");
   });
 
   it("ピル上の全ポインター・ホイール・クリックイベントを背面へ伝播させず、クリックでonResetZoomを呼び出すこと (AC-RD-29)", async () => {
