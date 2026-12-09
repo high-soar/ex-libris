@@ -10,6 +10,7 @@ import {
   normalizeShaderCorrectionParams,
 } from "./shaderParams";
 import type {
+  ReaderCameraTransform,
   RenderSlotFrame,
   ShaderCorrectionParams,
   ViewportSlot,
@@ -21,10 +22,14 @@ export type WebGLFatalErrorCode = "WEBGL_UNSUPPORTED" | "WEBGL_INIT_FAILED";
 export interface ReaderCanvasHandle {
   deletePageTexture: (pageIndex: number) => void;
   clearAllTextures: () => void;
+  setCameraTransform: (transform: ReaderCameraTransform) => void;
 }
 
 export interface ReaderCanvasProps {
   readonly slots: readonly RenderSlotFrame[];
+  readonly leftNeighborSlots?: readonly RenderSlotFrame[];
+  readonly rightNeighborSlots?: readonly RenderSlotFrame[];
+  readonly cameraTransform?: ReaderCameraTransform;
   readonly shaderParams?: ShaderCorrectionParams;
   readonly autoCrop?: boolean;
   readonly onRendererReady?: (handle: ReaderCanvasHandle | null) => void;
@@ -89,6 +94,7 @@ function createRendererHandle(renderer: WebGLRendererCore): ReaderCanvasHandle {
     clearAllTextures: () => {
       renderer.clearAllTextures();
     },
+    setCameraTransform: () => {},
   };
 }
 
@@ -145,6 +151,9 @@ function useNormalizedShaderParams(
 
 export function ReaderCanvas({
   slots,
+  leftNeighborSlots: _leftNeighborSlots,
+  rightNeighborSlots: _rightNeighborSlots,
+  cameraTransform: _cameraTransform,
   shaderParams,
   autoCrop = false,
   onRendererReady,

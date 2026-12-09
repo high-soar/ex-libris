@@ -777,6 +777,7 @@ describe("ReaderPage", () => {
       getLatestCanvasProps().onRendererReady?.({
         deletePageTexture,
         clearAllTextures,
+        setCameraTransform: vi.fn(),
       });
     });
     expect(clearAllTextures).not.toHaveBeenCalled();
@@ -1464,6 +1465,7 @@ describe("ReaderPage", () => {
       getLatestCanvasProps().onRendererReady?.({
         deletePageTexture,
         clearAllTextures,
+        setCameraTransform: vi.fn(),
       });
     });
 
@@ -1638,6 +1640,7 @@ describe("ReaderPage", () => {
         getLatestCanvasProps().onRendererReady?.({
           deletePageTexture,
           clearAllTextures,
+          setCameraTransform: vi.fn(),
         });
       });
 
@@ -1684,6 +1687,7 @@ describe("ReaderPage", () => {
         getLatestCanvasProps().onRendererReady?.({
           deletePageTexture: vi.fn(),
           clearAllTextures: snapshotClearAllTextures,
+          setCameraTransform: vi.fn(),
         });
       });
       expect(registeredExit.current).not.toBeNull();
@@ -2121,6 +2125,7 @@ describe("ReaderPage", () => {
       getLatestCanvasProps().onRendererReady?.({
         deletePageTexture,
         clearAllTextures,
+        setCameraTransform: vi.fn(),
       });
     });
 
@@ -2174,6 +2179,7 @@ describe("ReaderPage", () => {
       getLatestCanvasProps().onRendererReady?.({
         deletePageTexture,
         clearAllTextures,
+        setCameraTransform: vi.fn(),
       });
     });
 
@@ -2221,6 +2227,7 @@ describe("ReaderPage", () => {
       getLatestCanvasProps().onRendererReady?.({
         deletePageTexture: vi.fn(),
         clearAllTextures: errorClearTextures,
+        setCameraTransform: vi.fn(),
       });
     });
     expect(useLocalReaderSessionStore.getState().session).not.toBeNull();
@@ -2257,6 +2264,7 @@ describe("ReaderPage", () => {
       getLatestCanvasProps().onRendererReady?.({
         deletePageTexture,
         clearAllTextures,
+        setCameraTransform: vi.fn(),
       });
     });
 
@@ -2364,6 +2372,7 @@ describe("ReaderPage", () => {
       getLatestCanvasProps().onRendererReady?.({
         deletePageTexture,
         clearAllTextures,
+        setCameraTransform: vi.fn(),
       });
     });
 
@@ -4414,6 +4423,7 @@ describe("ReaderPage", () => {
       getLatestCanvasProps().onRendererReady?.({
         deletePageTexture,
         clearAllTextures,
+        setCameraTransform: vi.fn(),
       });
     });
 

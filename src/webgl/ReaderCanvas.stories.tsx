@@ -130,10 +130,15 @@ function buildSlotsFromBitmaps(
   });
 }
 
+const EMPTY_STORY_SPECS: readonly StorySlotSpec[] = [];
+
 function useStorySlots(
   specs: readonly StorySlotSpec[],
 ): readonly RenderSlotFrame[] | null {
   const [slots, setSlots] = useState<readonly RenderSlotFrame[] | null>(() => {
+    if (specs.length === 0) {
+      return [];
+    }
     if (typeof createImageBitmap !== "function") {
       return buildSlotsFromBitmaps(
         specs,
@@ -144,7 +149,7 @@ function useStorySlots(
   });
 
   useEffect(() => {
-    if (typeof createImageBitmap !== "function") {
+    if (specs.length === 0 || typeof createImageBitmap !== "function") {
       return;
     }
     let cancelled = false;
@@ -174,16 +179,41 @@ function useStorySlots(
 
 function StorySlotsCanvas({
   specs,
+  leftNeighborSpecs,
+  rightNeighborSpecs,
   canvasProps,
 }: {
   readonly specs: readonly StorySlotSpec[];
+  readonly leftNeighborSpecs?: readonly StorySlotSpec[];
+  readonly rightNeighborSpecs?: readonly StorySlotSpec[];
   readonly canvasProps: Partial<ReaderCanvasProps>;
 }) {
   const resolvedSlots = useStorySlots(specs);
-  if (resolvedSlots === null) {
+  const leftResolved = useStorySlots(leftNeighborSpecs ?? EMPTY_STORY_SPECS);
+  const rightResolved = useStorySlots(rightNeighborSpecs ?? EMPTY_STORY_SPECS);
+  if (
+    resolvedSlots === null ||
+    (leftNeighborSpecs !== undefined && leftResolved === null) ||
+    (rightNeighborSpecs !== undefined && rightResolved === null)
+  ) {
     return null;
   }
-  return <ReaderCanvas {...canvasProps} slots={resolvedSlots} />;
+  return (
+    <ReaderCanvas
+      {...canvasProps}
+      slots={resolvedSlots}
+      leftNeighborSlots={
+        leftNeighborSpecs !== undefined
+          ? (leftResolved ?? undefined)
+          : undefined
+      }
+      rightNeighborSlots={
+        rightNeighborSpecs !== undefined
+          ? (rightResolved ?? undefined)
+          : undefined
+      }
+    />
+  );
 }
 
 function ContextLostStoryHost(props: Partial<ReaderCanvasProps>) {
@@ -356,6 +386,18 @@ const AUTO_CROP_SLOT_SPECS: readonly StorySlotSpec[] = [
   },
 ];
 
+const FILMSTRIP_LEFT_NEIGHBOR_SPECS: readonly StorySlotSpec[] = [
+  {
+    pageIndex: 1,
+    position: "center",
+    width: 600,
+    height: 900,
+    epoch: 1,
+    label: "P.2",
+    accentColor: "#38bdf8",
+  },
+];
+
 const meta: Meta<typeof ReaderCanvas> = {
   title: "WebGL/ReaderCanvas",
   component: ReaderCanvas,
@@ -430,6 +472,44 @@ export const WithShaderCorrection: Story = {
   },
   render: (args) => (
     <StorySlotsCanvas specs={SINGLE_SLOT_SPECS} canvasProps={args} />
+  ),
+};
+
+/** 単ページ 2.0x ズーム＆パン適用表示状態 */
+export const Zoomed2x: Story = {
+  name: "単ページ 2.0x ズーム＆パン状態",
+  args: {
+    slots: [],
+    cameraTransform: {
+      zoom: 2.0,
+      panX: -120,
+      panY: 60,
+      slideOffsetPx: 0,
+    },
+  },
+  render: (args) => (
+    <StorySlotsCanvas specs={SINGLE_SLOT_SPECS} canvasProps={args} />
+  ),
+};
+
+/** 指追従フィルムストリップ・スライド途中表示状態 */
+export const FilmstripMidSlide: Story = {
+  name: "指追従スライド途中状態",
+  args: {
+    slots: [],
+    cameraTransform: {
+      zoom: 1.0,
+      panX: 0,
+      panY: 0,
+      slideOffsetPx: 260,
+    },
+  },
+  render: (args) => (
+    <StorySlotsCanvas
+      specs={SINGLE_SLOT_SPECS}
+      leftNeighborSpecs={FILMSTRIP_LEFT_NEIGHBOR_SPECS}
+      canvasProps={args}
+    />
   ),
 };
 
