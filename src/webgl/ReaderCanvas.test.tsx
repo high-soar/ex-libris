@@ -1746,6 +1746,133 @@ describe("ReaderCanvas", () => {
     expect(canvas).toHaveAttribute("data-filmstrip-active", "false");
   });
 
+  it("handle.setCameraTransform(next, scene)が次シーンとカメラを1回のrenderSceneかつReact再レンダーゼロで原子的更新し内部状態再レンダーでも旧slots Propへ戻らないこと (AC-GL-11, HO-29)", () => {
+    mockCanvasBoundingRect(400, 600);
+
+    const renderSceneSpy = vi.spyOn(
+      WebGLRendererCoreModule.WebGLRendererCore.prototype,
+      "renderScene",
+    );
+
+    const { gl } = createMockWebGL2Context();
+    const handleRef: { current: ReaderCanvasHandle | null } = { current: null };
+    const onRendererReady = vi.fn((handle: ReaderCanvasHandle | null) => {
+      handleRef.current = handle;
+    });
+    const onProfilerRender = vi.fn();
+
+    const slot0: readonly RenderSlotFrame[] = [
+      {
+        slot: { pageIndex: 0, position: "center" },
+        frame: createReadyFrame(0, 1, createFakeBitmap(400, 600)),
+      },
+    ];
+    const slot1: readonly RenderSlotFrame[] = [
+      {
+        slot: { pageIndex: 1, position: "center" },
+        frame: createReadyFrame(1, 2, createFakeBitmap(400, 600)),
+      },
+    ];
+    const nextLeft: readonly RenderSlotFrame[] = [
+      {
+        slot: { pageIndex: 2, position: "center" },
+        frame: createReadyFrame(2, 2, createFakeBitmap(400, 600)),
+      },
+    ];
+    const nextRight: readonly RenderSlotFrame[] = [
+      {
+        slot: { pageIndex: 0, position: "center" },
+        frame: createReadyFrame(0, 1, createFakeBitmap(400, 600)),
+      },
+    ];
+
+    const { rerender, unmount } = render(
+      <Profiler id="reader-canvas-atomic" onRender={onProfilerRender}>
+        <ReaderCanvas
+          slots={slot0}
+          leftNeighborSlots={slot1}
+          cameraTransform={DEFAULT_CAMERA_TRANSFORM}
+          getWebGL2Context={() => gl}
+          onRendererReady={onRendererReady}
+        />
+      </Profiler>,
+    );
+
+    const canvas = screen.getByTestId("reader-canvas");
+    expect(canvas).toHaveAttribute("data-rendered-page", "0");
+
+    handleRef.current?.setCameraTransform({
+      zoom: 1,
+      panX: 0,
+      panY: 0,
+      slideOffsetPx: 140,
+    });
+    expect(canvas).toHaveAttribute("data-filmstrip-active", "true");
+
+    onProfilerRender.mockClear();
+    renderSceneSpy.mockClear();
+    handleRef.current?.setCameraTransform(DEFAULT_CAMERA_TRANSFORM, {
+      currentSlots: slot1,
+      leftNeighborSlots: nextLeft,
+      rightNeighborSlots: nextRight,
+    });
+
+    // React 再レンダーゼロかつ1回の renderScene で slot1 が slideOffsetPx=0 として直接描画され、slot0 は再描画されない
+    expect(onProfilerRender).not.toHaveBeenCalled();
+    expect(renderSceneSpy).toHaveBeenCalledTimes(1);
+    expect(renderSceneSpy).toHaveBeenCalledWith({
+      currentSlots: slot1,
+      leftNeighborSlots: nextLeft,
+      rightNeighborSlots: nextRight,
+    });
+    expect(canvas).toHaveAttribute("data-rendered-page", "1");
+    expect(canvas).toHaveAttribute("data-rendered-slots", "center:1");
+    expect(canvas).toHaveAttribute("data-slide-offset-px", "0");
+    expect(canvas).toHaveAttribute("data-filmstrip-active", "false");
+
+    // 同じ次シーンで続けて命令更新しても先祖返りせず React 再レンダーも起きない
+    renderSceneSpy.mockClear();
+    handleRef.current?.setCameraTransform({
+      zoom: 1.25,
+      panX: 0,
+      panY: 0,
+      slideOffsetPx: 0,
+    });
+    expect(onProfilerRender).not.toHaveBeenCalled();
+    expect(renderSceneSpy).toHaveBeenCalledTimes(1);
+    expect(renderSceneSpy).toHaveBeenCalledWith({
+      currentSlots: slot1,
+      leftNeighborSlots: nextLeft,
+      rightNeighborSlots: nextRight,
+    });
+    expect(canvas).toHaveAttribute("data-rendered-page", "1");
+    expect(canvas).toHaveAttribute("data-zoom", "1.25");
+
+    // 親が新しい slot1 Prop で再レンダーすると useLayoutEffect で正規同期される
+    rerender(
+      <Profiler id="reader-canvas-atomic" onRender={onProfilerRender}>
+        <ReaderCanvas
+          slots={slot1}
+          leftNeighborSlots={nextLeft}
+          rightNeighborSlots={nextRight}
+          cameraTransform={DEFAULT_CAMERA_TRANSFORM}
+          getWebGL2Context={() => gl}
+          onRendererReady={onRendererReady}
+        />
+      </Profiler>,
+    );
+    expect(canvas).toHaveAttribute("data-rendered-page", "1");
+
+    // アンマウント後に空シーン付きで呼ばれても null canvas ガードにより安全終了する
+    const savedHandle = handleRef.current;
+    unmount();
+    expect(() => {
+      savedHandle?.setCameraTransform(DEFAULT_CAMERA_TRANSFORM, {
+        currentSlots: [],
+      });
+    }).not.toThrow();
+  });
+
   it("webglcontextlost中のcameraTransform・setCameraTransform同期とwebglcontextrestored自動再描画復帰およびgl=null時カメラ属性同期を行うこと (AC-GL-05, AC-GL-11)", () => {
     mockCanvasBoundingRect(400, 600);
 

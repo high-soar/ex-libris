@@ -197,11 +197,11 @@ WebGL2 コンテキスト API と `ImageBitmap` ライフサイクルを React D
   - `onFatalError?: (code: WebGLFatalErrorCode, message: string) => void`
   - `getWebGL2Context?: (canvas: HTMLCanvasElement) => WebGL2RenderingContext | null`
 - **`ReaderCanvasHandle` による 60fps 命令的カメラ制御と Props 差分同期**:
-  - `ReaderCanvasHandle` は `deletePageTexture`, `clearAllTextures` に加え、`setCameraTransform(transform: ReaderCameraTransform): void` を公開する。
-  - `handle.setCameraTransform(next)` 呼び出し時は、React 再レンダーを発火させずに `liveCameraRef`・`renderer.setCameraTransform(next)`・`<canvas>` DOM カメラ属性（`data-zoom`, `data-pan-x`, `data-pan-y`, `data-slide-offset-px`, `data-filmstrip-active`）を即時同期し、`!isContextLostRef.current` のときに `applyScene` で即座に WebGL2 再描画する。
-  - 親から `cameraTransform` Prop が渡された場合は `prevCameraPropRef` との等値比較（`areCameraTransformsEqual`）で変化があったときのみ `liveCameraRef` を更新し、ドラッグ中やズーム中に別 Prop（`slots`, `leftNeighborSlots`, `rightNeighborSlots` 等）で再レンダーされてもライブカメラ状態を巻き戻さない。
+  - `ReaderCanvasHandle` は `deletePageTexture`, `clearAllTextures` に加え、`setCameraTransform(transform: ReaderCameraTransform, scene?: ReaderRenderScene): void` を公開する。
+  - `handle.setCameraTransform(next, scene?)` 呼び出し時は、React 再レンダーを発火させずに `liveCameraRef`（`scene` 指定時は `slotsRef` / `leftNeighborSlotsRef` / `rightNeighborSlotsRef` も原子的更新）・`renderer.setCameraTransform(next)`・`<canvas>` DOM カメラ属性（`data-zoom`, `data-pan-x`, `data-pan-y`, `data-slide-offset-px`, `data-filmstrip-active`）および描画済み属性（`data-rendered-*`）を即時同期し、`!isContextLostRef.current` のときに `applyScene` で即座に WebGL2 再描画する。ページ確定時（スライド完了・シーク・レイアウト変更）は次ページシーン `scene` を同時に渡すことで、React 再レンダー完了前の1フレーム旧ページちらつきを根絶する。
+  - 親から `cameraTransform` Prop が渡された場合は `prevCameraPropRef` との等値比較（`areCameraTransformsEqual`）で変化があったときのみ `liveCameraRef` を更新し、ドラッグ中やズーム中に別 Prop（`slots`, `leftNeighborSlots`, `rightNeighborSlots` 等）で再レンダーされてもライブカメラ状態を巻き戻さない（また `slotsRef` 等はレンダー本体ではなく `useLayoutEffect` 内のみで同期するため、`status` 変化等の再レンダーでも原子的更新済みシーンが旧 Prop へ先祖返りしない）。
 - **`shaderParams` / `autoCrop` / `cameraTransform` 常時状態同期および非同期分割準備時の自動再描画**:
-  - マウント初期化時、および `shaderParams`・`autoCrop`・`cameraTransform` Prop が変化した際は、**`isContextLostRef.current` が `true` の間であっても必ず `renderer.setShaderParams` / `renderer.setAutoCrop` / `renderer.setCameraTransform` による内部状態同期と DOM 属性反映を実行** し、`!isContextLostRef.current` のときに `applyScene` で WebGL 再描画する（これによりコンテキストロスト中の設定読込完了や設定変更も `webglcontextrestored` 復帰描画へ確実に反映される）。
+  - WebGL2 マウント初期化および `slots` / `shaderParams` / `autoCrop` / `cameraTransform` Prop 同期はすべて `useLayoutEffect` でブラウザ描画前に同期実行し、**`isContextLostRef.current` が `true` の間であっても必ず `renderer.setShaderParams` / `renderer.setAutoCrop` / `renderer.setCameraTransform` による内部状態同期と DOM 属性反映を実行** し、`!isContextLostRef.current` のときに `applyScene` で WebGL 再描画する（これによりコンテキストロスト中の設定読込完了や設定変更も `webglcontextrestored` 復帰描画へ確実に反映される）。
   - `WebGLRendererCore` の `onAsyncTextureReady` を受け取り、`!isContextLostRef.current` のときに最新の `slotsRef.current` / 隣接スロット / `liveCameraRef.current` を再適用して決定論的 DOM 属性を更新する。
 - **決定論的テスト用 DOM 属性**:
   - `data-testid="reader-canvas"`

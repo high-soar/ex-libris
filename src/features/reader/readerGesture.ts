@@ -19,8 +19,8 @@ export const SLIDE_FLICK_MIN_DISTANCE_PX = 24;
 export const SLIDE_DRAG_START_SLOP_PX = 10;
 export const PAN_DRAG_START_SLOP_PX = 6;
 export const RUBBER_BAND_MAX_RATIO = 0.09;
-export const DOUBLE_TAP_DELAY_MS = 200;
-export const DOUBLE_TAP_MAX_DISTANCE_PX = 24;
+export const DOUBLE_TAP_DELAY_MS = 300;
+export const DOUBLE_TAP_MAX_DISTANCE_PX = 36;
 export const WHEEL_ZOOM_SENSITIVITY = 0.0025;
 
 const RUBBER_BAND_RESISTANCE = 0.5;

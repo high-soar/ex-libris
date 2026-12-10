@@ -194,9 +194,14 @@ async function closeShaderSheet(page: Page): Promise<void> {
   await expect(sheet).toHaveCount(0);
 }
 
-async function doubleTapAt(page: Page, x: number, y: number): Promise<number> {
+async function doubleTapAt(
+  page: Page,
+  x: number,
+  y: number,
+  delayMs = 12,
+): Promise<number> {
   return page.evaluate(
-    async ({ tapX, tapY }) => {
+    async ({ tapX, tapY, gapMs }) => {
       const surface = document.querySelector(
         '[data-testid="reader-interaction-surface"]',
       );
@@ -222,14 +227,14 @@ async function doubleTapAt(page: Page, x: number, y: number): Promise<number> {
       dispatchPointer("pointerup");
       const firstUpMs = performance.now();
       await new Promise<void>((resolve) => {
-        window.setTimeout(resolve, 12);
+        window.setTimeout(resolve, gapMs);
       });
       dispatchPointer("pointerdown");
       dispatchPointer("pointerup");
       const secondUpMs = performance.now();
       return secondUpMs - firstUpMs;
     },
-    { tapX: x, tapY: y },
+    { tapX: x, tapY: y, gapMs: delayMs },
   );
 }
 
@@ -429,7 +434,7 @@ async function dispatchDistantTwoTaps(
         const timeoutId = window.setTimeout(() => {
           observer.disconnect();
           resolve(false);
-        }, 120);
+        }, 220);
         const observer = new MutationObserver(() => {
           const active = canvas.getAttribute("data-filmstrip-active");
           const offset = canvas.getAttribute("data-slide-offset-px");
@@ -441,7 +446,7 @@ async function dispatchDistantTwoTaps(
           ) {
             window.clearTimeout(timeoutId);
             observer.disconnect();
-            resolve(performance.now() - firstUpMs < 180);
+            resolve(performance.now() - firstUpMs < 260);
           }
         });
         observer.observe(canvas, {
@@ -796,10 +801,54 @@ test.describe("SCN-15: Kindle風指追従スライドめくり＆ピンチ/ダ�
     await page.mouse.move(portraitBox.x + 155, midY, { steps: 5 }); // dx = +115 >= 82.5
     const slowCommitMoveMs = await page.evaluate(() => performance.now());
     await waitAtLeastFrom(page, slowCommitMoveMs, 120);
+    await page.evaluate(() => {
+      const win = window as unknown as {
+        __scn15FlickerObserver?: MutationObserver;
+        __scn15StaleAtZero?: string | null;
+      };
+      win.__scn15StaleAtZero = null;
+      const canvas = document.querySelector('[data-testid="reader-canvas"]');
+      if (!canvas) {
+        throw new Error("reader-canvas not found");
+      }
+      let sawNonZeroOffset =
+        canvas.getAttribute("data-slide-offset-px") !== "0";
+      const observer = new MutationObserver(() => {
+        const offset = canvas.getAttribute("data-slide-offset-px");
+        const renderedPage = canvas.getAttribute("data-rendered-page");
+        if (offset !== null && offset !== "0") {
+          sawNonZeroOffset = true;
+          return;
+        }
+        if (
+          sawNonZeroOffset &&
+          offset === "0" &&
+          renderedPage !== null &&
+          renderedPage !== "1"
+        ) {
+          win.__scn15StaleAtZero = `${renderedPage}@offset=0`;
+        }
+      });
+      observer.observe(canvas, {
+        attributes: true,
+        attributeFilter: ["data-rendered-page", "data-slide-offset-px"],
+      });
+      win.__scn15FlickerObserver = observer;
+    });
     await page.mouse.up();
     await expect(canvas).toHaveAttribute("data-rendered-page", "1");
     await expect(canvas).toHaveAttribute("data-slide-offset-px", "0");
     await expect(canvas).toHaveAttribute("data-filmstrip-active", "false");
+    const staleAtZero = await page.evaluate(() => {
+      const win = window as unknown as {
+        __scn15FlickerObserver?: MutationObserver;
+        __scn15StaleAtZero?: string | null;
+      };
+      win.__scn15FlickerObserver?.disconnect();
+      win.__scn15FlickerObserver = undefined;
+      return win.__scn15StaleAtZero ?? null;
+    });
+    expect(staleAtZero).toBeNull();
 
     await page.mouse.move(portraitBox.x + 260, midY);
     await page.mouse.down();
@@ -1423,7 +1472,7 @@ test.describe("SCN-15: Kindle風指追従スライドめくり＆ピンチ/ダ�
     expect(pageErrors).toEqual([]);
   });
 
-  test("SCN-15 ④: 画面全域ダブルタップ(左30%含む)・200ms/24px調停・2本指ピンチ(4.0xクランプ/<1.05吸着)・Ctrl+Wheel焦点ズームを検証 (AC-GL-11, AC-RD-28)", async ({
+  test("SCN-15 ④: 画面全域ダブルタップ(左30%含む)・300ms/36px調停・2本指ピンチ(4.0xクランプ/<1.05吸着)・Ctrl+Wheel焦点ズームを検証 (AC-GL-11, AC-RD-28)", async ({
     page,
   }) => {
     const pageErrors = trackPageErrors(page);
@@ -1448,11 +1497,12 @@ test.describe("SCN-15: Kindle風指追従スライドめくり＆ピンチ/ダ�
     expectGreen(readPngPixelAtRatio(initShot, 0.6, 0.3));
     expectYellow(readPngPixelAtRatio(initShot, 0.12, 0.12));
 
-    // 1. 左30%めくり領域上 (0.12, 0.12) でダブルタップ (<= 200ms, <= 24px) -> めくり不発で 2.00 焦点拡大
+    // 1. 左30%めくり領域上 (0.12, 0.12) で 240ms 間隔のダブルタップ (<= 300ms, <= 36px) -> めくり不発で 2.00 焦点拡大
     const tapX = box.x + box.width * 0.12;
     const tapY = box.y + box.height * 0.12;
-    const dblDurationMs = await doubleTapAt(page, tapX, tapY);
-    expect(dblDurationMs).toBeLessThanOrEqual(200);
+    const dblDurationMs = await doubleTapAt(page, tapX, tapY, 240);
+    expect(dblDurationMs).toBeGreaterThanOrEqual(210);
+    expect(dblDurationMs).toBeLessThanOrEqual(300);
 
     await expect(canvas).toHaveAttribute("data-zoom", "2.00");
     await expect(canvas).toHaveAttribute("data-rendered-page", "0");
@@ -1475,7 +1525,7 @@ test.describe("SCN-15: Kindle風指追従スライドめくり＆ピンチ/ダ�
     await expect(canvas).toHaveAttribute("data-pan-y", "0");
     expectGreen(readPngPixelAtRatio(await canvas.screenshot(), 0.6, 0.3));
 
-    // 3. シングルタップは 200ms 調停待機後に確定（即時では未遷移、約200ms後にスライド開始→確定）
+    // 3. シングルタップは 300ms 調停待機後に確定（即時では未遷移、約300ms後にスライド開始→確定）
     const singleTapTiming = await measureSingleTapArbitrationDelay(
       page,
       box.x + box.width * 0.15,
@@ -1483,10 +1533,10 @@ test.describe("SCN-15: Kindle風指追従スライドめくり＆ピンチ/ダ�
     );
     expect(singleTapTiming.immediatePage).toBe("0");
     expect(singleTapTiming.immediateFilmstrip).toBe("false");
-    expect(singleTapTiming.slideStartDelayMs).toBeGreaterThanOrEqual(170);
+    expect(singleTapTiming.slideStartDelayMs).toBeGreaterThanOrEqual(260);
     await expect(canvas).toHaveAttribute("data-rendered-page", "1");
 
-    // ページ0へ戻し、24px超別座標の2打目 (< 200ms) で1打目シングルが即時確定することも確認
+    // ページ0へ戻し、36px超別座標の2打目 (< 300ms) で1打目シングルが即時確定することも確認
     await page.keyboard.press("ArrowRight");
     await expect(canvas).toHaveAttribute("data-rendered-page", "0");
     const distantTapResult = await dispatchDistantTwoTaps(
@@ -1496,7 +1546,7 @@ test.describe("SCN-15: Kindle風指追従スライドめくり＆ピンチ/ダ�
       box.x + box.width * 0.5,
       box.y + box.height * 0.5,
     );
-    expect(distantTapResult.intervalMs).toBeLessThan(200);
+    expect(distantTapResult.intervalMs).toBeLessThan(300);
     expect(distantTapResult.flushedOnSecondTap).toBe(true);
     await expect(canvas).toHaveAttribute("data-rendered-page", "1");
     await expect(canvas).toHaveAttribute("data-zoom", "1.00");
