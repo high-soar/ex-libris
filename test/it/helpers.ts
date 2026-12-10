@@ -605,7 +605,7 @@ function makePngChunk(type: string, data: Uint8Array): Uint8Array {
   return chunk;
 }
 
-function encodeRgbaPng(
+export function encodeRgbaPng(
   width: number,
   height: number,
   samplePixel: (x: number, y: number) => FramedRgbaColor,

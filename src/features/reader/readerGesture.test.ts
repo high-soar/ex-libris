@@ -35,8 +35,8 @@ describe("readerGesture", () => {
     expect(SLIDE_DRAG_START_SLOP_PX).toBe(10);
     expect(PAN_DRAG_START_SLOP_PX).toBe(6);
     expect(RUBBER_BAND_MAX_RATIO).toBe(0.09);
-    expect(DOUBLE_TAP_DELAY_MS).toBe(200);
-    expect(DOUBLE_TAP_MAX_DISTANCE_PX).toBe(24);
+    expect(DOUBLE_TAP_DELAY_MS).toBe(300);
+    expect(DOUBLE_TAP_MAX_DISTANCE_PX).toBe(36);
     expect(WHEEL_ZOOM_SENSITIVITY).toBe(0.0025);
   });
 
@@ -398,19 +398,19 @@ describe("readerGesture", () => {
   });
 
   describe("isWithinDoubleTapThreshold & shouldSnapPinchZoomToOne", () => {
-    it("200ms/24px以内の2打目のみダブルタップと判定し、不正値や負時刻差・範囲外を弾くこと (AC-RD-28)", () => {
+    it("300ms/36px以内の2打目のみダブルタップと判定し、不正値や負時刻差・範囲外を弾くこと (AC-RD-28)", () => {
       const first = { x: 100, y: 200, timeMs: 1000 };
       expect(
-        isWithinDoubleTapThreshold(first, { x: 124, y: 200, timeMs: 1200 }),
+        isWithinDoubleTapThreshold(first, { x: 136, y: 200, timeMs: 1300 }),
       ).toBe(true);
       expect(
-        isWithinDoubleTapThreshold(first, { x: 114, y: 219, timeMs: 1150 }),
+        isWithinDoubleTapThreshold(first, { x: 121, y: 229, timeMs: 1240 }),
       ).toBe(true);
       expect(
-        isWithinDoubleTapThreshold(first, { x: 125, y: 200, timeMs: 1100 }),
+        isWithinDoubleTapThreshold(first, { x: 137, y: 200, timeMs: 1100 }),
       ).toBe(false);
       expect(
-        isWithinDoubleTapThreshold(first, { x: 100, y: 200, timeMs: 1201 }),
+        isWithinDoubleTapThreshold(first, { x: 100, y: 200, timeMs: 1301 }),
       ).toBe(false);
       expect(
         isWithinDoubleTapThreshold(first, { x: 100, y: 200, timeMs: 999 }),

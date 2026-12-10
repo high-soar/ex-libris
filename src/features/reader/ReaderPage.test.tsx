@@ -182,7 +182,7 @@ async function advanceGestureTimers(ms: number): Promise<void> {
 }
 
 async function advanceTapDelay(): Promise<void> {
-  await advanceGestureTimers(210);
+  await advanceGestureTimers(310);
 }
 
 async function advanceSlideAnimation(): Promise<void> {
@@ -190,7 +190,7 @@ async function advanceSlideAnimation(): Promise<void> {
 }
 
 async function advanceTapAndSlide(): Promise<void> {
-  await advanceGestureTimers(430);
+  await advanceGestureTimers(530);
 }
 
 function createSampleZipEntries(count = 2): ZipPageEntry[] {
@@ -3832,6 +3832,7 @@ describe("ReaderPage", () => {
 
   it("シークバー確定ジャンプ(onCommitSeek)でspreadHistoryをクリアしつつspreadPageOffsetを維持して新Epoch描画し、操作不可時はガードすること (AC-RD-14)", async () => {
     setWindowSize(1280, 800);
+    const setCameraTransform = vi.fn();
     const pendingOpen = createDeferred<OpenArchiveResult>();
     const mockSession = createMockCoordinatorSession({
       openArchive: vi.fn(() => pendingOpen.promise),
@@ -3857,6 +3858,13 @@ describe("ReaderPage", () => {
     await waitFor(() => {
       expect(getLatestCanvasProps().slots).toHaveLength(1);
     });
+    act(() => {
+      getLatestCanvasProps().onRendererReady?.({
+        deletePageTexture: vi.fn(),
+        clearAllTextures: vi.fn(),
+        setCameraTransform,
+      });
+    });
     enableGestureFakeTimers();
 
     // 1ページずらし ON、かつ 0 -> 2 -> 4 へ進めて spreadHistory を積む
@@ -3881,7 +3889,8 @@ describe("ReaderPage", () => {
     });
     expect(getLatestHudProps().currentPageIndex).toBe(4);
 
-    // シークで 3 へジャンプ（spreadPageOffset=1維持、spreadHistoryクリア、新epochで[3,4]描画）
+    // シークで 3 へジャンプ（spreadPageOffset=1維持、spreadHistoryクリア、新epochで[3,4]描画＋scene原子的渡し）
+    setCameraTransform.mockClear();
     const cancelCountBeforeSeek =
       mockSession.api.cancelEpochBelow.mock.calls.length;
     await act(async () => {
@@ -3891,6 +3900,19 @@ describe("ReaderPage", () => {
     expect(getLatestHudProps().currentPageIndex).toBe(3);
     expect(getLatestHudProps().spreadPageOffset).toBe(1);
     expect(getLatestHudProps().pageIndicatorText).toBe("4-5 / 8");
+    expect(setCameraTransform).toHaveBeenCalledWith(
+      DEFAULT_CAMERA_TRANSFORM,
+      expect.objectContaining({
+        currentSlots: [
+          expect.objectContaining({
+            slot: { pageIndex: 4, position: "left" },
+          }),
+          expect.objectContaining({
+            slot: { pageIndex: 3, position: "right" },
+          }),
+        ],
+      }),
+    );
     expect(mockSession.api.cancelEpochBelow).toHaveBeenCalledTimes(
       cancelCountBeforeSeek + 1,
     );
@@ -9089,7 +9111,23 @@ describe("ReaderPage", () => {
     expect(getLatestHudProps().currentPageIndex).toBe(1);
     expect(setCameraTransform).toHaveBeenLastCalledWith(
       DEFAULT_CAMERA_TRANSFORM,
+      expect.objectContaining({
+        currentSlots: [
+          expect.objectContaining({
+            slot: { pageIndex: 1, position: "center" },
+          }),
+        ],
+      }),
     );
+    const staleSingleArgResetCalls = setCameraTransform.mock.calls.filter(
+      (call) =>
+        call.length === 1 &&
+        call[0].zoom === 1 &&
+        call[0].panX === 0 &&
+        call[0].panY === 0 &&
+        call[0].slideOffsetPx === 0,
+    );
+    expect(staleSingleArgResetCalls).toEqual([]);
 
     // 2. 低距離でも同方向高速フリックでRTL前ページ (1 -> 0) 確定
     dispatchPointer(surface, "pointerdown", {
@@ -9324,7 +9362,7 @@ describe("ReaderPage", () => {
     vi.useRealTimers();
   });
 
-  it("画面全域ダブルタップ（200ms・24px以内で1.0x⇔2.0x切替）と24px超分離タップの先行確定・ズーム中全域HUDトグル・拡大中一時見開き抑制を検証すること (AC-RD-27)", async () => {
+  it("画面全域ダブルタップ（300ms・36px以内で1.0x⇔2.0x切替）と36px超分離タップの先行確定・ズーム中全域HUDトグル・拡大中一時見開き抑制を検証すること (AC-RD-27)", async () => {
     setWindowSize(375, 667);
     const setCameraTransform = vi.fn();
     renderWithSession({}, () => createMockCoordinatorSession().handle);
@@ -9343,10 +9381,10 @@ describe("ReaderPage", () => {
     mockSurfaceRect(surface, { left: 0, width: 375, top: 0, height: 667 });
     enableGestureFakeTimers();
 
-    // 1. 左端（通常タップではページ送り領域）でのダブルタップでページ移動せず 2.0x へ拡大アニメ
+    // 1. 左端（通常タップではページ送り領域）でのダブルタップ（250ms・30pxズレ）でページ移動せず 2.0x へ拡大アニメ
     fireEvent.click(surface, { clientX: 30, clientY: 300 });
-    await advanceGestureTimers(80);
-    fireEvent.click(surface, { clientX: 35, clientY: 305 });
+    await advanceGestureTimers(250);
+    fireEvent.click(surface, { clientX: 54, clientY: 318 });
     await advanceGestureTimers(200);
     expect(getLatestHudProps().currentPageIndex).toBe(0);
     expect(
@@ -9396,10 +9434,10 @@ describe("ReaderPage", () => {
     expect(getLatestZoomPillProps().zoom).toBe(1);
     expect(getLatestHudProps().isOpen).toBe(false);
 
-    // 4. <= 200ms かつ > 24px 離れた 2 打目は先行シングルタップを即時実行し、2 打目が新規 200ms 待機になる
+    // 4. <= 300ms かつ > 36px 離れた 2 打目は先行シングルタップを即時実行し、2 打目が新規 300ms 待機になる
     fireEvent.click(surface, { clientX: 187, clientY: 300 }); // 1打目: 中央 -> HUD ON 予定
     await advanceGestureTimers(50);
-    fireEvent.click(surface, { clientX: 30, clientY: 300 }); // 2打目 (距離157px > 24px): 先行 HUD ON 即時確定
+    fireEvent.click(surface, { clientX: 30, clientY: 300 }); // 2打目 (距離157px > 36px): 先行 HUD ON 即時確定
     expect(getLatestHudProps().isOpen).toBe(true);
     expect(getLatestHudProps().currentPageIndex).toBe(0);
 
@@ -9720,41 +9758,85 @@ describe("ReaderPage", () => {
     });
     expect(formatZoomLabel(getLatestZoomPillProps().zoom)).toBe("2.0×");
 
+    setCameraTransform.mockClear();
     act(() => {
       getLatestShaderSheetProps().onToggleAutoCrop?.();
     });
     expect(getLatestZoomPillProps().zoom).toBe(1);
+    expect(setCameraTransform).toHaveBeenLastCalledWith(
+      DEFAULT_CAMERA_TRANSFORM,
+      expect.objectContaining({ currentSlots: expect.any(Array) }),
+    );
 
     await zoomTo2x();
+    setCameraTransform.mockClear();
     act(() => {
       getLatestShaderSheetProps().onToggleSplitSpreadPages?.();
     });
     expect(getLatestZoomPillProps().zoom).toBe(1);
+    expect(setCameraTransform).toHaveBeenLastCalledWith(
+      DEFAULT_CAMERA_TRANSFORM,
+      expect.objectContaining({ currentSlots: expect.any(Array) }),
+    );
 
     await zoomTo2x();
+    setCameraTransform.mockClear();
     act(() => {
       getLatestHudProps().onCycleSpreadMode?.(); // auto -> spread
     });
     expect(getLatestZoomPillProps().zoom).toBe(1);
+    expect(setCameraTransform).toHaveBeenLastCalledWith(
+      DEFAULT_CAMERA_TRANSFORM,
+      expect.objectContaining({ currentSlots: expect.any(Array) }),
+    );
 
     await zoomTo2x();
+    setCameraTransform.mockClear();
     act(() => {
       getLatestHudProps().onToggleSpreadPageOffset?.();
     });
     expect(getLatestZoomPillProps().zoom).toBe(1);
+    expect(setCameraTransform).toHaveBeenLastCalledWith(
+      DEFAULT_CAMERA_TRANSFORM,
+      expect.objectContaining({ currentSlots: expect.any(Array) }),
+    );
 
     await zoomTo2x();
+    setCameraTransform.mockClear();
     act(() => {
       getLatestShaderSheetProps().onReset();
     });
     expect(getLatestZoomPillProps().zoom).toBe(1);
+    expect(setCameraTransform).toHaveBeenCalledTimes(1);
+    expect(setCameraTransform).toHaveBeenLastCalledWith(
+      DEFAULT_CAMERA_TRANSFORM,
+      expect.objectContaining({ currentSlots: expect.any(Array) }),
+    );
+
+    // すでに DEFAULT_READER_SETTINGS と同一設定でもリセット時はカメラを 1.0x へ復帰させること
+    await zoomTo2x();
+    setCameraTransform.mockClear();
+    act(() => {
+      getLatestShaderSheetProps().onReset();
+    });
+    expect(getLatestZoomPillProps().zoom).toBe(1);
+    expect(setCameraTransform).toHaveBeenCalledTimes(1);
+    expect(setCameraTransform).toHaveBeenLastCalledWith(
+      DEFAULT_CAMERA_TRANSFORM,
+      expect.objectContaining({ currentSlots: expect.any(Array) }),
+    );
 
     await zoomTo2x();
+    setCameraTransform.mockClear();
     act(() => {
       setWindowSize(800, 1200);
       window.dispatchEvent(new Event("resize"));
     });
     expect(getLatestZoomPillProps().zoom).toBe(1);
+    expect(setCameraTransform).toHaveBeenLastCalledWith(
+      DEFAULT_CAMERA_TRANSFORM,
+      expect.objectContaining({ currentSlots: expect.any(Array) }),
+    );
 
     // 4. 優先度 2（シート閉） -> 優先度 2.5（1.0xリセットアニメ開始） -> 縮小アニメ中の連続戻るで優先度 3 直接終了
     setWindowSize(375, 667);
