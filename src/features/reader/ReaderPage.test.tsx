@@ -3832,6 +3832,7 @@ describe("ReaderPage", () => {
 
   it("シークバー確定ジャンプ(onCommitSeek)でspreadHistoryをクリアしつつspreadPageOffsetを維持して新Epoch描画し、操作不可時はガードすること (AC-RD-14)", async () => {
     setWindowSize(1280, 800);
+    const setCameraTransform = vi.fn();
     const pendingOpen = createDeferred<OpenArchiveResult>();
     const mockSession = createMockCoordinatorSession({
       openArchive: vi.fn(() => pendingOpen.promise),
@@ -3857,6 +3858,13 @@ describe("ReaderPage", () => {
     await waitFor(() => {
       expect(getLatestCanvasProps().slots).toHaveLength(1);
     });
+    act(() => {
+      getLatestCanvasProps().onRendererReady?.({
+        deletePageTexture: vi.fn(),
+        clearAllTextures: vi.fn(),
+        setCameraTransform,
+      });
+    });
     enableGestureFakeTimers();
 
     // 1ページずらし ON、かつ 0 -> 2 -> 4 へ進めて spreadHistory を積む
@@ -3881,7 +3889,8 @@ describe("ReaderPage", () => {
     });
     expect(getLatestHudProps().currentPageIndex).toBe(4);
 
-    // シークで 3 へジャンプ（spreadPageOffset=1維持、spreadHistoryクリア、新epochで[3,4]描画）
+    // シークで 3 へジャンプ（spreadPageOffset=1維持、spreadHistoryクリア、新epochで[3,4]描画＋scene原子的渡し）
+    setCameraTransform.mockClear();
     const cancelCountBeforeSeek =
       mockSession.api.cancelEpochBelow.mock.calls.length;
     await act(async () => {
@@ -3891,6 +3900,19 @@ describe("ReaderPage", () => {
     expect(getLatestHudProps().currentPageIndex).toBe(3);
     expect(getLatestHudProps().spreadPageOffset).toBe(1);
     expect(getLatestHudProps().pageIndicatorText).toBe("4-5 / 8");
+    expect(setCameraTransform).toHaveBeenCalledWith(
+      DEFAULT_CAMERA_TRANSFORM,
+      expect.objectContaining({
+        currentSlots: [
+          expect.objectContaining({
+            slot: { pageIndex: 4, position: "left" },
+          }),
+          expect.objectContaining({
+            slot: { pageIndex: 3, position: "right" },
+          }),
+        ],
+      }),
+    );
     expect(mockSession.api.cancelEpochBelow).toHaveBeenCalledTimes(
       cancelCountBeforeSeek + 1,
     );
@@ -9736,41 +9758,85 @@ describe("ReaderPage", () => {
     });
     expect(formatZoomLabel(getLatestZoomPillProps().zoom)).toBe("2.0×");
 
+    setCameraTransform.mockClear();
     act(() => {
       getLatestShaderSheetProps().onToggleAutoCrop?.();
     });
     expect(getLatestZoomPillProps().zoom).toBe(1);
+    expect(setCameraTransform).toHaveBeenLastCalledWith(
+      DEFAULT_CAMERA_TRANSFORM,
+      expect.objectContaining({ currentSlots: expect.any(Array) }),
+    );
 
     await zoomTo2x();
+    setCameraTransform.mockClear();
     act(() => {
       getLatestShaderSheetProps().onToggleSplitSpreadPages?.();
     });
     expect(getLatestZoomPillProps().zoom).toBe(1);
+    expect(setCameraTransform).toHaveBeenLastCalledWith(
+      DEFAULT_CAMERA_TRANSFORM,
+      expect.objectContaining({ currentSlots: expect.any(Array) }),
+    );
 
     await zoomTo2x();
+    setCameraTransform.mockClear();
     act(() => {
       getLatestHudProps().onCycleSpreadMode?.(); // auto -> spread
     });
     expect(getLatestZoomPillProps().zoom).toBe(1);
+    expect(setCameraTransform).toHaveBeenLastCalledWith(
+      DEFAULT_CAMERA_TRANSFORM,
+      expect.objectContaining({ currentSlots: expect.any(Array) }),
+    );
 
     await zoomTo2x();
+    setCameraTransform.mockClear();
     act(() => {
       getLatestHudProps().onToggleSpreadPageOffset?.();
     });
     expect(getLatestZoomPillProps().zoom).toBe(1);
+    expect(setCameraTransform).toHaveBeenLastCalledWith(
+      DEFAULT_CAMERA_TRANSFORM,
+      expect.objectContaining({ currentSlots: expect.any(Array) }),
+    );
 
     await zoomTo2x();
+    setCameraTransform.mockClear();
     act(() => {
       getLatestShaderSheetProps().onReset();
     });
     expect(getLatestZoomPillProps().zoom).toBe(1);
+    expect(setCameraTransform).toHaveBeenCalledTimes(1);
+    expect(setCameraTransform).toHaveBeenLastCalledWith(
+      DEFAULT_CAMERA_TRANSFORM,
+      expect.objectContaining({ currentSlots: expect.any(Array) }),
+    );
+
+    // すでに DEFAULT_READER_SETTINGS と同一設定でもリセット時はカメラを 1.0x へ復帰させること
+    await zoomTo2x();
+    setCameraTransform.mockClear();
+    act(() => {
+      getLatestShaderSheetProps().onReset();
+    });
+    expect(getLatestZoomPillProps().zoom).toBe(1);
+    expect(setCameraTransform).toHaveBeenCalledTimes(1);
+    expect(setCameraTransform).toHaveBeenLastCalledWith(
+      DEFAULT_CAMERA_TRANSFORM,
+      expect.objectContaining({ currentSlots: expect.any(Array) }),
+    );
 
     await zoomTo2x();
+    setCameraTransform.mockClear();
     act(() => {
       setWindowSize(800, 1200);
       window.dispatchEvent(new Event("resize"));
     });
     expect(getLatestZoomPillProps().zoom).toBe(1);
+    expect(setCameraTransform).toHaveBeenLastCalledWith(
+      DEFAULT_CAMERA_TRANSFORM,
+      expect.objectContaining({ currentSlots: expect.any(Array) }),
+    );
 
     // 4. 優先度 2（シート閉） -> 優先度 2.5（1.0xリセットアニメ開始） -> 縮小アニメ中の連続戻るで優先度 3 直接終了
     setWindowSize(375, 667);

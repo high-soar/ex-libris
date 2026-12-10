@@ -288,6 +288,7 @@ export function ReaderCanvas({
 
   useLayoutEffect(() => {
     const canvas = canvasRef.current as HTMLCanvasElement;
+    lastRenderedKeyRef.current = "";
     syncCanvasCameraAttributes(canvas, liveCameraRef.current);
     syncCanvasRenderedAttributes(canvas, EMPTY_RENDERED);
 

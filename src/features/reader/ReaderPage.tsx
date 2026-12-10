@@ -1799,7 +1799,11 @@ export function ReaderPage({
   }, []);
 
   const applySessionReaderSettings = useCallback(
-    (nextSettings: ReaderSettings, resyncOnDirectionOrSplitChange: boolean) => {
+    (
+      nextSettings: ReaderSettings,
+      resyncOnDirectionOrSplitChange: boolean,
+      forceResetCamera = false,
+    ) => {
       const normalized = normalizeReaderSettings(nextSettings);
       const prevDirection = readingDirectionRef.current;
       const prevSpreadMode = spreadModeRef.current;
@@ -1830,9 +1834,6 @@ export function ReaderPage({
         normalized.splitSpreadPages !== prevSplitSpreadPages ||
         normalized.autoCrop !== prevAutoCrop ||
         nextEffective !== prevEffective;
-      if (layoutChanged) {
-        resetCameraImmediate();
-      }
 
       if (nextEffective !== prevEffective) {
         normalizeStateForEffectiveSpreadChange(nextEffective);
@@ -1856,8 +1857,13 @@ export function ReaderPage({
           spreadPageOffsetRef.current,
         );
       }
+
+      if (layoutChanged || forceResetCamera) {
+        resetCameraImmediate(buildRenderSceneFromRefs());
+      }
     },
     [
+      buildRenderSceneFromRefs,
       normalizeStateForEffectiveSpreadChange,
       resetCameraImmediate,
       resetSplitStepState,
@@ -1949,11 +1955,11 @@ export function ReaderPage({
   const handleToggleAutoCrop = useCallback(() => {
     modifiedFieldsRef.current.add("autoCrop");
     clearSheetFeedback();
-    resetCameraImmediate();
     const next = !autoCropRef.current;
     autoCropRef.current = next;
     setAutoCrop(next);
-  }, [clearSheetFeedback, resetCameraImmediate]);
+    resetCameraImmediate(buildRenderSceneFromRefs());
+  }, [buildRenderSceneFromRefs, clearSheetFeedback, resetCameraImmediate]);
 
   const handleResetReaderSettings = useCallback(() => {
     modifiedFieldsRef.current.add("readingDirection");
@@ -1962,9 +1968,8 @@ export function ReaderPage({
     modifiedFieldsRef.current.add("autoCrop");
     modifiedFieldsRef.current.add("shader");
     clearSheetFeedback();
-    applySessionReaderSettings(DEFAULT_READER_SETTINGS, false);
-    resetCameraImmediate();
-  }, [applySessionReaderSettings, clearSheetFeedback, resetCameraImmediate]);
+    applySessionReaderSettings(DEFAULT_READER_SETTINGS, false, true);
+  }, [applySessionReaderSettings, clearSheetFeedback]);
 
   const handleSaveDefaultSettings = useCallback(async () => {
     await runExclusiveSettingsSave(async () => {
@@ -2126,7 +2131,6 @@ export function ReaderPage({
       }
       viewportSizeRef.current = nextSize;
       setViewportSize(nextSize);
-      resetCameraImmediate();
 
       const prevEffective = effectiveSpreadModeRef.current;
       const nextEffective = resolveEffectiveSpreadMode(
@@ -2143,6 +2147,7 @@ export function ReaderPage({
           spreadPageOffsetRef.current,
         );
       }
+      resetCameraImmediate(buildRenderSceneFromRefs());
     };
 
     applyViewportSize();
@@ -2165,6 +2170,7 @@ export function ReaderPage({
       window.removeEventListener("resize", handleWindowResize);
     };
   }, [
+    buildRenderSceneFromRefs,
     hasActiveReaderTarget,
     initialSnapshot?.viewportSize,
     normalizeStateForEffectiveSpreadChange,

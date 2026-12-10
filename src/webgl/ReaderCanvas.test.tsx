@@ -1,6 +1,6 @@
 import { composeStories } from "@storybook/react";
 import { act, render, screen, waitFor } from "@testing-library/react";
-import { Profiler } from "react";
+import { Profiler, StrictMode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { diagnosticLogger } from "../diagnostics/diagnosticLogger";
 import type { DecodedPageFrame, PageCropMetrics } from "../engine/types";
@@ -1871,6 +1871,29 @@ describe("ReaderCanvas", () => {
         currentSlots: [],
       });
     }).not.toThrow();
+  });
+
+  it("React StrictMode の二重マウント・再マウント後も data-rendered-* DOM 属性が正しく復元されること (AC-GL-05)", () => {
+    mockCanvasBoundingRect(400, 600);
+    const { gl } = createMockWebGL2Context();
+    const slot0: readonly RenderSlotFrame[] = [
+      {
+        slot: { pageIndex: 0, position: "center" },
+        frame: createReadyFrame(0, 1, createFakeBitmap(400, 600)),
+      },
+    ];
+
+    render(
+      <StrictMode>
+        <ReaderCanvas slots={slot0} getWebGL2Context={() => gl} />
+      </StrictMode>,
+    );
+
+    const canvas = screen.getByTestId("reader-canvas");
+    expect(canvas).toHaveAttribute("data-webgl-status", "ready");
+    expect(canvas).toHaveAttribute("data-rendered-page", "0");
+    expect(canvas).toHaveAttribute("data-rendered-slots", "center:0");
+    expect(canvas).toHaveAttribute("data-rendered-epoch", "1");
   });
 
   it("webglcontextlost中のcameraTransform・setCameraTransform同期とwebglcontextrestored自動再描画復帰およびgl=null時カメラ属性同期を行うこと (AC-GL-05, AC-GL-11)", () => {
