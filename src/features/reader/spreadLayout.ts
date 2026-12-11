@@ -524,10 +524,17 @@ export function resolveDirectionActionForKey(
 }
 
 export function resolveVolumeKeyNavigationAction(
-  _direction: VolumeKeyDirection,
-  _mode: VolumeKeyPagingMode,
+  direction: VolumeKeyDirection,
+  mode: VolumeKeyPagingMode,
 ): DirectionNavigationAction | null {
-  return null;
+  switch (mode) {
+    case "off":
+      return null;
+    case "standard":
+      return direction === "down" ? "next" : "prev";
+    case "inverted":
+      return direction === "up" ? "next" : "prev";
+  }
 }
 
 export function isSplitSpreadEligible(
