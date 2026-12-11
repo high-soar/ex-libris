@@ -29,7 +29,7 @@ const meta: Meta<typeof ReaderDefaultSettingsSection> = {
     errorMessage: null,
     onChangeSettings: () => {},
     onChangeInputSettings: () => {},
-    onResetToDefaults: () => {},
+    onResetShader: () => {},
     onSave: () => {},
   },
 };

@@ -641,23 +641,54 @@ test.describe("SCN-16: 3×3タップ領域カスタマイズ＆Android物理音�
       page.getByTestId("settings-reader-volume-key-inverted"),
     ).toHaveAttribute("aria-pressed", "true");
 
-    // 5. 「初期値に戻す」で操作設定・5項目が初期値へリセットされること（保存で永続化も確認）
-    await page.getByTestId("settings-reader-reset-button").click();
+    // 5. 「画質を初期値に戻す」で画質 4 スライダーのみ初期値へ戻り、custom タップ・音量ボタン・表示設定は保持されること（保存で永続化も確認）
+    await page.getByTestId("settings-reader-direction-ltr").click();
+    await page.getByTestId("settings-reader-spread-single").click();
+    await page.getByTestId("settings-reader-sharpness-slider").fill("0.45");
+    await page.getByTestId("settings-reader-white-point-slider").fill("0.90");
+    await page.getByTestId("settings-reader-black-point-slider").fill("0.10");
+    await page.getByTestId("settings-reader-gamma-slider").fill("1.25");
+
+    const resetButton = page.getByTestId("settings-reader-reset-button");
+    await expect(resetButton).toHaveText("画質を初期値に戻す");
+    await resetButton.click();
+
     await expect(
-      page.getByTestId("settings-reader-tap-preset-standard"),
+      page.getByTestId("settings-reader-sharpness-slider"),
+    ).toHaveValue("0");
+    await expect(
+      page.getByTestId("settings-reader-white-point-slider"),
+    ).toHaveValue("1");
+    await expect(
+      page.getByTestId("settings-reader-black-point-slider"),
+    ).toHaveValue("0");
+    await expect(page.getByTestId("settings-reader-gamma-slider")).toHaveValue(
+      "1",
+    );
+    await expect(
+      page.getByTestId("settings-reader-tap-preset-custom"),
     ).toHaveAttribute("aria-pressed", "true");
-    await expect(diagram).toHaveAttribute("data-tap-preset", "standard");
+    await expect(diagram).toHaveAttribute("data-tap-preset", "custom");
+    await expect(diagram).toHaveAttribute("data-reading-direction", "ltr");
     await expectTapZoneCells(page, {
-      0: "next",
-      1: "toggle-hud",
-      2: "prev",
+      0: "toggle-temp-spread",
+      1: "none",
+      2: "next",
       4: "toggle-hud",
-      7: "toggle-temp-spread",
+      7: "next",
+      8: "next",
     });
     await expect(
-      page.getByTestId("settings-reader-volume-key-off"),
+      page.getByTestId("settings-reader-volume-key-inverted"),
+    ).toHaveAttribute("aria-pressed", "true");
+    await expect(
+      page.getByTestId("settings-reader-direction-ltr"),
+    ).toHaveAttribute("aria-pressed", "true");
+    await expect(
+      page.getByTestId("settings-reader-spread-single"),
     ).toHaveAttribute("aria-pressed", "true");
     const beforeResetSaveV3 = await readDefaultSettingsV3(page);
+    expect(beforeResetSaveV3.readingDirection).toBe("rtl");
     expect(beforeResetSaveV3.input.tapPreset).toBe("custom");
     expect(beforeResetSaveV3.input.volumeKeyPagingMode).toBe("inverted");
 
@@ -666,31 +697,61 @@ test.describe("SCN-16: 3×3タップ領域カスタマイズ＆Android物理音�
       "リーダー既定設定を保存しました。",
     );
     const resetSavedV3 = await readDefaultSettingsV3(page);
-    expect(resetSavedV3.version).toBe(3);
-    expect(resetSavedV3.input).toEqual({
-      tapPreset: "standard",
-      customTapGrid: [
-        "next",
-        "toggle-hud",
-        "prev",
-        "next",
-        "toggle-hud",
-        "prev",
-        "next",
-        "toggle-temp-spread",
-        "prev",
-      ],
-      volumeKeyPagingMode: "off",
+    expect(resetSavedV3).toEqual({
+      version: 3,
+      readingDirection: "ltr",
+      spreadMode: "single",
+      splitSpreadPages: false,
+      autoCrop: false,
+      shader: {
+        sharpness: 0,
+        whitePoint: 1,
+        blackPoint: 0,
+        gamma: 1,
+      },
+      input: {
+        tapPreset: "custom",
+        customTapGrid: [
+          "toggle-temp-spread",
+          "none",
+          "next",
+          "prev",
+          "toggle-hud",
+          "next",
+          "prev",
+          "next",
+          "next",
+        ],
+        volumeKeyPagingMode: "inverted",
+      },
     });
 
     await page.reload();
     await waitForServicesReady(page);
     await expect(
-      page.getByTestId("settings-reader-tap-preset-standard"),
+      page.getByTestId("settings-reader-tap-preset-custom"),
     ).toHaveAttribute("aria-pressed", "true");
     await expect(
-      page.getByTestId("settings-reader-volume-key-off"),
+      page.getByTestId("settings-reader-volume-key-inverted"),
     ).toHaveAttribute("aria-pressed", "true");
+    await expect(
+      page.getByTestId("settings-reader-direction-ltr"),
+    ).toHaveAttribute("aria-pressed", "true");
+    await expect(
+      page.getByTestId("settings-reader-spread-single"),
+    ).toHaveAttribute("aria-pressed", "true");
+    await expect(
+      page.getByTestId("settings-reader-sharpness-slider"),
+    ).toHaveValue("0");
+    await expect(
+      page.getByTestId("settings-reader-white-point-slider"),
+    ).toHaveValue("1");
+    await expect(
+      page.getByTestId("settings-reader-black-point-slider"),
+    ).toHaveValue("0");
+    await expect(page.getByTestId("settings-reader-gamma-slider")).toHaveValue(
+      "1",
+    );
 
     expect(pageErrors).toEqual([]);
   });

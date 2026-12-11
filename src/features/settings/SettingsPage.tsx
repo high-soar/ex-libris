@@ -52,6 +52,7 @@ import type {
   DriveSyncRootRecord,
   UpdateWingSettingsInput,
 } from "../../storage/types";
+import { DEFAULT_SHADER_CORRECTION_PARAMS } from "../../webgl/shaderParams";
 import type { ReaderSettings } from "../../webgl/types";
 import { AppInfoSection } from "./AppInfoSection";
 import { CoverExtractionSection } from "./CoverExtractionSection";
@@ -1530,13 +1531,13 @@ export function SettingsPage({
     [applyLocalReaderSettingsUpdate],
   );
 
-  const handleResetReaderDefaultSettings = useCallback(() => {
+  const handleResetReaderDefaultShader = useCallback(() => {
     applyLocalReaderSettingsUpdate(() => {
-      setReaderDefaultSettings(
-        normalizeReaderSettings(DEFAULT_READER_SETTINGS),
-      );
-      setReaderInputSettings(
-        normalizeReaderInputSettings(DEFAULT_READER_INPUT_SETTINGS),
+      setReaderDefaultSettings((prev) =>
+        normalizeReaderSettings({
+          ...prev,
+          shader: { ...DEFAULT_SHADER_CORRECTION_PARAMS },
+        }),
       );
     });
   }, [applyLocalReaderSettingsUpdate]);
@@ -1694,7 +1695,7 @@ export function SettingsPage({
             errorMessage={readerSettingsErrorMessage}
             onChangeSettings={handleChangeReaderDefaultSettings}
             onChangeInputSettings={handleChangeReaderInputSettings}
-            onResetToDefaults={handleResetReaderDefaultSettings}
+            onResetShader={handleResetReaderDefaultShader}
             onSave={() => {
               void handleSaveReaderDefaultSettings();
             }}

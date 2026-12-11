@@ -8685,19 +8685,33 @@ describe("ReaderPage", () => {
     });
     ctx1.updateLastReadAt.mockClear();
 
-    // autoCrop / splitSpreadPages / readingDirection 変更時は Worker 再デコードゼロ
+    // autoCrop / splitSpreadPages / readingDirection 変更および画質変更時は Worker 再デコードゼロ
     const rpcCountBeforeSessionEdits =
       ctx1.mockSession.api.requestVisiblePages.mock.calls.length;
+    const cancelCountBeforeSessionEdits =
+      ctx1.mockSession.api.cancelEpochBelow.mock.calls.length;
     act(() => {
       getLatestShaderSheetProps().onToggleAutoCrop?.();
       getLatestShaderSheetProps().onToggleSplitSpreadPages?.();
       getLatestShaderSheetProps().onChangeReadingDirection?.("ltr");
+      getLatestShaderSheetProps().onChangeShaderParams({
+        sharpness: 0.45,
+        whitePoint: 0.9,
+        blackPoint: 0.1,
+        gamma: 1.2,
+      });
     });
     expect(getLatestCanvasProps().autoCrop).toBe(true);
     expect(getLatestShaderSheetProps()).toMatchObject({
       autoCrop: true,
       splitSpreadPages: true,
       readingDirection: "ltr",
+      shaderParams: {
+        sharpness: 0.45,
+        whitePoint: 0.9,
+        blackPoint: 0.1,
+        gamma: 1.2,
+      },
     });
     expect(ctx1.mockSession.api.requestVisiblePages).toHaveBeenCalledTimes(
       rpcCountBeforeSessionEdits,
@@ -8705,19 +8719,22 @@ describe("ReaderPage", () => {
     expect(setReaderPresetMock).not.toHaveBeenCalled();
     expect(ctx1.updateLastReadAt).not.toHaveBeenCalled();
 
-    // リセット（effectiveSpreadMode 同値時は Worker RPC ゼロ）
+    // 画質リセット（shaderParams のみ DEFAULT_SHADER_CORRECTION_PARAMS へ戻し、表示4項目を保持・Worker RPC ゼロ）
     act(() => {
       getLatestShaderSheetProps().onReset();
     });
     expect(getLatestShaderSheetProps()).toMatchObject({
-      readingDirection: "rtl",
+      readingDirection: "ltr",
       spreadMode: "auto",
-      splitSpreadPages: false,
-      autoCrop: false,
+      splitSpreadPages: true,
+      autoCrop: true,
       shaderParams: DEFAULT_SHADER_CORRECTION_PARAMS,
     });
     expect(ctx1.mockSession.api.requestVisiblePages).toHaveBeenCalledTimes(
       rpcCountBeforeSessionEdits,
+    );
+    expect(ctx1.mockSession.api.cancelEpochBelow).toHaveBeenCalledTimes(
+      cancelCountBeforeSessionEdits,
     );
 
     // 未解除状態では onClearSeriesPreset はガードされ無反応
@@ -8805,19 +8822,38 @@ describe("ReaderPage", () => {
     expect(ctx1.mockSession.api.cancelEpochBelow).toHaveBeenCalledTimes(
       cancelBeforeClear + 1,
     );
-    // リセットで spreadMode="single" -> "auto" の場合は resync 発火も検証
+    // spreadMode="single" で onReset() しても spreadMode は維持され resync 発火せず shaderParams のみ戻る。
+    // その後 onChangeSpreadMode("auto") による "single" -> "auto" 切替で resync が発火すること。
     await act(async () => {
       getLatestShaderSheetProps().onChangeSpreadMode?.("single");
       await flushMicrotasks();
     });
-    const cancelBeforeReset =
+    const cancelAfterSingle =
       ctx1.mockSession.api.cancelEpochBelow.mock.calls.length;
+    const rpcAfterSingle =
+      ctx1.mockSession.api.requestVisiblePages.mock.calls.length;
     await act(async () => {
       getLatestShaderSheetProps().onReset();
       await flushMicrotasks();
     });
+    expect(getLatestShaderSheetProps()).toMatchObject({
+      spreadMode: "single",
+      autoCrop: true,
+      shaderParams: DEFAULT_SHADER_CORRECTION_PARAMS,
+    });
     expect(ctx1.mockSession.api.cancelEpochBelow).toHaveBeenCalledTimes(
-      cancelBeforeReset + 1,
+      cancelAfterSingle,
+    );
+    expect(ctx1.mockSession.api.requestVisiblePages).toHaveBeenCalledTimes(
+      rpcAfterSingle,
+    );
+
+    await act(async () => {
+      getLatestShaderSheetProps().onChangeSpreadMode?.("auto");
+      await flushMicrotasks();
+    });
+    expect(ctx1.mockSession.api.cancelEpochBelow).toHaveBeenCalledTimes(
+      cancelAfterSingle + 1,
     );
     ctx1.unmount();
 
@@ -9910,7 +9946,7 @@ describe("ReaderPage", () => {
     await advanceGestureTimers(200);
     expect(getLatestZoomPillProps().zoom).toBe(1);
 
-    // 3. 画質補正 4 スライダー単体変更ではズーム維持、レイアウト/方向/offset/split/autoCrop/reset/リサイズで自動リセット
+    // 3. 画質補正 4 スライダー単体変更・画質初期値リセットではズーム維持、レイアウト/方向/offset/split/autoCrop/リサイズで自動リセット
     await zoomTo2x();
     act(() => {
       getLatestShaderSheetProps().onChangeShaderParams({
@@ -9965,32 +10001,23 @@ describe("ReaderPage", () => {
       expect.objectContaining({ currentSlots: expect.any(Array) }),
     );
 
+    // 画質初期値リセットではズーム 2.0× と表示4項目を維持し、shaderParams のみ戻る
     await zoomTo2x();
     setCameraTransform.mockClear();
     act(() => {
       getLatestShaderSheetProps().onReset();
     });
-    expect(getLatestZoomPillProps().zoom).toBe(1);
-    expect(setCameraTransform).toHaveBeenCalledTimes(1);
-    expect(setCameraTransform).toHaveBeenLastCalledWith(
-      DEFAULT_CAMERA_TRANSFORM,
-      expect.objectContaining({ currentSlots: expect.any(Array) }),
-    );
-
-    // すでに DEFAULT_READER_SETTINGS と同一設定でもリセット時はカメラを 1.0x へ復帰させること
-    await zoomTo2x();
-    setCameraTransform.mockClear();
-    act(() => {
-      getLatestShaderSheetProps().onReset();
+    expect(formatZoomLabel(getLatestZoomPillProps().zoom)).toBe("2.0×");
+    expect(setCameraTransform).not.toHaveBeenCalled();
+    expect(getLatestShaderSheetProps()).toMatchObject({
+      readingDirection: "rtl",
+      spreadMode: "spread",
+      splitSpreadPages: true,
+      autoCrop: true,
+      shaderParams: DEFAULT_SHADER_CORRECTION_PARAMS,
     });
-    expect(getLatestZoomPillProps().zoom).toBe(1);
-    expect(setCameraTransform).toHaveBeenCalledTimes(1);
-    expect(setCameraTransform).toHaveBeenLastCalledWith(
-      DEFAULT_CAMERA_TRANSFORM,
-      expect.objectContaining({ currentSlots: expect.any(Array) }),
-    );
 
-    await zoomTo2x();
+    // すでに 2.0× 拡大中のままリサイズすると 1.0× へ自動リセットされる
     setCameraTransform.mockClear();
     act(() => {
       setWindowSize(800, 1200);
@@ -10854,16 +10881,34 @@ describe("ReaderPage", () => {
       ]),
     );
 
-    // 5. 「初期値リセット」は 5 要素設定のみ戻し、端末共通操作設定を維持する
+    // 5. 「画質を初期値に戻す」は画質 4 スライダーのみ戻し、表示設定・端末共通操作設定・拡大率を維持する
+    act(() => {
+      getLatestShaderSheetProps().onChangeShaderParams({
+        sharpness: 0.4,
+        whitePoint: 0.85,
+        blackPoint: 0.1,
+        gamma: 1.2,
+      });
+    });
+    expect(getLatestShaderSheetProps().shaderParams).toEqual({
+      sharpness: 0.4,
+      whitePoint: 0.85,
+      blackPoint: 0.1,
+      gamma: 1.2,
+    });
     act(() => {
       getLatestShaderSheetProps().onReset();
     });
-    expect(getLatestShaderSheetProps().readingDirection).toBe("rtl");
+    expect(getLatestShaderSheetProps().shaderParams).toEqual(
+      DEFAULT_SHADER_CORRECTION_PARAMS,
+    );
+    expect(getLatestShaderSheetProps().readingDirection).toBe("ltr");
     expect(getLatestShaderSheetProps().inputSettings).toEqual({
       tapPreset: "standard",
       customTapGrid: DEFAULT_CUSTOM_TAP_GRID,
       volumeKeyPagingMode: "standard",
     });
+    expect(formatZoomLabel(getLatestZoomPillProps().zoom)).toBe("2.0×");
     unmount();
     vi.useRealTimers();
 
