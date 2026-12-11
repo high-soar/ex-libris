@@ -1,4 +1,8 @@
 import type { Meta, StoryObj } from "@storybook/react";
+import {
+  DEFAULT_CUSTOM_TAP_GRID,
+  DEFAULT_READER_INPUT_SETTINGS,
+} from "../../shared/reader/tapZone";
 import { DEFAULT_SHADER_CORRECTION_PARAMS } from "../../webgl/shaderParams";
 import { ReaderShaderSheet } from "./ReaderShaderSheet";
 
@@ -35,11 +39,17 @@ const meta: Meta<typeof ReaderShaderSheet> = {
     hasSeriesPreset: false,
     canSaveSeriesPreset: false,
     isSavingSettings: false,
+    inputSettings: DEFAULT_READER_INPUT_SETTINGS,
+    inputSaveStatus: "idle",
+    inputSaveStatusMessage: null,
+    showTempSpreadHint: true,
     onChangeShaderParams: () => {},
     onChangeReadingDirection: () => {},
     onChangeSpreadMode: () => {},
     onToggleSplitSpreadPages: () => {},
     onToggleAutoCrop: () => {},
+    onSelectTapPreset: () => {},
+    onSelectVolumeKeyPagingMode: () => {},
     onSaveSeriesPreset: () => {},
     onClearSeriesPreset: () => {},
     onReset: () => {},
@@ -99,6 +109,45 @@ export const SeriesPresetActive: Story = {
   },
 };
 
+/** 操作設定で右手片手タッププリセット・音量ボタン標準・即時保存完了メッセージを表示している状態 */
+export const InputSettingsRightHanded: Story = {
+  name: "表示・画質設定シート（操作設定：右手片手・音量標準）",
+  args: {
+    inputSettings: {
+      tapPreset: "right-handed",
+      customTapGrid: DEFAULT_CUSTOM_TAP_GRID,
+      volumeKeyPagingMode: "standard",
+    },
+    inputSaveStatus: "saved",
+  },
+};
+
+/** 操作設定でカスタムタップ・音量反転・ヒント非表示・即時保存エラーを表示している状態 */
+export const InputSaveError: Story = {
+  name: "表示・画質設定シート（操作設定：カスタム・保存失敗）",
+  args: {
+    readingDirection: "ltr",
+    spreadMode: "spread",
+    inputSettings: {
+      tapPreset: "custom",
+      customTapGrid: [
+        "none",
+        "toggle-hud",
+        "prev",
+        "next",
+        "toggle-hud",
+        "prev",
+        "next",
+        "toggle-temp-spread",
+        "none",
+      ],
+      volumeKeyPagingMode: "inverted",
+    },
+    showTempSpreadHint: false,
+    inputSaveStatus: "error",
+  },
+};
+
 /** 永続設定の保存中ロック状態（全入力・閉じる・バックドロップ抑止） */
 export const SavingLocked: Story = {
   name: "表示・画質設定シート（保存中ロック）",
@@ -114,6 +163,11 @@ export const SavingLocked: Story = {
     isSavingSettings: true,
     saveStatus: "saved",
     saveStatusMessage: "この作品の設定を保存しました",
+    inputSettings: {
+      tapPreset: "left-handed",
+      customTapGrid: DEFAULT_CUSTOM_TAP_GRID,
+      volumeKeyPagingMode: "standard",
+    },
   },
 };
 

@@ -1,4 +1,6 @@
+import type { VolumeKeyDirection } from "../../bridges/volume-key/types";
 import { ENGINE_BUDGETS } from "../../engine/constants";
+import type { VolumeKeyPagingMode } from "../../shared/reader/types";
 import type {
   EffectiveSpreadMode,
   PageDimensions,
@@ -519,6 +521,20 @@ export function resolveDirectionActionForKey(
     return readingDirection === "rtl" ? "prev" : "next";
   }
   return null;
+}
+
+export function resolveVolumeKeyNavigationAction(
+  direction: VolumeKeyDirection,
+  mode: VolumeKeyPagingMode,
+): DirectionNavigationAction | null {
+  switch (mode) {
+    case "off":
+      return null;
+    case "standard":
+      return direction === "down" ? "next" : "prev";
+    case "inverted":
+      return direction === "up" ? "next" : "prev";
+  }
 }
 
 export function isSplitSpreadEligible(

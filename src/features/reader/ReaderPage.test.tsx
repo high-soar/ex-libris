@@ -30,7 +30,10 @@ import {
   ServiceContext,
   type ServiceContextValue,
 } from "../../app/serviceContext";
+import { MockAppBridge } from "../../bridges/app/mockAppBridge";
 import type { GoogleAuthSession } from "../../bridges/oauth/types";
+import { MockVolumeKeyBridge } from "../../bridges/volume-key/mockVolumeKeyBridge";
+import type { VolumeKeyBridge } from "../../bridges/volume-key/types";
 import { diagnosticLogger } from "../../diagnostics/diagnosticLogger";
 import { ENGINE_BUDGETS } from "../../engine/constants";
 import type {
@@ -70,7 +73,15 @@ import {
   DEFAULT_READER_SETTINGS,
   serializeReaderSettingsV2,
 } from "../../shared/reader/readerSettings";
-import { DEFAULT_READER_INPUT_SETTINGS } from "../../shared/reader/tapZone";
+import {
+  DEFAULT_CUSTOM_TAP_GRID,
+  DEFAULT_READER_INPUT_SETTINGS,
+} from "../../shared/reader/tapZone";
+import type {
+  ReaderDefaultSettingsBundle,
+  ReaderInputSettings,
+  TapZoneGrid,
+} from "../../shared/reader/types";
 import {
   resetSecretModeState,
   useSecretModeStore,
@@ -105,6 +116,7 @@ const {
   Zoomed2xWithPill,
   Zoomed2xWithHudOpen,
   FilmstripSlidePreview,
+  RightHandedSheetOpen,
 } = composeStories(stories);
 
 function createFakeBitmap(width = 800, height = 1200): ImageBitmap {
@@ -230,6 +242,24 @@ function createMockReadingProgressRepo(
     delete: vi.fn(async () => {}),
     clearLocal: vi.fn(async () => {}),
     ...overrides,
+  };
+}
+
+function createSettingsBundle(
+  settings: ReaderSettings = DEFAULT_READER_SETTINGS,
+  input: ReaderInputSettings = DEFAULT_READER_INPUT_SETTINGS,
+): ReaderDefaultSettingsBundle {
+  return {
+    settings: {
+      ...settings,
+      shader: { ...settings.shader },
+    },
+    input: {
+      ...input,
+      customTapGrid: [
+        ...input.customTapGrid,
+      ] as ReaderInputSettings["customTapGrid"],
+    },
   };
 }
 
@@ -486,10 +516,14 @@ describe("ReaderPage", () => {
     zipIndexCacheRepo?: ZipIndexCacheRepository,
     readingProgressRepo: ReadingProgressRepository = createMockReadingProgressRepo(),
     readerSettingsRepo: ReaderSettingsRepository = createMockReaderSettingsRepo(),
+    appBridge: MockAppBridge = new MockAppBridge(),
+    volumeKeyBridge: VolumeKeyBridge = new MockVolumeKeyBridge(),
   ) => {
     useLocalReaderSessionStore.getState().openLocalFile(file);
     return render(
       <ServiceProvider
+        appBridge={appBridge}
+        volumeKeyBridge={volumeKeyBridge}
         createCoordinatorSession={sessionFactory}
         zipIndexCacheRepo={zipIndexCacheRepo}
         readingProgressRepo={readingProgressRepo}
@@ -502,7 +536,7 @@ describe("ReaderPage", () => {
     );
   };
 
-  it("全Storybookストーリーを決定論的に描画し直下子コンポーネントへ期待Propsを渡すこと (AC-RD-02, AC-RD-06, AC-RD-07, AC-RD-10, AC-RD-11, AC-RD-12, AC-RD-13, AC-RD-22, AC-RD-23, AC-RD-25, AC-RD-26, AC-RD-29)", async () => {
+  it("全Storybookストーリーを決定論的に描画し直下子コンポーネントへ期待Propsを渡すこと (AC-RD-02, AC-RD-06, AC-RD-07, AC-RD-10, AC-RD-11, AC-RD-12, AC-RD-13, AC-RD-22, AC-RD-23, AC-RD-25, AC-RD-26, AC-RD-29, AC-RD-30, AC-RD-31)", async () => {
     const { unmount: unmountFullscreen } = render(<FullscreenCanvas />);
     expect(screen.getByTestId("reader-page")).toBeVisible();
     expect(screen.getByTestId("reader-loading")).toBeVisible();
@@ -558,11 +592,17 @@ describe("ReaderPage", () => {
       hasSeriesPreset: false,
       canSaveSeriesPreset: false,
       isSavingSettings: false,
+      inputSettings: DEFAULT_READER_INPUT_SETTINGS,
+      inputSaveStatus: "idle",
+      inputSaveStatusMessage: null,
+      showTempSpreadHint: false,
       onChangeShaderParams: expect.any(Function),
       onChangeReadingDirection: expect.any(Function),
       onChangeSpreadMode: expect.any(Function),
       onToggleSplitSpreadPages: expect.any(Function),
       onToggleAutoCrop: expect.any(Function),
+      onSelectTapPreset: expect.any(Function),
+      onSelectVolumeKeyPagingMode: expect.any(Function),
       onSaveSeriesPreset: expect.any(Function),
       onClearSeriesPreset: expect.any(Function),
       onReset: expect.any(Function),
@@ -746,11 +786,17 @@ describe("ReaderPage", () => {
       hasSeriesPreset: false,
       canSaveSeriesPreset: false,
       isSavingSettings: false,
+      inputSettings: DEFAULT_READER_INPUT_SETTINGS,
+      inputSaveStatus: "idle",
+      inputSaveStatusMessage: null,
+      showTempSpreadHint: false,
       onChangeShaderParams: expect.any(Function),
       onChangeReadingDirection: expect.any(Function),
       onChangeSpreadMode: expect.any(Function),
       onToggleSplitSpreadPages: expect.any(Function),
       onToggleAutoCrop: expect.any(Function),
+      onSelectTapPreset: expect.any(Function),
+      onSelectVolumeKeyPagingMode: expect.any(Function),
       onSaveSeriesPreset: expect.any(Function),
       onClearSeriesPreset: expect.any(Function),
       onReset: expect.any(Function),
@@ -849,7 +895,7 @@ describe("ReaderPage", () => {
     });
     unmountZoomedHud();
 
-    render(<FilmstripSlidePreview />);
+    const { unmount: unmountFilmstrip } = render(<FilmstripSlidePreview />);
     expect(getLatestCanvasProps().cameraTransform).toEqual({
       zoom: 1,
       panX: 0,
@@ -867,6 +913,25 @@ describe("ReaderPage", () => {
       zoom: 1,
       isHudOpen: false,
       onResetZoom: expect.any(Function),
+    });
+    unmountFilmstrip();
+
+    render(<RightHandedSheetOpen />);
+    expect(getLatestShaderSheetProps()).toMatchObject({
+      isOpen: true,
+      readingDirection: "rtl",
+      spreadMode: "single",
+      settingsSource: "default",
+      inputSettings: {
+        tapPreset: "right-handed",
+        customTapGrid: DEFAULT_CUSTOM_TAP_GRID,
+        volumeKeyPagingMode: "standard",
+      },
+      inputSaveStatus: "saved",
+      inputSaveStatusMessage: "操作設定を保存しました",
+      showTempSpreadHint: true,
+      onSelectTapPreset: expect.any(Function),
+      onSelectVolumeKeyPagingMode: expect.any(Function),
     });
   });
 
@@ -3169,10 +3234,10 @@ describe("ReaderPage", () => {
 
   it("リーダー既定設定読込・手動変更先行保護・リセット・保存(成功/失敗/アンマウント)とHUD連携が仕様通り動作すること (AC-RD-13, AC-RD-25)", async () => {
     // 1. 非ブロッキング読込成功・手動変更上書き保護・変更/リセット/保存/エラー
-    const defaultsDeferred = createDeferred<ReaderSettings>();
+    const defaultsDeferred = createDeferred<ReaderDefaultSettingsBundle>();
     const saveDeferred = createDeferred<ReaderSettings>();
     const settingsRepo1 = createMockReaderSettingsRepo({
-      getDefaultSettings: vi.fn(() => defaultsDeferred.promise),
+      getDefaultSettingsBundle: vi.fn(() => defaultsDeferred.promise),
       saveDefaultSettings: vi.fn(() => saveDeferred.promise),
     });
     const session1 = createMockCoordinatorSession();
@@ -3186,7 +3251,7 @@ describe("ReaderPage", () => {
       settingsRepo1,
     );
 
-    // openArchive は getDefaultSettings 完了を待たずに開始される
+    // openArchive は getDefaultSettingsBundle 完了を待たずに開始される
     await waitFor(() => {
       expect(session1.api.openArchive).toHaveBeenCalledTimes(1);
     });
@@ -3221,15 +3286,17 @@ describe("ReaderPage", () => {
     expect(getLatestHudProps().shaderModified).toBe(true);
 
     await act(async () => {
-      defaultsDeferred.resolve({
-        ...DEFAULT_READER_SETTINGS,
-        shader: {
-          sharpness: 0.1,
-          whitePoint: 0.99,
-          blackPoint: 0.01,
-          gamma: 1.2,
-        },
-      });
+      defaultsDeferred.resolve(
+        createSettingsBundle({
+          ...DEFAULT_READER_SETTINGS,
+          shader: {
+            sharpness: 0.1,
+            whitePoint: 0.99,
+            blackPoint: 0.01,
+            gamma: 1.2,
+          },
+        }),
+      );
       await flushMicrotasks();
     });
     expect(getLatestCanvasProps().shaderParams).toEqual(manualParams);
@@ -3342,7 +3409,9 @@ describe("ReaderPage", () => {
     };
     const pendingSaveAfterUnmountSuccess = createDeferred<ReaderSettings>();
     const settingsRepo2 = createMockReaderSettingsRepo({
-      getDefaultSettings: vi.fn(async () => customDefaults),
+      getDefaultSettingsBundle: vi.fn(async () =>
+        createSettingsBundle(customDefaults),
+      ),
       saveDefaultSettings: vi.fn(() => pendingSaveAfterUnmountSuccess.promise),
     });
     const session2 = createMockCoordinatorSession();
@@ -3399,10 +3468,10 @@ describe("ReaderPage", () => {
     });
     expect(diagnosticLogger.getEntries()).toEqual([]);
 
-    // 3. getDefaultSettings 失敗時（稼働中は warn＋システム初期値維持、アンマウント後は無記録）
-    const failActiveDeferred = createDeferred<ReaderSettings>();
+    // 3. getDefaultSettingsBundle 失敗時（稼働中は warn＋システム初期値維持、アンマウント後は無記録）
+    const failActiveDeferred = createDeferred<ReaderDefaultSettingsBundle>();
     const settingsRepo4 = createMockReaderSettingsRepo({
-      getDefaultSettings: vi.fn(() => failActiveDeferred.promise),
+      getDefaultSettingsBundle: vi.fn(() => failActiveDeferred.promise),
     });
     const session4 = createMockCoordinatorSession();
     const { unmount: unmount4 } = renderWithSession(
@@ -3433,9 +3502,9 @@ describe("ReaderPage", () => {
     unmount4();
 
     diagnosticLogger.clear();
-    const staleSettingsDeferred = createDeferred<ReaderSettings>();
+    const staleSettingsDeferred = createDeferred<ReaderDefaultSettingsBundle>();
     const settingsRepo5 = createMockReaderSettingsRepo({
-      getDefaultSettings: vi.fn(() => staleSettingsDeferred.promise),
+      getDefaultSettingsBundle: vi.fn(() => staleSettingsDeferred.promise),
     });
     const session5 = createMockCoordinatorSession();
     const { unmount: unmount5 } = renderWithSession(
@@ -3447,7 +3516,7 @@ describe("ReaderPage", () => {
       settingsRepo5,
     );
     await waitFor(() => {
-      expect(settingsRepo5.getDefaultSettings).toHaveBeenCalledTimes(1);
+      expect(settingsRepo5.getDefaultSettingsBundle).toHaveBeenCalledTimes(1);
     });
     unmount5();
     diagnosticLogger.clear();
@@ -3458,13 +3527,13 @@ describe("ReaderPage", () => {
     expect(diagnosticLogger.getEntries()).toEqual([]);
   });
 
-  it("getDefaultSettings()保留中にopenArchive完了およびページ遷移(epochRef更新)が発生しても未手動操作時は解決後に適用され、TR-08終了後や別セッション切替後の遅延解決は適用されないこと (R1-01)", async () => {
+  it("getDefaultSettingsBundle()保留中にopenArchive完了およびページ遷移(epochRef更新)が発生しても未手動操作時は解決後に適用され、TR-08終了後や別セッション切替後の遅延解決は適用されないこと (R1-01)", async () => {
     setWindowSize(375, 667);
 
-    // 1. getDefaultSettings() 保留中に openArchive 完了 -> ページ遷移(epoch=1 -> 2)後も未手動操作なら適用される
-    const defaultsDeferred1 = createDeferred<ReaderSettings>();
+    // 1. getDefaultSettingsBundle() 保留中に openArchive 完了 -> ページ遷移(epoch=1 -> 2)後も未手動操作なら適用される
+    const defaultsDeferred1 = createDeferred<ReaderDefaultSettingsBundle>();
     const settingsRepo1 = createMockReaderSettingsRepo({
-      getDefaultSettings: vi.fn(() => defaultsDeferred1.promise),
+      getDefaultSettingsBundle: vi.fn(() => defaultsDeferred1.promise),
     });
     const session1 = createMockCoordinatorSession({
       openArchive: vi.fn(async () => ({
@@ -3517,7 +3586,7 @@ describe("ReaderPage", () => {
       },
     };
     await act(async () => {
-      defaultsDeferred1.resolve(savedDefaults1);
+      defaultsDeferred1.resolve(createSettingsBundle(savedDefaults1));
       await flushMicrotasks();
     });
 
@@ -3529,9 +3598,9 @@ describe("ReaderPage", () => {
     // 2. TR-08 (onClose) でセッション終了後の遅延 resolve / reject は適用も警告ログ記録も行わない
     window.history.replaceState(null, "", "/read/local");
     diagnosticLogger.clear();
-    const defaultsDeferred2 = createDeferred<ReaderSettings>();
+    const defaultsDeferred2 = createDeferred<ReaderDefaultSettingsBundle>();
     const settingsRepo2 = createMockReaderSettingsRepo({
-      getDefaultSettings: vi.fn(() => defaultsDeferred2.promise),
+      getDefaultSettingsBundle: vi.fn(() => defaultsDeferred2.promise),
     });
     const session2 = createMockCoordinatorSession();
     const { unmount: unmount2 } = renderWithSession(
@@ -3544,7 +3613,7 @@ describe("ReaderPage", () => {
     );
 
     await waitFor(() => {
-      expect(settingsRepo2.getDefaultSettings).toHaveBeenCalledTimes(1);
+      expect(settingsRepo2.getDefaultSettingsBundle).toHaveBeenCalledTimes(1);
     });
     const canvasCallCountBeforeClose = canvasSpy.mock.calls.length;
     act(() => {
@@ -3553,15 +3622,17 @@ describe("ReaderPage", () => {
     expect(useLocalReaderSessionStore.getState().session).toBeNull();
 
     await act(async () => {
-      defaultsDeferred2.resolve({
-        ...DEFAULT_READER_SETTINGS,
-        shader: {
-          sharpness: 0.9,
-          whitePoint: 0.85,
-          blackPoint: 0.15,
-          gamma: 0.7,
-        },
-      });
+      defaultsDeferred2.resolve(
+        createSettingsBundle({
+          ...DEFAULT_READER_SETTINGS,
+          shader: {
+            sharpness: 0.9,
+            whitePoint: 0.85,
+            blackPoint: 0.15,
+            gamma: 0.7,
+          },
+        }),
+      );
       await flushMicrotasks();
     });
     expect(canvasSpy.mock.calls.length).toBe(canvasCallCountBeforeClose);
@@ -3569,9 +3640,10 @@ describe("ReaderPage", () => {
 
     window.history.replaceState(null, "", "/read/local");
     diagnosticLogger.clear();
-    const defaultsRejectDeferred = createDeferred<ReaderSettings>();
+    const defaultsRejectDeferred =
+      createDeferred<ReaderDefaultSettingsBundle>();
     const settingsRepoReject = createMockReaderSettingsRepo({
-      getDefaultSettings: vi.fn(() => defaultsRejectDeferred.promise),
+      getDefaultSettingsBundle: vi.fn(() => defaultsRejectDeferred.promise),
     });
     const sessionReject = createMockCoordinatorSession();
     const { unmount: unmountReject } = renderWithSession(
@@ -3583,7 +3655,9 @@ describe("ReaderPage", () => {
       settingsRepoReject,
     );
     await waitFor(() => {
-      expect(settingsRepoReject.getDefaultSettings).toHaveBeenCalledTimes(1);
+      expect(settingsRepoReject.getDefaultSettingsBundle).toHaveBeenCalledTimes(
+        1,
+      );
     });
     act(() => {
       getLatestHudProps().onClose();
@@ -3598,11 +3672,11 @@ describe("ReaderPage", () => {
 
     // 3. セッション A 終了→別セッション B へ切替後にセッション A の保留結果が遅延解決しても上書きしない
     window.history.replaceState(null, "", "/read/local");
-    const staleSessionADeferred = createDeferred<ReaderSettings>();
-    const sessionBDeferred = createDeferred<ReaderSettings>();
+    const staleSessionADeferred = createDeferred<ReaderDefaultSettingsBundle>();
+    const sessionBDeferred = createDeferred<ReaderDefaultSettingsBundle>();
     let getCallCount = 0;
     const switchSettingsRepo = createMockReaderSettingsRepo({
-      getDefaultSettings: vi.fn(() => {
+      getDefaultSettingsBundle: vi.fn(() => {
         getCallCount += 1;
         return getCallCount === 1
           ? staleSessionADeferred.promise
@@ -3671,15 +3745,17 @@ describe("ReaderPage", () => {
 
     // セッション A の古い結果が遅れて解決してもセッション B へ適用されない
     await act(async () => {
-      staleSessionADeferred.resolve({
-        ...DEFAULT_READER_SETTINGS,
-        shader: {
-          sharpness: 0.95,
-          whitePoint: 0.82,
-          blackPoint: 0.2,
-          gamma: 0.65,
-        },
-      });
+      staleSessionADeferred.resolve(
+        createSettingsBundle({
+          ...DEFAULT_READER_SETTINGS,
+          shader: {
+            sharpness: 0.95,
+            whitePoint: 0.82,
+            blackPoint: 0.2,
+            gamma: 0.65,
+          },
+        }),
+      );
       await flushMicrotasks();
     });
     expect(getLatestCanvasProps().shaderParams).toEqual(
@@ -3698,7 +3774,7 @@ describe("ReaderPage", () => {
       },
     };
     await act(async () => {
-      sessionBDeferred.resolve(sessionBDefaults);
+      sessionBDeferred.resolve(createSettingsBundle(sessionBDefaults));
       await flushMicrotasks();
     });
     expect(getLatestCanvasProps().shaderParams).toEqual(
@@ -5357,6 +5433,8 @@ describe("ReaderPage", () => {
         signOut: vi.fn(),
         refreshAccessToken: vi.fn(),
       },
+      appBridge: new MockAppBridge(),
+      volumeKeyBridge: new MockVolumeKeyBridge(),
     } as unknown as ServiceContextValue;
 
     const router: RouterContextValue = {
@@ -5502,6 +5580,8 @@ describe("ReaderPage", () => {
           getCachedSession: vi.fn().mockReturnValue(null),
           getSession: vi.fn().mockResolvedValue(null),
         },
+        appBridge: new MockAppBridge(),
+        volumeKeyBridge: new MockVolumeKeyBridge(),
         ...serviceOverrides,
       } as unknown as ServiceContextValue;
 
@@ -5552,7 +5632,9 @@ describe("ReaderPage", () => {
       expect(errorViewSpy).toHaveBeenCalled();
     });
     expect(case1.createCoordinatorSession).not.toHaveBeenCalled();
-    expect(case1.readerSettingsRepo.getDefaultSettings).not.toHaveBeenCalled();
+    expect(
+      case1.readerSettingsRepo.getDefaultSettingsBundle,
+    ).not.toHaveBeenCalled();
     expect(getLatestErrorViewProps()).toEqual(
       expect.objectContaining({
         mode: "archive",
@@ -5577,7 +5659,9 @@ describe("ReaderPage", () => {
       expect(errorViewSpy).toHaveBeenCalled();
     });
     expect(case2.createCoordinatorSession).not.toHaveBeenCalled();
-    expect(case2.readerSettingsRepo.getDefaultSettings).not.toHaveBeenCalled();
+    expect(
+      case2.readerSettingsRepo.getDefaultSettingsBundle,
+    ).not.toHaveBeenCalled();
     expect(getLatestErrorViewProps()).toEqual(
       expect.objectContaining({
         mode: "archive",
@@ -5607,7 +5691,9 @@ describe("ReaderPage", () => {
       expect(errorViewSpy).toHaveBeenCalled();
     });
     expect(case3.createCoordinatorSession).not.toHaveBeenCalled();
-    expect(case3.readerSettingsRepo.getDefaultSettings).not.toHaveBeenCalled();
+    expect(
+      case3.readerSettingsRepo.getDefaultSettingsBundle,
+    ).not.toHaveBeenCalled();
     expect(getLatestErrorViewProps()).toEqual(
       expect.objectContaining({
         mode: "archive",
@@ -5631,7 +5717,9 @@ describe("ReaderPage", () => {
       expect(errorViewSpy).toHaveBeenCalled();
     });
     expect(case4.createCoordinatorSession).not.toHaveBeenCalled();
-    expect(case4.readerSettingsRepo.getDefaultSettings).not.toHaveBeenCalled();
+    expect(
+      case4.readerSettingsRepo.getDefaultSettingsBundle,
+    ).not.toHaveBeenCalled();
     expect(getLatestErrorViewProps()).toEqual(
       expect.objectContaining({
         mode: "archive",
@@ -5731,6 +5819,8 @@ describe("ReaderPage", () => {
           getCachedSession: vi.fn().mockReturnValue(null),
           getSession: vi.fn().mockResolvedValue(authSession),
         },
+        appBridge: new MockAppBridge(),
+        volumeKeyBridge: new MockVolumeKeyBridge(),
       }) as unknown as ServiceContextValue;
 
     const router: RouterContextValue = {
@@ -6033,6 +6123,8 @@ describe("ReaderPage", () => {
           getCachedSession: vi.fn().mockReturnValue(null),
           getSession: vi.fn().mockResolvedValue(authSession),
         },
+        appBridge: new MockAppBridge(),
+        volumeKeyBridge: new MockVolumeKeyBridge(),
         ...overrides,
       } as unknown as ServiceContextValue;
       const rendered = render(
@@ -6262,6 +6354,8 @@ describe("ReaderPage", () => {
         getCachedSession: vi.fn().mockReturnValue(authSession),
         getSession: vi.fn().mockResolvedValue(authSession),
       },
+      appBridge: new MockAppBridge(),
+      volumeKeyBridge: new MockVolumeKeyBridge(),
     } as unknown as ServiceContextValue;
 
     const { unmount: unmount1 } = render(
@@ -6500,6 +6594,8 @@ describe("ReaderPage", () => {
         getCachedSession: vi.fn().mockReturnValue(null),
         getSession: getSession1,
       },
+      appBridge: new MockAppBridge(),
+      volumeKeyBridge: new MockVolumeKeyBridge(),
     } as unknown as ServiceContextValue;
 
     const { unmount: unmount1 } = render(
@@ -6721,6 +6817,8 @@ describe("ReaderPage", () => {
           getCachedSession: vi.fn().mockReturnValue(authSession),
           getSession: vi.fn().mockResolvedValue(authSession),
         },
+        appBridge: new MockAppBridge(),
+        volumeKeyBridge: new MockVolumeKeyBridge(),
       } as unknown as ServiceContextValue;
       const router: RouterContextValue = {
         currentPath: "/read/volume/vol-preset-1",
@@ -6790,7 +6888,9 @@ describe("ReaderPage", () => {
     const driveCase1 = createDriveFixture({
       seriesPresetJson: serializeReaderSettingsV2(seriesPreset),
       readerSettingsRepo: createMockReaderSettingsRepo({
-        getDefaultSettings: vi.fn(async () => defaultSettings),
+        getDefaultSettingsBundle: vi.fn(async () =>
+          createSettingsBundle(defaultSettings),
+        ),
       }),
     });
     await waitFor(() => {
@@ -6814,12 +6914,12 @@ describe("ReaderPage", () => {
     });
     driveCase1.unmount();
 
-    // 2. Drive巻で getDefaultSettings 失敗時も作品プリセットがあれば warn 上で series プリセットを維持する
+    // 2. Drive巻で getDefaultSettingsBundle 失敗時も作品プリセットがあれば warn 上で series プリセットを維持する
     diagnosticLogger.clear();
     const driveCaseFailDefault = createDriveFixture({
       seriesPresetJson: serializeReaderSettingsV2(seriesPreset),
       readerSettingsRepo: createMockReaderSettingsRepo({
-        getDefaultSettings: vi.fn(async () => {
+        getDefaultSettingsBundle: vi.fn(async () => {
           throw new Error("default settings failed");
         }),
       }),
@@ -6849,7 +6949,9 @@ describe("ReaderPage", () => {
       undefined,
       undefined,
       createMockReaderSettingsRepo({
-        getDefaultSettings: vi.fn(async () => defaultSettings),
+        getDefaultSettingsBundle: vi.fn(async () =>
+          createSettingsBundle(defaultSettings),
+        ),
       }),
     );
     await waitFor(() => {
@@ -6865,7 +6967,7 @@ describe("ReaderPage", () => {
 
     // 4. 取得完了前のユーザー操作保護 (readingDirection, splitSpreadPages, autoCrop を保護し、未操作 spreadMode/shader は解決適用＋resyncCurrentWindow)
     setWindowSize(1280, 800);
-    const pendingDefaults1 = createDeferred<ReaderSettings>();
+    const pendingDefaults1 = createDeferred<ReaderDefaultSettingsBundle>();
     const sessionPre1 = createMockCoordinatorSession({
       openArchive: vi.fn(async () => ({
         pageCount: 6,
@@ -6880,7 +6982,7 @@ describe("ReaderPage", () => {
       undefined,
       undefined,
       createMockReaderSettingsRepo({
-        getDefaultSettings: vi.fn(() => pendingDefaults1.promise),
+        getDefaultSettingsBundle: vi.fn(() => pendingDefaults1.promise),
       }),
     );
     await waitFor(() => {
@@ -6894,18 +6996,20 @@ describe("ReaderPage", () => {
     const cancelBeforeResolve1 =
       sessionPre1.api.cancelEpochBelow.mock.calls.length;
     await act(async () => {
-      pendingDefaults1.resolve({
-        readingDirection: "rtl",
-        spreadMode: "single",
-        splitSpreadPages: false,
-        autoCrop: false,
-        shader: {
-          sharpness: 0.4,
-          whitePoint: 0.9,
-          blackPoint: 0.05,
-          gamma: 0.8,
-        },
-      });
+      pendingDefaults1.resolve(
+        createSettingsBundle({
+          readingDirection: "rtl",
+          spreadMode: "single",
+          splitSpreadPages: false,
+          autoCrop: false,
+          shader: {
+            sharpness: 0.4,
+            whitePoint: 0.9,
+            blackPoint: 0.05,
+            gamma: 0.8,
+          },
+        }),
+      );
       await flushMicrotasks();
     });
     expect(getLatestShaderSheetProps()).toMatchObject({
@@ -6929,7 +7033,7 @@ describe("ReaderPage", () => {
 
     // 5a. 取得完了前に spreadMode と shader のみ手動変更（保存アクションなし）-> 遅延解決で未変更項目のみ適用＆resyncCurrentWindow
     setWindowSize(375, 667);
-    const pendingDefaults2 = createDeferred<ReaderSettings>();
+    const pendingDefaults2 = createDeferred<ReaderDefaultSettingsBundle>();
     const sessionPre2 = createMockCoordinatorSession({
       openArchive: vi.fn(async () => ({
         pageCount: 6,
@@ -6944,7 +7048,7 @@ describe("ReaderPage", () => {
       undefined,
       undefined,
       createMockReaderSettingsRepo({
-        getDefaultSettings: vi.fn(() => pendingDefaults2.promise),
+        getDefaultSettingsBundle: vi.fn(() => pendingDefaults2.promise),
       }),
     );
     await waitFor(() => {
@@ -6962,18 +7066,20 @@ describe("ReaderPage", () => {
     const cancelBeforeResolve2 =
       sessionPre2.api.cancelEpochBelow.mock.calls.length;
     await act(async () => {
-      pendingDefaults2.resolve({
-        readingDirection: "ltr",
-        spreadMode: "spread",
-        splitSpreadPages: true,
-        autoCrop: true,
-        shader: {
-          sharpness: 0.1,
-          whitePoint: 0.95,
-          blackPoint: 0.02,
-          gamma: 1.1,
-        },
-      });
+      pendingDefaults2.resolve(
+        createSettingsBundle({
+          readingDirection: "ltr",
+          spreadMode: "spread",
+          splitSpreadPages: true,
+          autoCrop: true,
+          shader: {
+            sharpness: 0.1,
+            whitePoint: 0.95,
+            blackPoint: 0.02,
+            gamma: 1.1,
+          },
+        }),
+      );
       await flushMicrotasks();
     });
     expect(getLatestShaderSheetProps()).toMatchObject({
@@ -6994,11 +7100,12 @@ describe("ReaderPage", () => {
     );
     unmountPre2();
 
-    // 5b. getDefaultSettings() 解決前に手動保存（または解除）を実行 -> 遅延解決してもセッション設定・settingsSource・hasSeriesPreset が上書きされず不要な resync も走らない
-    // 5b-1: ローカル全体既定保存後に初期 getDefaultSettings() が遅延解決
+    // 5b. getDefaultSettingsBundle() 解決前に手動保存（または解除）を実行 -> 遅延解決してもセッション設定・settingsSource・hasSeriesPreset が上書きされず不要な resync も走らない
+    // 5b-1: ローカル全体既定保存後に初期 getDefaultSettingsBundle() が遅延解決
     window.history.replaceState(null, "", "/read/local");
     setWindowSize(375, 667);
-    const pendingDefaultsSaveLocal = createDeferred<ReaderSettings>();
+    const pendingDefaultsSaveLocal =
+      createDeferred<ReaderDefaultSettingsBundle>();
     const sessionSaveLocal = createMockCoordinatorSession({
       openArchive: vi.fn(async () => ({
         pageCount: 6,
@@ -7013,7 +7120,7 @@ describe("ReaderPage", () => {
       undefined,
       undefined,
       createMockReaderSettingsRepo({
-        getDefaultSettings: vi.fn(() => pendingDefaultsSaveLocal.promise),
+        getDefaultSettingsBundle: vi.fn(() => pendingDefaultsSaveLocal.promise),
         saveDefaultSettings: vi.fn(async (s) => s),
       }),
     );
@@ -7033,18 +7140,20 @@ describe("ReaderPage", () => {
     const cancelBeforeResolveSaveLocal =
       sessionSaveLocal.api.cancelEpochBelow.mock.calls.length;
     await act(async () => {
-      pendingDefaultsSaveLocal.resolve({
-        readingDirection: "ltr",
-        spreadMode: "spread",
-        splitSpreadPages: true,
-        autoCrop: true,
-        shader: {
-          sharpness: 0.1,
-          whitePoint: 0.95,
-          blackPoint: 0.02,
-          gamma: 1.1,
-        },
-      });
+      pendingDefaultsSaveLocal.resolve(
+        createSettingsBundle({
+          readingDirection: "ltr",
+          spreadMode: "spread",
+          splitSpreadPages: true,
+          autoCrop: true,
+          shader: {
+            sharpness: 0.1,
+            whitePoint: 0.95,
+            blackPoint: 0.02,
+            gamma: 1.1,
+          },
+        }),
+      );
       await flushMicrotasks();
     });
     expect(getLatestShaderSheetProps()).toMatchObject({
@@ -7066,9 +7175,10 @@ describe("ReaderPage", () => {
     );
     unmountSaveLocal();
 
-    // 5b-2: Drive巻で作品別保存後に初期 getDefaultSettings() が遅延解決
+    // 5b-2: Drive巻で作品別保存後に初期 getDefaultSettingsBundle() が遅延解決
     setWindowSize(1280, 800);
-    const pendingDefaultsDriveSave = createDeferred<ReaderSettings>();
+    const pendingDefaultsDriveSave =
+      createDeferred<ReaderDefaultSettingsBundle>();
     const sessionDriveSave = createMockCoordinatorSession({
       openArchive: vi.fn(async () => ({
         pageCount: 6,
@@ -7080,7 +7190,7 @@ describe("ReaderPage", () => {
       seriesPresetJson: null,
       mockSession: sessionDriveSave,
       readerSettingsRepo: createMockReaderSettingsRepo({
-        getDefaultSettings: vi.fn(() => pendingDefaultsDriveSave.promise),
+        getDefaultSettingsBundle: vi.fn(() => pendingDefaultsDriveSave.promise),
       }),
     });
     await waitFor(() => {
@@ -7102,13 +7212,15 @@ describe("ReaderPage", () => {
     const cancelBeforeDriveSaveResolve =
       sessionDriveSave.api.cancelEpochBelow.mock.calls.length;
     await act(async () => {
-      pendingDefaultsDriveSave.resolve({
-        readingDirection: "ltr",
-        spreadMode: "single",
-        splitSpreadPages: true,
-        autoCrop: true,
-        shader: DEFAULT_SHADER_CORRECTION_PARAMS,
-      });
+      pendingDefaultsDriveSave.resolve(
+        createSettingsBundle({
+          readingDirection: "ltr",
+          spreadMode: "single",
+          splitSpreadPages: true,
+          autoCrop: true,
+          shader: DEFAULT_SHADER_CORRECTION_PARAMS,
+        }),
+      );
       await flushMicrotasks();
     });
     expect(getLatestShaderSheetProps()).toMatchObject({
@@ -7130,8 +7242,9 @@ describe("ReaderPage", () => {
     );
     driveSaveCtx.unmount();
 
-    // 5b-3: Drive巻（作品プリセットあり）で初期 getDefaultSettings() 解決前に作品別設定を解除 -> 遅延解決で古いプリセットに戻らない
-    const pendingDefaultsDriveClear = createDeferred<ReaderSettings>();
+    // 5b-3: Drive巻（作品プリセットあり）で初期 getDefaultSettingsBundle() 解決前に作品別設定を解除 -> 遅延解決で古いプリセットに戻らない
+    const pendingDefaultsDriveClear =
+      createDeferred<ReaderDefaultSettingsBundle>();
     const clearedFallbackDefaults: ReaderSettings = {
       readingDirection: "rtl",
       spreadMode: "auto",
@@ -7150,9 +7263,11 @@ describe("ReaderPage", () => {
       seriesPresetJson: serializeReaderSettingsV2(seriesPreset),
       mockSession: sessionDriveClear,
       readerSettingsRepo: createMockReaderSettingsRepo({
+        getDefaultSettingsBundle: vi.fn(
+          () => pendingDefaultsDriveClear.promise,
+        ),
         getDefaultSettings: vi
           .fn()
-          .mockImplementationOnce(() => pendingDefaultsDriveClear.promise)
           .mockResolvedValueOnce(clearedFallbackDefaults),
       }),
     });
@@ -7173,7 +7288,7 @@ describe("ReaderPage", () => {
     const cancelBeforeDriveClearResolve =
       sessionDriveClear.api.cancelEpochBelow.mock.calls.length;
     await act(async () => {
-      pendingDefaultsDriveClear.resolve(defaultSettings);
+      pendingDefaultsDriveClear.resolve(createSettingsBundle(defaultSettings));
       await flushMicrotasks();
     });
     expect(getLatestShaderSheetProps()).toMatchObject({
@@ -7216,7 +7331,9 @@ describe("ReaderPage", () => {
     const drivePreSaveCtx = createDriveFixture({
       seriesGetById: vi.fn(() => pendingSeriesForManualSave.promise),
       readerSettingsRepo: createMockReaderSettingsRepo({
-        getDefaultSettings: vi.fn(async () => defaultSettings),
+        getDefaultSettingsBundle: vi.fn(async () =>
+          createSettingsBundle(defaultSettings),
+        ),
         saveDefaultSettings: vi.fn(async (s) => s),
       }),
     });
@@ -7244,10 +7361,10 @@ describe("ReaderPage", () => {
     });
     drivePreSaveCtx.unmount();
 
-    // 6. tempSpreadActive 中に getDefaultSettings が spreadMode: "spread" で解決 -> tempSpreadActive=false 正規化＆resync
+    // 6. tempSpreadActive 中に getDefaultSettingsBundle が spreadMode: "spread" で解決 -> tempSpreadActive=false 正規化＆resync
     window.history.replaceState(null, "", "/read/local");
     setWindowSize(375, 667);
-    const pendingDefaults3 = createDeferred<ReaderSettings>();
+    const pendingDefaults3 = createDeferred<ReaderDefaultSettingsBundle>();
     const sessionPre3 = createMockCoordinatorSession({
       openArchive: vi.fn(async () => ({
         pageCount: 4,
@@ -7262,7 +7379,7 @@ describe("ReaderPage", () => {
       undefined,
       undefined,
       createMockReaderSettingsRepo({
-        getDefaultSettings: vi.fn(() => pendingDefaults3.promise),
+        getDefaultSettingsBundle: vi.fn(() => pendingDefaults3.promise),
       }),
     );
     await waitFor(() => {
@@ -7278,10 +7395,12 @@ describe("ReaderPage", () => {
     });
     expect(getLatestHudProps().isTempSpreadActive).toBe(true);
     await act(async () => {
-      pendingDefaults3.resolve({
-        ...DEFAULT_READER_SETTINGS,
-        spreadMode: "spread",
-      });
+      pendingDefaults3.resolve(
+        createSettingsBundle({
+          ...DEFAULT_READER_SETTINGS,
+          spreadMode: "spread",
+        }),
+      );
       await flushMicrotasks();
     });
     expect(getLatestHudProps().effectiveSpreadMode).toBe("spread");
@@ -7380,7 +7499,7 @@ describe("ReaderPage", () => {
 
     const mountParallelDrive = (options: {
       readonly seriesGetById: ReturnType<typeof vi.fn>;
-      readonly getDefaultSettings: ReturnType<typeof vi.fn>;
+      readonly getDefaultSettingsBundle: ReturnType<typeof vi.fn>;
       readonly mockSession?: ReturnType<typeof createMockCoordinatorSession>;
     }) => {
       const session = options.mockSession ?? createMockCoordinatorSession();
@@ -7389,7 +7508,7 @@ describe("ReaderPage", () => {
         zipIndexCacheRepo: createMockZipIndexCacheRepo(),
         readingProgressRepo: createMockReadingProgressRepo(),
         readerSettingsRepo: createMockReaderSettingsRepo({
-          getDefaultSettings: options.getDefaultSettings,
+          getDefaultSettingsBundle: options.getDefaultSettingsBundle,
         }),
         volumesRepo: { getById: vi.fn().mockResolvedValue(sampleVolume) },
         seriesRepo: {
@@ -7403,6 +7522,8 @@ describe("ReaderPage", () => {
           getCachedSession: vi.fn().mockReturnValue(authSession),
           getSession: vi.fn().mockResolvedValue(authSession),
         },
+        appBridge: new MockAppBridge(),
+        volumeKeyBridge: new MockVolumeKeyBridge(),
       } as unknown as ServiceContextValue;
       const router: RouterContextValue = {
         currentPath: "/read/volume/vol-parallel-1",
@@ -7435,10 +7556,10 @@ describe("ReaderPage", () => {
       return { ...rendered, session };
     };
 
-    // 1. seriesRepo.getById 解決前から getDefaultSettings() が並行起動され、有効な作品別プリセットが未解決段階から即時適用・重複resyncなし
+    // 1. seriesRepo.getById 解決前から getDefaultSettingsBundle() が並行起動され、有効な作品別プリセットが未解決段階から即時適用・重複resyncなし
     const pendingSeries1 = createDeferred<SeriesRecord | null>();
-    const pendingDefaults1 = createDeferred<ReaderSettings>();
-    const getDefaultSettings1 = vi.fn(() => pendingDefaults1.promise);
+    const pendingDefaults1 = createDeferred<ReaderDefaultSettingsBundle>();
+    const getDefaultSettingsBundle1 = vi.fn(() => pendingDefaults1.promise);
     const seriesGetById1 = vi.fn(() => pendingSeries1.promise);
     const session1 = createMockCoordinatorSession({
       openArchive: vi.fn(async () => ({
@@ -7449,15 +7570,15 @@ describe("ReaderPage", () => {
     });
     const ctx1 = mountParallelDrive({
       seriesGetById: seriesGetById1,
-      getDefaultSettings: getDefaultSettings1,
+      getDefaultSettingsBundle: getDefaultSettingsBundle1,
       mockSession: session1,
     });
 
     await waitFor(() => {
       expect(seriesGetById1).toHaveBeenCalledTimes(1);
     });
-    // seriesRepo.getById がまだ未解決の時点で getDefaultSettings() が既に起動していること
-    expect(getDefaultSettings1).toHaveBeenCalledTimes(1);
+    // seriesRepo.getById がまだ未解決の時点で getDefaultSettingsBundle() が既に起動していること
+    expect(getDefaultSettingsBundle1).toHaveBeenCalledTimes(1);
 
     await act(async () => {
       pendingSeries1.resolve({
@@ -7470,7 +7591,7 @@ describe("ReaderPage", () => {
       expect(getLatestCanvasProps().slots).toHaveLength(1);
     });
 
-    // getDefaultSettings() 未解決のまま、作品別プリセット設定が初回描画から即時適用されていること
+    // getDefaultSettingsBundle() 未解決のまま、作品別プリセット設定が初回描画から即時適用されていること
     expect(getLatestShaderSheetProps()).toMatchObject({
       readingDirection: "ltr",
       spreadMode: "single",
@@ -7491,7 +7612,7 @@ describe("ReaderPage", () => {
     const cancelBeforeLateDefault =
       session1.api.cancelEpochBelow.mock.calls.length;
     await act(async () => {
-      pendingDefaults1.resolve(otherDefaults);
+      pendingDefaults1.resolve(createSettingsBundle(otherDefaults));
       await flushMicrotasks();
     });
     expect(getLatestShaderSheetProps()).toMatchObject({
@@ -7508,8 +7629,8 @@ describe("ReaderPage", () => {
     );
     ctx1.unmount();
 
-    // 2. 作品プリセット未設定のDrive巻では getDefaultSettings() 未解決でもオープンがブロックされず、解決後に全体既定を適用＋resyncすること
-    const pendingDefaults2 = createDeferred<ReaderSettings>();
+    // 2. 作品プリセット未設定のDrive巻では getDefaultSettingsBundle() 未解決でもオープンがブロックされず、解決後に全体既定を適用＋resyncすること
+    const pendingDefaults2 = createDeferred<ReaderDefaultSettingsBundle>();
     const session2 = createMockCoordinatorSession({
       openArchive: vi.fn(async () => ({
         pageCount: 6,
@@ -7519,7 +7640,7 @@ describe("ReaderPage", () => {
     });
     const ctx2 = mountParallelDrive({
       seriesGetById: vi.fn().mockResolvedValue(baseSeries),
-      getDefaultSettings: vi.fn(() => pendingDefaults2.promise),
+      getDefaultSettingsBundle: vi.fn(() => pendingDefaults2.promise),
       mockSession: session2,
     });
     await waitFor(() => {
@@ -7534,11 +7655,13 @@ describe("ReaderPage", () => {
     const cancelBeforeDefaults2 =
       session2.api.cancelEpochBelow.mock.calls.length;
     await act(async () => {
-      pendingDefaults2.resolve({
-        ...otherDefaults,
-        spreadMode: "single",
-        readingDirection: "ltr",
-      });
+      pendingDefaults2.resolve(
+        createSettingsBundle({
+          ...otherDefaults,
+          spreadMode: "single",
+          readingDirection: "ltr",
+        }),
+      );
       await flushMicrotasks();
     });
     expect(getLatestShaderSheetProps()).toMatchObject({
@@ -7552,13 +7675,14 @@ describe("ReaderPage", () => {
     );
     ctx2.unmount();
 
-    // 3. 事前検証中の早期手動操作保護（autoCrop）＋ 事前検証中/ランタイム開始後の getDefaultSettings() reject ガード分岐
+    // 3. 事前検証中の早期手動操作保護（autoCrop）＋ 事前検証中/ランタイム開始後の getDefaultSettingsBundle() reject ガード分岐
     diagnosticLogger.clear();
     const pendingSeries3 = createDeferred<SeriesRecord | null>();
-    const pendingDefaultsFailActive = createDeferred<ReaderSettings>();
+    const pendingDefaultsFailActive =
+      createDeferred<ReaderDefaultSettingsBundle>();
     const ctx3 = mountParallelDrive({
       seriesGetById: vi.fn(() => pendingSeries3.promise),
-      getDefaultSettings: vi.fn(() => pendingDefaultsFailActive.promise),
+      getDefaultSettingsBundle: vi.fn(() => pendingDefaultsFailActive.promise),
     });
     await waitFor(() => {
       expect(getLatestShaderSheetProps().isOpen).toBe(false);
@@ -7567,7 +7691,7 @@ describe("ReaderPage", () => {
     act(() => {
       getLatestShaderSheetProps().onToggleAutoCrop?.();
     });
-    // 事前検証稼働中に getDefaultSettings() が失敗 -> warn 記録し続行
+    // 事前検証稼働中に getDefaultSettingsBundle() が失敗 -> warn 記録し続行
     await act(async () => {
       pendingDefaultsFailActive.reject(new Error("prevalidation fail"));
       await flushMicrotasks();
@@ -7605,10 +7729,11 @@ describe("ReaderPage", () => {
     // 事前検証中にアンマウント後の reject -> warn 記録なし
     diagnosticLogger.clear();
     const pendingSeries4 = createDeferred<SeriesRecord | null>();
-    const pendingDefaultsFailUnmount = createDeferred<ReaderSettings>();
+    const pendingDefaultsFailUnmount =
+      createDeferred<ReaderDefaultSettingsBundle>();
     const ctx4 = mountParallelDrive({
       seriesGetById: vi.fn(() => pendingSeries4.promise),
-      getDefaultSettings: vi.fn(() => pendingDefaultsFailUnmount.promise),
+      getDefaultSettingsBundle: vi.fn(() => pendingDefaultsFailUnmount.promise),
     });
     await waitFor(() => {
       expect(ctx4.container).toBeTruthy();
@@ -7625,10 +7750,13 @@ describe("ReaderPage", () => {
 
     // ランタイム起動後 TR-08 終了後の reject -> warn 記録なし
     diagnosticLogger.clear();
-    const pendingDefaultsFailAfterClose = createDeferred<ReaderSettings>();
+    const pendingDefaultsFailAfterClose =
+      createDeferred<ReaderDefaultSettingsBundle>();
     const ctx5 = mountParallelDrive({
       seriesGetById: vi.fn().mockResolvedValue(baseSeries),
-      getDefaultSettings: vi.fn(() => pendingDefaultsFailAfterClose.promise),
+      getDefaultSettingsBundle: vi.fn(
+        () => pendingDefaultsFailAfterClose.promise,
+      ),
     });
     await waitFor(() => {
       expect(getLatestCanvasProps().slots).toHaveLength(1);
@@ -7678,10 +7806,12 @@ describe("ReaderPage", () => {
       }),
     });
     const settingsRepo = createMockReaderSettingsRepo({
-      getDefaultSettings: vi.fn(async () => ({
-        ...DEFAULT_READER_SETTINGS,
-        splitSpreadPages: true,
-      })),
+      getDefaultSettingsBundle: vi.fn(async () =>
+        createSettingsBundle({
+          ...DEFAULT_READER_SETTINGS,
+          splitSpreadPages: true,
+        }),
+      ),
     });
     const mockSession = createMockCoordinatorSession({
       openArchive: vi.fn(async () => ({
@@ -7994,10 +8124,12 @@ describe("ReaderPage", () => {
       ),
     });
     const settingsRepo = createMockReaderSettingsRepo({
-      getDefaultSettings: vi.fn(async () => ({
-        ...DEFAULT_READER_SETTINGS,
-        splitSpreadPages: true,
-      })),
+      getDefaultSettingsBundle: vi.fn(async () =>
+        createSettingsBundle({
+          ...DEFAULT_READER_SETTINGS,
+          splitSpreadPages: true,
+        }),
+      ),
     });
 
     const { unmount } = renderWithSession(
@@ -8463,6 +8595,8 @@ describe("ReaderPage", () => {
           getCachedSession: vi.fn().mockReturnValue(authSession),
           getSession: vi.fn().mockResolvedValue(authSession),
         },
+        appBridge: new MockAppBridge(),
+        volumeKeyBridge: new MockVolumeKeyBridge(),
       } as unknown as ServiceContextValue;
       const setBackBlocked = vi.fn();
       const exitReader = vi.fn();
@@ -8532,10 +8666,10 @@ describe("ReaderPage", () => {
       },
     };
     const settingsRepo1 = createMockReaderSettingsRepo({
-      getDefaultSettings: vi
-        .fn()
-        .mockResolvedValueOnce(DEFAULT_READER_SETTINGS)
-        .mockResolvedValueOnce(defaultAfterClear),
+      getDefaultSettingsBundle: vi.fn(async () =>
+        createSettingsBundle(DEFAULT_READER_SETTINGS),
+      ),
+      getDefaultSettings: vi.fn().mockResolvedValueOnce(defaultAfterClear),
       saveDefaultSettings: vi.fn(async (s) => s),
     });
     const ctx1 = mountDriveReader({
@@ -8697,9 +8831,11 @@ describe("ReaderPage", () => {
       .mockRejectedValueOnce(new Error("clear preset fail")) // clear -> throw
       .mockResolvedValueOnce({ ...sampleSeries, readerPresetJson: null }); // clear -> ok (then getDefaultSettings fails)
     const settingsRepo2 = createMockReaderSettingsRepo({
+      getDefaultSettingsBundle: vi.fn(async () =>
+        createSettingsBundle(DEFAULT_READER_SETTINGS),
+      ),
       getDefaultSettings: vi
         .fn()
-        .mockResolvedValueOnce(DEFAULT_READER_SETTINGS)
         .mockRejectedValueOnce(new Error("default after clear fail")),
       saveDefaultSettings: vi.fn(async (s) => s),
     });
@@ -8833,10 +8969,10 @@ describe("ReaderPage", () => {
       seriesPresetJson: serializeReaderSettingsV2(DEFAULT_READER_SETTINGS),
       setReaderPreset: vi.fn().mockResolvedValue(sampleSeries),
       readerSettingsRepo: createMockReaderSettingsRepo({
-        getDefaultSettings: vi
-          .fn()
-          .mockResolvedValueOnce(DEFAULT_READER_SETTINGS)
-          .mockImplementationOnce(() => pendingClearDefaultUnmount.promise),
+        getDefaultSettingsBundle: vi.fn(async () =>
+          createSettingsBundle(DEFAULT_READER_SETTINGS),
+        ),
+        getDefaultSettings: vi.fn(() => pendingClearDefaultUnmount.promise),
       }),
     });
     await waitFor(() => {
@@ -10147,5 +10283,1407 @@ describe("ReaderPage", () => {
     expect(getLatestHudProps().isTempSpreadActive).toBe(false);
     unmountZero();
     vi.useRealTimers();
+  });
+
+  it("設定バンドル並行水和と手動操作保護・作品設定解除時の操作設定分離維持が仕様通り動作すること (AC-RD-30, AC-RD-31)", async () => {
+    setWindowSize(375, 667);
+    const customGridA: TapZoneGrid = [
+      "none",
+      "toggle-temp-spread",
+      "prev",
+      "next",
+      "toggle-hud",
+      "prev",
+      "next",
+      "none",
+      "prev",
+    ];
+    const resolvedBundleA: ReaderDefaultSettingsBundle = {
+      settings: {
+        ...DEFAULT_READER_SETTINGS,
+        readingDirection: "ltr",
+      },
+      input: {
+        tapPreset: "custom",
+        customTapGrid: customGridA,
+        volumeKeyPagingMode: "inverted",
+      },
+    };
+
+    // 1. ローカルセッションでバンドル水和・showTempSpreadHint（single=true / spread=false）
+    const sessionLocal = createMockCoordinatorSession();
+    const { unmount: unmountLocal } = renderWithSession(
+      {},
+      () => sessionLocal.handle,
+      new File(["bundle-local"], "bundle-local.cbz"),
+      undefined,
+      undefined,
+      createMockReaderSettingsRepo({
+        getDefaultSettingsBundle: vi.fn(async () => resolvedBundleA),
+      }),
+    );
+    await waitFor(() => {
+      expect(getLatestShaderSheetProps().inputSettings).toEqual(
+        resolvedBundleA.input,
+      );
+    });
+    expect(getLatestShaderSheetProps().showTempSpreadHint).toBe(true);
+    act(() => {
+      getLatestShaderSheetProps().onChangeSpreadMode?.("spread");
+    });
+    expect(getLatestShaderSheetProps().showTempSpreadHint).toBe(false);
+    unmountLocal();
+
+    // 2. Drive巻で作品プリセットありでも端末共通 inputSettings は並行水和され、作品設定解除後も保持される
+    const seriesPreset: ReaderSettings = {
+      ...DEFAULT_READER_SETTINGS,
+      readingDirection: "ltr",
+      spreadMode: "single",
+    };
+    const driveInput: ReaderInputSettings = {
+      tapPreset: "right-handed",
+      customTapGrid: customGridA,
+      volumeKeyPagingMode: "standard",
+    };
+    const activeRoot: DriveSyncRootRecord = {
+      folderId: "root-bundle",
+      folderName: "書庫",
+      displayName: "書庫",
+      iconPreset: "manga",
+      themePreset: "amber",
+      isSecret: 0,
+      enabled: 1,
+      metadataFetchEnabled: 1,
+      addedAt: 1,
+      updatedAt: 1,
+      deletedAt: null,
+    };
+    const authSession: GoogleAuthSession = {
+      accessToken: "bundle-token",
+      email: "user@example.com",
+      expiresAt: Date.now() + 60_000,
+    };
+    const driveVolume: VolumeRecord = {
+      id: "vol-bundle-1",
+      seriesId: "series-bundle-1",
+      volumeNumber: 1,
+      volumeLabel: "第1巻",
+      rawFileName: "bundle-vol01.cbz",
+      driveFileId: "drive-bundle-1",
+      parentFolderId: "root-bundle",
+      rootFolderId: "root-bundle",
+      fileSize: 1024,
+      md5Checksum: "md5-bundle",
+      driveModifiedTime: 100,
+      coverBlob: null,
+      coverStatus: "pending",
+      coverCropMode: "auto",
+      coverPageIndex: 0,
+      coverUpdatedAt: null,
+      addedAt: 1,
+      updatedAt: 1,
+      isTrashed: 0,
+    };
+    const driveSeries: SeriesRecord = {
+      id: "series-bundle-1",
+      title: "バンドル検証作品",
+      titleReading: "ばんどるけんしょうさくひん",
+      authors: [],
+      publisher: "",
+      label: "",
+      tags: [],
+      synopsis: "",
+      publicationStatus: "unknown",
+      knownTotalVolumes: null,
+      externalIds: {},
+      metadataStatus: "pending",
+      sourceTitleKeys: ["バンドル検証作品"],
+      metadataLocked: false,
+      representativeVolumeId: "vol-bundle-1",
+      readerPresetJson: serializeReaderSettingsV2(seriesPreset),
+      lastReadAt: null,
+      addedAt: 1,
+      updatedAt: 1,
+      deletedAt: null,
+    };
+    const driveSession = createMockCoordinatorSession();
+    const driveRepo = createMockReaderSettingsRepo({
+      getDefaultSettingsBundle: vi.fn(async () => ({
+        settings: DEFAULT_READER_SETTINGS,
+        input: driveInput,
+      })),
+      getDefaultSettings: vi.fn(async () => ({
+        ...DEFAULT_READER_SETTINGS,
+        autoCrop: true,
+      })),
+    });
+    const driveServices = {
+      createCoordinatorSession: vi.fn(() => driveSession.handle),
+      zipIndexCacheRepo: createMockZipIndexCacheRepo(),
+      readingProgressRepo: createMockReadingProgressRepo(),
+      readerSettingsRepo: driveRepo,
+      volumesRepo: { getById: vi.fn().mockResolvedValue(driveVolume) },
+      seriesRepo: {
+        getById: vi.fn().mockResolvedValue(driveSeries),
+        updateLastReadAt: vi.fn().mockResolvedValue(driveSeries),
+        setReaderPreset: vi
+          .fn()
+          .mockResolvedValue({ ...driveSeries, readerPresetJson: null }),
+      },
+      driveSyncRootsRepo: {
+        listActive: vi.fn().mockResolvedValue([activeRoot]),
+      },
+      googleAuthBridge: {
+        getCachedSession: vi.fn().mockReturnValue(authSession),
+        getSession: vi.fn().mockResolvedValue(authSession),
+      },
+      appBridge: new MockAppBridge(),
+      volumeKeyBridge: new MockVolumeKeyBridge(),
+    } as unknown as ServiceContextValue;
+    const driveRouter: RouterContextValue = {
+      currentPath: "/read/volume/vol-bundle-1",
+      route: {
+        name: "reader-volume",
+        path: "/read/volume/vol-bundle-1",
+        volumeId: "vol-bundle-1",
+      },
+      readerOriginState: {
+        readerOrigin: "series-detail",
+        seriesId: "series-bundle-1",
+        canGoBackFrom: "/series/series-bundle-1",
+      },
+      navigate: vi.fn(),
+      replace: vi.fn(),
+      back: vi.fn(),
+      exitReader: vi.fn(),
+      isBackBlocked: false,
+      setBackBlocked: vi.fn(),
+    };
+    window.history.replaceState(null, "", "/read/volume/vol-bundle-1");
+    useLocalReaderSessionStore.getState().clearSession();
+    const { unmount: unmountDrive } = render(
+      <ServiceContext.Provider value={driveServices}>
+        <RouterContext.Provider value={driveRouter}>
+          <ReaderPage />
+        </RouterContext.Provider>
+      </ServiceContext.Provider>,
+    );
+    await waitFor(() => {
+      expect(getLatestShaderSheetProps()).toMatchObject({
+        hasSeriesPreset: true,
+        settingsSource: "series",
+        inputSettings: driveInput,
+      });
+    });
+    await act(async () => {
+      await getLatestShaderSheetProps().onClearSeriesPreset?.();
+    });
+    expect(getLatestShaderSheetProps()).toMatchObject({
+      hasSeriesPreset: false,
+      settingsSource: "default",
+      autoCrop: true,
+      inputSettings: driveInput,
+    });
+    unmountDrive();
+
+    // 3. 手動変更先行保護（Case A: tapPreset 先行変更 / Case B: volumeKeyPagingMode 先行変更）
+    window.history.replaceState(null, "", "/read/local");
+    const deferredA = createDeferred<ReaderDefaultSettingsBundle>();
+    const sessionA = createMockCoordinatorSession();
+    const repoA = createMockReaderSettingsRepo({
+      getDefaultSettingsBundle: vi.fn(() => deferredA.promise),
+    });
+    const { unmount: unmountA } = renderWithSession(
+      {},
+      () => sessionA.handle,
+      new File(["manual-a"], "manual-a.cbz"),
+      undefined,
+      undefined,
+      repoA,
+    );
+    await waitFor(() => {
+      expect(getLatestCanvasProps().slots).toHaveLength(1);
+    });
+    await act(async () => {
+      getLatestShaderSheetProps().onSelectTapPreset?.("left-handed");
+      await flushMicrotasks();
+    });
+    expect(repoA.saveInputSettings).not.toHaveBeenCalled();
+    expect(getLatestShaderSheetProps().inputSettings?.tapPreset).toBe(
+      "left-handed",
+    );
+    await act(async () => {
+      deferredA.resolve(resolvedBundleA);
+      await flushMicrotasks();
+    });
+    expect(repoA.saveInputSettings).toHaveBeenCalledTimes(1);
+    expect(repoA.saveInputSettings).toHaveBeenCalledWith({
+      tapPreset: "left-handed",
+      customTapGrid: customGridA,
+      volumeKeyPagingMode: "inverted",
+    });
+    expect(getLatestShaderSheetProps()).toMatchObject({
+      inputSaveStatus: "saved",
+      inputSaveStatusMessage: "操作設定を保存しました",
+      inputSettings: {
+        tapPreset: "left-handed",
+        customTapGrid: customGridA,
+        volumeKeyPagingMode: "inverted",
+      },
+    });
+    unmountA();
+
+    const deferredB = createDeferred<ReaderDefaultSettingsBundle>();
+    const sessionB = createMockCoordinatorSession();
+    const repoB = createMockReaderSettingsRepo({
+      getDefaultSettingsBundle: vi.fn(() => deferredB.promise),
+    });
+    const { unmount: unmountB } = renderWithSession(
+      {},
+      () => sessionB.handle,
+      new File(["manual-b"], "manual-b.cbz"),
+      undefined,
+      undefined,
+      repoB,
+    );
+    await waitFor(() => {
+      expect(getLatestCanvasProps().slots).toHaveLength(1);
+    });
+    await act(async () => {
+      getLatestShaderSheetProps().onSelectVolumeKeyPagingMode?.("standard");
+      await flushMicrotasks();
+    });
+    expect(repoB.saveInputSettings).not.toHaveBeenCalled();
+    expect(getLatestShaderSheetProps().inputSettings?.volumeKeyPagingMode).toBe(
+      "standard",
+    );
+    await act(async () => {
+      deferredB.resolve(resolvedBundleA);
+      await flushMicrotasks();
+    });
+    expect(repoB.saveInputSettings).toHaveBeenCalledTimes(1);
+    expect(repoB.saveInputSettings).toHaveBeenCalledWith({
+      tapPreset: "custom",
+      customTapGrid: customGridA,
+      volumeKeyPagingMode: "standard",
+    });
+    expect(getLatestShaderSheetProps()).toMatchObject({
+      inputSaveStatus: "saved",
+      inputSaveStatusMessage: "操作設定を保存しました",
+      inputSettings: {
+        tapPreset: "custom",
+        customTapGrid: customGridA,
+        volumeKeyPagingMode: "standard",
+      },
+    });
+    unmountB();
+  });
+
+  it("ReaderShaderSheetでのタッププリセット・音量ボタン設定変更が即時部分保存され、順序逆転保護・ズーム維持・リセット分離・エラー処理が動作すること (AC-RD-30, AC-RD-31)", async () => {
+    setWindowSize(375, 667);
+    const saveDeferred1 = createDeferred<ReaderInputSettings>();
+    const saveDeferred2 = createDeferred<ReaderInputSettings>();
+    const saveDeferred3 = createDeferred<ReaderInputSettings>();
+    const saveDeferred4 = createDeferred<ReaderInputSettings>();
+    const saveDeferred5 = createDeferred<ReaderInputSettings>();
+    const saveDeferredUnmountResolve = createDeferred<ReaderInputSettings>();
+    const saveDeferredUnmountReject = createDeferred<ReaderInputSettings>();
+    const saveInputSettingsMock = vi
+      .fn()
+      .mockImplementationOnce(() => saveDeferred1.promise)
+      .mockImplementationOnce(() => saveDeferred2.promise)
+      .mockImplementationOnce(() => saveDeferred3.promise)
+      .mockImplementationOnce(() => saveDeferred4.promise)
+      .mockImplementationOnce(() => saveDeferred5.promise)
+      .mockRejectedValueOnce(new Error("input save failed"));
+
+    const saveDefaultSettingsMock = vi.fn(async (s) => s);
+    const saveDefaultSettingsBundleMock = vi.fn(async (b) => b);
+    const setReaderPresetMock = vi.fn();
+    const updateLastReadAtMock = vi.fn().mockResolvedValue(null);
+
+    const activeRoot: DriveSyncRootRecord = {
+      folderId: "root-sheet",
+      folderName: "書庫",
+      displayName: "書庫",
+      iconPreset: "manga",
+      themePreset: "amber",
+      isSecret: 0,
+      enabled: 1,
+      metadataFetchEnabled: 1,
+      addedAt: 1,
+      updatedAt: 1,
+      deletedAt: null,
+    };
+    const authSession: GoogleAuthSession = {
+      accessToken: "sheet-token",
+      email: "user@example.com",
+      expiresAt: Date.now() + 60_000,
+    };
+    const driveVolume: VolumeRecord = {
+      id: "vol-input-1",
+      seriesId: "series-input-1",
+      volumeNumber: 1,
+      volumeLabel: "第1巻",
+      rawFileName: "input-vol01.cbz",
+      driveFileId: "drive-input-1",
+      parentFolderId: "root-sheet",
+      rootFolderId: "root-sheet",
+      fileSize: 1024,
+      md5Checksum: "md5-input",
+      driveModifiedTime: 100,
+      coverBlob: null,
+      coverStatus: "pending",
+      coverCropMode: "auto",
+      coverPageIndex: 0,
+      coverUpdatedAt: null,
+      addedAt: 1,
+      updatedAt: 1,
+      isTrashed: 0,
+    };
+    const driveSeries: SeriesRecord = {
+      id: "series-input-1",
+      title: "操作設定分離テスト",
+      titleReading: "そうさせっていぶんりてすと",
+      authors: [],
+      publisher: "",
+      label: "",
+      tags: [],
+      synopsis: "",
+      publicationStatus: "unknown",
+      knownTotalVolumes: null,
+      externalIds: {},
+      metadataStatus: "pending",
+      sourceTitleKeys: ["操作設定分離テスト"],
+      metadataLocked: false,
+      representativeVolumeId: "vol-input-1",
+      readerPresetJson: serializeReaderSettingsV2({
+        ...DEFAULT_READER_SETTINGS,
+        readingDirection: "ltr",
+      }),
+      lastReadAt: null,
+      addedAt: 1,
+      updatedAt: 1,
+      deletedAt: null,
+    };
+    const driveSession = createMockCoordinatorSession();
+    const driveServices = {
+      createCoordinatorSession: vi.fn(() => driveSession.handle),
+      zipIndexCacheRepo: createMockZipIndexCacheRepo(),
+      readingProgressRepo: createMockReadingProgressRepo(),
+      readerSettingsRepo: createMockReaderSettingsRepo({
+        saveInputSettings: saveInputSettingsMock,
+        saveDefaultSettings: saveDefaultSettingsMock,
+        saveDefaultSettingsBundle: saveDefaultSettingsBundleMock,
+      }),
+      volumesRepo: { getById: vi.fn().mockResolvedValue(driveVolume) },
+      seriesRepo: {
+        getById: vi.fn().mockResolvedValue(driveSeries),
+        updateLastReadAt: updateLastReadAtMock,
+        setReaderPreset: setReaderPresetMock,
+      },
+      driveSyncRootsRepo: {
+        listActive: vi.fn().mockResolvedValue([activeRoot]),
+      },
+      googleAuthBridge: {
+        getCachedSession: vi.fn().mockReturnValue(authSession),
+        getSession: vi.fn().mockResolvedValue(authSession),
+      },
+      appBridge: new MockAppBridge(),
+      volumeKeyBridge: new MockVolumeKeyBridge(),
+    } as unknown as ServiceContextValue;
+    const driveRouter: RouterContextValue = {
+      currentPath: "/read/volume/vol-input-1",
+      route: {
+        name: "reader-volume",
+        path: "/read/volume/vol-input-1",
+        volumeId: "vol-input-1",
+      },
+      readerOriginState: {
+        readerOrigin: "series-detail",
+        seriesId: "series-input-1",
+        canGoBackFrom: "/series/series-input-1",
+      },
+      navigate: vi.fn(),
+      replace: vi.fn(),
+      back: vi.fn(),
+      exitReader: vi.fn(),
+      isBackBlocked: false,
+      setBackBlocked: vi.fn(),
+    };
+    window.history.replaceState(null, "", "/read/volume/vol-input-1");
+    useLocalReaderSessionStore.getState().clearSession();
+    const { unmount } = render(
+      <ServiceContext.Provider value={driveServices}>
+        <RouterContext.Provider value={driveRouter}>
+          <ReaderPage />
+        </RouterContext.Provider>
+      </ServiceContext.Provider>,
+    );
+    await waitFor(() => {
+      expect(getLatestCanvasProps().slots).toHaveLength(1);
+    });
+    updateLastReadAtMock.mockClear();
+
+    // ズーム 2.0x に拡大した状態で操作設定を変更してもズームが維持される
+    const surface = screen.getByTestId("reader-interaction-surface");
+    mockSurfaceRect(surface, { left: 0, width: 375, top: 0, height: 667 });
+    enableGestureFakeTimers();
+    fireEvent.click(surface, { clientX: 187, clientY: 333 });
+    await advanceGestureTimers(60);
+    fireEvent.click(surface, { clientX: 187, clientY: 333 });
+    await advanceGestureTimers(300);
+    const zoomedValue = getLatestZoomPillProps().zoom;
+    expect(formatZoomLabel(zoomedValue)).toBe("2.0×");
+
+    act(() => {
+      getLatestHudProps().onOpenShaderSheet?.();
+    });
+
+    // 1. 正常保存＋作品別/5要素設定の非汚染
+    act(() => {
+      getLatestShaderSheetProps().onSelectTapPreset?.("right-handed");
+    });
+    expect(getLatestZoomPillProps().zoom).toBe(zoomedValue);
+    expect(getLatestShaderSheetProps().inputSettings?.tapPreset).toBe(
+      "right-handed",
+    );
+    expect(saveInputSettingsMock).toHaveBeenCalledWith({
+      ...DEFAULT_READER_INPUT_SETTINGS,
+      tapPreset: "right-handed",
+    });
+    await act(async () => {
+      saveDeferred1.resolve({
+        ...DEFAULT_READER_INPUT_SETTINGS,
+        tapPreset: "right-handed",
+      });
+      await flushMicrotasks();
+    });
+    expect(getLatestShaderSheetProps()).toMatchObject({
+      inputSaveStatus: "saved",
+      inputSaveStatusMessage: "操作設定を保存しました",
+      settingsSource: "series",
+      hasSeriesPreset: true,
+      readingDirection: "ltr",
+    });
+    expect(saveDefaultSettingsMock).not.toHaveBeenCalled();
+    expect(saveDefaultSettingsBundleMock).not.toHaveBeenCalled();
+    expect(setReaderPresetMock).not.toHaveBeenCalled();
+    expect(updateLastReadAtMock).not.toHaveBeenCalled();
+
+    // 2. シート再オープンで操作設定フィードバックが idle へクリアされる
+    act(() => {
+      getLatestShaderSheetProps().onClose();
+      getLatestHudProps().onOpenShaderSheet?.();
+    });
+    expect(getLatestShaderSheetProps()).toMatchObject({
+      inputSaveStatus: "idle",
+      inputSaveStatusMessage: null,
+    });
+
+    // 3. inputSaveSeqRef 順序逆転保護（後発 resolve 先着後の先発 resolve/reject 無視）
+    act(() => {
+      getLatestShaderSheetProps().onSelectTapPreset?.("left-handed");
+      getLatestShaderSheetProps().onSelectVolumeKeyPagingMode?.("inverted");
+    });
+    await act(async () => {
+      saveDeferred3.resolve({
+        tapPreset: "left-handed",
+        customTapGrid: DEFAULT_CUSTOM_TAP_GRID,
+        volumeKeyPagingMode: "inverted",
+      });
+      await flushMicrotasks();
+    });
+    await act(async () => {
+      saveDeferred2.resolve({
+        tapPreset: "standard",
+        customTapGrid: DEFAULT_CUSTOM_TAP_GRID,
+        volumeKeyPagingMode: "off",
+      });
+      await flushMicrotasks();
+    });
+    expect(getLatestShaderSheetProps().inputSettings).toEqual({
+      tapPreset: "left-handed",
+      customTapGrid: DEFAULT_CUSTOM_TAP_GRID,
+      volumeKeyPagingMode: "inverted",
+    });
+
+    diagnosticLogger.clear();
+    act(() => {
+      getLatestShaderSheetProps().onSelectTapPreset?.("custom");
+      getLatestShaderSheetProps().onSelectTapPreset?.("standard");
+    });
+    await act(async () => {
+      saveDeferred5.resolve({
+        tapPreset: "standard",
+        customTapGrid: DEFAULT_CUSTOM_TAP_GRID,
+        volumeKeyPagingMode: "inverted",
+      });
+      await flushMicrotasks();
+    });
+    await act(async () => {
+      saveDeferred4.reject(new Error("stale save reject"));
+      await flushMicrotasks();
+    });
+    expect(getLatestShaderSheetProps()).toMatchObject({
+      inputSaveStatus: "saved",
+      inputSaveStatusMessage: "操作設定を保存しました",
+      inputSettings: {
+        tapPreset: "standard",
+        customTapGrid: DEFAULT_CUSTOM_TAP_GRID,
+        volumeKeyPagingMode: "inverted",
+      },
+    });
+    expect(diagnosticLogger.getEntries()).toEqual([]);
+
+    // 4. 保存失敗時は warn ログ＋エラーメッセージ
+    await act(async () => {
+      getLatestShaderSheetProps().onSelectVolumeKeyPagingMode?.("standard");
+      await flushMicrotasks();
+    });
+    expect(getLatestShaderSheetProps()).toMatchObject({
+      inputSaveStatus: "error",
+      inputSaveStatusMessage: "操作設定の保存に失敗しました",
+    });
+    expect(diagnosticLogger.getEntries()).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          level: "warn",
+          scope: "reader",
+        }),
+      ]),
+    );
+
+    // 5. 「初期値リセット」は 5 要素設定のみ戻し、端末共通操作設定を維持する
+    act(() => {
+      getLatestShaderSheetProps().onReset();
+    });
+    expect(getLatestShaderSheetProps().readingDirection).toBe("rtl");
+    expect(getLatestShaderSheetProps().inputSettings).toEqual({
+      tapPreset: "standard",
+      customTapGrid: DEFAULT_CUSTOM_TAP_GRID,
+      volumeKeyPagingMode: "standard",
+    });
+    unmount();
+    vi.useRealTimers();
+
+    // 6. saveInputSettings 待機中のアンマウント（resolve / reject）安全ガード
+    window.history.replaceState(null, "", "/read/local");
+    const sessionU1 = createMockCoordinatorSession();
+    const { unmount: unmountU1 } = renderWithSession(
+      {},
+      () => sessionU1.handle,
+      new File(["u1"], "u1.cbz"),
+      undefined,
+      undefined,
+      createMockReaderSettingsRepo({
+        saveInputSettings: vi.fn(() => saveDeferredUnmountResolve.promise),
+      }),
+    );
+    await waitFor(() => {
+      expect(sessionU1.api.openArchive).toHaveBeenCalledTimes(1);
+    });
+    act(() => {
+      getLatestShaderSheetProps().onSelectTapPreset?.("right-handed");
+    });
+    unmountU1();
+    await act(async () => {
+      saveDeferredUnmountResolve.resolve(DEFAULT_READER_INPUT_SETTINGS);
+      await flushMicrotasks();
+    });
+
+    const sessionU2 = createMockCoordinatorSession();
+    const { unmount: unmountU2 } = renderWithSession(
+      {},
+      () => sessionU2.handle,
+      new File(["u2"], "u2.cbz"),
+      undefined,
+      undefined,
+      createMockReaderSettingsRepo({
+        saveInputSettings: vi.fn(() => saveDeferredUnmountReject.promise),
+      }),
+    );
+    await waitFor(() => {
+      expect(getLatestCanvasProps().slots).toHaveLength(1);
+    });
+    diagnosticLogger.clear();
+    act(() => {
+      getLatestShaderSheetProps().onSelectVolumeKeyPagingMode?.("inverted");
+    });
+    unmountU2();
+    await act(async () => {
+      saveDeferredUnmountReject.reject(new Error("late unmount save error"));
+      await flushMicrotasks();
+    });
+    expect(diagnosticLogger.getEntries()).toEqual([]);
+  });
+
+  it("非同期水和と操作設定即時部分保存の競合（customTapGrid・未操作側維持・待機中連打saveSeqスキップ・水和失敗フォールバック・待機中アンマウント・Drive事前検証中操作）が安全に処理されること (AC-RD-30, AC-RD-31)", async () => {
+    setWindowSize(375, 667);
+    const savedCustomGrid: TapZoneGrid = [
+      "next",
+      "toggle-temp-spread",
+      "prev",
+      "none",
+      "toggle-hud",
+      "prev",
+      "next",
+      "none",
+      "prev",
+    ];
+    const savedBundle: ReaderDefaultSettingsBundle = {
+      settings: DEFAULT_READER_SETTINGS,
+      input: {
+        tapPreset: "custom",
+        customTapGrid: savedCustomGrid,
+        volumeKeyPagingMode: "off",
+      },
+    };
+
+    // 1. 水和完了前に tapPreset -> volumeKeyPagingMode を連打: 先行 saveSeq はスキップされ、両操作と customTapGrid を維持して 1 回だけ保存される
+    window.history.replaceState(null, "", "/read/local");
+    const deferredSeq = createDeferred<ReaderDefaultSettingsBundle>();
+    const repoSeq = createMockReaderSettingsRepo({
+      getDefaultSettingsBundle: vi.fn(() => deferredSeq.promise),
+    });
+    const sessionSeq = createMockCoordinatorSession();
+    const { unmount: unmountSeq } = renderWithSession(
+      {},
+      () => sessionSeq.handle,
+      new File(["seq-race"], "seq-race.cbz"),
+      undefined,
+      undefined,
+      repoSeq,
+    );
+    await waitFor(() => {
+      expect(getLatestCanvasProps().slots).toHaveLength(1);
+    });
+    act(() => {
+      getLatestShaderSheetProps().onSelectTapPreset?.("right-handed");
+      getLatestShaderSheetProps().onSelectVolumeKeyPagingMode?.("inverted");
+    });
+    expect(repoSeq.saveInputSettings).not.toHaveBeenCalled();
+    expect(getLatestShaderSheetProps().inputSettings).toEqual({
+      tapPreset: "right-handed",
+      customTapGrid: DEFAULT_CUSTOM_TAP_GRID,
+      volumeKeyPagingMode: "inverted",
+    });
+
+    await act(async () => {
+      deferredSeq.resolve(savedBundle);
+      await flushMicrotasks();
+    });
+    expect(repoSeq.saveInputSettings).toHaveBeenCalledTimes(1);
+    expect(repoSeq.saveInputSettings).toHaveBeenCalledWith({
+      tapPreset: "right-handed",
+      customTapGrid: savedCustomGrid,
+      volumeKeyPagingMode: "inverted",
+    });
+    expect(getLatestShaderSheetProps()).toMatchObject({
+      inputSaveStatus: "saved",
+      inputSaveStatusMessage: "操作設定を保存しました",
+      inputSettings: {
+        tapPreset: "right-handed",
+        customTapGrid: savedCustomGrid,
+        volumeKeyPagingMode: "inverted",
+      },
+    });
+    unmountSeq();
+
+    // 2. 水和失敗時（getDefaultSettingsBundle reject）でも null 安全処理でフォールバック保存される
+    diagnosticLogger.clear();
+    window.history.replaceState(null, "", "/read/local");
+    const deferredFail = createDeferred<ReaderDefaultSettingsBundle>();
+    const repoFail = createMockReaderSettingsRepo({
+      getDefaultSettingsBundle: vi.fn(() => deferredFail.promise),
+    });
+    const sessionFail = createMockCoordinatorSession();
+    const { unmount: unmountFail } = renderWithSession(
+      {},
+      () => sessionFail.handle,
+      new File(["fail-hydrate"], "fail-hydrate.cbz"),
+      undefined,
+      undefined,
+      repoFail,
+    );
+    await waitFor(() => {
+      expect(getLatestCanvasProps().slots).toHaveLength(1);
+    });
+    act(() => {
+      getLatestShaderSheetProps().onSelectTapPreset?.("left-handed");
+    });
+    expect(repoFail.saveInputSettings).not.toHaveBeenCalled();
+
+    await act(async () => {
+      deferredFail.reject(new Error("hydration bundle error"));
+      await flushMicrotasks();
+    });
+    expect(diagnosticLogger.getEntries()).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          level: "warn",
+          scope: "reader",
+        }),
+      ]),
+    );
+    expect(repoFail.saveInputSettings).toHaveBeenCalledTimes(1);
+    expect(repoFail.saveInputSettings).toHaveBeenCalledWith({
+      tapPreset: "left-handed",
+      customTapGrid: DEFAULT_CUSTOM_TAP_GRID,
+      volumeKeyPagingMode: "off",
+    });
+    expect(getLatestShaderSheetProps()).toMatchObject({
+      inputSaveStatus: "saved",
+      inputSettings: {
+        tapPreset: "left-handed",
+        customTapGrid: DEFAULT_CUSTOM_TAP_GRID,
+        volumeKeyPagingMode: "off",
+      },
+    });
+    unmountFail();
+
+    // 3. 水和待機中にアンマウントされた場合は saveInputSettings を呼ばずに安全終了する
+    window.history.replaceState(null, "", "/read/local");
+    const deferredUnmount = createDeferred<ReaderDefaultSettingsBundle>();
+    const repoUnmount = createMockReaderSettingsRepo({
+      getDefaultSettingsBundle: vi.fn(() => deferredUnmount.promise),
+    });
+    const sessionUnmount = createMockCoordinatorSession();
+    const { unmount: unmountEarly } = renderWithSession(
+      {},
+      () => sessionUnmount.handle,
+      new File(["unmount-hydrate"], "unmount-hydrate.cbz"),
+      undefined,
+      undefined,
+      repoUnmount,
+    );
+    await waitFor(() => {
+      expect(getLatestCanvasProps().slots).toHaveLength(1);
+    });
+    act(() => {
+      getLatestShaderSheetProps().onSelectTapPreset?.("right-handed");
+    });
+    expect(repoUnmount.saveInputSettings).not.toHaveBeenCalled();
+    unmountEarly();
+    await act(async () => {
+      deferredUnmount.resolve(savedBundle);
+      await flushMicrotasks();
+    });
+    expect(repoUnmount.saveInputSettings).not.toHaveBeenCalled();
+
+    // 4. Drive プレバリデーション中の getDefaultSettingsBundle 待機中に tapPreset 変更しても customTapGrid と volumeKeyPagingMode を破壊しない
+    const activeRoot: DriveSyncRootRecord = {
+      folderId: "root-preval",
+      folderName: "書庫",
+      displayName: "書庫",
+      iconPreset: "manga",
+      themePreset: "amber",
+      isSecret: 0,
+      enabled: 1,
+      metadataFetchEnabled: 1,
+      addedAt: 1,
+      updatedAt: 1,
+      deletedAt: null,
+    };
+    const authSession: GoogleAuthSession = {
+      accessToken: "preval-token",
+      email: "user@example.com",
+      expiresAt: Date.now() + 60_000,
+    };
+    const driveVolume: VolumeRecord = {
+      id: "vol-preval-1",
+      seriesId: "series-preval-1",
+      volumeNumber: 1,
+      volumeLabel: "第1巻",
+      rawFileName: "preval-vol01.cbz",
+      driveFileId: "drive-preval-1",
+      parentFolderId: "root-preval",
+      rootFolderId: "root-preval",
+      fileSize: 1024,
+      md5Checksum: "md5-preval",
+      driveModifiedTime: 100,
+      coverBlob: null,
+      coverStatus: "pending",
+      coverCropMode: "auto",
+      coverPageIndex: 0,
+      coverUpdatedAt: null,
+      addedAt: 1,
+      updatedAt: 1,
+      isTrashed: 0,
+    };
+    const driveSeries: SeriesRecord = {
+      id: "series-preval-1",
+      title: "事前検証競合テスト",
+      titleReading: "じぜんけんしょうきょうごうてすと",
+      authors: [],
+      publisher: "",
+      label: "",
+      tags: [],
+      synopsis: "",
+      publicationStatus: "unknown",
+      knownTotalVolumes: null,
+      externalIds: {},
+      metadataStatus: "pending",
+      sourceTitleKeys: ["事前検証競合テスト"],
+      metadataLocked: false,
+      representativeVolumeId: "vol-preval-1",
+      readerPresetJson: null,
+      lastReadAt: null,
+      addedAt: 1,
+      updatedAt: 1,
+      deletedAt: null,
+    };
+    const pendingDriveSeries = createDeferred<SeriesRecord | null>();
+    const pendingDriveBundle = createDeferred<ReaderDefaultSettingsBundle>();
+    const repoDrive = createMockReaderSettingsRepo({
+      getDefaultSettingsBundle: vi.fn(() => pendingDriveBundle.promise),
+    });
+    const driveSession = createMockCoordinatorSession();
+    const driveServices = {
+      createCoordinatorSession: vi.fn(() => driveSession.handle),
+      zipIndexCacheRepo: createMockZipIndexCacheRepo(),
+      readingProgressRepo: createMockReadingProgressRepo(),
+      readerSettingsRepo: repoDrive,
+      volumesRepo: { getById: vi.fn().mockResolvedValue(driveVolume) },
+      seriesRepo: {
+        getById: vi.fn(() => pendingDriveSeries.promise),
+        updateLastReadAt: vi.fn().mockResolvedValue(driveSeries),
+      },
+      driveSyncRootsRepo: {
+        listActive: vi.fn().mockResolvedValue([activeRoot]),
+      },
+      googleAuthBridge: {
+        getCachedSession: vi.fn().mockReturnValue(authSession),
+        getSession: vi.fn().mockResolvedValue(authSession),
+      },
+      appBridge: new MockAppBridge(),
+      volumeKeyBridge: new MockVolumeKeyBridge(),
+    } as unknown as ServiceContextValue;
+    const driveRouter: RouterContextValue = {
+      currentPath: "/read/volume/vol-preval-1",
+      route: {
+        name: "reader-volume",
+        path: "/read/volume/vol-preval-1",
+        volumeId: "vol-preval-1",
+      },
+      readerOriginState: {
+        readerOrigin: "series-detail",
+        seriesId: "series-preval-1",
+        canGoBackFrom: "/series/series-preval-1",
+      },
+      navigate: vi.fn(),
+      replace: vi.fn(),
+      back: vi.fn(),
+      exitReader: vi.fn(),
+      isBackBlocked: false,
+      setBackBlocked: vi.fn(),
+    };
+    window.history.replaceState(null, "", "/read/volume/vol-preval-1");
+    useLocalReaderSessionStore.getState().clearSession();
+    const { unmount: unmountDrivePreval } = render(
+      <ServiceContext.Provider value={driveServices}>
+        <RouterContext.Provider value={driveRouter}>
+          <ReaderPage />
+        </RouterContext.Provider>
+      </ServiceContext.Provider>,
+    );
+    await waitFor(() => {
+      expect(repoDrive.getDefaultSettingsBundle).toHaveBeenCalledTimes(1);
+    });
+    act(() => {
+      getLatestShaderSheetProps().onSelectTapPreset?.("left-handed");
+    });
+    expect(repoDrive.saveInputSettings).not.toHaveBeenCalled();
+
+    await act(async () => {
+      pendingDriveBundle.resolve({
+        settings: DEFAULT_READER_SETTINGS,
+        input: {
+          tapPreset: "custom",
+          customTapGrid: savedCustomGrid,
+          volumeKeyPagingMode: "inverted",
+        },
+      });
+      await flushMicrotasks();
+    });
+    expect(repoDrive.saveInputSettings).toHaveBeenCalledTimes(1);
+    expect(repoDrive.saveInputSettings).toHaveBeenCalledWith({
+      tapPreset: "left-handed",
+      customTapGrid: savedCustomGrid,
+      volumeKeyPagingMode: "inverted",
+    });
+
+    await act(async () => {
+      pendingDriveSeries.resolve(driveSeries);
+      await flushMicrotasks();
+    });
+    await waitFor(() => {
+      expect(getLatestCanvasProps().slots).toHaveLength(1);
+    });
+    expect(getLatestShaderSheetProps()).toMatchObject({
+      inputSaveStatus: "saved",
+      inputSettings: {
+        tapPreset: "left-handed",
+        customTapGrid: savedCustomGrid,
+        volumeKeyPagingMode: "inverted",
+      },
+    });
+    unmountDrivePreval();
+  });
+
+  it("3x3タップ領域評価（right-handed / left-handed / custom none 無操作 / 拡大時HUD固定トグル）が仕様通り動作すること (AC-RD-30)", async () => {
+    setWindowSize(375, 667);
+    const customNoneGrid: TapZoneGrid = [
+      "next",
+      "toggle-temp-spread",
+      "prev",
+      "none",
+      "toggle-hud",
+      "prev",
+      "next",
+      "none",
+      "prev",
+    ];
+    const mockSession = createMockCoordinatorSession({
+      openArchive: vi.fn(async () => ({
+        pageCount: 6,
+        entries: [],
+        fromIndexCache: false,
+      })),
+    });
+    const { unmount } = renderWithSession(
+      {},
+      () => mockSession.handle,
+      new File(["tap-3x3"], "tap-3x3.cbz"),
+      undefined,
+      undefined,
+      createMockReaderSettingsRepo({
+        getDefaultSettingsBundle: vi.fn(async () =>
+          createSettingsBundle(DEFAULT_READER_SETTINGS, {
+            tapPreset: "custom",
+            customTapGrid: customNoneGrid,
+            volumeKeyPagingMode: "off",
+          }),
+        ),
+      }),
+    );
+    await waitFor(() => {
+      expect(getLatestCanvasProps().slots).toHaveLength(1);
+    });
+    const surface = screen.getByTestId("reader-interaction-surface");
+    mockSurfaceRect(surface, { left: 0, width: 375, top: 0, height: 667 });
+    enableGestureFakeTimers();
+
+    // 1. custom の "none" セル (中段左・下段中央) は等倍時に明示的無操作
+    fireEvent.click(surface, { clientX: 40, clientY: 333 });
+    await advanceTapDelay();
+    expect(getLatestHudProps().isOpen).toBe(false);
+    expect(getLatestHudProps().currentPageIndex).toBe(0);
+    expect(getLatestHudProps().isTempSpreadActive).toBe(false);
+
+    // 2. right-handed へ切替: 上段中央は一時見開き、下段中央は次へ
+    act(() => {
+      getLatestShaderSheetProps().onSelectTapPreset?.("right-handed");
+    });
+    fireEvent.click(surface, { clientX: 187, clientY: 100 });
+    await advanceTapDelay();
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(getLatestHudProps().isTempSpreadActive).toBe(true);
+    fireEvent.click(surface, { clientX: 187, clientY: 100 });
+    await advanceTapDelay();
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(getLatestHudProps().isTempSpreadActive).toBe(false);
+
+    fireEvent.click(surface, { clientX: 187, clientY: 560 });
+    await advanceTapAndSlide();
+    expect(getLatestHudProps().currentPageIndex).toBe(1);
+
+    // 3. left-handed へ切替: 上段左は次へ、下段右は前へ
+    act(() => {
+      getLatestShaderSheetProps().onSelectTapPreset?.("left-handed");
+    });
+    fireEvent.click(surface, { clientX: 40, clientY: 100 });
+    await advanceTapAndSlide();
+    expect(getLatestHudProps().currentPageIndex).toBe(2);
+
+    fireEvent.click(surface, { clientX: 330, clientY: 560 });
+    await advanceTapAndSlide();
+    expect(getLatestHudProps().currentPageIndex).toBe(1);
+
+    // 4. custom へ戻し拡大(2.0x)中は、"none" セルでも "next" セルでも常に HUD トグルのみ
+    act(() => {
+      getLatestShaderSheetProps().onSelectTapPreset?.("custom");
+    });
+    fireEvent.click(surface, { clientX: 187, clientY: 333 });
+    await advanceGestureTimers(60);
+    fireEvent.click(surface, { clientX: 187, clientY: 333 });
+    await advanceGestureTimers(300);
+    expect(formatZoomLabel(getLatestZoomPillProps().zoom)).toBe("2.0×");
+
+    fireEvent.click(surface, { clientX: 40, clientY: 333 }); // 等倍時 none -> 拡大中は HUD 開く
+    await advanceTapDelay();
+    expect(getLatestHudProps().isOpen).toBe(true);
+    expect(getLatestHudProps().currentPageIndex).toBe(1);
+
+    fireEvent.click(surface, { clientX: 40, clientY: 100 }); // 等倍時 next -> 拡大中は HUD 閉じるのみ
+    await advanceTapDelay();
+    expect(getLatestHudProps().isOpen).toBe(false);
+    expect(getLatestHudProps().currentPageIndex).toBe(1);
+
+    unmount();
+    vi.useRealTimers();
+  });
+
+  it("Android音量ボタン捕捉ライフサイクル（有効化条件・標準/反転・LTR独立・ズーム自動リセット・シート/OS/エラー/終了/競合ガード）が仕様通り動作すること (AC-RD-31)", async () => {
+    const originalVisibilityDescriptor = Object.getOwnPropertyDescriptor(
+      document,
+      "visibilityState",
+    );
+
+    try {
+      // 1. initialSnapshot 描画時はブリッジ購読・setCaptureEnabled をスキップ
+      const snapshotAppBridge = new MockAppBridge();
+      const snapshotVolumeBridge = new MockVolumeKeyBridge();
+      const snapSetSpy = vi.spyOn(snapshotVolumeBridge, "setCaptureEnabled");
+      const snapAddSpy = vi.spyOn(snapshotVolumeBridge, "addListener");
+      const snapAppSpy = vi.spyOn(
+        snapshotAppBridge,
+        "addAppStateChangeListener",
+      );
+      const { unmount: unmountSnap } = renderWithSession(
+        {
+          initialSnapshot: {
+            totalPages: 6,
+            inputSettings: {
+              tapPreset: "standard",
+              customTapGrid: DEFAULT_CUSTOM_TAP_GRID,
+              volumeKeyPagingMode: "standard",
+            },
+          },
+        },
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        snapshotAppBridge,
+        snapshotVolumeBridge,
+      );
+      expect(snapSetSpy).not.toHaveBeenCalled();
+      expect(snapAddSpy).not.toHaveBeenCalled();
+      expect(snapAppSpy).not.toHaveBeenCalled();
+      unmountSnap();
+
+      // 2. 標準/反転・LTR独立・ズーム自動リセット・シート・OS状態・visibility・競合ガード
+      setWindowSize(375, 667);
+      const appBridge = new MockAppBridge();
+      const volumeKeyBridge = new MockVolumeKeyBridge();
+      let capturedListener:
+        Parameters<VolumeKeyBridge["addListener"]>[0] | null = null;
+      const originalAddListener =
+        volumeKeyBridge.addListener.bind(volumeKeyBridge);
+      const addListenerSpy = vi
+        .spyOn(volumeKeyBridge, "addListener")
+        .mockImplementation((handler) => {
+          capturedListener = handler;
+          return originalAddListener(handler);
+        });
+      const setCaptureEnabledSpy = vi.spyOn(
+        volumeKeyBridge,
+        "setCaptureEnabled",
+      );
+
+      const pendingOpenDeferred = createDeferred<OpenArchiveResult>();
+      const mockSession = createMockCoordinatorSession({
+        openArchive: vi.fn(() => pendingOpenDeferred.promise),
+      });
+      const { unmount } = renderWithSession(
+        {},
+        () => mockSession.handle,
+        new File(["volume-key"], "volume-key.cbz"),
+        undefined,
+        undefined,
+        createMockReaderSettingsRepo({
+          getDefaultSettingsBundle: vi.fn(async () =>
+            createSettingsBundle(
+              { ...DEFAULT_READER_SETTINGS, readingDirection: "ltr" },
+              {
+                tapPreset: "standard",
+                customTapGrid: DEFAULT_CUSTOM_TAP_GRID,
+                volumeKeyPagingMode: "off",
+              },
+            ),
+          ),
+        }),
+        appBridge,
+        volumeKeyBridge,
+      );
+      await waitFor(() => {
+        expect(mockSession.api.openArchive).toHaveBeenCalledTimes(1);
+      });
+      // addListener が setCaptureEnabled より先行登録されていること
+      expect(addListenerSpy.mock.invocationCallOrder[0]).toBeLessThan(
+        setCaptureEnabledSpy.mock.invocationCallOrder[0],
+      );
+      // openArchive 保留中 (!canNavigatePages) にリスナー直接発火しても無操作
+      expect(capturedListener).not.toBeNull();
+      act(() => {
+        capturedListener?.("down");
+      });
+      expect(volumeKeyBridge.isCaptureEnabled()).toBe(false);
+
+      await act(async () => {
+        pendingOpenDeferred.resolve({
+          pageCount: 6,
+          entries: [],
+          fromIndexCache: false,
+        });
+        await flushMicrotasks();
+      });
+      await waitFor(() => {
+        expect(getLatestCanvasProps().slots).toHaveLength(1);
+      });
+      const surface = screen.getByTestId("reader-interaction-surface");
+      mockSurfaceRect(surface, { left: 0, width: 375, top: 0, height: 667 });
+      enableGestureFakeTimers();
+
+      // off 時は capture 無効・直コールしても無操作
+      expect(volumeKeyBridge.isCaptureEnabled()).toBe(false);
+      expect(volumeKeyBridge.emitVolumeKey("down")).toBe(false);
+      act(() => {
+        capturedListener?.("down");
+      });
+      expect(getLatestHudProps().currentPageIndex).toBe(0);
+
+      // standard へ切替 -> capture 有効化・LTR でも下=次へ / 上=前へ
+      act(() => {
+        getLatestShaderSheetProps().onSelectVolumeKeyPagingMode?.("standard");
+      });
+      expect(volumeKeyBridge.isCaptureEnabled()).toBe(true);
+      act(() => {
+        expect(volumeKeyBridge.emitVolumeKey("down")).toBe(true);
+      });
+      await advanceSlideAnimation();
+      await act(async () => {
+        await flushMicrotasks();
+      });
+      expect(getLatestHudProps().currentPageIndex).toBe(1);
+
+      act(() => {
+        expect(volumeKeyBridge.emitVolumeKey("up")).toBe(true);
+      });
+      await advanceSlideAnimation();
+      await act(async () => {
+        await flushMicrotasks();
+      });
+      expect(getLatestHudProps().currentPageIndex).toBe(0);
+
+      // ズーム 2.0x 中でも音量キーでページ送りすると 1.0x へ自動リセット
+      fireEvent.click(surface, { clientX: 187, clientY: 333 });
+      await advanceGestureTimers(60);
+      fireEvent.click(surface, { clientX: 187, clientY: 333 });
+      await advanceGestureTimers(300);
+      expect(formatZoomLabel(getLatestZoomPillProps().zoom)).toBe("2.0×");
+      act(() => {
+        expect(volumeKeyBridge.emitVolumeKey("down")).toBe(true);
+      });
+      await advanceSlideAnimation();
+      await act(async () => {
+        await flushMicrotasks();
+      });
+      expect(getLatestZoomPillProps().zoom).toBe(1);
+      expect(getLatestHudProps().currentPageIndex).toBe(1);
+
+      // inverted へ切替 -> 上=次へ / 下=前へ
+      act(() => {
+        getLatestShaderSheetProps().onSelectVolumeKeyPagingMode?.("inverted");
+      });
+      act(() => {
+        expect(volumeKeyBridge.emitVolumeKey("up")).toBe(true);
+      });
+      await advanceSlideAnimation();
+      await act(async () => {
+        await flushMicrotasks();
+      });
+      expect(getLatestHudProps().currentPageIndex).toBe(2);
+      act(() => {
+        expect(volumeKeyBridge.emitVolumeKey("down")).toBe(true);
+      });
+      await advanceSlideAnimation();
+      await act(async () => {
+        await flushMicrotasks();
+      });
+      expect(getLatestHudProps().currentPageIndex).toBe(1);
+
+      // 設定シート開時は捕捉解除＆直コール無操作、閉じると復帰
+      act(() => {
+        getLatestHudProps().onOpenShaderSheet?.();
+      });
+      expect(volumeKeyBridge.isCaptureEnabled()).toBe(false);
+      act(() => {
+        capturedListener?.("up");
+      });
+      expect(getLatestHudProps().currentPageIndex).toBe(1);
+      act(() => {
+        getLatestShaderSheetProps().onClose();
+      });
+      expect(volumeKeyBridge.isCaptureEnabled()).toBe(true);
+
+      // appStateChange(false) -> OS 音量操作復帰、直コール無操作
+      await act(async () => {
+        await appBridge.emitAppStateChange(false);
+      });
+      expect(volumeKeyBridge.isCaptureEnabled()).toBe(false);
+      act(() => {
+        capturedListener?.("up");
+      });
+      expect(getLatestHudProps().currentPageIndex).toBe(1);
+
+      // isAppActive=false のまま visibilitychange(visible) が先着しても捕捉復帰しない
+      Object.defineProperty(document, "visibilityState", {
+        configurable: true,
+        get: () => "hidden",
+      });
+      act(() => {
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+      Object.defineProperty(document, "visibilityState", {
+        configurable: true,
+        get: () => "visible",
+      });
+      act(() => {
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+      expect(volumeKeyBridge.isCaptureEnabled()).toBe(false);
+
+      // hidden 中に isActive: true が先着しても捕捉復帰しない
+      Object.defineProperty(document, "visibilityState", {
+        configurable: true,
+        get: () => "hidden",
+      });
+      act(() => {
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+      await act(async () => {
+        await appBridge.emitAppStateChange(true);
+      });
+      expect(volumeKeyBridge.isCaptureEnabled()).toBe(false);
+
+      // visible 復帰で再び capture 有効化
+      Object.defineProperty(document, "visibilityState", {
+        configurable: true,
+        get: () => "visible",
+      });
+      act(() => {
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+      expect(volumeKeyBridge.isCaptureEnabled()).toBe(true);
+
+      // TR-08 閉鎖時に setCaptureEnabled(false) が発行され、閉鎖中の直コールは無視される
+      act(() => {
+        getLatestHudProps().onClose();
+      });
+      expect(volumeKeyBridge.isCaptureEnabled()).toBe(false);
+      act(() => {
+        capturedListener?.("up");
+      });
+      unmount();
+      vi.useRealTimers();
+
+      // 3. fatal error 時・unmount 時・setCaptureEnabled 拒否時の安全性
+      window.history.replaceState(null, "", "/read/local");
+      const errAppBridge = new MockAppBridge();
+      const errVolumeBridge = new MockVolumeKeyBridge();
+      const failingSession = createMockCoordinatorSession({
+        openArchive: vi
+          .fn()
+          .mockRejectedValue(new ZipArchiveError("CORRUPT_ZIP", "破損")),
+      });
+      const { unmount: unmountErr } = renderWithSession(
+        {},
+        () => failingSession.handle,
+        new File(["bad"], "bad.cbz"),
+        undefined,
+        undefined,
+        createMockReaderSettingsRepo({
+          getDefaultSettingsBundle: vi.fn(async () =>
+            createSettingsBundle(DEFAULT_READER_SETTINGS, {
+              tapPreset: "standard",
+              customTapGrid: DEFAULT_CUSTOM_TAP_GRID,
+              volumeKeyPagingMode: "standard",
+            }),
+          ),
+        }),
+        errAppBridge,
+        errVolumeBridge,
+      );
+      await waitFor(() => {
+        expect(getLatestErrorViewProps().errorCode).toBe("CORRUPT_ZIP");
+      });
+      expect(errVolumeBridge.isCaptureEnabled()).toBe(false);
+      unmountErr();
+
+      // 4. setCaptureEnabled が拒否されても unhandledRejection を出さない (.catch(() => {}) の検証)
+      window.history.replaceState(null, "", "/read/local");
+      const rejectAppBridge = new MockAppBridge();
+      const rejectVolumeBridge = new MockVolumeKeyBridge();
+      vi.spyOn(rejectVolumeBridge, "setCaptureEnabled").mockRejectedValue(
+        new Error("native volume capture failed"),
+      );
+      const unhandledRejections: unknown[] = [];
+      const onUnhandled = (reason: unknown) => {
+        unhandledRejections.push(reason);
+      };
+      process.on("unhandledRejection", onUnhandled);
+      try {
+        const rejectSession = createMockCoordinatorSession();
+        const { unmount: unmountReject } = renderWithSession(
+          {},
+          () => rejectSession.handle,
+          new File(["rej"], "rej.cbz"),
+          undefined,
+          undefined,
+          createMockReaderSettingsRepo({
+            getDefaultSettingsBundle: vi.fn(async () =>
+              createSettingsBundle(DEFAULT_READER_SETTINGS, {
+                tapPreset: "standard",
+                customTapGrid: DEFAULT_CUSTOM_TAP_GRID,
+                volumeKeyPagingMode: "standard",
+              }),
+            ),
+          }),
+          rejectAppBridge,
+          rejectVolumeBridge,
+        );
+        await waitFor(() => {
+          expect(getLatestCanvasProps().slots).toHaveLength(1);
+        });
+        act(() => {
+          getLatestHudProps().onClose();
+        });
+        unmountReject();
+        await act(async () => {
+          await flushMicrotasks();
+        });
+        expect(unhandledRejections).toEqual([]);
+      } finally {
+        process.off("unhandledRejection", onUnhandled);
+      }
+    } finally {
+      vi.useRealTimers();
+      if (originalVisibilityDescriptor !== undefined) {
+        Object.defineProperty(
+          document,
+          "visibilityState",
+          originalVisibilityDescriptor,
+        );
+      } else {
+        delete (document as unknown as Record<string, unknown>).visibilityState;
+      }
+    }
   });
 });

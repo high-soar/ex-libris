@@ -25,6 +25,7 @@ import {
   resolvePendingSplitHalfLanding,
   resolveReadingProgressStatus,
   resolveSplitCropHalf,
+  resolveVolumeKeyNavigationAction,
 } from "./spreadLayout";
 
 describe("spreadLayout", () => {
@@ -473,6 +474,17 @@ describe("spreadLayout", () => {
       expect(resolveDirectionActionForKey("Escape", "rtl")).toBe("close");
       expect(resolveDirectionActionForKey("Escape", "ltr")).toBe("close");
       expect(resolveDirectionActionForKey("Enter", "rtl")).toBeNull();
+    });
+
+    it("Android音量ボタン入力をoff/standard/invertedに応じて次頁・前頁・無効へ判定すること (AC-RD-31)", () => {
+      expect(resolveVolumeKeyNavigationAction("up", "off")).toBeNull();
+      expect(resolveVolumeKeyNavigationAction("down", "off")).toBeNull();
+
+      expect(resolveVolumeKeyNavigationAction("down", "standard")).toBe("next");
+      expect(resolveVolumeKeyNavigationAction("up", "standard")).toBe("prev");
+
+      expect(resolveVolumeKeyNavigationAction("up", "inverted")).toBe("next");
+      expect(resolveVolumeKeyNavigationAction("down", "inverted")).toBe("prev");
     });
   });
 

@@ -40,6 +40,7 @@ related_tests:
   - src/shared/bookshelf/secretModeStore.test.ts
   - src/shared/bookshelf/wingTheme.test.ts
   - src/shared/reader/readerSettings.test.ts
+  - src/shared/reader/tapZone.test.ts
   - src/providers/metadata/metadataMatcher.test.ts
   - src/providers/metadata/MetadataEnrichmentSchedulerCore.test.ts
   - src/shared/sync/metadataEnrichmentStateStore.test.ts

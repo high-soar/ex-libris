@@ -61,10 +61,13 @@ related_tests:
   - src/features/reader/readerErrors.test.ts
   - src/shared/reader/ReaderTapZoneDiagram.test.tsx
   - src/shared/reader/readerSettings.test.ts
+  - src/shared/reader/tapZone.test.ts
   - src/webgl/shaderParams.test.ts
   - src/webgl/ReaderCanvas.test.tsx
   - src/bridges/app/capacitorAppBridge.test.ts
   - src/bridges/app/mockAppBridge.test.ts
+  - src/bridges/volume-key/capacitorVolumeKeyBridge.test.ts
+  - src/bridges/volume-key/mockVolumeKeyBridge.test.ts
   - src/storage/repositories/seriesRepository.test.ts
   - src/storage/repositories/volumesRepository.test.ts
   - src/storage/repositories/zipIndexCacheRepository.test.ts
