@@ -5,6 +5,7 @@ import {
   normalizeShaderCorrectionParams,
 } from "../../webgl/shaderParams";
 import type { ReaderSettings } from "../../webgl/types";
+import { normalizeReaderInputSettings } from "./tapZone";
 import type { ReaderDefaultSettingsBundle } from "./types";
 
 export const DEFAULT_READER_SETTINGS: ReaderSettings = {
@@ -203,19 +204,69 @@ export function formatReaderSettingsSummary(settings: ReaderSettings): string {
 }
 
 export function normalizeDefaultReaderSettingsBundle(
-  _raw: unknown,
+  raw: unknown,
 ): ReaderDefaultSettingsBundle {
-  throw new Error("Not implemented");
+  if (!isPlainObject(raw)) {
+    return {
+      settings: cloneDefaultReaderSettings(),
+      input: normalizeReaderInputSettings(undefined),
+    };
+  }
+  const rawSettings = hasOwn(raw, "settings") ? raw.settings : undefined;
+  const rawInput = hasOwn(raw, "input") ? raw.input : undefined;
+  return {
+    settings: normalizeReaderSettings(rawSettings),
+    input: normalizeReaderInputSettings(rawInput),
+  };
 }
 
 export function serializeDefaultReaderSettingsV3(
-  _bundle: ReaderDefaultSettingsBundle,
+  bundle: ReaderDefaultSettingsBundle,
 ): string {
-  throw new Error("Not implemented");
+  const normalized = normalizeDefaultReaderSettingsBundle(bundle);
+  return JSON.stringify({
+    version: 3,
+    readingDirection: normalized.settings.readingDirection,
+    spreadMode: normalized.settings.spreadMode,
+    splitSpreadPages: normalized.settings.splitSpreadPages,
+    autoCrop: normalized.settings.autoCrop,
+    shader: normalized.settings.shader,
+    input: normalized.input,
+  });
 }
 
 export function parseStoredDefaultReaderSettingsBundleJson(
-  _raw: string | null,
+  raw: string | null,
 ): ReaderDefaultSettingsBundle | null {
-  throw new Error("Not implemented");
+  if (raw === null) {
+    return null;
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (!isPlainObject(parsed)) {
+    return null;
+  }
+  if (hasOwn(parsed, "shader") && !isPlainObject(parsed.shader)) {
+    return null;
+  }
+  if (hasOwn(parsed, "input") && !isPlainObject(parsed.input)) {
+    return null;
+  }
+  const settings = hasOwn(parsed, "shader")
+    ? normalizeReaderSettings(parsed)
+    : {
+        ...normalizeReaderSettings(parsed),
+        shader: normalizeShaderCorrectionParams(parsed),
+      };
+  const input = normalizeReaderInputSettings(
+    hasOwn(parsed, "input") ? parsed.input : undefined,
+  );
+  return {
+    settings,
+    input,
+  };
 }

@@ -20,6 +20,7 @@ import type {
   GoogleAuthBridge,
   GoogleAuthSession,
 } from "../bridges/oauth/types";
+import { CapacitorVolumeKeyBridge } from "../bridges/volume-key/capacitorVolumeKeyBridge";
 import { MockVolumeKeyBridge } from "../bridges/volume-key/mockVolumeKeyBridge";
 import type { VolumeKeyBridge } from "../bridges/volume-key/types";
 import { diagnosticLogger } from "../diagnostics/diagnosticLogger";
@@ -149,6 +150,8 @@ interface DefaultGoogleAuthResources {
 
 interface GlobalServicesBuildParams {
   readonly appBridge: AppBridge;
+  readonly volumeKeyBridge: VolumeKeyBridge;
+  readonly mockVolumeKeyBridge?: MockVolumeKeyBridge;
   readonly mockGoogleAuthAdapter?: MockGoogleAuthAdapter;
   readonly mockDriveFolderClient?: MockDriveFolderClient;
   readonly driveSyncEngine: DriveSyncEngine;
@@ -290,6 +293,10 @@ function buildGlobalServicesState(
   return {
     isReady: true,
     appBridge: params.appBridge,
+    volumeKeyBridge: params.volumeKeyBridge,
+    ...(params.mockVolumeKeyBridge !== undefined
+      ? { mockVolumeKeyBridge: params.mockVolumeKeyBridge }
+      : {}),
     resetTestDb: async () => {
       writePersistedMockAuthSession(null);
       writeTestAutoRunFlag(TEST_COVER_EXTRACTION_AUTO_RUN_KEY, false);
@@ -306,6 +313,7 @@ function buildGlobalServicesState(
       resetBookshelfUiState();
       resetDriveSyncState();
       resetSecretModeState();
+      params.mockVolumeKeyBridge?.reset();
       params.mockGoogleAuthAdapter?.reset();
       params.mockDriveFolderClient?.reset();
       params.mockDriveSyncClient?.reset();
@@ -619,8 +627,10 @@ function useBackgroundSchedulerResync(
   }, [scheduler]);
 }
 
-function createDefaultVolumeKeyBridgeStub(): VolumeKeyBridge {
-  return new MockVolumeKeyBridge();
+function createDefaultVolumeKeyBridge(): VolumeKeyBridge {
+  return Capacitor.isNativePlatform()
+    ? new CapacitorVolumeKeyBridge()
+    : new MockVolumeKeyBridge();
 }
 
 export function ServiceProvider({
@@ -652,8 +662,12 @@ export function ServiceProvider({
   const resolvedAppBridge = useStableService(appBridge, createDefaultAppBridge);
   const resolvedVolumeKeyBridge = useStableService(
     volumeKeyBridge,
-    createDefaultVolumeKeyBridgeStub,
+    createDefaultVolumeKeyBridge,
   );
+  const resolvedMockVolumeKeyBridge =
+    resolvedVolumeKeyBridge instanceof MockVolumeKeyBridge
+      ? resolvedVolumeKeyBridge
+      : undefined;
   const resolvedZipIndexCacheRepo = useStableService(
     zipIndexCacheRepo,
     createDefaultZipIndexCacheRepo,
@@ -939,6 +953,8 @@ export function ServiceProvider({
   useEffect(() => {
     window.__exLibrisServices = buildGlobalServicesState({
       appBridge: resolvedAppBridge,
+      volumeKeyBridge: resolvedVolumeKeyBridge,
+      mockVolumeKeyBridge: resolvedMockVolumeKeyBridge,
       mockGoogleAuthAdapter: resolvedMockGoogleAuthAdapter,
       mockDriveFolderClient: resolvedMockDriveFolderClient,
       driveSyncEngine: resolvedDriveSyncEngine,
@@ -955,6 +971,8 @@ export function ServiceProvider({
     });
   }, [
     resolvedAppBridge,
+    resolvedVolumeKeyBridge,
+    resolvedMockVolumeKeyBridge,
     resolvedMockGoogleAuthAdapter,
     resolvedMockDriveFolderClient,
     resolvedDriveSyncEngine,

@@ -1,12 +1,10 @@
 import {
-  DEFAULT_READER_SETTINGS,
   normalizeDefaultReaderSettingsBundle,
   normalizeReaderSettings,
   parseStoredDefaultReaderSettingsBundleJson,
-  parseStoredReaderSettingsJson,
   serializeDefaultReaderSettingsV3,
-  serializeReaderSettingsV2,
 } from "../../shared/reader/readerSettings";
+import { normalizeReaderInputSettings } from "../../shared/reader/tapZone";
 import type {
   ReaderDefaultSettingsBundle,
   ReaderInputSettings,
@@ -49,67 +47,84 @@ export class DexieReaderSettingsRepository implements ReaderSettingsRepository {
     return run;
   }
 
-  private async readStoredSettingsOrFallback(): Promise<ReaderSettings> {
+  private async readStoredBundleOrFallback(): Promise<ReaderDefaultSettingsBundle> {
     const record = await this.database.syncMeta.get(
       DEFAULT_READER_SETTINGS_META_KEY,
     );
     if (!record) {
-      return normalizeReaderSettings(DEFAULT_READER_SETTINGS);
+      return normalizeDefaultReaderSettingsBundle(undefined);
     }
 
-    const parsed = parseStoredReaderSettingsJson(record.value);
+    const parsed = parseStoredDefaultReaderSettingsBundleJson(record.value);
     if (parsed === null) {
       await this.database.syncMeta.delete(DEFAULT_READER_SETTINGS_META_KEY);
-      return normalizeReaderSettings(DEFAULT_READER_SETTINGS);
+      return normalizeDefaultReaderSettingsBundle(undefined);
     }
 
     return parsed;
   }
 
-  private async writeSettings(
-    settings: ReaderSettings,
-  ): Promise<ReaderSettings> {
-    const normalized = normalizeReaderSettings(settings);
+  private async writeBundle(
+    bundle: ReaderDefaultSettingsBundle,
+  ): Promise<ReaderDefaultSettingsBundle> {
+    const normalized = normalizeDefaultReaderSettingsBundle(bundle);
     await this.database.syncMeta.put({
       key: DEFAULT_READER_SETTINGS_META_KEY,
-      value: serializeReaderSettingsV2(normalized),
+      value: serializeDefaultReaderSettingsV3(normalized),
     });
     return normalized;
   }
 
   getDefaultSettingsBundle(): Promise<ReaderDefaultSettingsBundle> {
-    void normalizeDefaultReaderSettingsBundle;
-    void parseStoredDefaultReaderSettingsBundleJson;
-    return Promise.reject(new Error("Not implemented"));
+    return this.enqueue(() => this.readStoredBundleOrFallback());
   }
 
   saveDefaultSettingsBundle(
-    _bundle: ReaderDefaultSettingsBundle,
+    bundle: ReaderDefaultSettingsBundle,
   ): Promise<ReaderDefaultSettingsBundle> {
-    void serializeDefaultReaderSettingsV3;
-    return Promise.reject(new Error("Not implemented"));
+    return this.enqueue(() => this.writeBundle(bundle));
   }
 
   getDefaultSettings(): Promise<ReaderSettings> {
-    return this.enqueue(() => this.readStoredSettingsOrFallback());
+    return this.enqueue(async () => {
+      const bundle = await this.readStoredBundleOrFallback();
+      return bundle.settings;
+    });
   }
 
   saveDefaultSettings(settings: ReaderSettings): Promise<ReaderSettings> {
-    return this.enqueue(() => this.writeSettings(settings));
+    return this.enqueue(async () => {
+      const current = await this.readStoredBundleOrFallback();
+      const saved = await this.writeBundle({
+        settings: normalizeReaderSettings(settings),
+        input: current.input,
+      });
+      return saved.settings;
+    });
   }
 
   getInputSettings(): Promise<ReaderInputSettings> {
-    return Promise.reject(new Error("Not implemented"));
+    return this.enqueue(async () => {
+      const bundle = await this.readStoredBundleOrFallback();
+      return bundle.input;
+    });
   }
 
-  saveInputSettings(_input: ReaderInputSettings): Promise<ReaderInputSettings> {
-    return Promise.reject(new Error("Not implemented"));
+  saveInputSettings(input: ReaderInputSettings): Promise<ReaderInputSettings> {
+    return this.enqueue(async () => {
+      const current = await this.readStoredBundleOrFallback();
+      const saved = await this.writeBundle({
+        settings: current.settings,
+        input: normalizeReaderInputSettings(input),
+      });
+      return saved.input;
+    });
   }
 
   getShaderDefaults(): Promise<ShaderCorrectionParams> {
     return this.enqueue(async () => {
-      const settings = await this.readStoredSettingsOrFallback();
-      return { ...settings.shader };
+      const bundle = await this.readStoredBundleOrFallback();
+      return { ...bundle.settings.shader };
     });
   }
 
@@ -118,12 +133,15 @@ export class DexieReaderSettingsRepository implements ReaderSettingsRepository {
   ): Promise<ShaderCorrectionParams> {
     return this.enqueue(async () => {
       const normalizedShader = normalizeShaderCorrectionParams(params);
-      const current = await this.readStoredSettingsOrFallback();
-      await this.writeSettings({
-        ...current,
-        shader: normalizedShader,
+      const current = await this.readStoredBundleOrFallback();
+      const saved = await this.writeBundle({
+        settings: {
+          ...current.settings,
+          shader: normalizedShader,
+        },
+        input: current.input,
       });
-      return normalizedShader;
+      return { ...saved.settings.shader };
     });
   }
 }

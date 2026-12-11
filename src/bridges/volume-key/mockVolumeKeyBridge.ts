@@ -5,27 +5,48 @@ import type {
 } from "./types";
 
 export class MockVolumeKeyBridge implements VolumeKeyBridge {
+  private captureEnabled = false;
+  private recordedCaptureEnabledCalls: boolean[] = [];
+  private readonly listeners = new Set<VolumeKeyEventHandler>();
+
   isCaptureEnabled(): boolean {
-    throw new Error("Not implemented");
+    return this.captureEnabled;
   }
 
   get captureEnabledCalls(): readonly boolean[] {
-    throw new Error("Not implemented");
+    return this.recordedCaptureEnabledCalls;
   }
 
-  async setCaptureEnabled(_enabled: boolean): Promise<void> {
-    throw new Error("Not implemented");
+  async setCaptureEnabled(enabled: boolean): Promise<void> {
+    this.captureEnabled = enabled;
+    this.recordedCaptureEnabledCalls.push(enabled);
   }
 
-  addListener(_handler: VolumeKeyEventHandler): () => void {
-    throw new Error("Not implemented");
+  addListener(handler: VolumeKeyEventHandler): () => void {
+    this.listeners.add(handler);
+    let isRemoved = false;
+    return () => {
+      if (isRemoved) {
+        return;
+      }
+      isRemoved = true;
+      this.listeners.delete(handler);
+    };
   }
 
-  emitVolumeKey(_direction: VolumeKeyDirection): boolean {
-    throw new Error("Not implemented");
+  emitVolumeKey(direction: VolumeKeyDirection): boolean {
+    if (!this.captureEnabled) {
+      return false;
+    }
+    for (const listener of [...this.listeners]) {
+      listener(direction);
+    }
+    return true;
   }
 
   reset(): void {
-    throw new Error("Not implemented");
+    this.captureEnabled = false;
+    this.recordedCaptureEnabledCalls = [];
+    this.listeners.clear();
   }
 }
