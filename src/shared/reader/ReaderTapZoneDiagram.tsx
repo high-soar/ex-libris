@@ -1,9 +1,16 @@
 import type { ReactNode } from "react";
 import type { ReadingDirection } from "../../webgl/types";
+import type { TapZoneGrid, TapZonePreset } from "./types";
 
 export interface ReaderTapZoneDiagramProps {
   readonly readingDirection: ReadingDirection;
+  readonly tapPreset?: TapZonePreset;
+  readonly customTapGrid?: TapZoneGrid;
   readonly showTempSpreadHint?: boolean;
+  readonly interactive?: boolean;
+  readonly disabled?: boolean;
+  readonly hudGuardMessage?: string | null;
+  readonly onTapCell?: (cellIndex: number) => void;
 }
 
 const NEXT_ZONE_CLASS = "bg-indigo-500/15 text-indigo-200";

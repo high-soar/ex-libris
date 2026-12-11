@@ -335,20 +335,44 @@ test.describe("SCN-14: 表示レイアウト拡張・半裁・ワンタップ一
 
     const diagram = page.getByTestId("reader-tap-zone-diagram");
     await expect(diagram).toHaveAttribute("data-reading-direction", "rtl");
-    await expect(page.getByTestId("tap-zone-left")).toContainText("← 次へ");
-    await expect(page.getByTestId("tap-zone-right")).toContainText("前へ →");
-    await expect(page.getByTestId("tap-zone-center-hud")).toContainText(
-      "HUD開閉",
+    await expect(diagram).toHaveAttribute("data-tap-preset", "standard");
+    await expect(diagram).toHaveAttribute("data-interactive", "true");
+    await expect(page.getByTestId("tap-zone-cell-0")).toHaveAttribute(
+      "data-cell-action",
+      "next",
     );
-    await expect(page.getByTestId("tap-zone-center-temp-spread")).toContainText(
+    await expect(page.getByTestId("tap-zone-cell-0")).toContainText("次へ");
+    await expect(page.getByTestId("tap-zone-cell-2")).toHaveAttribute(
+      "data-cell-action",
+      "prev",
+    );
+    await expect(page.getByTestId("tap-zone-cell-2")).toContainText("前へ");
+    await expect(page.getByTestId("tap-zone-cell-4")).toHaveAttribute(
+      "data-cell-action",
+      "toggle-hud",
+    );
+    await expect(page.getByTestId("tap-zone-cell-4")).toContainText("HUD開閉");
+    await expect(page.getByTestId("tap-zone-cell-7")).toHaveAttribute(
+      "data-cell-action",
+      "toggle-temp-spread",
+    );
+    await expect(page.getByTestId("tap-zone-cell-7")).toContainText(
       "一時見開き",
     );
 
     // 全体既定を LTR / 単ページ / 半裁ON / オートクロップON / シェーダー変更へ設定
     await page.getByTestId("settings-reader-direction-ltr").click();
     await expect(diagram).toHaveAttribute("data-reading-direction", "ltr");
-    await expect(page.getByTestId("tap-zone-left")).toContainText("← 前へ");
-    await expect(page.getByTestId("tap-zone-right")).toContainText("次へ →");
+    await expect(page.getByTestId("tap-zone-cell-0")).toHaveAttribute(
+      "data-cell-action",
+      "prev",
+    );
+    await expect(page.getByTestId("tap-zone-cell-0")).toContainText("前へ");
+    await expect(page.getByTestId("tap-zone-cell-2")).toHaveAttribute(
+      "data-cell-action",
+      "next",
+    );
+    await expect(page.getByTestId("tap-zone-cell-2")).toContainText("次へ");
 
     await page.getByTestId("settings-reader-spread-single").click();
     await setTogglePressed(
@@ -408,9 +432,14 @@ test.describe("SCN-14: 表示レイアウト拡張・半裁・ワンタップ一
         readonly blackPoint: number;
         readonly gamma: number;
       };
+      readonly input: {
+        readonly tapPreset: string;
+        readonly customTapGrid: readonly string[];
+        readonly volumeKeyPagingMode: string;
+      };
     };
     expect(parsed).toEqual({
-      version: 2,
+      version: 3,
       readingDirection: "ltr",
       spreadMode: "single",
       splitSpreadPages: true,
@@ -420,6 +449,21 @@ test.describe("SCN-14: 表示レイアウト拡張・半裁・ワンタップ一
         whitePoint: 0.95,
         blackPoint: 0.05,
         gamma: 1.15,
+      },
+      input: {
+        tapPreset: "standard",
+        customTapGrid: [
+          "next",
+          "toggle-hud",
+          "prev",
+          "next",
+          "toggle-hud",
+          "prev",
+          "next",
+          "toggle-temp-spread",
+          "prev",
+        ],
+        volumeKeyPagingMode: "off",
       },
     });
 
@@ -433,7 +477,11 @@ test.describe("SCN-14: 表示レイアウト拡張・半裁・ワンタップ一
       "data-reading-direction",
       "ltr",
     );
-    await expect(page.getByTestId("tap-zone-left")).toContainText("← 前へ");
+    await expect(page.getByTestId("tap-zone-cell-0")).toHaveAttribute(
+      "data-cell-action",
+      "prev",
+    );
+    await expect(page.getByTestId("tap-zone-cell-0")).toContainText("前へ");
     await expect(
       page.getByTestId("settings-reader-direction-ltr"),
     ).toHaveAttribute("aria-pressed", "true");

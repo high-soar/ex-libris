@@ -30,6 +30,7 @@ import {
   DEFAULT_READER_SETTINGS,
   normalizeReaderSettings,
 } from "../../shared/reader/readerSettings";
+import { DEFAULT_READER_INPUT_SETTINGS } from "../../shared/reader/tapZone";
 import { useRouter } from "../../shared/router/routerContext";
 import {
   INITIAL_COVER_EXTRACTION_SNAPSHOT,
@@ -1652,10 +1653,12 @@ export function SettingsPage({
           />
           <ReaderDefaultSettingsSection
             settings={readerDefaultSettings}
+            inputSettings={DEFAULT_READER_INPUT_SETTINGS}
             isSaving={isSavingReaderSettings}
             feedbackMessage={readerSettingsFeedbackMessage}
             errorMessage={readerSettingsErrorMessage}
             onChangeSettings={handleChangeReaderDefaultSettings}
+            onChangeInputSettings={() => {}}
             onResetToDefaults={handleResetReaderDefaultSettings}
             onSave={() => {
               void handleSaveReaderDefaultSettings();

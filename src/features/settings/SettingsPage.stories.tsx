@@ -8,6 +8,7 @@ import { NoopCoverExtractionScheduler } from "../../engine/cover/CoverExtraction
 import { NoopMetadataEnrichmentScheduler } from "../../providers/metadata/MetadataEnrichmentSchedulerCore";
 import { RouterProvider } from "../../shared/router/RouterProvider";
 import { APP_NAME, APP_VERSION } from "../../shared/constants/app";
+import { DEFAULT_CUSTOM_TAP_GRID } from "../../shared/reader/tapZone";
 import type { DriveSyncRootRecord } from "../../storage/types";
 import { SettingsPage } from "./SettingsPage";
 
@@ -395,6 +396,11 @@ export const ReaderDefaultSettingsConfigured: Story = {
             blackPoint: 0.04,
             gamma: 0.9,
           },
+        },
+        input: {
+          tapPreset: "right-handed",
+          customTapGrid: DEFAULT_CUSTOM_TAP_GRID,
+          volumeKeyPagingMode: "standard",
         },
         isSaving: false,
         feedbackMessage: "リーダー既定設定を保存しました。",

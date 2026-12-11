@@ -10,6 +10,7 @@ import type {
 } from "../../shared/sync/driveSyncStateStore";
 import type { DriveSyncRootRecord } from "../../storage/types";
 import type { MetadataEnrichmentProgressSnapshot } from "../../providers/metadata/types";
+import type { ReaderInputSettings } from "../../shared/reader/types";
 import type { ReaderSettings } from "../../webgl/types";
 
 export type GoogleAccountAuthStatus =
@@ -57,6 +58,7 @@ export interface SettingsMetadataSnapshotState {
 
 export interface SettingsReaderDefaultSnapshotState {
   readonly settings: ReaderSettings;
+  readonly input?: ReaderInputSettings;
   readonly isSaving?: boolean;
   readonly feedbackMessage?: string | null;
   readonly errorMessage?: string | null;

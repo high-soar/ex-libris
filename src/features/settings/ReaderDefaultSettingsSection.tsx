@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { ReaderTapZoneDiagram } from "../../shared/reader/ReaderTapZoneDiagram";
 import { normalizeReaderSettings } from "../../shared/reader/readerSettings";
+import type { ReaderInputSettings } from "../../shared/reader/types";
 import {
   SHADER_PARAM_RANGES,
   normalizeShaderCorrectionParams,
@@ -14,10 +15,12 @@ import type {
 
 export interface ReaderDefaultSettingsSectionProps {
   readonly settings: ReaderSettings;
+  readonly inputSettings: ReaderInputSettings;
   readonly isSaving: boolean;
   readonly feedbackMessage: string | null;
   readonly errorMessage: string | null;
   readonly onChangeSettings: (next: ReaderSettings) => void;
+  readonly onChangeInputSettings: (next: ReaderInputSettings) => void;
   readonly onResetToDefaults: () => void;
   readonly onSave: () => void;
 }

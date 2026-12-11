@@ -1737,7 +1737,7 @@ test.describe("SCN-02: ローカルZIP/CBZストリーミングリーダー結�
       .poll(async () => readSyncMetaValue(page, "defaultReaderSettingsJson"))
       .toBe(
         JSON.stringify({
-          version: 2,
+          version: 3,
           readingDirection: "rtl",
           spreadMode: "auto",
           splitSpreadPages: false,
@@ -1747,6 +1747,21 @@ test.describe("SCN-02: ローカルZIP/CBZストリーミングリーダー結�
             whitePoint: 0.85,
             blackPoint: 0.15,
             gamma: 0.8,
+          },
+          input: {
+            tapPreset: "standard",
+            customTapGrid: [
+              "next",
+              "toggle-hud",
+              "prev",
+              "next",
+              "toggle-hud",
+              "prev",
+              "next",
+              "toggle-temp-spread",
+              "prev",
+            ],
+            volumeKeyPagingMode: "off",
           },
         }),
       );
