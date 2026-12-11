@@ -1,7 +1,18 @@
-import type { ReactNode } from "react";
+import { type ReactNode, useState } from "react";
 import { ReaderTapZoneDiagram } from "../../shared/reader/ReaderTapZoneDiagram";
 import { normalizeReaderSettings } from "../../shared/reader/readerSettings";
-import type { ReaderInputSettings } from "../../shared/reader/types";
+import {
+  cycleTapZoneCellAction,
+  formatTapZonePresetLabel,
+  formatVolumeKeyPagingModeLabel,
+  normalizeReaderInputSettings,
+  resolvePresetTapGrid,
+} from "../../shared/reader/tapZone";
+import type {
+  ReaderInputSettings,
+  TapZonePreset,
+  VolumeKeyPagingMode,
+} from "../../shared/reader/types";
 import {
   SHADER_PARAM_RANGES,
   normalizeShaderCorrectionParams,
@@ -49,6 +60,47 @@ const SPREAD_MODE_OPTIONS: readonly ChoiceOption<SpreadMode>[] = [
     value: "single",
     testId: "settings-reader-spread-single",
     label: "単ページ",
+  },
+];
+
+const TAP_PRESET_OPTIONS: readonly ChoiceOption<TapZonePreset>[] = [
+  {
+    value: "standard",
+    testId: "settings-reader-tap-preset-standard",
+    label: formatTapZonePresetLabel("standard"),
+  },
+  {
+    value: "right-handed",
+    testId: "settings-reader-tap-preset-right-handed",
+    label: formatTapZonePresetLabel("right-handed"),
+  },
+  {
+    value: "left-handed",
+    testId: "settings-reader-tap-preset-left-handed",
+    label: formatTapZonePresetLabel("left-handed"),
+  },
+  {
+    value: "custom",
+    testId: "settings-reader-tap-preset-custom",
+    label: formatTapZonePresetLabel("custom"),
+  },
+];
+
+const VOLUME_KEY_OPTIONS: readonly ChoiceOption<VolumeKeyPagingMode>[] = [
+  {
+    value: "off",
+    testId: "settings-reader-volume-key-off",
+    label: formatVolumeKeyPagingModeLabel("off"),
+  },
+  {
+    value: "standard",
+    testId: "settings-reader-volume-key-standard",
+    label: formatVolumeKeyPagingModeLabel("standard"),
+  },
+  {
+    value: "inverted",
+    testId: "settings-reader-volume-key-inverted",
+    label: formatVolumeKeyPagingModeLabel("inverted"),
   },
 ];
 
@@ -227,14 +279,58 @@ function SettingsNotice({
 
 export function ReaderDefaultSettingsSection({
   settings,
+  inputSettings,
   isSaving,
   feedbackMessage,
   errorMessage,
   onChangeSettings,
+  onChangeInputSettings,
   onResetToDefaults,
   onSave,
 }: ReaderDefaultSettingsSectionProps): ReactNode {
+  const [hudGuardMessage, setHudGuardMessage] = useState<string | null>(null);
   const normalizedSettings = normalizeReaderSettings(settings);
+  const normalizedInput = normalizeReaderInputSettings(inputSettings);
+
+  const handleSelectTapPreset = (tapPreset: TapZonePreset) => {
+    setHudGuardMessage(null);
+    onChangeInputSettings({
+      ...normalizedInput,
+      tapPreset,
+    });
+  };
+
+  const handleTapZoneCell = (cellIndex: number) => {
+    if (isSaving) {
+      return;
+    }
+    const currentGrid = resolvePresetTapGrid(
+      normalizedInput.tapPreset,
+      normalizedSettings.readingDirection,
+      normalizedInput.customTapGrid,
+    );
+    const cycled = cycleTapZoneCellAction(currentGrid, cellIndex);
+    if (cycled.blockedByHudGuard) {
+      setHudGuardMessage("HUD開閉は最低1マス残す必要があります");
+      return;
+    }
+    setHudGuardMessage(null);
+    onChangeInputSettings({
+      ...normalizedInput,
+      tapPreset: "custom",
+      customTapGrid: cycled.grid,
+    });
+  };
+
+  const handleReset = () => {
+    setHudGuardMessage(null);
+    onResetToDefaults();
+  };
+
+  const handleSave = () => {
+    setHudGuardMessage(null);
+    onSave();
+  };
 
   return (
     <section
@@ -249,8 +345,7 @@ export function ReaderDefaultSettingsSection({
         リーダー既定設定
       </h2>
       <p className="mt-2 text-xs leading-relaxed text-slate-400 sm:text-sm">
-        作品別プリセットが未設定のシリーズに適用される既定の表示・画質設定です。
-        タップ領域図解は綴じ方向に応じて左右が切り替わります。
+        作品別プリセットが未設定のシリーズに適用される既定の表示・画質設定、および端末共通のタップ領域・音量ボタン操作設定です。
       </p>
 
       <div className="mt-4 space-y-4">
@@ -332,10 +427,50 @@ export function ReaderDefaultSettingsSection({
           ))}
         </div>
 
-        <div className="border-t border-slate-800 pt-4">
+        <div className="space-y-3 border-t border-slate-800 pt-4">
+          <ChoiceSettingGroup
+            label="タップ領域プリセット（端末共通）"
+            gridColsClass="grid-cols-2 sm:grid-cols-4"
+            buttonPaddingClass="px-2.5 py-2"
+            options={TAP_PRESET_OPTIONS}
+            selectedValue={normalizedInput.tapPreset}
+            disabled={isSaving}
+            onSelect={handleSelectTapPreset}
+          />
           <ReaderTapZoneDiagram
             readingDirection={normalizedSettings.readingDirection}
+            tapPreset={normalizedInput.tapPreset}
+            customTapGrid={normalizedInput.customTapGrid}
+            interactive={true}
+            disabled={isSaving}
+            hudGuardMessage={hudGuardMessage}
+            onTapCell={handleTapZoneCell}
           />
+        </div>
+
+        <div className="space-y-2 border-t border-slate-800 pt-4">
+          <ChoiceSettingGroup
+            label="Android 音量ボタンでページめくり（端末共通）"
+            gridColsClass="grid-cols-1 sm:grid-cols-3"
+            buttonPaddingClass="px-3 py-2"
+            options={VOLUME_KEY_OPTIONS}
+            selectedValue={normalizedInput.volumeKeyPagingMode}
+            disabled={isSaving}
+            onSelect={(volumeKeyPagingMode) =>
+              onChangeInputSettings({
+                ...normalizedInput,
+                volumeKeyPagingMode,
+              })
+            }
+          />
+          <p
+            data-testid="settings-reader-volume-key-notice"
+            className="text-[11px] leading-relaxed text-slate-400"
+          >
+            ※ Android
+            実機でリーダー閲覧中のみ動作し、シート表示中や本棚画面では通常の音量調整に戻ります（Web
+            ブラウザでは無効）
+          </p>
         </div>
 
         <div className="flex flex-wrap items-center justify-end gap-2 border-t border-slate-800 pt-4">
@@ -343,7 +478,7 @@ export function ReaderDefaultSettingsSection({
             type="button"
             data-testid="settings-reader-reset-button"
             disabled={isSaving}
-            onClick={onResetToDefaults}
+            onClick={handleReset}
             className="touch-manipulation rounded-lg border border-slate-700 bg-slate-800 px-3.5 py-2 text-xs font-medium text-slate-200 transition-colors hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-40 sm:text-sm"
           >
             初期値に戻す
@@ -352,7 +487,7 @@ export function ReaderDefaultSettingsSection({
             type="button"
             data-testid="settings-reader-save-button"
             disabled={isSaving}
-            onClick={onSave}
+            onClick={handleSave}
             className="touch-manipulation rounded-lg bg-indigo-500 px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-indigo-400 disabled:cursor-not-allowed disabled:opacity-40 sm:text-sm"
           >
             {isSaving ? "保存中..." : "既定設定を保存"}

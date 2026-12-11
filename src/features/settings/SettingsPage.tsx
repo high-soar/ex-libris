@@ -30,7 +30,14 @@ import {
   DEFAULT_READER_SETTINGS,
   normalizeReaderSettings,
 } from "../../shared/reader/readerSettings";
-import { DEFAULT_READER_INPUT_SETTINGS } from "../../shared/reader/tapZone";
+import {
+  DEFAULT_READER_INPUT_SETTINGS,
+  normalizeReaderInputSettings,
+} from "../../shared/reader/tapZone";
+import type {
+  ReaderDefaultSettingsBundle,
+  ReaderInputSettings,
+} from "../../shared/reader/types";
 import { useRouter } from "../../shared/router/routerContext";
 import {
   INITIAL_COVER_EXTRACTION_SNAPSHOT,
@@ -310,6 +317,13 @@ export function SettingsPage({
           DEFAULT_READER_SETTINGS,
       ),
     );
+  const [readerInputSettings, setReaderInputSettings] =
+    useState<ReaderInputSettings>(() =>
+      normalizeReaderInputSettings(
+        initialSnapshot?.readerDefaultSettingsState?.input ??
+          DEFAULT_READER_INPUT_SETTINGS,
+      ),
+    );
   const [isSavingReaderSettings, setIsSavingReaderSettings] = useState<boolean>(
     initialSnapshot?.readerDefaultSettingsState?.isSaving ?? false,
   );
@@ -418,6 +432,9 @@ export function SettingsPage({
     readerDefaultSettings,
   );
   readerDefaultSettingsRef.current = readerDefaultSettings;
+  const readerInputSettingsRef =
+    useRef<ReaderInputSettings>(readerInputSettings);
+  readerInputSettingsRef.current = readerInputSettings;
   const pickerBreadcrumbsRef =
     useRef<readonly DriveFolderBreadcrumbItem[]>(pickerBreadcrumbs);
   pickerBreadcrumbsRef.current = pickerBreadcrumbs;
@@ -558,15 +575,16 @@ export function SettingsPage({
 
     const initialReaderSettingsSeq = readerSettingsMutationSeqRef.current;
     void readerSettingsRepo
-      .getDefaultSettings()
-      .then((settings) => {
+      .getDefaultSettingsBundle()
+      .then((bundle) => {
         if (
           !isActive ||
           readerSettingsMutationSeqRef.current !== initialReaderSettingsSeq
         ) {
           return;
         }
-        setReaderDefaultSettings(normalizeReaderSettings(settings));
+        setReaderDefaultSettings(normalizeReaderSettings(bundle.settings));
+        setReaderInputSettings(normalizeReaderInputSettings(bundle.input));
       })
       .catch((error: unknown) => {
         if (
@@ -1484,37 +1502,53 @@ export function SettingsPage({
     }
   }, [logger, metadataSettingsRepo, syncDiagnosticsFromLogger]);
 
-  const applyLocalReaderDefaultSettings = useCallback(
-    (next: ReaderSettings) => {
-      if (isSavingReaderSettingsRef.current) {
-        return;
-      }
-      readerSettingsMutationSeqRef.current += 1;
-      setReaderDefaultSettings(normalizeReaderSettings(next));
-      setReaderSettingsFeedbackMessage(null);
-      setReaderSettingsErrorMessage(null);
-    },
-    [],
-  );
+  const applyLocalReaderSettingsUpdate = useCallback((updater: () => void) => {
+    if (isSavingReaderSettingsRef.current) {
+      return;
+    }
+    readerSettingsMutationSeqRef.current += 1;
+    updater();
+    setReaderSettingsFeedbackMessage(null);
+    setReaderSettingsErrorMessage(null);
+  }, []);
 
   const handleChangeReaderDefaultSettings = useCallback(
     (next: ReaderSettings) => {
-      applyLocalReaderDefaultSettings(next);
+      applyLocalReaderSettingsUpdate(() => {
+        setReaderDefaultSettings(normalizeReaderSettings(next));
+      });
     },
-    [applyLocalReaderDefaultSettings],
+    [applyLocalReaderSettingsUpdate],
+  );
+
+  const handleChangeReaderInputSettings = useCallback(
+    (next: ReaderInputSettings) => {
+      applyLocalReaderSettingsUpdate(() => {
+        setReaderInputSettings(normalizeReaderInputSettings(next));
+      });
+    },
+    [applyLocalReaderSettingsUpdate],
   );
 
   const handleResetReaderDefaultSettings = useCallback(() => {
-    applyLocalReaderDefaultSettings(DEFAULT_READER_SETTINGS);
-  }, [applyLocalReaderDefaultSettings]);
+    applyLocalReaderSettingsUpdate(() => {
+      setReaderDefaultSettings(
+        normalizeReaderSettings(DEFAULT_READER_SETTINGS),
+      );
+      setReaderInputSettings(
+        normalizeReaderInputSettings(DEFAULT_READER_INPUT_SETTINGS),
+      );
+    });
+  }, [applyLocalReaderSettingsUpdate]);
 
   const handleSaveReaderDefaultSettings = useCallback(async () => {
     if (isSavingReaderSettingsRef.current) {
       return;
     }
-    const targetSettings = normalizeReaderSettings(
-      readerDefaultSettingsRef.current,
-    );
+    const targetBundle: ReaderDefaultSettingsBundle = {
+      settings: normalizeReaderSettings(readerDefaultSettingsRef.current),
+      input: normalizeReaderInputSettings(readerInputSettingsRef.current),
+    };
     isSavingReaderSettingsRef.current = true;
     readerSettingsMutationSeqRef.current += 1;
     setIsSavingReaderSettings(true);
@@ -1523,11 +1557,12 @@ export function SettingsPage({
 
     try {
       const saved =
-        await readerSettingsRepo.saveDefaultSettings(targetSettings);
+        await readerSettingsRepo.saveDefaultSettingsBundle(targetBundle);
       if (!isMountedRef.current) {
         return;
       }
-      setReaderDefaultSettings(normalizeReaderSettings(saved));
+      setReaderDefaultSettings(normalizeReaderSettings(saved.settings));
+      setReaderInputSettings(normalizeReaderInputSettings(saved.input));
       setReaderSettingsFeedbackMessage("リーダー既定設定を保存しました。");
       logger.info("settings", "リーダー既定設定を保存しました");
     } catch (error: unknown) {
@@ -1653,12 +1688,12 @@ export function SettingsPage({
           />
           <ReaderDefaultSettingsSection
             settings={readerDefaultSettings}
-            inputSettings={DEFAULT_READER_INPUT_SETTINGS}
+            inputSettings={readerInputSettings}
             isSaving={isSavingReaderSettings}
             feedbackMessage={readerSettingsFeedbackMessage}
             errorMessage={readerSettingsErrorMessage}
             onChangeSettings={handleChangeReaderDefaultSettings}
-            onChangeInputSettings={() => {}}
+            onChangeInputSettings={handleChangeReaderInputSettings}
             onResetToDefaults={handleResetReaderDefaultSettings}
             onSave={() => {
               void handleSaveReaderDefaultSettings();
