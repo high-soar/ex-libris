@@ -46,18 +46,6 @@ export interface ResolveTapZoneActionOptions {
   readonly input: ReaderInputSettings;
 }
 
-const STANDARD_RTL_TAP_GRID: TapZoneGrid = [
-  "next",
-  "toggle-hud",
-  "prev",
-  "next",
-  "toggle-hud",
-  "prev",
-  "next",
-  "toggle-temp-spread",
-  "prev",
-];
-
 const STANDARD_LTR_TAP_GRID: TapZoneGrid = [
   "prev",
   "toggle-hud",
@@ -154,9 +142,7 @@ function isValidVolumeKeyPagingMode(
   return VOLUME_KEY_PAGING_MODE_SET.has(value);
 }
 
-function cloneMutableTapZoneGrid(
-  grid: TapZoneGrid,
-): [
+type MutableTapZoneGrid = [
   TapZoneCellAction,
   TapZoneCellAction,
   TapZoneCellAction,
@@ -166,7 +152,9 @@ function cloneMutableTapZoneGrid(
   TapZoneCellAction,
   TapZoneCellAction,
   TapZoneCellAction,
-] {
+];
+
+function cloneMutableTapZoneGrid(grid: TapZoneGrid): MutableTapZoneGrid {
   return [
     grid[0],
     grid[1],
@@ -189,7 +177,7 @@ export function resolvePresetTapGrid(
     case "standard":
       return cloneMutableTapZoneGrid(
         readingDirection === "rtl"
-          ? STANDARD_RTL_TAP_GRID
+          ? DEFAULT_CUSTOM_TAP_GRID
           : STANDARD_LTR_TAP_GRID,
       );
     case "right-handed":

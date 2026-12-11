@@ -75,6 +75,17 @@ export class DexieReaderSettingsRepository implements ReaderSettingsRepository {
     return normalized;
   }
 
+  private updateBundle(
+    updater: (
+      current: ReaderDefaultSettingsBundle,
+    ) => ReaderDefaultSettingsBundle,
+  ): Promise<ReaderDefaultSettingsBundle> {
+    return this.enqueue(async () => {
+      const current = await this.readStoredBundleOrFallback();
+      return this.writeBundle(updater(current));
+    });
+  }
+
   getDefaultSettingsBundle(): Promise<ReaderDefaultSettingsBundle> {
     return this.enqueue(() => this.readStoredBundleOrFallback());
   }
@@ -92,15 +103,12 @@ export class DexieReaderSettingsRepository implements ReaderSettingsRepository {
     });
   }
 
-  saveDefaultSettings(settings: ReaderSettings): Promise<ReaderSettings> {
-    return this.enqueue(async () => {
-      const current = await this.readStoredBundleOrFallback();
-      const saved = await this.writeBundle({
-        settings: normalizeReaderSettings(settings),
-        input: current.input,
-      });
-      return saved.settings;
-    });
+  async saveDefaultSettings(settings: ReaderSettings): Promise<ReaderSettings> {
+    const saved = await this.updateBundle((current) => ({
+      settings: normalizeReaderSettings(settings),
+      input: current.input,
+    }));
+    return saved.settings;
   }
 
   getInputSettings(): Promise<ReaderInputSettings> {
@@ -110,15 +118,14 @@ export class DexieReaderSettingsRepository implements ReaderSettingsRepository {
     });
   }
 
-  saveInputSettings(input: ReaderInputSettings): Promise<ReaderInputSettings> {
-    return this.enqueue(async () => {
-      const current = await this.readStoredBundleOrFallback();
-      const saved = await this.writeBundle({
-        settings: current.settings,
-        input: normalizeReaderInputSettings(input),
-      });
-      return saved.input;
-    });
+  async saveInputSettings(
+    input: ReaderInputSettings,
+  ): Promise<ReaderInputSettings> {
+    const saved = await this.updateBundle((current) => ({
+      settings: current.settings,
+      input: normalizeReaderInputSettings(input),
+    }));
+    return saved.input;
   }
 
   getShaderDefaults(): Promise<ShaderCorrectionParams> {
@@ -128,20 +135,16 @@ export class DexieReaderSettingsRepository implements ReaderSettingsRepository {
     });
   }
 
-  saveShaderDefaults(
+  async saveShaderDefaults(
     params: ShaderCorrectionParams,
   ): Promise<ShaderCorrectionParams> {
-    return this.enqueue(async () => {
-      const normalizedShader = normalizeShaderCorrectionParams(params);
-      const current = await this.readStoredBundleOrFallback();
-      const saved = await this.writeBundle({
-        settings: {
-          ...current.settings,
-          shader: normalizedShader,
-        },
-        input: current.input,
-      });
-      return { ...saved.settings.shader };
-    });
+    const saved = await this.updateBundle((current) => ({
+      settings: {
+        ...current.settings,
+        shader: normalizeShaderCorrectionParams(params),
+      },
+      input: current.input,
+    }));
+    return { ...saved.settings.shader };
   }
 }
