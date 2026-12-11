@@ -170,6 +170,7 @@ related_tests:
      - 見開きスキャン単ページ分割（半裁）トグル（`data-testid="settings-reader-split-spread-toggle"`）
      - 余白自動トリミング（オートクロップ）トグル（`data-testid="settings-reader-auto-crop-toggle"`）
    - **画質補正 4 スライダー**（`dir="ltr"`・小数第 2 位値ラベル付き）：
+     - 画質補正ブロックのヘッダー行左側に「画質補正」ラベル、右側に **「画質を初期値に戻す」ボタン**（`data-testid="settings-reader-reset-button"`, `disabled={isSaving}`）を配置し、押下時は編集中の **画質 4 スライダーのみ** を `DEFAULT_SHADER_CORRECTION_PARAMS` へ戻す（表示 4 項目［`readingDirection`, `spreadMode`, `splitSpreadPages`, `autoCrop`］・タップ領域プリセット・`customTapGrid`・Android 音量ボタン設定は保持し、未保存時は IndexedDB を上書きしない。併せて `hudGuardMessage`・フィードバック・エラー表示をクリアする）。
      - `data-testid="settings-reader-sharpness-slider"`（`0.00 〜 1.00`, step `0.05`）
      - `data-testid="settings-reader-white-point-slider"`（`0.80 〜 1.00`, step `0.01`）
      - `data-testid="settings-reader-black-point-slider"`（`0.00 〜 0.25`, step `0.01`）
@@ -182,8 +183,7 @@ related_tests:
      - 3 択ラジオ/ボタングループ（`OFF` `data-testid="settings-reader-volume-key-off"`［既定］ / `標準（音量-で次 / 音量+で前）` `data-testid="settings-reader-volume-key-standard"` / `反転（音量+で次 / 音量-で前）` `data-testid="settings-reader-volume-key-inverted"`）。
      - 補足注記（`data-testid="settings-reader-volume-key-notice"`）：「Android 実機でリーダー閲覧中のみ動作し、シート表示中や本棚画面では通常の音量調整に戻ります（Web ブラウザでは無効）」を明記する。
    - **アクション ＆ 優先度 1 保護**：
-     - **「初期値に戻す」ボタン**（`data-testid="settings-reader-reset-button"`）：編集中のフォーム下書きを `DEFAULT_READER_SETTINGS` および `DEFAULT_READER_INPUT_SETTINGS` へ戻す。
-     - **「既定設定を保存」ボタン**（`data-testid="settings-reader-save-button"`）：`ReaderSettingsRepository.saveDefaultSettingsBundle(...)` で 5 要素と `ReaderInputSettings` を単一 `v3` JSON へ原子永続化する。保存実行中（`isSavingReaderSettings === true`）はセクション内の全入力・タップセル・ボタンを `disabled` とし、`isBackBlocked = true`（優先度 1 ブロック）を適用する。保存成功時は `data-testid="reader-settings-feedback"`（`role="status"`）、失敗時は `data-testid="reader-settings-error"`（`role="alert"`）を表示する。
+     - **「既定設定を保存」ボタン**（`data-testid="settings-reader-save-button"`）：`ReaderSettingsRepository.saveDefaultSettingsBundle(...)` で 5 要素と `ReaderInputSettings` を単一 `v3` JSON へ原子永続化する（下部アクションバーからはリセットボタンを撤去し、保存ボタンのみを配置する）。保存実行中（`isSavingReaderSettings === true`）はセクション内の全入力・タップセル・ボタン（「画質を初期値に戻す」含む）を `disabled` とし、`isBackBlocked = true`（優先度 1 ブロック）を適用する。保存成功時は `data-testid="reader-settings-feedback"`（`role="status"`）、失敗時は `data-testid="reader-settings-error"`（`role="alert"`）を表示する。
 9. **セクション⑦：アプリ内診断ログ確認・コピー（`DiagnosticsSection`）**:
    - **アプリ全体の診断ログコピー導線の唯一の正本 UI（`v0.4 [1/3]`〜 `SCR-01` ヘッダーから一本化）** として、注入された `logger`（デフォルトはシングルトン `diagnosticLogger`）の保持件数バッジと、最新エントリが確認しやすい順序で並んだオンメモリログビューア（`data-testid="diagnostics-log-list"`、0 件時は空状態メッセージ `data-testid="diagnostics-empty"`）を表示する。
    - **「診断ログをコピー」ボタン**（`data-testid="settings-copy-diagnostics-button"`、`logger.formatReport()` をクリップボードへ出力し結果ステータス `data-testid="settings-copy-diagnostics-status"` を表示）および **「ログをクリア」ボタン**（`data-testid="settings-clear-diagnostics-button"`、`logger.clear()` を実行して表示を即時更新）を備える。
