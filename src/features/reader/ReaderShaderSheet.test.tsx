@@ -11,6 +11,8 @@ import {
   vi,
 } from "vitest";
 import * as ReaderTapZoneDiagramModule from "../../shared/reader/ReaderTapZoneDiagram";
+import { DEFAULT_CUSTOM_TAP_GRID } from "../../shared/reader/tapZone";
+import type { ReaderInputSettings } from "../../shared/reader/types";
 import {
   DEFAULT_SHADER_CORRECTION_PARAMS,
   SHADER_PARAM_RANGES,
@@ -24,6 +26,8 @@ const {
   SavedFeedback,
   SaveErrorFeedback,
   SeriesPresetActive,
+  InputSettingsRightHanded,
+  InputSaveError,
   SavingLocked,
   Closed,
 } = composeStories(stories);
@@ -65,12 +69,16 @@ describe("ReaderShaderSheet", () => {
     expect(sheet).toHaveAttribute("role", "dialog");
     expect(sheet).toHaveAttribute("aria-modal", "true");
     expect(sheet).toHaveAttribute("aria-label", "表示・画質設定");
+    expect(sheet).toHaveClass("overflow-y-auto", "overscroll-contain");
     expect(sheet).toHaveStyle({
       paddingBottom: "calc(1rem + env(safe-area-inset-bottom, 0px))",
     });
     expect(sheet.style.paddingBottom).toContain("safe-area-inset-bottom");
     expect(screen.getByRole("heading", { level: 2 })).toHaveTextContent(
       "表示・画質設定",
+    );
+    expect(screen.getByRole("heading", { level: 3 })).toHaveTextContent(
+      "操作設定（端末共通・即時保存）",
     );
 
     expect(
@@ -147,10 +155,56 @@ describe("ReaderShaderSheet", () => {
       );
     }
 
+    const tapPresetStandard = screen.getByTestId(
+      "reader-sheet-tap-preset-standard",
+    );
+    const tapPresetRight = screen.getByTestId(
+      "reader-sheet-tap-preset-right-handed",
+    );
+    const tapPresetLeft = screen.getByTestId(
+      "reader-sheet-tap-preset-left-handed",
+    );
+    const tapPresetCustom = screen.getByTestId(
+      "reader-sheet-tap-preset-custom",
+    );
+    expect(tapPresetStandard).toHaveAttribute("aria-pressed", "true");
+    expect(tapPresetStandard).toHaveTextContent("標準");
+    expect(tapPresetStandard).toHaveClass("touch-manipulation");
+    expect(tapPresetRight).toHaveAttribute("aria-pressed", "false");
+    expect(tapPresetRight).toHaveTextContent("右手片手");
+    expect(tapPresetLeft).toHaveAttribute("aria-pressed", "false");
+    expect(tapPresetLeft).toHaveTextContent("左手片手");
+    expect(tapPresetCustom).toHaveAttribute("aria-pressed", "false");
+    expect(tapPresetCustom).toHaveTextContent("カスタム");
+
     expect(tapZoneDiagramSpy).toHaveBeenCalledWith(
-      { readingDirection: "rtl" },
+      {
+        readingDirection: "rtl",
+        tapPreset: "standard",
+        customTapGrid: DEFAULT_CUSTOM_TAP_GRID,
+        showTempSpreadHint: true,
+        interactive: false,
+      },
       undefined,
     );
+
+    const volumeKeyOff = screen.getByTestId("reader-sheet-volume-key-off");
+    const volumeKeyStandard = screen.getByTestId(
+      "reader-sheet-volume-key-standard",
+    );
+    const volumeKeyInverted = screen.getByTestId(
+      "reader-sheet-volume-key-inverted",
+    );
+    expect(volumeKeyOff).toHaveAttribute("aria-pressed", "true");
+    expect(volumeKeyOff).toHaveTextContent("OFF");
+    expect(volumeKeyOff).toHaveClass("touch-manipulation");
+    expect(volumeKeyStandard).toHaveAttribute("aria-pressed", "false");
+    expect(volumeKeyStandard).toHaveTextContent("標準（-次/+前）");
+    expect(volumeKeyInverted).toHaveAttribute("aria-pressed", "false");
+    expect(volumeKeyInverted).toHaveTextContent("反転（+次/-前）");
+    expect(
+      screen.queryByTestId("reader-input-save-status"),
+    ).not.toBeInTheDocument();
 
     expect(
       screen.queryByTestId("reader-save-series-preset-button"),
@@ -232,11 +286,33 @@ describe("ReaderShaderSheet", () => {
     expect(
       screen.getByTestId("reader-settings-source-badge"),
     ).toHaveTextContent("初期値");
+    expect(
+      screen.getByTestId("reader-sheet-tap-preset-standard"),
+    ).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByTestId("reader-sheet-volume-key-off")).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    expect(tapZoneDiagramSpy).toHaveBeenLastCalledWith(
+      {
+        readingDirection: "rtl",
+        tapPreset: "standard",
+        customTapGrid: DEFAULT_CUSTOM_TAP_GRID,
+        showTempSpreadHint: true,
+        interactive: false,
+      },
+      undefined,
+    );
     expect(screen.queryByTestId("shader-save-status")).not.toBeInTheDocument();
+    expect(
+      screen.queryByTestId("reader-input-save-status"),
+    ).not.toBeInTheDocument();
     fireEvent.click(screen.getByTestId("reader-sheet-direction-ltr"));
     fireEvent.click(screen.getByTestId("reader-sheet-spread-single"));
     fireEvent.click(screen.getByTestId("reader-sheet-split-spread-toggle"));
     fireEvent.click(screen.getByTestId("reader-sheet-auto-crop-toggle"));
+    fireEvent.click(screen.getByTestId("reader-sheet-tap-preset-right-handed"));
+    fireEvent.click(screen.getByTestId("reader-sheet-volume-key-standard"));
   });
 
   it("SeriesPresetActive・canSaveSeriesPreset差分・SavingLockedで作品プリセット操作と保存中ロックが動作すること (AC-RD-25)", async () => {
@@ -269,7 +345,13 @@ describe("ReaderShaderSheet", () => {
       "true",
     );
     expect(tapZoneDiagramSpy).toHaveBeenLastCalledWith(
-      { readingDirection: "ltr" },
+      {
+        readingDirection: "ltr",
+        tapPreset: "standard",
+        customTapGrid: DEFAULT_CUSTOM_TAP_GRID,
+        showTempSpreadHint: true,
+        interactive: false,
+      },
       undefined,
     );
 
@@ -302,11 +384,25 @@ describe("ReaderShaderSheet", () => {
 
     // SavingLocked: 保存中は全コントロール・ボタンを無効化し、バックドロップクリックでも onClose を呼ばない
     const onCloseLocked = vi.fn();
-    render(<SavingLocked onClose={onCloseLocked} />);
+    const onSelectTapPresetLocked = vi.fn();
+    const onSelectVolumeKeyLocked = vi.fn();
+    render(
+      <SavingLocked
+        onClose={onCloseLocked}
+        onSelectTapPreset={onSelectTapPresetLocked}
+        onSelectVolumeKeyPagingMode={onSelectVolumeKeyLocked}
+      />,
+    );
 
     expect(screen.getByTestId("shader-save-status")).toHaveTextContent(
       "この作品の設定を保存しました",
     );
+    expect(
+      screen.getByTestId("reader-sheet-tap-preset-left-handed"),
+    ).toHaveAttribute("aria-pressed", "true");
+    expect(
+      screen.getByTestId("reader-sheet-volume-key-standard"),
+    ).toHaveAttribute("aria-pressed", "true");
     expect(screen.getByTestId("shader-sheet-close-button")).toBeDisabled();
     expect(screen.getByTestId("reader-sheet-direction-rtl")).toBeDisabled();
     expect(screen.getByTestId("reader-sheet-direction-ltr")).toBeDisabled();
@@ -322,6 +418,23 @@ describe("ReaderShaderSheet", () => {
     expect(screen.getByTestId("shader-black-point-slider")).toBeDisabled();
     expect(screen.getByTestId("shader-gamma-slider")).toBeDisabled();
     expect(
+      screen.getByTestId("reader-sheet-tap-preset-standard"),
+    ).toBeDisabled();
+    expect(
+      screen.getByTestId("reader-sheet-tap-preset-right-handed"),
+    ).toBeDisabled();
+    expect(
+      screen.getByTestId("reader-sheet-tap-preset-left-handed"),
+    ).toBeDisabled();
+    expect(screen.getByTestId("reader-sheet-tap-preset-custom")).toBeDisabled();
+    expect(screen.getByTestId("reader-sheet-volume-key-off")).toBeDisabled();
+    expect(
+      screen.getByTestId("reader-sheet-volume-key-standard"),
+    ).toBeDisabled();
+    expect(
+      screen.getByTestId("reader-sheet-volume-key-inverted"),
+    ).toBeDisabled();
+    expect(
       screen.getByTestId("reader-save-series-preset-button"),
     ).toBeDisabled();
     expect(
@@ -329,6 +442,11 @@ describe("ReaderShaderSheet", () => {
     ).toBeDisabled();
     expect(screen.getByTestId("shader-reset-button")).toBeDisabled();
     expect(screen.getByTestId("shader-save-default-button")).toBeDisabled();
+
+    await user.click(screen.getByTestId("reader-sheet-tap-preset-standard"));
+    await user.click(screen.getByTestId("reader-sheet-volume-key-off"));
+    expect(onSelectTapPresetLocked).not.toHaveBeenCalled();
+    expect(onSelectVolumeKeyLocked).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByTestId("reader-shader-backdrop"));
     expect(onCloseLocked).not.toHaveBeenCalled();
@@ -507,5 +625,151 @@ describe("ReaderShaderSheet", () => {
     rerender(<Default isOpen={false} />);
     expect(document.activeElement).toBe(trigger);
     trigger.remove();
+  });
+
+  it("InputSettingsRightHanded・InputSaveErrorストーリーで操作設定UI・コールバック・status/alert・不正入力正規化・showTempSpreadHint伝播を検証すること (AC-RD-30, AC-RD-31)", async () => {
+    const user = userEvent.setup();
+    const onSelectTapPreset = vi.fn();
+    const onSelectVolumeKeyPagingMode = vi.fn();
+
+    const { unmount: unmountRightHanded } = render(
+      <InputSettingsRightHanded
+        onSelectTapPreset={onSelectTapPreset}
+        onSelectVolumeKeyPagingMode={onSelectVolumeKeyPagingMode}
+      />,
+    );
+
+    expect(
+      screen.getByTestId("reader-sheet-tap-preset-right-handed"),
+    ).toHaveAttribute("aria-pressed", "true");
+    expect(
+      screen.getByTestId("reader-sheet-tap-preset-standard"),
+    ).toHaveAttribute("aria-pressed", "false");
+    expect(
+      screen.getByTestId("reader-sheet-volume-key-standard"),
+    ).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByTestId("reader-sheet-volume-key-off")).toHaveAttribute(
+      "aria-pressed",
+      "false",
+    );
+    expect(tapZoneDiagramSpy).toHaveBeenLastCalledWith(
+      {
+        readingDirection: "rtl",
+        tapPreset: "right-handed",
+        customTapGrid: DEFAULT_CUSTOM_TAP_GRID,
+        showTempSpreadHint: true,
+        interactive: false,
+      },
+      undefined,
+    );
+
+    const savedInputStatus = screen.getByTestId("reader-input-save-status");
+    expect(savedInputStatus).toHaveAttribute("role", "status");
+    expect(savedInputStatus).toHaveTextContent("操作設定を保存しました");
+
+    await user.click(screen.getByTestId("reader-sheet-tap-preset-standard"));
+    await user.click(
+      screen.getByTestId("reader-sheet-tap-preset-right-handed"),
+    );
+    await user.click(screen.getByTestId("reader-sheet-tap-preset-left-handed"));
+    await user.click(screen.getByTestId("reader-sheet-tap-preset-custom"));
+    expect(onSelectTapPreset).toHaveBeenNthCalledWith(1, "standard");
+    expect(onSelectTapPreset).toHaveBeenNthCalledWith(2, "right-handed");
+    expect(onSelectTapPreset).toHaveBeenNthCalledWith(3, "left-handed");
+    expect(onSelectTapPreset).toHaveBeenNthCalledWith(4, "custom");
+
+    await user.click(screen.getByTestId("reader-sheet-volume-key-off"));
+    await user.click(screen.getByTestId("reader-sheet-volume-key-standard"));
+    await user.click(screen.getByTestId("reader-sheet-volume-key-inverted"));
+    expect(onSelectVolumeKeyPagingMode).toHaveBeenNthCalledWith(1, "off");
+    expect(onSelectVolumeKeyPagingMode).toHaveBeenNthCalledWith(2, "standard");
+    expect(onSelectVolumeKeyPagingMode).toHaveBeenNthCalledWith(3, "inverted");
+    unmountRightHanded();
+
+    const { unmount: unmountInputError } = render(<InputSaveError />);
+    expect(
+      screen.getByTestId("reader-sheet-tap-preset-custom"),
+    ).toHaveAttribute("aria-pressed", "true");
+    expect(
+      screen.getByTestId("reader-sheet-volume-key-inverted"),
+    ).toHaveAttribute("aria-pressed", "true");
+    expect(tapZoneDiagramSpy).toHaveBeenLastCalledWith(
+      {
+        readingDirection: "ltr",
+        tapPreset: "custom",
+        customTapGrid: [
+          "none",
+          "toggle-hud",
+          "prev",
+          "next",
+          "toggle-hud",
+          "prev",
+          "next",
+          "toggle-temp-spread",
+          "none",
+        ],
+        showTempSpreadHint: false,
+        interactive: false,
+      },
+      undefined,
+    );
+    const errorInputStatus = screen.getByTestId("reader-input-save-status");
+    expect(errorInputStatus).toHaveAttribute("role", "alert");
+    expect(errorInputStatus).toHaveTextContent("操作設定の保存に失敗しました");
+    unmountInputError();
+
+    const { unmount: unmountCustomSavedMsg } = render(
+      <Default
+        inputSaveStatus="saved"
+        inputSaveStatusMessage="端末の操作設定を更新しました"
+      />,
+    );
+    const customSavedInput = screen.getByTestId("reader-input-save-status");
+    expect(customSavedInput).toHaveAttribute("role", "status");
+    expect(customSavedInput).toHaveTextContent("端末の操作設定を更新しました");
+    unmountCustomSavedMsg();
+
+    const { unmount: unmountCustomErrorMsg } = render(
+      <Default
+        inputSaveStatus="error"
+        inputSaveStatusMessage="端末の操作設定の保存に失敗しました"
+      />,
+    );
+    const customErrorInput = screen.getByTestId("reader-input-save-status");
+    expect(customErrorInput).toHaveAttribute("role", "alert");
+    expect(customErrorInput).toHaveTextContent(
+      "端末の操作設定の保存に失敗しました",
+    );
+    unmountCustomErrorMsg();
+
+    // 不正な inputSettings が渡されても normalizeReaderInputSettings により既定値へ正規化されること
+    render(
+      <Default
+        inputSettings={
+          {
+            tapPreset: "invalid",
+            customTapGrid: "broken",
+            volumeKeyPagingMode: "bad",
+          } as unknown as ReaderInputSettings
+        }
+      />,
+    );
+    expect(
+      screen.getByTestId("reader-sheet-tap-preset-standard"),
+    ).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByTestId("reader-sheet-volume-key-off")).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    expect(tapZoneDiagramSpy).toHaveBeenLastCalledWith(
+      {
+        readingDirection: "rtl",
+        tapPreset: "standard",
+        customTapGrid: DEFAULT_CUSTOM_TAP_GRID,
+        showTempSpreadHint: true,
+        interactive: false,
+      },
+      undefined,
+    );
   });
 });

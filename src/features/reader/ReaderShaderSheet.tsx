@@ -6,6 +6,11 @@ import {
 } from "react";
 import { ReaderTapZoneDiagram } from "../../shared/reader/ReaderTapZoneDiagram";
 import type { ReaderSettingsSource } from "../../shared/reader/readerSettings";
+import type {
+  ReaderInputSettings,
+  TapZonePreset,
+  VolumeKeyPagingMode,
+} from "../../shared/reader/types";
 import { useModalFocusTrap } from "../../shared/ui/useModalFocusTrap";
 import {
   SHADER_PARAM_RANGES,
@@ -32,11 +37,17 @@ export interface ReaderShaderSheetProps {
   readonly hasSeriesPreset?: boolean;
   readonly canSaveSeriesPreset?: boolean;
   readonly isSavingSettings?: boolean;
+  readonly inputSettings?: ReaderInputSettings;
+  readonly inputSaveStatus?: ShaderSaveStatus;
+  readonly inputSaveStatusMessage?: string | null;
+  readonly showTempSpreadHint?: boolean;
   readonly onChangeShaderParams: (next: ShaderCorrectionParams) => void;
   readonly onChangeReadingDirection?: (next: ReadingDirection) => void;
   readonly onChangeSpreadMode?: (next: SpreadMode) => void;
   readonly onToggleSplitSpreadPages?: () => void;
   readonly onToggleAutoCrop?: () => void;
+  readonly onSelectTapPreset?: (preset: TapZonePreset) => void;
+  readonly onSelectVolumeKeyPagingMode?: (mode: VolumeKeyPagingMode) => void;
   readonly onSaveSeriesPreset?: () => void;
   readonly onClearSeriesPreset?: () => void;
   readonly onReset: () => void;
