@@ -17,6 +17,9 @@ import type {
   GoogleAuthBridge,
   GoogleAuthSession,
 } from "../bridges/oauth/types";
+import { CapacitorVolumeKeyBridge } from "../bridges/volume-key/capacitorVolumeKeyBridge";
+import { MockVolumeKeyBridge } from "../bridges/volume-key/mockVolumeKeyBridge";
+import type { VolumeKeyBridge } from "../bridges/volume-key/types";
 import { diagnosticLogger } from "../diagnostics/diagnosticLogger";
 import {
   CoverExtractionSchedulerCore,
@@ -102,6 +105,7 @@ import {
   DexieZipIndexCacheRepository,
   type ZipIndexCacheRepository,
 } from "../storage/repositories/zipIndexCacheRepository";
+import { DEFAULT_READER_INPUT_SETTINGS } from "../shared/reader/tapZone";
 import { DEFAULT_SHADER_CORRECTION_PARAMS } from "../webgl/shaderParams";
 import { ServiceProvider, shouldExposeResetTestDb } from "./ServiceProvider";
 import * as stories from "./ServiceProvider.stories";
@@ -190,6 +194,7 @@ describe("ServiceProvider", () => {
     expect(screen.getByTestId("services-probe-ready")).toBeVisible();
     expect(captured).toHaveLength(1);
     expect(captured[0]?.appBridge).toBeInstanceOf(MockAppBridge);
+    expect(captured[0]?.volumeKeyBridge).toBeInstanceOf(MockVolumeKeyBridge);
     expect(captured[0]?.createCoordinatorSession).toEqual(expect.any(Function));
     expect(captured[0]?.zipIndexCacheRepo).toBeInstanceOf(
       DexieZipIndexCacheRepository,
@@ -228,6 +233,8 @@ describe("ServiceProvider", () => {
     expect(window.__exLibrisServices).toEqual({
       isReady: true,
       appBridge: captured[0]?.appBridge,
+      volumeKeyBridge: captured[0]?.volumeKeyBridge,
+      mockVolumeKeyBridge: captured[0]?.volumeKeyBridge,
       resetTestDb: expect.any(Function),
       mockGoogleAuthAdapter: expect.any(MockGoogleAuthAdapter),
       mockDriveFolderClient: captured[0]?.driveFolderClient,
@@ -254,6 +261,7 @@ describe("ServiceProvider", () => {
     );
     expect(captured).toHaveLength(2);
     expect(captured[1]?.appBridge).toBe(captured[0]?.appBridge);
+    expect(captured[1]?.volumeKeyBridge).toBe(captured[0]?.volumeKeyBridge);
     expect(captured[1]?.createCoordinatorSession).toBe(
       captured[0]?.createCoordinatorSession,
     );
@@ -369,6 +377,9 @@ describe("ServiceProvider", () => {
 
     const capturedServices = captured[0];
     expect(capturedServices?.appBridge).toBeInstanceOf(CapacitorAppBridge);
+    expect(capturedServices?.volumeKeyBridge).toBeInstanceOf(
+      CapacitorVolumeKeyBridge,
+    );
     expect(capturedServices?.googleAuthBridge).toBeInstanceOf(
       GoogleAuthTokenManager,
     );
@@ -395,6 +406,8 @@ describe("ServiceProvider", () => {
     });
     expect(window.__exLibrisServices?.resetTestDb).toBeUndefined();
     expect("resetTestDb" in window.__exLibrisServices!).toBe(false);
+    expect("volumeKeyBridge" in window.__exLibrisServices!).toBe(false);
+    expect("mockVolumeKeyBridge" in window.__exLibrisServices!).toBe(false);
     expect("mockGoogleAuthAdapter" in window.__exLibrisServices!).toBe(false);
     expect("mockDriveFolderClient" in window.__exLibrisServices!).toBe(false);
     expect("mockDriveSyncClient" in window.__exLibrisServices!).toBe(false);
@@ -430,6 +443,11 @@ describe("ServiceProvider", () => {
       minimizeApp: vi.fn(async () => {}),
       setScreenPrivacyEnabled: vi.fn(async () => {}),
     };
+    const customVolumeKeyBridge1: VolumeKeyBridge = {
+      setCaptureEnabled: vi.fn(async () => {}),
+      addListener: vi.fn(() => () => {}),
+    };
+    const customVolumeKeyBridge2 = new MockVolumeKeyBridge();
     const customFactory = vi.fn((): CoordinatorSessionHandle => ({
       api: {} as CoordinatorWorkerApi,
       dispose: vi.fn(),
@@ -461,6 +479,27 @@ describe("ServiceProvider", () => {
       clearLocal: vi.fn(async () => {}),
     };
     const customSettingsRepo1: ReaderSettingsRepository = {
+      getDefaultSettingsBundle: vi.fn(async () => ({
+        settings: {
+          readingDirection: "rtl" as const,
+          spreadMode: "auto" as const,
+          splitSpreadPages: false,
+          autoCrop: false,
+          shader: { ...DEFAULT_SHADER_CORRECTION_PARAMS },
+        },
+        input: {
+          ...DEFAULT_READER_INPUT_SETTINGS,
+        },
+      })),
+      saveDefaultSettingsBundle: vi.fn(async (bundle) => ({
+        settings: {
+          ...bundle.settings,
+          shader: { ...bundle.settings.shader },
+        },
+        input: {
+          ...bundle.input,
+        },
+      })),
       getDefaultSettings: vi.fn(async () => ({
         readingDirection: "rtl" as const,
         spreadMode: "auto" as const,
@@ -471,6 +510,12 @@ describe("ServiceProvider", () => {
       saveDefaultSettings: vi.fn(async (settings) => ({
         ...settings,
         shader: { ...settings.shader },
+      })),
+      getInputSettings: vi.fn(async () => ({
+        ...DEFAULT_READER_INPUT_SETTINGS,
+      })),
+      saveInputSettings: vi.fn(async (input) => ({
+        ...input,
       })),
       getShaderDefaults: vi.fn(async () => ({
         ...DEFAULT_SHADER_CORRECTION_PARAMS,
@@ -478,6 +523,27 @@ describe("ServiceProvider", () => {
       saveShaderDefaults: vi.fn(async (params) => ({ ...params })),
     };
     const customSettingsRepo2: ReaderSettingsRepository = {
+      getDefaultSettingsBundle: vi.fn(async () => ({
+        settings: {
+          readingDirection: "rtl" as const,
+          spreadMode: "auto" as const,
+          splitSpreadPages: false,
+          autoCrop: false,
+          shader: { ...DEFAULT_SHADER_CORRECTION_PARAMS },
+        },
+        input: {
+          ...DEFAULT_READER_INPUT_SETTINGS,
+        },
+      })),
+      saveDefaultSettingsBundle: vi.fn(async (bundle) => ({
+        settings: {
+          ...bundle.settings,
+          shader: { ...bundle.settings.shader },
+        },
+        input: {
+          ...bundle.input,
+        },
+      })),
       getDefaultSettings: vi.fn(async () => ({
         readingDirection: "rtl" as const,
         spreadMode: "auto" as const,
@@ -488,6 +554,12 @@ describe("ServiceProvider", () => {
       saveDefaultSettings: vi.fn(async (settings) => ({
         ...settings,
         shader: { ...settings.shader },
+      })),
+      getInputSettings: vi.fn(async () => ({
+        ...DEFAULT_READER_INPUT_SETTINGS,
+      })),
+      saveInputSettings: vi.fn(async (input) => ({
+        ...input,
       })),
       getShaderDefaults: vi.fn(async () => ({
         ...DEFAULT_SHADER_CORRECTION_PARAMS,
@@ -686,6 +758,7 @@ describe("ServiceProvider", () => {
     const { rerender, unmount } = render(
       <ServiceProvider
         appBridge={customBridge1}
+        volumeKeyBridge={customVolumeKeyBridge1}
         createCoordinatorSession={customFactory}
         zipIndexCacheRepo={customRepo1}
         readingProgressRepo={customProgressRepo1}
@@ -707,6 +780,7 @@ describe("ServiceProvider", () => {
     );
 
     expect(captured[0]?.appBridge).toBe(customBridge1);
+    expect(captured[0]?.volumeKeyBridge).toBe(customVolumeKeyBridge1);
     expect(captured[0]?.createCoordinatorSession).toBe(customFactory);
     expect(captured[0]?.zipIndexCacheRepo).toBe(customRepo1);
     expect(captured[0]?.readingProgressRepo).toBe(customProgressRepo1);
@@ -727,6 +801,7 @@ describe("ServiceProvider", () => {
     expect(window.__exLibrisServices).toEqual({
       isReady: true,
       appBridge: customBridge1,
+      volumeKeyBridge: customVolumeKeyBridge1,
       resetTestDb: expect.any(Function),
       driveSyncEngine: customSyncEngine1,
       seriesRepo: customSeriesRepo1,
@@ -741,6 +816,7 @@ describe("ServiceProvider", () => {
       metadataEnrichmentScheduler: customEnrichmentScheduler1,
       setTestMetadataEnrichmentAutoRun: expect.any(Function),
     });
+    expect("mockVolumeKeyBridge" in window.__exLibrisServices!).toBe(false);
     expect("mockGoogleAuthAdapter" in window.__exLibrisServices!).toBe(false);
     expect("mockDriveFolderClient" in window.__exLibrisServices!).toBe(false);
     expect("mockDriveSyncClient" in window.__exLibrisServices!).toBe(false);
@@ -748,6 +824,7 @@ describe("ServiceProvider", () => {
     rerender(
       <ServiceProvider
         appBridge={customBridge2}
+        volumeKeyBridge={customVolumeKeyBridge2}
         createCoordinatorSession={customFactory}
         zipIndexCacheRepo={customRepo2}
         readingProgressRepo={customProgressRepo2}
@@ -769,6 +846,7 @@ describe("ServiceProvider", () => {
     );
 
     expect(captured[1]?.appBridge).toBe(customBridge2);
+    expect(captured[1]?.volumeKeyBridge).toBe(customVolumeKeyBridge2);
     expect(captured[1]?.zipIndexCacheRepo).toBe(customRepo2);
     expect(captured[1]?.readingProgressRepo).toBe(customProgressRepo2);
     expect(captured[1]?.readerSettingsRepo).toBe(customSettingsRepo2);
@@ -788,6 +866,8 @@ describe("ServiceProvider", () => {
     expect(window.__exLibrisServices).toEqual({
       isReady: true,
       appBridge: customBridge2,
+      volumeKeyBridge: customVolumeKeyBridge2,
+      mockVolumeKeyBridge: customVolumeKeyBridge2,
       resetTestDb: expect.any(Function),
       mockDriveFolderClient: customFolderClient2,
       driveSyncEngine: customSyncEngine2,
@@ -862,7 +942,17 @@ describe("ServiceProvider", () => {
     });
     useSecretModeStore.getState().setSecretVisible(true);
     expect(useSecretModeStore.getState().isSecretVisible).toBe(true);
+    await window.__exLibrisServices!.mockVolumeKeyBridge!.setCaptureEnabled(
+      true,
+    );
+    expect(
+      window.__exLibrisServices!.mockVolumeKeyBridge!.isCaptureEnabled(),
+    ).toBe(true);
     expect(await db.syncMeta.count()).toBe(1);
+    const mockVolumeKeyResetSpy = vi.spyOn(
+      window.__exLibrisServices!.mockVolumeKeyBridge!,
+      "reset",
+    );
     const mockSyncResetSpy = vi.spyOn(
       window.__exLibrisServices!.mockDriveSyncClient!,
       "reset",
@@ -887,6 +977,13 @@ describe("ServiceProvider", () => {
     expect(
       window.sessionStorage.getItem("exLibris:test:metadataEnrichmentAutoRun"),
     ).toBeNull();
+    expect(mockVolumeKeyResetSpy).toHaveBeenCalledTimes(1);
+    expect(
+      window.__exLibrisServices!.mockVolumeKeyBridge!.isCaptureEnabled(),
+    ).toBe(false);
+    expect(
+      window.__exLibrisServices!.mockVolumeKeyBridge!.captureEnabledCalls,
+    ).toEqual([]);
     expect(schedulerResetSpy).toHaveBeenCalledTimes(1);
     expect(enrichmentResetSpy).toHaveBeenCalledTimes(1);
     expect(mockSyncResetSpy).toHaveBeenCalledTimes(1);

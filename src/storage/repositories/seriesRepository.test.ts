@@ -1357,5 +1357,42 @@ describe("DexieSeriesRepository", () => {
       readerPresetJson: null,
       updatedAt: 32_000,
     });
+
+    // 端末共通操作設定 (input) が実行時に混入しても v2・5要素専用として保存し input を含めない
+    clock = 33_000;
+    const withUnexpectedInput = await repo.setReaderPreset("s-active", {
+      readingDirection: "rtl",
+      spreadMode: "spread",
+      splitSpreadPages: false,
+      autoCrop: true,
+      shader: {
+        sharpness: 0.2,
+        whitePoint: 0.95,
+        blackPoint: 0.02,
+        gamma: 1.05,
+      },
+      input: {
+        tapPreset: "right-handed",
+        volumeKeyPagingMode: "inverted",
+      },
+    } as unknown as Parameters<typeof repo.setReaderPreset>[1]);
+    expect(withUnexpectedInput).not.toBeNull();
+    const parsedSavedPreset = JSON.parse(
+      withUnexpectedInput!.readerPresetJson!,
+    ) as Record<string, unknown>;
+    expect(parsedSavedPreset).toEqual({
+      version: 2,
+      readingDirection: "rtl",
+      spreadMode: "spread",
+      splitSpreadPages: false,
+      autoCrop: true,
+      shader: {
+        sharpness: 0.2,
+        whitePoint: 0.95,
+        blackPoint: 0.02,
+        gamma: 1.05,
+      },
+    });
+    expect("input" in parsedSavedPreset).toBe(false);
   });
 });

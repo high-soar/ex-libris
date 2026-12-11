@@ -70,6 +70,7 @@ import {
   DEFAULT_READER_SETTINGS,
   serializeReaderSettingsV2,
 } from "../../shared/reader/readerSettings";
+import { DEFAULT_READER_INPUT_SETTINGS } from "../../shared/reader/tapZone";
 import {
   resetSecretModeState,
   useSecretModeStore,
@@ -236,6 +237,27 @@ function createMockReaderSettingsRepo(
   overrides: Partial<ReaderSettingsRepository> = {},
 ): ReaderSettingsRepository {
   return {
+    getDefaultSettingsBundle: vi.fn(async () => ({
+      settings: {
+        readingDirection: "rtl" as const,
+        spreadMode: "auto" as const,
+        splitSpreadPages: false,
+        autoCrop: false,
+        shader: { ...DEFAULT_SHADER_CORRECTION_PARAMS },
+      },
+      input: {
+        ...DEFAULT_READER_INPUT_SETTINGS,
+      },
+    })),
+    saveDefaultSettingsBundle: vi.fn(async (bundle) => ({
+      settings: {
+        ...bundle.settings,
+        shader: { ...bundle.settings.shader },
+      },
+      input: {
+        ...bundle.input,
+      },
+    })),
     getDefaultSettings: vi.fn(async () => ({
       readingDirection: "rtl" as const,
       spreadMode: "auto" as const,
@@ -246,6 +268,12 @@ function createMockReaderSettingsRepo(
     saveDefaultSettings: vi.fn(async (settings) => ({
       ...settings,
       shader: { ...settings.shader },
+    })),
+    getInputSettings: vi.fn(async () => ({
+      ...DEFAULT_READER_INPUT_SETTINGS,
+    })),
+    saveInputSettings: vi.fn(async (input) => ({
+      ...input,
     })),
     getShaderDefaults: vi.fn(async () => ({
       ...DEFAULT_SHADER_CORRECTION_PARAMS,

@@ -5,6 +5,7 @@ import {
   normalizeShaderCorrectionParams,
 } from "../../webgl/shaderParams";
 import type { ReaderSettings } from "../../webgl/types";
+import type { ReaderDefaultSettingsBundle } from "./types";
 
 export const DEFAULT_READER_SETTINGS: ReaderSettings = {
   readingDirection: "rtl",
@@ -199,4 +200,22 @@ export function formatReaderSettingsSummary(settings: ReaderSettings): string {
     ? "画質標準"
     : "画質調整あり";
   return `${directionLabel}・${spreadLabel}・${splitLabel}・${cropLabel}・${shaderLabel}`;
+}
+
+export function normalizeDefaultReaderSettingsBundle(
+  _raw: unknown,
+): ReaderDefaultSettingsBundle {
+  throw new Error("Not implemented");
+}
+
+export function serializeDefaultReaderSettingsV3(
+  _bundle: ReaderDefaultSettingsBundle,
+): string {
+  throw new Error("Not implemented");
+}
+
+export function parseStoredDefaultReaderSettingsBundleJson(
+  _raw: string | null,
+): ReaderDefaultSettingsBundle | null {
+  throw new Error("Not implemented");
 }

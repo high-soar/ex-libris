@@ -3,6 +3,8 @@
 import type { AppBridge } from "./bridges/app/types";
 import type { MockMetadataHttpClient } from "./bridges/http/mockMetadataHttpClient";
 import type { MockGoogleAuthAdapter } from "./bridges/oauth/mockGoogleAuthAdapter";
+import type { MockVolumeKeyBridge } from "./bridges/volume-key/mockVolumeKeyBridge";
+import type { VolumeKeyBridge } from "./bridges/volume-key/types";
 import type { CoverExtractionScheduler } from "./engine/cover/types";
 import type { MockDriveFolderClient } from "./providers/gdrive/mockDriveFolderClient";
 import type { MockDriveSyncClient } from "./providers/gdrive/mockDriveSyncClient";
@@ -20,6 +22,10 @@ import type { VolumesRepository } from "./storage/repositories/volumesRepository
 export interface ExLibrisServicesState {
   isReady: boolean;
   appBridge?: AppBridge;
+  /** 非ネイティブかつ DEV / test / WebDriver 環境でのみ公開される音量ボタンブリッジ */
+  readonly volumeKeyBridge?: VolumeKeyBridge;
+  /** 非ネイティブかつ DEV / test / WebDriver 環境でのみ公開される音量ボタンモックブリッジ */
+  readonly mockVolumeKeyBridge?: MockVolumeKeyBridge;
   /** 非ネイティブかつ DEV / test / WebDriver 環境でのみ公開される DB 初期化関数 */
   readonly resetTestDb?: () => Promise<void>;
   /** 非ネイティブかつ DEV / test / WebDriver 環境でのみ公開される OAuth モックアダプタ */

@@ -2,6 +2,7 @@ import { createContext, useContext } from "react";
 import type { AppBridge } from "../bridges/app/types";
 import type { MetadataHttpClient } from "../bridges/http/types";
 import type { GoogleAuthBridge } from "../bridges/oauth/types";
+import type { VolumeKeyBridge } from "../bridges/volume-key/types";
 import type { CoverExtractionScheduler } from "../engine/cover/types";
 import type {
   DriveFolderClient,
@@ -26,6 +27,7 @@ import type { CoordinatorSessionHandle } from "./coordinatorClient";
 
 export interface ServiceContextValue {
   readonly appBridge: AppBridge;
+  readonly volumeKeyBridge: VolumeKeyBridge;
   readonly createCoordinatorSession: () => CoordinatorSessionHandle;
   readonly zipIndexCacheRepo: ZipIndexCacheRepository;
   readonly readingProgressRepo: ReadingProgressRepository;

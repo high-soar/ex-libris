@@ -1,9 +1,16 @@
 import {
   DEFAULT_READER_SETTINGS,
+  normalizeDefaultReaderSettingsBundle,
   normalizeReaderSettings,
+  parseStoredDefaultReaderSettingsBundleJson,
   parseStoredReaderSettingsJson,
+  serializeDefaultReaderSettingsV3,
   serializeReaderSettingsV2,
 } from "../../shared/reader/readerSettings";
+import type {
+  ReaderDefaultSettingsBundle,
+  ReaderInputSettings,
+} from "../../shared/reader/types";
 import { normalizeShaderCorrectionParams } from "../../webgl/shaderParams";
 import type { ReaderSettings, ShaderCorrectionParams } from "../../webgl/types";
 import { ExLibrisDatabase, db } from "../db";
@@ -11,8 +18,14 @@ import { ExLibrisDatabase, db } from "../db";
 export const DEFAULT_READER_SETTINGS_META_KEY = "defaultReaderSettingsJson";
 
 export interface ReaderSettingsRepository {
+  getDefaultSettingsBundle(): Promise<ReaderDefaultSettingsBundle>;
+  saveDefaultSettingsBundle(
+    bundle: ReaderDefaultSettingsBundle,
+  ): Promise<ReaderDefaultSettingsBundle>;
   getDefaultSettings(): Promise<ReaderSettings>;
   saveDefaultSettings(settings: ReaderSettings): Promise<ReaderSettings>;
+  getInputSettings(): Promise<ReaderInputSettings>;
+  saveInputSettings(input: ReaderInputSettings): Promise<ReaderInputSettings>;
   getShaderDefaults(): Promise<ShaderCorrectionParams>;
   saveShaderDefaults(
     params: ShaderCorrectionParams,
@@ -64,12 +77,33 @@ export class DexieReaderSettingsRepository implements ReaderSettingsRepository {
     return normalized;
   }
 
+  getDefaultSettingsBundle(): Promise<ReaderDefaultSettingsBundle> {
+    void normalizeDefaultReaderSettingsBundle;
+    void parseStoredDefaultReaderSettingsBundleJson;
+    return Promise.reject(new Error("Not implemented"));
+  }
+
+  saveDefaultSettingsBundle(
+    _bundle: ReaderDefaultSettingsBundle,
+  ): Promise<ReaderDefaultSettingsBundle> {
+    void serializeDefaultReaderSettingsV3;
+    return Promise.reject(new Error("Not implemented"));
+  }
+
   getDefaultSettings(): Promise<ReaderSettings> {
     return this.enqueue(() => this.readStoredSettingsOrFallback());
   }
 
   saveDefaultSettings(settings: ReaderSettings): Promise<ReaderSettings> {
     return this.enqueue(() => this.writeSettings(settings));
+  }
+
+  getInputSettings(): Promise<ReaderInputSettings> {
+    return Promise.reject(new Error("Not implemented"));
+  }
+
+  saveInputSettings(_input: ReaderInputSettings): Promise<ReaderInputSettings> {
+    return Promise.reject(new Error("Not implemented"));
   }
 
   getShaderDefaults(): Promise<ShaderCorrectionParams> {

@@ -56,6 +56,7 @@ import {
   useMetadataEnrichmentStateStore,
 } from "../../shared/sync/metadataEnrichmentStateStore";
 import { DEFAULT_READER_SETTINGS } from "../../shared/reader/readerSettings";
+import { DEFAULT_READER_INPUT_SETTINGS } from "../../shared/reader/tapZone";
 import { resetTestDb } from "../../storage/db";
 import type { DriveSyncMetaRepository } from "../../storage/repositories/driveSyncMetaRepository";
 import type { DriveSyncRootsRepository } from "../../storage/repositories/driveSyncRootsRepository";
@@ -301,8 +302,15 @@ function createMockReaderSettingsRepo(
   overrides: Partial<ReaderSettingsRepository> = {},
 ): ReaderSettingsRepository {
   return {
+    getDefaultSettingsBundle: vi.fn(async () => ({
+      settings: DEFAULT_READER_SETTINGS,
+      input: DEFAULT_READER_INPUT_SETTINGS,
+    })),
+    saveDefaultSettingsBundle: vi.fn(async (bundle) => bundle),
     getDefaultSettings: vi.fn(async () => DEFAULT_READER_SETTINGS),
     saveDefaultSettings: vi.fn(async (settings) => settings),
+    getInputSettings: vi.fn(async () => DEFAULT_READER_INPUT_SETTINGS),
+    saveInputSettings: vi.fn(async (input) => input),
     getShaderDefaults: vi.fn(async () => DEFAULT_READER_SETTINGS.shader),
     saveShaderDefaults: vi.fn(async (params) => params),
     ...overrides,

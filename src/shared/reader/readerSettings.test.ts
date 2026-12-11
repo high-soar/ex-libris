@@ -6,12 +6,20 @@ import {
   areReaderSettingsEqual,
   formatReaderSettingsSummary,
   isDefaultReaderSettings,
+  normalizeDefaultReaderSettingsBundle,
   normalizeReaderSettings,
   parseReaderPresetJson,
+  parseStoredDefaultReaderSettingsBundleJson,
   parseStoredReaderSettingsJson,
   resolveEffectiveReaderSettings,
+  serializeDefaultReaderSettingsV3,
   serializeReaderSettingsV2,
 } from "./readerSettings";
+import {
+  DEFAULT_CUSTOM_TAP_GRID,
+  DEFAULT_READER_INPUT_SETTINGS,
+} from "./tapZone";
+import type { ReaderDefaultSettingsBundle } from "./types";
 
 describe("readerSettings", () => {
   it("DEFAULT_READER_SETTINGS と normalizeReaderSettings が部分欠落・不正値・プロトタイプ汚染を安全に正規化すること", () => {
@@ -321,5 +329,187 @@ describe("readerSettings", () => {
         spreadMode: "spread",
       }),
     ).toBe("右開き・見開き・半裁OFF・余白カットOFF・画質標準");
+  });
+
+  it("normalizeDefaultReaderSettingsBundle / serializeDefaultReaderSettingsV3 / parseStoredDefaultReaderSettingsBundleJson がv1/v2/v3互換・HUD強制クランプ・破損null保護を満たすこと (AC-RD-30, AC-ST-16)", () => {
+    // normalizeDefaultReaderSettingsBundle: 非プレーン・欠損・プロトタイプ汚染・HUDガード
+    expect(normalizeDefaultReaderSettingsBundle(null)).toEqual({
+      settings: DEFAULT_READER_SETTINGS,
+      input: DEFAULT_READER_INPUT_SETTINGS,
+    });
+    expect(normalizeDefaultReaderSettingsBundle(["bad"])).toEqual({
+      settings: DEFAULT_READER_SETTINGS,
+      input: DEFAULT_READER_INPUT_SETTINGS,
+    });
+
+    const pollutedBundle = JSON.parse(
+      '{"__proto__":{"settings":{"readingDirection":"ltr"},"input":{"tapPreset":"left-handed"}}}',
+    ) as unknown;
+    expect(normalizeDefaultReaderSettingsBundle(pollutedBundle)).toEqual({
+      settings: DEFAULT_READER_SETTINGS,
+      input: DEFAULT_READER_INPUT_SETTINGS,
+    });
+
+    const customBundle: ReaderDefaultSettingsBundle = {
+      settings: {
+        readingDirection: "ltr",
+        spreadMode: "single",
+        splitSpreadPages: true,
+        autoCrop: true,
+        shader: {
+          sharpness: 0.354,
+          whitePoint: 0.94,
+          blackPoint: 0.03,
+          gamma: 0.85,
+        },
+      },
+      input: {
+        tapPreset: "custom",
+        customTapGrid: [
+          "none",
+          "none",
+          "none",
+          "none",
+          "none",
+          "none",
+          "none",
+          "none",
+          "none",
+        ],
+        volumeKeyPagingMode: "inverted",
+      },
+    };
+    const serializedV3 = serializeDefaultReaderSettingsV3(customBundle);
+    const parsedRawV3 = JSON.parse(serializedV3) as Record<string, unknown>;
+    expect(parsedRawV3).toEqual({
+      version: 3,
+      readingDirection: "ltr",
+      spreadMode: "single",
+      splitSpreadPages: true,
+      autoCrop: true,
+      shader: {
+        sharpness: 0.35,
+        whitePoint: 0.94,
+        blackPoint: 0.03,
+        gamma: 0.85,
+      },
+      input: {
+        tapPreset: "custom",
+        customTapGrid: [
+          "none",
+          "none",
+          "none",
+          "none",
+          "toggle-hud",
+          "none",
+          "none",
+          "none",
+          "none",
+        ],
+        volumeKeyPagingMode: "inverted",
+      },
+    });
+    expect(parseStoredDefaultReaderSettingsBundleJson(serializedV3)).toEqual({
+      settings: {
+        readingDirection: "ltr",
+        spreadMode: "single",
+        splitSpreadPages: true,
+        autoCrop: true,
+        shader: {
+          sharpness: 0.35,
+          whitePoint: 0.94,
+          blackPoint: 0.03,
+          gamma: 0.85,
+        },
+      },
+      input: {
+        tapPreset: "custom",
+        customTapGrid: [
+          "none",
+          "none",
+          "none",
+          "none",
+          "toggle-hud",
+          "none",
+          "none",
+          "none",
+          "none",
+        ],
+        volumeKeyPagingMode: "inverted",
+      },
+    });
+
+    // v1 / v2 後方互換（input 未記載時は DEFAULT_READER_INPUT_SETTINGS を透過補完）
+    expect(
+      parseStoredDefaultReaderSettingsBundleJson(
+        JSON.stringify({
+          version: 1,
+          shader: { sharpness: 0.2, whitePoint: 0.95, blackPoint: 0, gamma: 1 },
+        }),
+      ),
+    ).toEqual({
+      settings: {
+        ...DEFAULT_READER_SETTINGS,
+        shader: { sharpness: 0.2, whitePoint: 0.95, blackPoint: 0, gamma: 1 },
+      },
+      input: DEFAULT_READER_INPUT_SETTINGS,
+    });
+
+    expect(
+      parseStoredDefaultReaderSettingsBundleJson(
+        serializeReaderSettingsV2({
+          ...DEFAULT_READER_SETTINGS,
+          readingDirection: "ltr",
+          autoCrop: true,
+        }),
+      ),
+    ).toEqual({
+      settings: {
+        ...DEFAULT_READER_SETTINGS,
+        readingDirection: "ltr",
+        autoCrop: true,
+      },
+      input: DEFAULT_READER_INPUT_SETTINGS,
+    });
+
+    // v3 で __proto__ 上の shader / input を無視し、正当な自前フィールドのみ補完
+    expect(
+      parseStoredDefaultReaderSettingsBundleJson(
+        '{"__proto__":{"shader":{"sharpness":0.9},"input":{"tapPreset":"left-handed"}},"version":3,"whitePoint":0.91}',
+      ),
+    ).toEqual({
+      settings: {
+        ...DEFAULT_READER_SETTINGS,
+        shader: {
+          sharpness: 0,
+          whitePoint: 0.91,
+          blackPoint: 0,
+          gamma: 1,
+        },
+      },
+      input: {
+        ...DEFAULT_READER_INPUT_SETTINGS,
+        customTapGrid: DEFAULT_CUSTOM_TAP_GRID,
+      },
+    });
+
+    // JSON 失敗・非プレーン・自前 shader / input 非プレーン時は null
+    const invalidBundlePayloads = [
+      null,
+      "",
+      "{broken",
+      "null",
+      "123",
+      "[]",
+      JSON.stringify({ version: 3, shader: null, input: {} }),
+      JSON.stringify({ version: 3, shader: [], input: {} }),
+      JSON.stringify({ version: 3, shader: {}, input: null }),
+      JSON.stringify({ version: 3, shader: {}, input: [] }),
+      JSON.stringify({ version: 3, shader: {}, input: "bad" }),
+      JSON.stringify({ version: 3, shader: {}, input: 42 }),
+    ];
+    for (const payload of invalidBundlePayloads) {
+      expect(parseStoredDefaultReaderSettingsBundleJson(payload)).toBeNull();
+    }
   });
 });

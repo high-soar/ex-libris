@@ -580,4 +580,68 @@ describe("Android build, Capacitor & Remote Agent governance invariants", () => 
     expect(manifest).toContain("android.permission.ACCESS_NETWORK_STATE");
     expect(manifest.match(/<uses-permission\b/g)?.length ?? 0).toBe(2);
   });
+
+  it("VolumeKeyPlugin.javaが@CapacitorPlugin(VolumeKeyPlugin)・volatile状態管理・ライフサイクルリセット・volumeKeyPressed通知を満たすこと (AC-RD-31)", () => {
+    const pluginPath = path.resolve(
+      repoRoot,
+      "android/app/src/main/java/com/highsoar/exlibris/VolumeKeyPlugin.java",
+    );
+    expect(fs.existsSync(pluginPath)).toBe(true);
+    const pluginSource = fs.readFileSync(pluginPath, "utf8");
+
+    expect(pluginSource).toContain("package com.highsoar.exlibris;");
+    expect(pluginSource).toContain(
+      '@CapacitorPlugin(name = "VolumeKeyPlugin")',
+    );
+    expect(pluginSource).toContain(
+      "private static volatile boolean captureEnabled = false;",
+    );
+    expect(pluginSource).toContain(
+      "private static volatile VolumeKeyPlugin instance;",
+    );
+    expect(pluginSource).toContain("public void load()");
+    expect(pluginSource).toContain("protected void handleOnDestroy()");
+    expect(pluginSource).toContain("@PluginMethod");
+    expect(pluginSource).toContain(
+      "public void setCaptureEnabled(PluginCall call)",
+    );
+    expect(pluginSource).toContain("public static boolean isCaptureEnabled()");
+    expect(pluginSource).toContain(
+      "public static void emitVolumeKey(String direction)",
+    );
+    expect(pluginSource).toContain('"volumeKeyPressed"');
+    expect(pluginSource).toContain('"direction"');
+    expect(pluginSource).toContain("notifyListeners(");
+  });
+
+  it("MainActivity.javaがVolumeKeyPluginを登録しdispatchKeyEventでcaptureEnabled時のみ音量キー(repeatCount==0/ACTION_UP)を捕捉消費すること (AC-RD-31)", () => {
+    const mainActivityPath = path.resolve(
+      repoRoot,
+      "android/app/src/main/java/com/highsoar/exlibris/MainActivity.java",
+    );
+    const mainActivity = fs.readFileSync(mainActivityPath, "utf8");
+
+    const registerIdx = mainActivity.indexOf(
+      "registerPlugin(VolumeKeyPlugin.class);",
+    );
+    const superOnCreateIdx = mainActivity.indexOf(
+      "super.onCreate(savedInstanceState);",
+    );
+    expect(registerIdx).toBeGreaterThan(-1);
+    expect(superOnCreateIdx).toBeGreaterThan(registerIdx);
+
+    expect(mainActivity).toContain("import android.view.KeyEvent;");
+    expect(mainActivity).toContain("public boolean dispatchKeyEvent(KeyEvent");
+    expect(mainActivity).toContain("KeyEvent.KEYCODE_VOLUME_UP");
+    expect(mainActivity).toContain("KeyEvent.KEYCODE_VOLUME_DOWN");
+    expect(mainActivity).toContain("VolumeKeyPlugin.isCaptureEnabled()");
+    expect(mainActivity).toContain("KeyEvent.ACTION_DOWN");
+    expect(mainActivity).toContain("getRepeatCount() == 0");
+    expect(mainActivity).toContain("VolumeKeyPlugin.emitVolumeKey(");
+    expect(mainActivity).toContain('"up"');
+    expect(mainActivity).toContain('"down"');
+    expect(mainActivity).toContain("KeyEvent.ACTION_UP");
+    expect(mainActivity).toContain("return true;");
+    expect(mainActivity).toContain("return super.dispatchKeyEvent(event);");
+  });
 });

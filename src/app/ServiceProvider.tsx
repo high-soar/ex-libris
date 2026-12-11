@@ -20,6 +20,8 @@ import type {
   GoogleAuthBridge,
   GoogleAuthSession,
 } from "../bridges/oauth/types";
+import { MockVolumeKeyBridge } from "../bridges/volume-key/mockVolumeKeyBridge";
+import type { VolumeKeyBridge } from "../bridges/volume-key/types";
 import { diagnosticLogger } from "../diagnostics/diagnosticLogger";
 import {
   CoverExtractionSchedulerCore,
@@ -109,6 +111,7 @@ import { ServiceContext, type ServiceContextValue } from "./serviceContext";
 export interface ServiceProviderProps {
   readonly children?: ReactNode;
   readonly appBridge?: AppBridge;
+  readonly volumeKeyBridge?: VolumeKeyBridge;
   readonly createCoordinatorSession?: () => CoordinatorSessionHandle;
   readonly zipIndexCacheRepo?: ZipIndexCacheRepository;
   readonly readingProgressRepo?: ReadingProgressRepository;
@@ -616,9 +619,14 @@ function useBackgroundSchedulerResync(
   }, [scheduler]);
 }
 
+function createDefaultVolumeKeyBridgeStub(): VolumeKeyBridge {
+  return new MockVolumeKeyBridge();
+}
+
 export function ServiceProvider({
   children,
   appBridge,
+  volumeKeyBridge,
   createCoordinatorSession,
   zipIndexCacheRepo,
   readingProgressRepo,
@@ -642,6 +650,10 @@ export function ServiceProvider({
   metadataEnrichmentScheduler,
 }: ServiceProviderProps) {
   const resolvedAppBridge = useStableService(appBridge, createDefaultAppBridge);
+  const resolvedVolumeKeyBridge = useStableService(
+    volumeKeyBridge,
+    createDefaultVolumeKeyBridgeStub,
+  );
   const resolvedZipIndexCacheRepo = useStableService(
     zipIndexCacheRepo,
     createDefaultZipIndexCacheRepo,
@@ -977,6 +989,7 @@ export function ServiceProvider({
   const contextValue = useMemo<ServiceContextValue>(
     () => ({
       appBridge: resolvedAppBridge,
+      volumeKeyBridge: resolvedVolumeKeyBridge,
       createCoordinatorSession: resolvedCreateCoordinatorSession,
       zipIndexCacheRepo: resolvedZipIndexCacheRepo,
       readingProgressRepo: resolvedReadingProgressRepo,
@@ -1001,6 +1014,7 @@ export function ServiceProvider({
     }),
     [
       resolvedAppBridge,
+      resolvedVolumeKeyBridge,
       resolvedCreateCoordinatorSession,
       resolvedZipIndexCacheRepo,
       resolvedReadingProgressRepo,
