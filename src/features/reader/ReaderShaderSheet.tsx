@@ -213,64 +213,82 @@ function ToggleSettingButton({
   );
 }
 
+function ChoiceSettingGroup<T extends string>({
+  label,
+  gapClass,
+  gridColsClass,
+  buttonPaddingClass,
+  options,
+  selectedValue,
+  disabled,
+  onSelect,
+}: {
+  readonly label: string;
+  readonly gapClass: string;
+  readonly gridColsClass: string;
+  readonly buttonPaddingClass: string;
+  readonly options: readonly ChoiceOption<T>[];
+  readonly selectedValue: T;
+  readonly disabled: boolean;
+  readonly onSelect?: (value: T) => void;
+}): ReactNode {
+  return (
+    <div className={`flex flex-col ${gapClass}`}>
+      <span className="text-xs font-medium text-slate-300">{label}</span>
+      <div className={`grid ${gridColsClass}`}>
+        {options.map((option) => {
+          const isActive = selectedValue === option.value;
+          return (
+            <button
+              key={option.value}
+              type="button"
+              data-testid={option.testId}
+              aria-pressed={isActive}
+              disabled={disabled}
+              onClick={() => onSelect?.(option.value)}
+              className={`${CHOICE_BUTTON_BASE_CLASS} ${buttonPaddingClass} ${resolveChoiceClass(isActive)}`}
+            >
+              {option.label}
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
 function SaveStatusMessage({
+  testId,
   saveStatus,
   saveStatusMessage,
+  defaultSavedMessage,
+  defaultErrorMessage,
 }: {
+  readonly testId: string;
   readonly saveStatus: ShaderSaveStatus;
   readonly saveStatusMessage?: string | null;
+  readonly defaultSavedMessage: string;
+  readonly defaultErrorMessage: string;
 }): ReactNode {
   if (saveStatus === "saved") {
     return (
       <p
-        data-testid="shader-save-status"
+        data-testid={testId}
         role="status"
         className="text-xs font-medium text-emerald-400"
       >
-        {saveStatusMessage || "デフォルト設定を保存しました"}
+        {saveStatusMessage || defaultSavedMessage}
       </p>
     );
   }
   if (saveStatus === "error") {
     return (
       <p
-        data-testid="shader-save-status"
+        data-testid={testId}
         role="alert"
         className="text-xs font-medium text-rose-400"
       >
-        {saveStatusMessage || "デフォルト設定の保存に失敗しました"}
-      </p>
-    );
-  }
-  return null;
-}
-
-function InputSaveStatusMessage({
-  inputSaveStatus,
-  inputSaveStatusMessage,
-}: {
-  readonly inputSaveStatus: ShaderSaveStatus;
-  readonly inputSaveStatusMessage: string | null;
-}): ReactNode {
-  if (inputSaveStatus === "saved") {
-    return (
-      <p
-        data-testid="reader-input-save-status"
-        role="status"
-        className="text-xs font-medium text-emerald-400"
-      >
-        {inputSaveStatusMessage || "操作設定を保存しました"}
-      </p>
-    );
-  }
-  if (inputSaveStatus === "error") {
-    return (
-      <p
-        data-testid="reader-input-save-status"
-        role="alert"
-        className="text-xs font-medium text-rose-400"
-      >
-        {inputSaveStatusMessage || "操作設定の保存に失敗しました"}
+        {saveStatusMessage || defaultErrorMessage}
       </p>
     );
   }
@@ -377,47 +395,26 @@ export function ReaderShaderSheet({
 
         <div className="mt-3 space-y-3 border-t border-slate-800/80 pt-3">
           <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-            <div className="flex flex-col gap-1">
-              <span className="text-xs font-medium text-slate-300">
-                綴じ方向
-              </span>
-              <div className="grid grid-cols-2 gap-1.5">
-                {DIRECTION_OPTIONS.map((option) => (
-                  <button
-                    key={option.value}
-                    type="button"
-                    data-testid={option.testId}
-                    aria-pressed={readingDirection === option.value}
-                    disabled={isSavingSettings}
-                    onClick={() => onChangeReadingDirection?.(option.value)}
-                    className={`${CHOICE_BUTTON_BASE_CLASS} px-2.5 py-1.5 ${resolveChoiceClass(readingDirection === option.value)}`}
-                  >
-                    {option.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="flex flex-col gap-1">
-              <span className="text-xs font-medium text-slate-300">
-                見開きモード
-              </span>
-              <div className="grid grid-cols-3 gap-1.5">
-                {SPREAD_MODE_OPTIONS.map((option) => (
-                  <button
-                    key={option.value}
-                    type="button"
-                    data-testid={option.testId}
-                    aria-pressed={spreadMode === option.value}
-                    disabled={isSavingSettings}
-                    onClick={() => onChangeSpreadMode?.(option.value)}
-                    className={`${CHOICE_BUTTON_BASE_CLASS} px-2 py-1.5 ${resolveChoiceClass(spreadMode === option.value)}`}
-                  >
-                    {option.label}
-                  </button>
-                ))}
-              </div>
-            </div>
+            <ChoiceSettingGroup
+              label="綴じ方向"
+              gapClass="gap-1"
+              gridColsClass="grid-cols-2 gap-1.5"
+              buttonPaddingClass="px-2.5 py-1.5"
+              options={DIRECTION_OPTIONS}
+              selectedValue={readingDirection}
+              disabled={isSavingSettings}
+              onSelect={onChangeReadingDirection}
+            />
+            <ChoiceSettingGroup
+              label="見開きモード"
+              gapClass="gap-1"
+              gridColsClass="grid-cols-3 gap-1.5"
+              buttonPaddingClass="px-2 py-1.5"
+              options={SPREAD_MODE_OPTIONS}
+              selectedValue={spreadMode}
+              disabled={isSavingSettings}
+              onSelect={onChangeSpreadMode}
+            />
           </div>
 
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
@@ -492,26 +489,16 @@ export function ReaderShaderSheet({
             操作設定（端末共通・即時保存）
           </h3>
 
-          <div className="flex flex-col gap-1.5">
-            <span className="text-xs font-medium text-slate-300">
-              タップ領域プリセット
-            </span>
-            <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
-              {TAP_PRESET_OPTIONS.map((option) => (
-                <button
-                  key={option.value}
-                  type="button"
-                  data-testid={option.testId}
-                  aria-pressed={normalizedInput.tapPreset === option.value}
-                  disabled={isSavingSettings}
-                  onClick={() => onSelectTapPreset?.(option.value)}
-                  className={`${CHOICE_BUTTON_BASE_CLASS} px-2 py-1.5 ${resolveChoiceClass(normalizedInput.tapPreset === option.value)}`}
-                >
-                  {option.label}
-                </button>
-              ))}
-            </div>
-          </div>
+          <ChoiceSettingGroup
+            label="タップ領域プリセット"
+            gapClass="gap-1.5"
+            gridColsClass="grid-cols-2 gap-1.5 sm:grid-cols-4"
+            buttonPaddingClass="px-2 py-1.5"
+            options={TAP_PRESET_OPTIONS}
+            selectedValue={normalizedInput.tapPreset}
+            disabled={isSavingSettings}
+            onSelect={onSelectTapPreset}
+          />
 
           <ReaderTapZoneDiagram
             readingDirection={readingDirection}
@@ -521,40 +508,34 @@ export function ReaderShaderSheet({
             interactive={false}
           />
 
-          <div className="flex flex-col gap-1.5">
-            <span className="text-xs font-medium text-slate-300">
-              Android 音量ボタン
-            </span>
-            <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-3">
-              {VOLUME_KEY_OPTIONS.map((option) => (
-                <button
-                  key={option.value}
-                  type="button"
-                  data-testid={option.testId}
-                  aria-pressed={
-                    normalizedInput.volumeKeyPagingMode === option.value
-                  }
-                  disabled={isSavingSettings}
-                  onClick={() => onSelectVolumeKeyPagingMode?.(option.value)}
-                  className={`${CHOICE_BUTTON_BASE_CLASS} px-2 py-1.5 ${resolveChoiceClass(normalizedInput.volumeKeyPagingMode === option.value)}`}
-                >
-                  {option.label}
-                </button>
-              ))}
-            </div>
-          </div>
+          <ChoiceSettingGroup
+            label="Android 音量ボタン"
+            gapClass="gap-1.5"
+            gridColsClass="grid-cols-1 gap-1.5 sm:grid-cols-3"
+            buttonPaddingClass="px-2 py-1.5"
+            options={VOLUME_KEY_OPTIONS}
+            selectedValue={normalizedInput.volumeKeyPagingMode}
+            disabled={isSavingSettings}
+            onSelect={onSelectVolumeKeyPagingMode}
+          />
 
-          <InputSaveStatusMessage
-            inputSaveStatus={inputSaveStatus}
-            inputSaveStatusMessage={inputSaveStatusMessage}
+          <SaveStatusMessage
+            testId="reader-input-save-status"
+            saveStatus={inputSaveStatus}
+            saveStatusMessage={inputSaveStatusMessage}
+            defaultSavedMessage="操作設定を保存しました"
+            defaultErrorMessage="操作設定の保存に失敗しました"
           />
         </div>
 
         <div className="mt-3 flex flex-col gap-2 border-t border-slate-800/80 pt-3">
           <div className="min-h-4">
             <SaveStatusMessage
+              testId="shader-save-status"
               saveStatus={saveStatus}
               saveStatusMessage={saveStatusMessage}
+              defaultSavedMessage="デフォルト設定を保存しました"
+              defaultErrorMessage="デフォルト設定の保存に失敗しました"
             />
           </div>
           <div className="flex flex-wrap items-center justify-end gap-2">
