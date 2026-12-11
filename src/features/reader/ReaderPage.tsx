@@ -636,6 +636,25 @@ function mergeModifiedReaderSettings(
   };
 }
 
+function mergeHydratedReaderInputSettings(
+  resolvedInput: ReaderInputSettings,
+  currentInput: ReaderInputSettings,
+  hasManualTapPreset: boolean,
+  hasManualVolumeKeyMode: boolean,
+): ReaderInputSettings {
+  return {
+    tapPreset: hasManualTapPreset
+      ? currentInput.tapPreset
+      : resolvedInput.tapPreset,
+    customTapGrid: hasManualTapPreset
+      ? currentInput.customTapGrid
+      : resolvedInput.customTapGrid,
+    volumeKeyPagingMode: hasManualVolumeKeyMode
+      ? currentInput.volumeKeyPagingMode
+      : resolvedInput.volumeKeyPagingMode,
+  };
+}
+
 async function readDefaultSettingsSafely(
   repo: ReaderSettingsRepository,
   isCurrentRuntime: () => boolean,
@@ -2445,20 +2464,12 @@ export function ReaderPage({
           return;
         }
         if (defaultBundle !== null) {
-          const resolvedInput = normalizeReaderInputSettings(
-            defaultBundle.input,
+          const mergedInput = mergeHydratedReaderInputSettings(
+            normalizeReaderInputSettings(defaultBundle.input),
+            inputSettingsRef.current,
+            hasManualTapPresetRef.current,
+            hasManualVolumeKeyModeRef.current,
           );
-          const mergedInput: ReaderInputSettings = {
-            tapPreset: hasManualTapPresetRef.current
-              ? inputSettingsRef.current.tapPreset
-              : resolvedInput.tapPreset,
-            customTapGrid: hasManualTapPresetRef.current
-              ? inputSettingsRef.current.customTapGrid
-              : resolvedInput.customTapGrid,
-            volumeKeyPagingMode: hasManualVolumeKeyModeRef.current
-              ? inputSettingsRef.current.volumeKeyPagingMode
-              : resolvedInput.volumeKeyPagingMode,
-          };
           inputSettingsRef.current = mergedInput;
           setInputSettings(mergedInput);
         }
