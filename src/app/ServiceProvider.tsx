@@ -20,6 +20,9 @@ import type {
   GoogleAuthBridge,
   GoogleAuthSession,
 } from "../bridges/oauth/types";
+import { CapacitorVolumeKeyBridge } from "../bridges/volume-key/capacitorVolumeKeyBridge";
+import { MockVolumeKeyBridge } from "../bridges/volume-key/mockVolumeKeyBridge";
+import type { VolumeKeyBridge } from "../bridges/volume-key/types";
 import { diagnosticLogger } from "../diagnostics/diagnosticLogger";
 import {
   CoverExtractionSchedulerCore,
@@ -109,6 +112,7 @@ import { ServiceContext, type ServiceContextValue } from "./serviceContext";
 export interface ServiceProviderProps {
   readonly children?: ReactNode;
   readonly appBridge?: AppBridge;
+  readonly volumeKeyBridge?: VolumeKeyBridge;
   readonly createCoordinatorSession?: () => CoordinatorSessionHandle;
   readonly zipIndexCacheRepo?: ZipIndexCacheRepository;
   readonly readingProgressRepo?: ReadingProgressRepository;
@@ -146,6 +150,8 @@ interface DefaultGoogleAuthResources {
 
 interface GlobalServicesBuildParams {
   readonly appBridge: AppBridge;
+  readonly volumeKeyBridge: VolumeKeyBridge;
+  readonly mockVolumeKeyBridge?: MockVolumeKeyBridge;
   readonly mockGoogleAuthAdapter?: MockGoogleAuthAdapter;
   readonly mockDriveFolderClient?: MockDriveFolderClient;
   readonly driveSyncEngine: DriveSyncEngine;
@@ -287,6 +293,10 @@ function buildGlobalServicesState(
   return {
     isReady: true,
     appBridge: params.appBridge,
+    volumeKeyBridge: params.volumeKeyBridge,
+    ...(params.mockVolumeKeyBridge !== undefined
+      ? { mockVolumeKeyBridge: params.mockVolumeKeyBridge }
+      : {}),
     resetTestDb: async () => {
       writePersistedMockAuthSession(null);
       writeTestAutoRunFlag(TEST_COVER_EXTRACTION_AUTO_RUN_KEY, false);
@@ -303,6 +313,7 @@ function buildGlobalServicesState(
       resetBookshelfUiState();
       resetDriveSyncState();
       resetSecretModeState();
+      params.mockVolumeKeyBridge?.reset();
       params.mockGoogleAuthAdapter?.reset();
       params.mockDriveFolderClient?.reset();
       params.mockDriveSyncClient?.reset();
@@ -616,9 +627,16 @@ function useBackgroundSchedulerResync(
   }, [scheduler]);
 }
 
+function createDefaultVolumeKeyBridge(): VolumeKeyBridge {
+  return Capacitor.isNativePlatform()
+    ? new CapacitorVolumeKeyBridge()
+    : new MockVolumeKeyBridge();
+}
+
 export function ServiceProvider({
   children,
   appBridge,
+  volumeKeyBridge,
   createCoordinatorSession,
   zipIndexCacheRepo,
   readingProgressRepo,
@@ -642,6 +660,14 @@ export function ServiceProvider({
   metadataEnrichmentScheduler,
 }: ServiceProviderProps) {
   const resolvedAppBridge = useStableService(appBridge, createDefaultAppBridge);
+  const resolvedVolumeKeyBridge = useStableService(
+    volumeKeyBridge,
+    createDefaultVolumeKeyBridge,
+  );
+  const resolvedMockVolumeKeyBridge =
+    resolvedVolumeKeyBridge instanceof MockVolumeKeyBridge
+      ? resolvedVolumeKeyBridge
+      : undefined;
   const resolvedZipIndexCacheRepo = useStableService(
     zipIndexCacheRepo,
     createDefaultZipIndexCacheRepo,
@@ -927,6 +953,8 @@ export function ServiceProvider({
   useEffect(() => {
     window.__exLibrisServices = buildGlobalServicesState({
       appBridge: resolvedAppBridge,
+      volumeKeyBridge: resolvedVolumeKeyBridge,
+      mockVolumeKeyBridge: resolvedMockVolumeKeyBridge,
       mockGoogleAuthAdapter: resolvedMockGoogleAuthAdapter,
       mockDriveFolderClient: resolvedMockDriveFolderClient,
       driveSyncEngine: resolvedDriveSyncEngine,
@@ -943,6 +971,8 @@ export function ServiceProvider({
     });
   }, [
     resolvedAppBridge,
+    resolvedVolumeKeyBridge,
+    resolvedMockVolumeKeyBridge,
     resolvedMockGoogleAuthAdapter,
     resolvedMockDriveFolderClient,
     resolvedDriveSyncEngine,
@@ -977,6 +1007,7 @@ export function ServiceProvider({
   const contextValue = useMemo<ServiceContextValue>(
     () => ({
       appBridge: resolvedAppBridge,
+      volumeKeyBridge: resolvedVolumeKeyBridge,
       createCoordinatorSession: resolvedCreateCoordinatorSession,
       zipIndexCacheRepo: resolvedZipIndexCacheRepo,
       readingProgressRepo: resolvedReadingProgressRepo,
@@ -1001,6 +1032,7 @@ export function ServiceProvider({
     }),
     [
       resolvedAppBridge,
+      resolvedVolumeKeyBridge,
       resolvedCreateCoordinatorSession,
       resolvedZipIndexCacheRepo,
       resolvedReadingProgressRepo,

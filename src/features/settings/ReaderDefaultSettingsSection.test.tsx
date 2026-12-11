@@ -1,5 +1,11 @@
 import { composeStories } from "@storybook/react";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import {
   afterEach,
@@ -12,12 +18,19 @@ import {
 } from "vitest";
 import * as ReaderTapZoneDiagramModule from "../../shared/reader/ReaderTapZoneDiagram";
 import { DEFAULT_READER_SETTINGS } from "../../shared/reader/readerSettings";
+import {
+  DEFAULT_CUSTOM_TAP_GRID,
+  DEFAULT_READER_INPUT_SETTINGS,
+  resolvePresetTapGrid,
+} from "../../shared/reader/tapZone";
 import { SHADER_PARAM_RANGES } from "../../webgl/shaderParams";
 import * as stories from "./ReaderDefaultSettingsSection.stories";
 
 const {
   DefaultSettings,
   CustomizedLtrSingle,
+  RightHandedTapPreset,
+  CustomTapGridAndVolumeKey,
   Saving,
   FeedbackSaved,
   ErrorState,
@@ -39,15 +52,24 @@ describe("ReaderDefaultSettingsSection", () => {
     vi.restoreAllMocks();
   });
 
-  it("DefaultSettingsストーリーで表示4項目・画質4スライダー・タップ領域図解・初期値・操作コールバックを検証すること (AC-ST-15)", async () => {
+  const getLatestTapZoneProps =
+    (): ReaderTapZoneDiagramModule.ReaderTapZoneDiagramProps => {
+      const call = tapZoneSpy.mock.calls.at(-1);
+      expect(call).toBeDefined();
+      return call![0];
+    };
+
+  it("DefaultSettingsストーリーで表示4項目・画質4スライダー・タップ4択・音量3択・注記・対話タップ図解・初期値・操作コールバックを検証すること (AC-ST-15, AC-ST-16)", async () => {
     const user = userEvent.setup();
     const onChangeSettings = vi.fn();
+    const onChangeInputSettings = vi.fn();
     const onResetToDefaults = vi.fn();
     const onSave = vi.fn();
 
     render(
       <DefaultSettings
         onChangeSettings={onChangeSettings}
+        onChangeInputSettings={onChangeInputSettings}
         onResetToDefaults={onResetToDefaults}
         onSave={onSave}
       />,
@@ -115,10 +137,58 @@ describe("ReaderDefaultSettingsSection", () => {
       );
     }
 
-    expect(tapZoneSpy).toHaveBeenLastCalledWith(
-      { readingDirection: "rtl" },
-      undefined,
+    const tapPresetStandardBtn = screen.getByTestId(
+      "settings-reader-tap-preset-standard",
     );
+    const tapPresetRightBtn = screen.getByTestId(
+      "settings-reader-tap-preset-right-handed",
+    );
+    const tapPresetLeftBtn = screen.getByTestId(
+      "settings-reader-tap-preset-left-handed",
+    );
+    const tapPresetCustomBtn = screen.getByTestId(
+      "settings-reader-tap-preset-custom",
+    );
+    expect(tapPresetStandardBtn).toHaveAttribute("aria-pressed", "true");
+    expect(tapPresetStandardBtn).toHaveTextContent("標準");
+    expect(tapPresetRightBtn).toHaveAttribute("aria-pressed", "false");
+    expect(tapPresetRightBtn).toHaveTextContent("右手片手");
+    expect(tapPresetLeftBtn).toHaveAttribute("aria-pressed", "false");
+    expect(tapPresetLeftBtn).toHaveTextContent("左手片手");
+    expect(tapPresetCustomBtn).toHaveAttribute("aria-pressed", "false");
+    expect(tapPresetCustomBtn).toHaveTextContent("カスタム");
+
+    const volumeOffBtn = screen.getByTestId("settings-reader-volume-key-off");
+    const volumeStdBtn = screen.getByTestId(
+      "settings-reader-volume-key-standard",
+    );
+    const volumeInvBtn = screen.getByTestId(
+      "settings-reader-volume-key-inverted",
+    );
+    expect(volumeOffBtn).toHaveAttribute("aria-pressed", "true");
+    expect(volumeOffBtn).toHaveTextContent("OFF");
+    expect(volumeStdBtn).toHaveAttribute("aria-pressed", "false");
+    expect(volumeStdBtn).toHaveTextContent("標準（音量-で次 / 音量+で前）");
+    expect(volumeInvBtn).toHaveAttribute("aria-pressed", "false");
+    expect(volumeInvBtn).toHaveTextContent("反転（音量+で次 / 音量-で前）");
+
+    const volumeNotice = screen.getByTestId(
+      "settings-reader-volume-key-notice",
+    );
+    expect(volumeNotice).toHaveTextContent(
+      "Android 実機でリーダー閲覧中のみ動作",
+    );
+    expect(volumeNotice).toHaveTextContent("Web ブラウザでは無効");
+
+    expect(getLatestTapZoneProps()).toEqual({
+      readingDirection: "rtl",
+      tapPreset: "standard",
+      customTapGrid: DEFAULT_CUSTOM_TAP_GRID,
+      interactive: true,
+      disabled: false,
+      hudGuardMessage: null,
+      onTapCell: expect.any(Function),
+    });
 
     expect(
       screen.queryByTestId("reader-settings-feedback"),
@@ -213,6 +283,43 @@ describe("ReaderDefaultSettingsSection", () => {
       },
     });
 
+    await user.click(tapPresetRightBtn);
+    expect(onChangeInputSettings).toHaveBeenLastCalledWith({
+      ...DEFAULT_READER_INPUT_SETTINGS,
+      tapPreset: "right-handed",
+    });
+    await user.click(tapPresetLeftBtn);
+    expect(onChangeInputSettings).toHaveBeenLastCalledWith({
+      ...DEFAULT_READER_INPUT_SETTINGS,
+      tapPreset: "left-handed",
+    });
+    await user.click(tapPresetCustomBtn);
+    expect(onChangeInputSettings).toHaveBeenLastCalledWith({
+      ...DEFAULT_READER_INPUT_SETTINGS,
+      tapPreset: "custom",
+    });
+    await user.click(tapPresetStandardBtn);
+    expect(onChangeInputSettings).toHaveBeenLastCalledWith({
+      ...DEFAULT_READER_INPUT_SETTINGS,
+      tapPreset: "standard",
+    });
+
+    await user.click(volumeStdBtn);
+    expect(onChangeInputSettings).toHaveBeenLastCalledWith({
+      ...DEFAULT_READER_INPUT_SETTINGS,
+      volumeKeyPagingMode: "standard",
+    });
+    await user.click(volumeInvBtn);
+    expect(onChangeInputSettings).toHaveBeenLastCalledWith({
+      ...DEFAULT_READER_INPUT_SETTINGS,
+      volumeKeyPagingMode: "inverted",
+    });
+    await user.click(volumeOffBtn);
+    expect(onChangeInputSettings).toHaveBeenLastCalledWith({
+      ...DEFAULT_READER_INPUT_SETTINGS,
+      volumeKeyPagingMode: "off",
+    });
+
     const resetBtn = screen.getByTestId("settings-reader-reset-button");
     const saveBtn = screen.getByTestId("settings-reader-save-button");
     expect(resetBtn).toHaveTextContent("初期値に戻す");
@@ -225,6 +332,124 @@ describe("ReaderDefaultSettingsSection", () => {
 
     await user.click(saveBtn);
     expect(onSave).toHaveBeenCalledTimes(1);
+  });
+
+  it("非カスタム時のセルタップで表示グリッドをcustomTapGridへコピーしてcustom昇格し、toggle-hud残り1マス時はガード通知表示と各操作でのクリアを行うこと (AC-ST-16)", async () => {
+    const user = userEvent.setup();
+    const onChangeInputSettings = vi.fn();
+    const onResetToDefaults = vi.fn();
+    const onSave = vi.fn();
+
+    // 1. RightHandedTapPreset (right-handed, volumeKeyPagingMode=standard)
+    const { unmount: unmountRight } = render(
+      <RightHandedTapPreset
+        onChangeInputSettings={onChangeInputSettings}
+        onResetToDefaults={onResetToDefaults}
+        onSave={onSave}
+      />,
+    );
+    expect(
+      screen.getByTestId("settings-reader-tap-preset-right-handed"),
+    ).toHaveAttribute("aria-pressed", "true");
+    expect(
+      screen.getByTestId("settings-reader-volume-key-standard"),
+    ).toHaveAttribute("aria-pressed", "true");
+
+    // right-handed の cell 7 (next) をタップ -> right-handed グリッドをコピーしつつ cell 7 を prev に循環し custom 昇格
+    act(() => {
+      getLatestTapZoneProps().onTapCell?.(7);
+    });
+    const expectedRightBase = resolvePresetTapGrid("right-handed", "rtl");
+    const expectedPromoted = [...expectedRightBase];
+    expectedPromoted[7] = "prev";
+    expect(onChangeInputSettings).toHaveBeenCalledWith({
+      tapPreset: "custom",
+      customTapGrid: expectedPromoted,
+      volumeKeyPagingMode: "standard",
+    });
+    expect(getLatestTapZoneProps().hudGuardMessage).toBeNull();
+
+    // right-handed では cell 4 が唯一の toggle-hud -> タップするとガード発火 & onChangeInputSettings 非呼出
+    onChangeInputSettings.mockClear();
+    act(() => {
+      getLatestTapZoneProps().onTapCell?.(4);
+    });
+    expect(onChangeInputSettings).not.toHaveBeenCalled();
+    expect(getLatestTapZoneProps().hudGuardMessage).toBe(
+      "HUD開閉は最低1マス残す必要があります",
+    );
+
+    // プリセット切替で hudGuardMessage がクリアされる
+    await user.click(
+      screen.getByTestId("settings-reader-tap-preset-left-handed"),
+    );
+    expect(getLatestTapZoneProps().hudGuardMessage).toBeNull();
+
+    // 再度ガード発火 -> 有効なセル変更でクリアされる
+    act(() => {
+      getLatestTapZoneProps().onTapCell?.(4);
+    });
+    expect(getLatestTapZoneProps().hudGuardMessage).toBe(
+      "HUD開閉は最低1マス残す必要があります",
+    );
+    act(() => {
+      getLatestTapZoneProps().onTapCell?.(0);
+    });
+    expect(getLatestTapZoneProps().hudGuardMessage).toBeNull();
+
+    // 再度ガード発火 -> リセットボタンでクリアされる
+    act(() => {
+      getLatestTapZoneProps().onTapCell?.(4);
+    });
+    expect(getLatestTapZoneProps().hudGuardMessage).toBe(
+      "HUD開閉は最低1マス残す必要があります",
+    );
+    await user.click(screen.getByTestId("settings-reader-reset-button"));
+    expect(onResetToDefaults).toHaveBeenCalledTimes(1);
+    expect(getLatestTapZoneProps().hudGuardMessage).toBeNull();
+
+    // 再度ガード発火 -> 保存ボタンでクリアされる
+    act(() => {
+      getLatestTapZoneProps().onTapCell?.(4);
+    });
+    expect(getLatestTapZoneProps().hudGuardMessage).toBe(
+      "HUD開閉は最低1マス残す必要があります",
+    );
+    await user.click(screen.getByTestId("settings-reader-save-button"));
+    expect(onSave).toHaveBeenCalledTimes(1);
+    expect(getLatestTapZoneProps().hudGuardMessage).toBeNull();
+    unmountRight();
+
+    // 2. CustomTapGridAndVolumeKey ストーリー: custom 状態でセル 0 (none) をタップ -> next へ循環
+    const onChangeCustom = vi.fn();
+    render(
+      <CustomTapGridAndVolumeKey onChangeInputSettings={onChangeCustom} />,
+    );
+    expect(
+      screen.getByTestId("settings-reader-tap-preset-custom"),
+    ).toHaveAttribute("aria-pressed", "true");
+    expect(
+      screen.getByTestId("settings-reader-volume-key-inverted"),
+    ).toHaveAttribute("aria-pressed", "true");
+
+    act(() => {
+      getLatestTapZoneProps().onTapCell?.(0);
+    });
+    expect(onChangeCustom).toHaveBeenCalledWith({
+      tapPreset: "custom",
+      customTapGrid: [
+        "next",
+        "toggle-hud",
+        "prev",
+        "next",
+        "toggle-hud",
+        "prev",
+        "next",
+        "toggle-temp-spread",
+        "none",
+      ],
+      volumeKeyPagingMode: "inverted",
+    });
   });
 
   it("CustomizedLtrSingleストーリーで左開き・単ページ・トグルON・画質数値・タップ図解を検証すること (AC-ST-15)", () => {
@@ -265,21 +490,28 @@ describe("ReaderDefaultSettingsSection", () => {
       screen.getByTestId("settings-reader-gamma-slider-value"),
     ).toHaveTextContent("0.90");
 
-    expect(tapZoneSpy).toHaveBeenLastCalledWith(
-      { readingDirection: "ltr" },
-      undefined,
-    );
+    expect(getLatestTapZoneProps()).toEqual({
+      readingDirection: "ltr",
+      tapPreset: "standard",
+      customTapGrid: DEFAULT_CUSTOM_TAP_GRID,
+      interactive: true,
+      disabled: false,
+      hudGuardMessage: null,
+      onTapCell: expect.any(Function),
+    });
   });
 
-  it("Savingストーリーで全コントロールとボタンがdisabledになりクリックを抑止すること (AC-ST-15)", async () => {
+  it("Savingストーリーで全コントロール（新設タップ・音量含む）がdisabledになりクリック・セルタップを抑止すること (AC-ST-15, AC-ST-16)", async () => {
     const user = userEvent.setup();
     const onChangeSettings = vi.fn();
+    const onChangeInputSettings = vi.fn();
     const onResetToDefaults = vi.fn();
     const onSave = vi.fn();
 
     render(
       <Saving
         onChangeSettings={onChangeSettings}
+        onChangeInputSettings={onChangeInputSettings}
         onResetToDefaults={onResetToDefaults}
         onSave={onSave}
       />,
@@ -297,6 +529,13 @@ describe("ReaderDefaultSettingsSection", () => {
       "settings-reader-white-point-slider",
       "settings-reader-black-point-slider",
       "settings-reader-gamma-slider",
+      "settings-reader-tap-preset-standard",
+      "settings-reader-tap-preset-right-handed",
+      "settings-reader-tap-preset-left-handed",
+      "settings-reader-tap-preset-custom",
+      "settings-reader-volume-key-off",
+      "settings-reader-volume-key-standard",
+      "settings-reader-volume-key-inverted",
       "settings-reader-reset-button",
       "settings-reader-save-button",
     ] as const;
@@ -304,13 +543,20 @@ describe("ReaderDefaultSettingsSection", () => {
     for (const testId of disabledTestIds) {
       expect(screen.getByTestId(testId)).toBeDisabled();
     }
+    expect(getLatestTapZoneProps().disabled).toBe(true);
     expect(screen.getByTestId("settings-reader-save-button")).toHaveTextContent(
       "保存中...",
     );
 
+    await user.click(screen.getByTestId("settings-reader-tap-preset-standard"));
+    await user.click(screen.getByTestId("settings-reader-volume-key-off"));
     await user.click(screen.getByTestId("settings-reader-reset-button"));
     await user.click(screen.getByTestId("settings-reader-save-button"));
+    act(() => {
+      getLatestTapZoneProps().onTapCell?.(0);
+    });
     expect(onChangeSettings).not.toHaveBeenCalled();
+    expect(onChangeInputSettings).not.toHaveBeenCalled();
     expect(onResetToDefaults).not.toHaveBeenCalled();
     expect(onSave).not.toHaveBeenCalled();
   });

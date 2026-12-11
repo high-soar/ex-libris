@@ -1,5 +1,9 @@
 import type { Meta, StoryObj } from "@storybook/react";
 import { DEFAULT_READER_SETTINGS } from "../../shared/reader/readerSettings";
+import {
+  DEFAULT_CUSTOM_TAP_GRID,
+  DEFAULT_READER_INPUT_SETTINGS,
+} from "../../shared/reader/tapZone";
 import { ReaderDefaultSettingsSection } from "./ReaderDefaultSettingsSection";
 
 const meta: Meta<typeof ReaderDefaultSettingsSection> = {
@@ -19,10 +23,12 @@ const meta: Meta<typeof ReaderDefaultSettingsSection> = {
   ],
   args: {
     settings: DEFAULT_READER_SETTINGS,
+    inputSettings: DEFAULT_READER_INPUT_SETTINGS,
     isSaving: false,
     feedbackMessage: null,
     errorMessage: null,
     onChangeSettings: () => {},
+    onChangeInputSettings: () => {},
     onResetToDefaults: () => {},
     onSave: () => {},
   },
@@ -31,7 +37,7 @@ const meta: Meta<typeof ReaderDefaultSettingsSection> = {
 export default meta;
 type Story = StoryObj<typeof ReaderDefaultSettingsSection>;
 
-/** 既定値（右開き・見開き自動・分割/クロップOFF・画質補正初期値） */
+/** 既定値（右開き・見開き自動・分割/クロップOFF・画質補正初期値・標準タップ・音量OFF） */
 export const DefaultSettings: Story = {
   name: "既定値（右開き・自動）",
 };
@@ -55,6 +61,40 @@ export const CustomizedLtrSingle: Story = {
   },
 };
 
+/** 右手片手タッププリセット・音量ボタン標準モード適用状態 */
+export const RightHandedTapPreset: Story = {
+  name: "右手片手タップ・音量標準",
+  args: {
+    inputSettings: {
+      tapPreset: "right-handed",
+      customTapGrid: DEFAULT_CUSTOM_TAP_GRID,
+      volumeKeyPagingMode: "standard",
+    },
+  },
+};
+
+/** カスタム3×3タップグリッド・音量ボタン反転モード適用状態 */
+export const CustomTapGridAndVolumeKey: Story = {
+  name: "カスタムタップ・音量反転",
+  args: {
+    inputSettings: {
+      tapPreset: "custom",
+      customTapGrid: [
+        "none",
+        "toggle-hud",
+        "prev",
+        "next",
+        "toggle-hud",
+        "prev",
+        "next",
+        "toggle-temp-spread",
+        "none",
+      ],
+      volumeKeyPagingMode: "inverted",
+    },
+  },
+};
+
 /** リーダー既定設定の保存処理中（全コントロール非活性） */
 export const Saving: Story = {
   name: "保存処理中",
@@ -71,6 +111,11 @@ export const Saving: Story = {
         blackPoint: 0.02,
         gamma: 1.05,
       },
+    },
+    inputSettings: {
+      tapPreset: "left-handed",
+      customTapGrid: DEFAULT_CUSTOM_TAP_GRID,
+      volumeKeyPagingMode: "standard",
     },
   },
 };

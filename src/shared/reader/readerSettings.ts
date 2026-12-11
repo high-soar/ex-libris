@@ -5,6 +5,8 @@ import {
   normalizeShaderCorrectionParams,
 } from "../../webgl/shaderParams";
 import type { ReaderSettings } from "../../webgl/types";
+import { normalizeReaderInputSettings } from "./tapZone";
+import type { ReaderDefaultSettingsBundle } from "./types";
 
 export const DEFAULT_READER_SETTINGS: ReaderSettings = {
   readingDirection: "rtl",
@@ -113,9 +115,9 @@ export function serializeReaderSettingsV2(settings: ReaderSettings): string {
   });
 }
 
-export function parseStoredReaderSettingsJson(
+function parsePlainJsonObject(
   raw: string | null,
-): ReaderSettings | null {
+): Record<string, unknown> | null {
   if (raw === null) {
     return null;
   }
@@ -128,17 +130,32 @@ export function parseStoredReaderSettingsJson(
   if (!isPlainObject(parsed)) {
     return null;
   }
+  return parsed;
+}
+
+function parseSettingsFromPlainRecord(
+  parsed: Record<string, unknown>,
+): ReaderSettings | null {
   if (hasOwn(parsed, "shader")) {
     if (!isPlainObject(parsed.shader)) {
       return null;
     }
     return normalizeReaderSettings(parsed);
   }
-  const normalized = normalizeReaderSettings(parsed);
   return {
-    ...normalized,
+    ...normalizeReaderSettings(parsed),
     shader: normalizeShaderCorrectionParams(parsed),
   };
+}
+
+export function parseStoredReaderSettingsJson(
+  raw: string | null,
+): ReaderSettings | null {
+  const parsed = parsePlainJsonObject(raw);
+  if (parsed === null) {
+    return null;
+  }
+  return parseSettingsFromPlainRecord(parsed);
 }
 
 export function parseReaderPresetJson(
@@ -199,4 +216,58 @@ export function formatReaderSettingsSummary(settings: ReaderSettings): string {
     ? "画質標準"
     : "画質調整あり";
   return `${directionLabel}・${spreadLabel}・${splitLabel}・${cropLabel}・${shaderLabel}`;
+}
+
+export function normalizeDefaultReaderSettingsBundle(
+  raw: unknown,
+): ReaderDefaultSettingsBundle {
+  if (!isPlainObject(raw)) {
+    return {
+      settings: cloneDefaultReaderSettings(),
+      input: normalizeReaderInputSettings(undefined),
+    };
+  }
+  const rawSettings = hasOwn(raw, "settings") ? raw.settings : undefined;
+  const rawInput = hasOwn(raw, "input") ? raw.input : undefined;
+  return {
+    settings: normalizeReaderSettings(rawSettings),
+    input: normalizeReaderInputSettings(rawInput),
+  };
+}
+
+export function serializeDefaultReaderSettingsV3(
+  bundle: ReaderDefaultSettingsBundle,
+): string {
+  const normalized = normalizeDefaultReaderSettingsBundle(bundle);
+  return JSON.stringify({
+    version: 3,
+    readingDirection: normalized.settings.readingDirection,
+    spreadMode: normalized.settings.spreadMode,
+    splitSpreadPages: normalized.settings.splitSpreadPages,
+    autoCrop: normalized.settings.autoCrop,
+    shader: normalized.settings.shader,
+    input: normalized.input,
+  });
+}
+
+export function parseStoredDefaultReaderSettingsBundleJson(
+  raw: string | null,
+): ReaderDefaultSettingsBundle | null {
+  const parsed = parsePlainJsonObject(raw);
+  if (parsed === null) {
+    return null;
+  }
+  const settings = parseSettingsFromPlainRecord(parsed);
+  if (settings === null) {
+    return null;
+  }
+  if (hasOwn(parsed, "input") && !isPlainObject(parsed.input)) {
+    return null;
+  }
+  return {
+    settings,
+    input: normalizeReaderInputSettings(
+      hasOwn(parsed, "input") ? parsed.input : undefined,
+    ),
+  };
 }

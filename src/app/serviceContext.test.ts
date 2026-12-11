@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import { MockAppBridge } from "../bridges/app/mockAppBridge";
 import { MockMetadataHttpClient } from "../bridges/http/mockMetadataHttpClient";
 import type { GoogleAuthBridge } from "../bridges/oauth/types";
+import { MockVolumeKeyBridge } from "../bridges/volume-key/mockVolumeKeyBridge";
 import type { CoordinatorWorkerApi } from "../engine/types";
 import type {
   DriveFolderClient,
@@ -13,6 +14,7 @@ import type {
 import { NoopMetadataEnrichmentScheduler } from "../providers/metadata/MetadataEnrichmentSchedulerCore";
 import { MetadataRequestController } from "../providers/metadata/metadataRequestController";
 import type { MetadataProviderClient } from "../providers/metadata/types";
+import { DEFAULT_READER_INPUT_SETTINGS } from "../shared/reader/tapZone";
 import type { CollectionsRepository } from "../storage/repositories/collectionsRepository";
 import type { DriveSyncMetaRepository } from "../storage/repositories/driveSyncMetaRepository";
 import type { DriveSyncRootsRepository } from "../storage/repositories/driveSyncRootsRepository";
@@ -157,6 +159,7 @@ describe("serviceContext", () => {
 
     const value: ServiceContextValue = {
       appBridge: new MockAppBridge(),
+      volumeKeyBridge: new MockVolumeKeyBridge(),
       createCoordinatorSession: () => ({
         api: {} as CoordinatorWorkerApi,
         dispose: vi.fn(),
@@ -175,6 +178,27 @@ describe("serviceContext", () => {
         clearLocal: vi.fn(async () => {}),
       },
       readerSettingsRepo: {
+        getDefaultSettingsBundle: vi.fn(async () => ({
+          settings: {
+            readingDirection: "rtl" as const,
+            spreadMode: "auto" as const,
+            splitSpreadPages: false,
+            autoCrop: false,
+            shader: { ...DEFAULT_SHADER_CORRECTION_PARAMS },
+          },
+          input: {
+            ...DEFAULT_READER_INPUT_SETTINGS,
+          },
+        })),
+        saveDefaultSettingsBundle: vi.fn(async (bundle) => ({
+          settings: {
+            ...bundle.settings,
+            shader: { ...bundle.settings.shader },
+          },
+          input: {
+            ...bundle.input,
+          },
+        })),
         getDefaultSettings: vi.fn(async () => ({
           readingDirection: "rtl" as const,
           spreadMode: "auto" as const,
@@ -185,6 +209,12 @@ describe("serviceContext", () => {
         saveDefaultSettings: vi.fn(async (settings) => ({
           ...settings,
           shader: { ...settings.shader },
+        })),
+        getInputSettings: vi.fn(async () => ({
+          ...DEFAULT_READER_INPUT_SETTINGS,
+        })),
+        saveInputSettings: vi.fn(async (input) => ({
+          ...input,
         })),
         getShaderDefaults: vi.fn(async () => ({
           ...DEFAULT_SHADER_CORRECTION_PARAMS,
