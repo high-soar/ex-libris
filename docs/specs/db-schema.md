@@ -61,6 +61,7 @@ related_tests:
   - test/it/library-virtual-shelf-warp.spec.ts
   - test/it/secret-wing-isolation.spec.ts
   - test/it/reader-layout-autocrop-preset.spec.ts
+  - test/it/reader-tap-volume-key.spec.ts
 ---
 
 # ExLibris Dexie.js（IndexedDB）ローカルDBスキーマ定義

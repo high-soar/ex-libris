@@ -519,41 +519,54 @@ test.describe("SCN-14: 表示レイアウト拡張・半裁・ワンタップ一
       page.getByTestId("reader-default-settings-section"),
     ).toContainText(/ガンマ補正\s*1\.15/);
 
-    // 「初期値に戻す」ボタンでフォーム状態のみシステム初期値へ戻る（未保存時は DB 非上書き）
-    await page.getByTestId("settings-reader-reset-button").click();
+    // 「画質を初期値に戻す」ボタンで画質 4 スライダーのみ初期値へ戻り、表示 4 項目は保持（未保存時は DB 非上書き）
+    const resetButton = page.getByTestId("settings-reader-reset-button");
+    await expect(resetButton).toHaveText("画質を初期値に戻す");
+    await resetButton.click();
     await expect(page.getByTestId("reader-tap-zone-diagram")).toHaveAttribute(
       "data-reading-direction",
-      "rtl",
+      "ltr",
     );
     await expect(
-      page.getByTestId("settings-reader-direction-rtl"),
+      page.getByTestId("settings-reader-direction-ltr"),
     ).toHaveAttribute("aria-pressed", "true");
     await expect(
-      page.getByTestId("settings-reader-spread-auto"),
+      page.getByTestId("settings-reader-spread-single"),
     ).toHaveAttribute("aria-pressed", "true");
     await expect(
       page.getByTestId("settings-reader-split-spread-toggle"),
-    ).toHaveAttribute("aria-pressed", "false");
+    ).toHaveAttribute("aria-pressed", "true");
     await expect(
       page.getByTestId("settings-reader-auto-crop-toggle"),
-    ).toHaveAttribute("aria-pressed", "false");
+    ).toHaveAttribute("aria-pressed", "true");
     await expect(
       page.getByTestId("settings-reader-sharpness-slider"),
     ).toHaveValue("0");
+    await expect(settingsSection).toContainText(/シャープネス\s*0\.00/);
     await expect(
       page.getByTestId("settings-reader-white-point-slider"),
     ).toHaveValue("1");
+    await expect(settingsSection).toContainText(
+      /白レベル（黄ばみ除去）\s*1\.00/,
+    );
     await expect(
       page.getByTestId("settings-reader-black-point-slider"),
     ).toHaveValue("0");
+    await expect(settingsSection).toContainText(
+      /黒レベル（裏写り除去）\s*0\.00/,
+    );
     await expect(page.getByTestId("settings-reader-gamma-slider")).toHaveValue(
       "1",
     );
+    await expect(settingsSection).toContainText(/ガンマ補正\s*1\.00/);
     await page.reload();
     await waitForServicesReady(page);
     await expect(
       page.getByTestId("settings-reader-direction-ltr"),
     ).toHaveAttribute("aria-pressed", "true");
+    await expect(
+      page.getByTestId("settings-reader-sharpness-slider"),
+    ).toHaveValue("0.35");
 
     // 本棚へ戻りローカル一時ZIPで全体既定が自動適用されること
     await page.getByTestId("settings-back-button").click();

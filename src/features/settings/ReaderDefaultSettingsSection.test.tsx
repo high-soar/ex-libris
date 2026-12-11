@@ -63,14 +63,14 @@ describe("ReaderDefaultSettingsSection", () => {
     const user = userEvent.setup();
     const onChangeSettings = vi.fn();
     const onChangeInputSettings = vi.fn();
-    const onResetToDefaults = vi.fn();
+    const onResetShader = vi.fn();
     const onSave = vi.fn();
 
     render(
       <DefaultSettings
         onChangeSettings={onChangeSettings}
         onChangeInputSettings={onChangeInputSettings}
-        onResetToDefaults={onResetToDefaults}
+        onResetShader={onResetShader}
         onSave={onSave}
       />,
     );
@@ -322,13 +322,15 @@ describe("ReaderDefaultSettingsSection", () => {
 
     const resetBtn = screen.getByTestId("settings-reader-reset-button");
     const saveBtn = screen.getByTestId("settings-reader-save-button");
-    expect(resetBtn).toHaveTextContent("初期値に戻す");
+    expect(resetBtn).toHaveTextContent("画質を初期値に戻す");
     expect(saveBtn).toHaveTextContent("既定設定を保存");
     expect(resetBtn).toHaveClass("touch-manipulation");
     expect(saveBtn).toHaveClass("touch-manipulation");
+    expect(resetBtn.parentElement).toHaveTextContent("画質補正");
+    expect(saveBtn.parentElement).not.toContainElement(resetBtn);
 
     await user.click(resetBtn);
-    expect(onResetToDefaults).toHaveBeenCalledTimes(1);
+    expect(onResetShader).toHaveBeenCalledTimes(1);
 
     await user.click(saveBtn);
     expect(onSave).toHaveBeenCalledTimes(1);
@@ -337,14 +339,14 @@ describe("ReaderDefaultSettingsSection", () => {
   it("非カスタム時のセルタップで表示グリッドをcustomTapGridへコピーしてcustom昇格し、toggle-hud残り1マス時はガード通知表示と各操作でのクリアを行うこと (AC-ST-16)", async () => {
     const user = userEvent.setup();
     const onChangeInputSettings = vi.fn();
-    const onResetToDefaults = vi.fn();
+    const onResetShader = vi.fn();
     const onSave = vi.fn();
 
     // 1. RightHandedTapPreset (right-handed, volumeKeyPagingMode=standard)
     const { unmount: unmountRight } = render(
       <RightHandedTapPreset
         onChangeInputSettings={onChangeInputSettings}
-        onResetToDefaults={onResetToDefaults}
+        onResetShader={onResetShader}
         onSave={onSave}
       />,
     );
@@ -405,7 +407,7 @@ describe("ReaderDefaultSettingsSection", () => {
       "HUD開閉は最低1マス残す必要があります",
     );
     await user.click(screen.getByTestId("settings-reader-reset-button"));
-    expect(onResetToDefaults).toHaveBeenCalledTimes(1);
+    expect(onResetShader).toHaveBeenCalledTimes(1);
     expect(getLatestTapZoneProps().hudGuardMessage).toBeNull();
 
     // 再度ガード発火 -> 保存ボタンでクリアされる
@@ -505,14 +507,14 @@ describe("ReaderDefaultSettingsSection", () => {
     const user = userEvent.setup();
     const onChangeSettings = vi.fn();
     const onChangeInputSettings = vi.fn();
-    const onResetToDefaults = vi.fn();
+    const onResetShader = vi.fn();
     const onSave = vi.fn();
 
     render(
       <Saving
         onChangeSettings={onChangeSettings}
         onChangeInputSettings={onChangeInputSettings}
-        onResetToDefaults={onResetToDefaults}
+        onResetShader={onResetShader}
         onSave={onSave}
       />,
     );
@@ -557,7 +559,7 @@ describe("ReaderDefaultSettingsSection", () => {
     });
     expect(onChangeSettings).not.toHaveBeenCalled();
     expect(onChangeInputSettings).not.toHaveBeenCalled();
-    expect(onResetToDefaults).not.toHaveBeenCalled();
+    expect(onResetShader).not.toHaveBeenCalled();
     expect(onSave).not.toHaveBeenCalled();
   });
 

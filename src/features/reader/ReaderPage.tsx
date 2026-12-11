@@ -1885,11 +1885,7 @@ export function ReaderPage({
   }, []);
 
   const applySessionReaderSettings = useCallback(
-    (
-      nextSettings: ReaderSettings,
-      resyncOnDirectionOrSplitChange: boolean,
-      forceResetCamera = false,
-    ) => {
+    (nextSettings: ReaderSettings, resyncOnDirectionOrSplitChange: boolean) => {
       const normalized = normalizeReaderSettings(nextSettings);
       const prevDirection = readingDirectionRef.current;
       const prevSpreadMode = spreadModeRef.current;
@@ -1944,7 +1940,7 @@ export function ReaderPage({
         );
       }
 
-      if (layoutChanged || forceResetCamera) {
+      if (layoutChanged) {
         resetCameraImmediate(buildRenderSceneFromRefs());
       }
     },
@@ -2047,15 +2043,13 @@ export function ReaderPage({
     resetCameraImmediate(buildRenderSceneFromRefs());
   }, [buildRenderSceneFromRefs, clearSheetFeedback, resetCameraImmediate]);
 
-  const handleResetReaderSettings = useCallback(() => {
-    modifiedFieldsRef.current.add("readingDirection");
-    modifiedFieldsRef.current.add("spreadMode");
-    modifiedFieldsRef.current.add("splitSpreadPages");
-    modifiedFieldsRef.current.add("autoCrop");
+  const handleResetShaderParams = useCallback(() => {
     modifiedFieldsRef.current.add("shader");
     clearSheetFeedback();
-    applySessionReaderSettings(DEFAULT_READER_SETTINGS, false, true);
-  }, [applySessionReaderSettings, clearSheetFeedback]);
+    const next = { ...DEFAULT_SHADER_CORRECTION_PARAMS };
+    shaderParamsRef.current = next;
+    setShaderParams(next);
+  }, [clearSheetFeedback]);
 
   const persistInputSettings = useCallback(
     (nextInput: ReaderInputSettings) => {
@@ -4047,7 +4041,7 @@ export function ReaderPage({
         onToggleAutoCrop={handleToggleAutoCrop}
         onSelectTapPreset={handleSelectTapPreset}
         onSelectVolumeKeyPagingMode={handleSelectVolumeKeyPagingMode}
-        onReset={handleResetReaderSettings}
+        onReset={handleResetShaderParams}
         onSaveDefault={handleSaveDefaultSettings}
         onSaveSeriesPreset={handleSaveSeriesPreset}
         onClearSeriesPreset={handleClearSeriesPreset}

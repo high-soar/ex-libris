@@ -435,50 +435,64 @@ export function ReaderShaderSheet({
           </div>
         </div>
 
-        <div className="mt-3 grid grid-cols-1 gap-2.5 border-t border-slate-800/80 pt-3 sm:grid-cols-2 sm:gap-x-6">
-          {SLIDER_CONFIGS.map((config) => {
-            const range = SHADER_PARAM_RANGES[config.key];
-            const currentValue = normalizedParams[config.key];
+        <div className="mt-3 space-y-2.5 border-t border-slate-800/80 pt-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs font-medium text-slate-300">画質補正</span>
+            <button
+              type="button"
+              data-testid="shader-reset-button"
+              disabled={isSavingSettings}
+              onClick={onReset}
+              className={`${SECONDARY_BUTTON_CLASS} px-2.5 py-1`}
+            >
+              画質を初期値に戻す
+            </button>
+          </div>
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 sm:gap-x-6">
+            {SLIDER_CONFIGS.map((config) => {
+              const range = SHADER_PARAM_RANGES[config.key];
+              const currentValue = normalizedParams[config.key];
 
-            return (
-              <div key={config.key} className="flex flex-col gap-1">
-                <div className="flex items-center justify-between gap-2 text-xs">
-                  <label
-                    htmlFor={config.testId}
-                    className="font-medium text-slate-200"
-                  >
-                    {config.label}
-                  </label>
-                  <span
-                    data-testid={`${config.testId}-value`}
-                    className="font-mono tabular-nums text-indigo-300"
-                  >
-                    {currentValue.toFixed(2)}
-                  </span>
+              return (
+                <div key={config.key} className="flex flex-col gap-1">
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <label
+                      htmlFor={config.testId}
+                      className="font-medium text-slate-200"
+                    >
+                      {config.label}
+                    </label>
+                    <span
+                      data-testid={`${config.testId}-value`}
+                      className="font-mono tabular-nums text-indigo-300"
+                    >
+                      {currentValue.toFixed(2)}
+                    </span>
+                  </div>
+                  <input
+                    id={config.testId}
+                    type="range"
+                    data-testid={config.testId}
+                    dir="ltr"
+                    min={range.min}
+                    max={range.max}
+                    step={range.step}
+                    value={currentValue}
+                    disabled={isSavingSettings}
+                    onChange={(event) => {
+                      onChangeShaderParams(
+                        normalizeShaderCorrectionParams({
+                          ...shaderParams,
+                          [config.key]: Number(event.currentTarget.value),
+                        }),
+                      );
+                    }}
+                    className="w-full cursor-pointer accent-indigo-400 touch-manipulation disabled:cursor-not-allowed disabled:opacity-40"
+                  />
                 </div>
-                <input
-                  id={config.testId}
-                  type="range"
-                  data-testid={config.testId}
-                  dir="ltr"
-                  min={range.min}
-                  max={range.max}
-                  step={range.step}
-                  value={currentValue}
-                  disabled={isSavingSettings}
-                  onChange={(event) => {
-                    onChangeShaderParams(
-                      normalizeShaderCorrectionParams({
-                        ...shaderParams,
-                        [config.key]: Number(event.currentTarget.value),
-                      }),
-                    );
-                  }}
-                  className="w-full cursor-pointer accent-indigo-400 touch-manipulation disabled:cursor-not-allowed disabled:opacity-40"
-                />
-              </div>
-            );
-          })}
+              );
+            })}
+          </div>
         </div>
 
         <div
@@ -563,15 +577,6 @@ export function ReaderShaderSheet({
                 )}
               </>
             )}
-            <button
-              type="button"
-              data-testid="shader-reset-button"
-              disabled={isSavingSettings}
-              onClick={onReset}
-              className={`${SECONDARY_BUTTON_CLASS} px-3 py-1.5`}
-            >
-              初期値リセット
-            </button>
             <button
               type="button"
               data-testid="shader-save-default-button"

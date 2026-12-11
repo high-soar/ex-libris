@@ -216,8 +216,10 @@ describe("ReaderShaderSheet", () => {
     const resetButton = screen.getByTestId("shader-reset-button");
     const saveButton = screen.getByTestId("shader-save-default-button");
     const closeButton = screen.getByTestId("shader-sheet-close-button");
-    expect(resetButton).toHaveTextContent("初期値リセット");
+    expect(resetButton).toHaveTextContent("画質を初期値に戻す");
     expect(resetButton).toHaveClass("touch-manipulation");
+    expect(resetButton.parentElement).toHaveTextContent("画質補正");
+    expect(saveButton.parentElement).not.toContainElement(resetButton);
     expect(saveButton).toHaveTextContent("全体既定に保存");
     expect(saveButton).toHaveClass("touch-manipulation");
     expect(closeButton).toHaveTextContent("閉じる");

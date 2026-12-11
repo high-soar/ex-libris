@@ -67,6 +67,7 @@ import type { DriveSyncRootsRepository } from "../../storage/repositories/driveS
 import type { MetadataSettingsRepository } from "../../storage/repositories/metadataSettingsRepository";
 import type { ReaderSettingsRepository } from "../../storage/repositories/readerSettingsRepository";
 import type { DriveSyncRootRecord } from "../../storage/types";
+import { DEFAULT_SHADER_CORRECTION_PARAMS } from "../../webgl/shaderParams";
 import type { ReaderSettings } from "../../webgl/types";
 import * as AppInfoSectionModule from "./AppInfoSection";
 import * as CoverExtractionSectionModule from "./CoverExtractionSection";
@@ -3773,18 +3774,21 @@ describe("SettingsPage", () => {
       ]),
     );
 
-    // 初期値に戻す -> エラーがクリアされ DEFAULT_READER_SETTINGS と DEFAULT_READER_INPUT_SETTINGS の双方へ戻る
+    // 画質を初期値に戻す -> エラー・フィードバックがクリアされ settings.shader のみ DEFAULT_SHADER_CORRECTION_PARAMS へ戻る（表示4項目・inputSettings は保持）
     act(() => {
-      getReaderDefaultSettingsProps().onResetToDefaults();
+      getReaderDefaultSettingsProps().onResetShader();
     });
     expect(getReaderDefaultSettingsProps()).toMatchObject({
-      settings: DEFAULT_READER_SETTINGS,
-      inputSettings: DEFAULT_READER_INPUT_SETTINGS,
+      settings: {
+        ...editedSettings,
+        shader: DEFAULT_SHADER_CORRECTION_PARAMS,
+      },
+      inputSettings: editedInput,
       feedbackMessage: null,
       errorMessage: null,
     });
 
-    // 再編集して保存開始 -> 保存中は isBackBlocked=true かつ二重保存/変更/リセット抑止
+    // 再編集して保存開始 -> 保存中は isBackBlocked=true かつ二重保存/変更/画質リセット抑止
     act(() => {
       getReaderDefaultSettingsProps().onChangeSettings(editedSettings);
       getReaderDefaultSettingsProps().onChangeInputSettings(editedInput);
@@ -3802,7 +3806,7 @@ describe("SettingsPage", () => {
       getReaderDefaultSettingsProps().onChangeInputSettings(
         DEFAULT_READER_INPUT_SETTINGS,
       );
-      getReaderDefaultSettingsProps().onResetToDefaults();
+      getReaderDefaultSettingsProps().onResetShader();
     });
     expect(saveBundleMock).toHaveBeenCalledTimes(2);
     expect(saveBundleMock).toHaveBeenNthCalledWith(2, {
@@ -3919,7 +3923,7 @@ describe("SettingsPage", () => {
       }),
     });
     act(() => {
-      getReaderDefaultSettingsProps().onResetToDefaults();
+      getReaderDefaultSettingsProps().onResetShader();
     });
     await act(async () => {
       lateRejectDeferred.reject(new Error("late hydration error"));

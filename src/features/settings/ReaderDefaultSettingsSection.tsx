@@ -32,7 +32,7 @@ export interface ReaderDefaultSettingsSectionProps {
   readonly errorMessage: string | null;
   readonly onChangeSettings: (next: ReaderSettings) => void;
   readonly onChangeInputSettings: (next: ReaderInputSettings) => void;
-  readonly onResetToDefaults: () => void;
+  readonly onResetShader: () => void;
   readonly onSave: () => void;
 }
 
@@ -289,7 +289,7 @@ export function ReaderDefaultSettingsSection({
   errorMessage,
   onChangeSettings,
   onChangeInputSettings,
-  onResetToDefaults,
+  onResetShader,
   onSave,
 }: ReaderDefaultSettingsSectionProps): ReactNode {
   const [hudGuardMessage, setHudGuardMessage] = useState<string | null>(null);
@@ -326,9 +326,9 @@ export function ReaderDefaultSettingsSection({
     });
   };
 
-  const handleReset = () => {
+  const handleResetShader = () => {
     setHudGuardMessage(null);
-    onResetToDefaults();
+    onResetShader();
   };
 
   const handleSave = () => {
@@ -411,24 +411,38 @@ export function ReaderDefaultSettingsSection({
           />
         </div>
 
-        <div className="grid grid-cols-1 gap-3 border-t border-slate-800 pt-4 sm:grid-cols-2 sm:gap-x-6">
-          {SLIDER_CONFIGS.map((config) => (
-            <ShaderSliderField
-              key={config.key}
-              config={config}
-              value={normalizedSettings.shader[config.key]}
+        <div className="space-y-3 border-t border-slate-800 pt-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs font-medium text-slate-300">画質補正</span>
+            <button
+              type="button"
+              data-testid="settings-reader-reset-button"
               disabled={isSaving}
-              onChange={(nextValue) =>
-                onChangeSettings({
-                  ...normalizedSettings,
-                  shader: normalizeShaderCorrectionParams({
-                    ...normalizedSettings.shader,
-                    [config.key]: nextValue,
-                  }),
-                })
-              }
-            />
-          ))}
+              onClick={handleResetShader}
+              className="touch-manipulation rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs font-medium text-slate-200 transition-colors hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              画質を初期値に戻す
+            </button>
+          </div>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-x-6">
+            {SLIDER_CONFIGS.map((config) => (
+              <ShaderSliderField
+                key={config.key}
+                config={config}
+                value={normalizedSettings.shader[config.key]}
+                disabled={isSaving}
+                onChange={(nextValue) =>
+                  onChangeSettings({
+                    ...normalizedSettings,
+                    shader: normalizeShaderCorrectionParams({
+                      ...normalizedSettings.shader,
+                      [config.key]: nextValue,
+                    }),
+                  })
+                }
+              />
+            ))}
+          </div>
         </div>
 
         <div className="space-y-3 border-t border-slate-800 pt-4">
@@ -476,15 +490,6 @@ export function ReaderDefaultSettingsSection({
         </div>
 
         <div className="flex flex-wrap items-center justify-end gap-2 border-t border-slate-800 pt-4">
-          <button
-            type="button"
-            data-testid="settings-reader-reset-button"
-            disabled={isSaving}
-            onClick={handleReset}
-            className="touch-manipulation rounded-lg border border-slate-700 bg-slate-800 px-3.5 py-2 text-xs font-medium text-slate-200 transition-colors hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-40 sm:text-sm"
-          >
-            初期値に戻す
-          </button>
           <button
             type="button"
             data-testid="settings-reader-save-button"

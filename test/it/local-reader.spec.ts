@@ -1686,15 +1686,32 @@ test.describe("SCN-02: ローカルZIP/CBZストリーミングリーダー結�
     );
     expect(sharpEdge.contrast).toBeGreaterThan(preSharpEdge.contrast + 50);
 
-    // 5. 「リセット」で初期ニュートラル値と元 RGB へ復帰
+    // 5. 「画質を初期値に戻す」で初期ニュートラル値と元 RGB へ復帰（表示設定は保持）
     await tapCenter();
     await shaderButton.click();
     await expect(sheet).toBeVisible();
-    await page.getByTestId("shader-reset-button").click();
+    await page.getByTestId("reader-sheet-direction-ltr").click();
+    await page.getByTestId("reader-sheet-split-spread-toggle").click();
+    await expect(
+      page.getByTestId("reader-sheet-direction-ltr"),
+    ).toHaveAttribute("aria-pressed", "true");
+    await expect(
+      page.getByTestId("reader-sheet-split-spread-toggle"),
+    ).toHaveAttribute("aria-pressed", "true");
+
+    const shaderResetButton = page.getByTestId("shader-reset-button");
+    await expect(shaderResetButton).toHaveText("画質を初期値に戻す");
+    await shaderResetButton.click();
     await expect(canvas).toHaveAttribute(
       "data-shader-params",
       "0.00,1.00,0.00,1.00",
     );
+    await expect(
+      page.getByTestId("reader-sheet-direction-ltr"),
+    ).toHaveAttribute("aria-pressed", "true");
+    await expect(
+      page.getByTestId("reader-sheet-split-spread-toggle"),
+    ).toHaveAttribute("aria-pressed", "true");
     await page.getByTestId("shader-sheet-close-button").click();
     await expect(sheet).toHaveCount(0);
 
@@ -1720,6 +1737,20 @@ test.describe("SCN-02: ローカルZIP/CBZストリーミングリーダー結�
     await tapCenter();
     await shaderButton.click();
     await expect(sheet).toBeVisible();
+    await expect(
+      page.getByTestId("reader-sheet-direction-ltr"),
+    ).toHaveAttribute("aria-pressed", "true");
+    await expect(
+      page.getByTestId("reader-sheet-split-spread-toggle"),
+    ).toHaveAttribute("aria-pressed", "true");
+    await page.getByTestId("reader-sheet-direction-rtl").click();
+    await page.getByTestId("reader-sheet-split-spread-toggle").click();
+    await expect(
+      page.getByTestId("reader-sheet-direction-rtl"),
+    ).toHaveAttribute("aria-pressed", "true");
+    await expect(
+      page.getByTestId("reader-sheet-split-spread-toggle"),
+    ).toHaveAttribute("aria-pressed", "false");
     await page.getByTestId("shader-sharpness-slider").fill("0.50");
     await page.getByTestId("shader-white-point-slider").fill("0.85");
     await page.getByTestId("shader-black-point-slider").fill("0.15");
