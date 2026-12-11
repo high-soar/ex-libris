@@ -102,7 +102,17 @@ import {
   resolveNavigationDirectionForDragX,
   shouldSnapPinchZoomToOne,
 } from "./readerGesture";
-import type { ReaderInputSettings } from "../../shared/reader/types";
+import {
+  DEFAULT_READER_INPUT_SETTINGS,
+  normalizeReaderInputSettings,
+  resolveTapZoneActionFromNormalizedPoint,
+} from "../../shared/reader/tapZone";
+import type {
+  ReaderDefaultSettingsBundle,
+  ReaderInputSettings,
+  TapZonePreset,
+  VolumeKeyPagingMode,
+} from "../../shared/reader/types";
 import {
   DEFAULT_READER_SETTINGS,
   type ReaderSettingsSource,
@@ -128,10 +138,10 @@ import {
   formatPageIndicator,
   getCandidateFetchPages,
   resolveDirectionActionForKey,
-  resolveDirectionActionForTapRatio,
   resolveEffectiveSpreadMode,
   resolvePendingSplitHalfLanding,
   resolveReadingProgressStatus,
+  resolveVolumeKeyNavigationAction,
 } from "./spreadLayout";
 
 export interface ReaderPageInitialSnapshot {
@@ -189,7 +199,7 @@ type ActiveReaderSource =
       readonly descriptor: DriveArchiveSource;
       readonly seriesId: string;
       readonly seriesPresetJson: string | null;
-      readonly defaultSettingsPromise: Promise<ReaderSettings | null>;
+      readonly defaultBundlePromise: Promise<ReaderDefaultSettingsBundle | null>;
       readonly displayLabel: string;
       readonly logLabel: string;
     };
@@ -644,6 +654,24 @@ async function readDefaultSettingsSafely(
   }
 }
 
+async function readDefaultSettingsBundleSafely(
+  repo: ReaderSettingsRepository,
+  isCurrentRuntime: () => boolean,
+): Promise<ReaderDefaultSettingsBundle | null> {
+  try {
+    return await repo.getDefaultSettingsBundle();
+  } catch (settingsError) {
+    if (isCurrentRuntime()) {
+      diagnosticLogger.warn(
+        "reader",
+        "表示・操作デフォルト設定の取得に失敗しました",
+        formatErrorMessage(settingsError),
+      );
+    }
+    return null;
+  }
+}
+
 async function readActiveSeriesSafely(
   repo: SeriesRepository,
   seriesId: string,
@@ -702,6 +730,8 @@ export function ReaderPage({
   initialSnapshot,
 }: ReaderPageProps): ReactNode {
   const {
+    appBridge,
+    volumeKeyBridge,
     createCoordinatorSession,
     zipIndexCacheRepo,
     readingProgressRepo,
@@ -816,6 +846,20 @@ export function ReaderPage({
   const [saveStatusMessage, setSaveStatusMessage] = useState<string | null>(
     initialSnapshot?.saveStatusMessage ?? null,
   );
+  const [inputSettings, setInputSettings] = useState<ReaderInputSettings>(() =>
+    normalizeReaderInputSettings(
+      initialSnapshot?.inputSettings ?? DEFAULT_READER_INPUT_SETTINGS,
+    ),
+  );
+  const [inputSaveStatus, setInputSaveStatus] = useState<ShaderSaveStatus>(
+    initialSnapshot?.inputSaveStatus ?? "idle",
+  );
+  const [inputSaveStatusMessage, setInputSaveStatusMessage] = useState<
+    string | null
+  >(initialSnapshot?.inputSaveStatusMessage ?? null);
+  const [isAppForeground, setIsAppForeground] = useState<boolean>(
+    () => document.visibilityState !== "hidden",
+  );
 
   const initialCameraTransform = useMemo(
     () => normalizeCameraTransform(initialSnapshot?.cameraTransform),
@@ -921,6 +965,14 @@ export function ReaderPage({
   hasSeriesPresetRef.current = hasSeriesPreset;
   const isSavingSettingsRef = useRef(isSavingSettings);
   isSavingSettingsRef.current = isSavingSettings;
+  const hasManualTapPresetRef = useRef(false);
+  const hasManualVolumeKeyModeRef = useRef(false);
+  const inputSaveSeqRef = useRef(0);
+  const isAppActiveRef = useRef(true);
+  const isAppForegroundRef = useRef(isAppForeground);
+  isAppForegroundRef.current = isAppForeground;
+  const inputSettingsRef = useRef(inputSettings);
+  inputSettingsRef.current = inputSettings;
 
   useEffect(() => {
     setBackBlocked(isSavingSettings);
@@ -932,6 +984,11 @@ export function ReaderPage({
   const clearSheetFeedback = useCallback(() => {
     setShaderSaveStatus("idle");
     setSaveStatusMessage(null);
+  }, []);
+
+  const clearInputFeedback = useCallback(() => {
+    setInputSaveStatus("idle");
+    setInputSaveStatusMessage(null);
   }, []);
 
   const resetSplitStepState = useCallback(() => {
@@ -1281,6 +1338,9 @@ export function ReaderPage({
   }, []);
 
   const releaseResources = useCallback(() => {
+    if (initialSnapshot === undefined) {
+      void volumeKeyBridge.setCaptureEnabled(false).catch(() => {});
+    }
     resetCameraImmediate();
     const runtime = runtimeRef.current;
     if (runtime !== null) {
@@ -1289,7 +1349,7 @@ export function ReaderPage({
       epochRef.current += 1;
       rendererHandleRef.current?.clearAllTextures();
     }
-  }, [releaseRuntime, resetCameraImmediate]);
+  }, [initialSnapshot, releaseRuntime, resetCameraImmediate, volumeKeyBridge]);
 
   const reportArchiveError = useCallback(
     (errorState: ExtractedReaderError, detail: string) => {
@@ -1359,9 +1419,10 @@ export function ReaderPage({
   const handleOpenShaderSheet = useCallback(() => {
     setIsHudOpen(false);
     clearSheetFeedback();
+    clearInputFeedback();
     isShaderSheetOpenRef.current = true;
     setIsShaderSheetOpen(true);
-  }, [clearSheetFeedback]);
+  }, [clearInputFeedback, clearSheetFeedback]);
 
   useEffect(() => {
     onRegisterExit?.(handleExitRequest);
@@ -1975,6 +2036,67 @@ export function ReaderPage({
     applySessionReaderSettings(DEFAULT_READER_SETTINGS, false, true);
   }, [applySessionReaderSettings, clearSheetFeedback]);
 
+  const persistInputSettings = useCallback(
+    (nextInput: ReaderInputSettings) => {
+      const normalized = normalizeReaderInputSettings(nextInput);
+      inputSettingsRef.current = normalized;
+      setInputSettings(normalized);
+      setInputSaveStatus("idle");
+      setInputSaveStatusMessage(null);
+
+      inputSaveSeqRef.current += 1;
+      const saveSeq = inputSaveSeqRef.current;
+
+      void readerSettingsRepo
+        .saveInputSettings(normalized)
+        .then((saved) => {
+          if (!isMountedRef.current || inputSaveSeqRef.current !== saveSeq) {
+            return;
+          }
+          const normalizedSaved = normalizeReaderInputSettings(saved);
+          inputSettingsRef.current = normalizedSaved;
+          setInputSettings(normalizedSaved);
+          setInputSaveStatus("saved");
+          setInputSaveStatusMessage("操作設定を保存しました");
+        })
+        .catch((error: unknown) => {
+          if (!isMountedRef.current || inputSaveSeqRef.current !== saveSeq) {
+            return;
+          }
+          diagnosticLogger.warn(
+            "reader",
+            "操作設定の保存に失敗しました",
+            formatErrorMessage(error),
+          );
+          setInputSaveStatus("error");
+          setInputSaveStatusMessage("操作設定の保存に失敗しました");
+        });
+    },
+    [readerSettingsRepo],
+  );
+
+  const handleSelectTapPreset = useCallback(
+    (preset: TapZonePreset) => {
+      hasManualTapPresetRef.current = true;
+      persistInputSettings({
+        ...inputSettingsRef.current,
+        tapPreset: preset,
+      });
+    },
+    [persistInputSettings],
+  );
+
+  const handleSelectVolumeKeyPagingMode = useCallback(
+    (mode: VolumeKeyPagingMode) => {
+      hasManualVolumeKeyModeRef.current = true;
+      persistInputSettings({
+        ...inputSettingsRef.current,
+        volumeKeyPagingMode: mode,
+      });
+    },
+    [persistInputSettings],
+  );
+
   const handleSaveDefaultSettings = useCallback(async () => {
     await runExclusiveSettingsSave(async () => {
       try {
@@ -2217,6 +2339,12 @@ export function ReaderPage({
     isShaderSheetOpenRef.current = false;
     setIsShaderSheetOpen(false);
     clearSheetFeedback();
+    clearInputFeedback();
+    inputSaveSeqRef.current += 1;
+    hasManualTapPresetRef.current = false;
+    hasManualVolumeKeyModeRef.current = false;
+    inputSettingsRef.current = DEFAULT_READER_INPUT_SETTINGS;
+    setInputSettings(DEFAULT_READER_INPUT_SETTINGS);
     isSavingSettingsRef.current = false;
     setIsSavingSettings(false);
     activeSeriesIdRef.current = null;
@@ -2303,22 +2431,48 @@ export function ReaderPage({
         applyResolvedSourceSettings(immediateSeriesPreset, false);
       }
 
-      const defaultSettingsPromise =
+      const defaultBundlePromise =
         activeSource.kind === "gdrive"
-          ? activeSource.defaultSettingsPromise
-          : readDefaultSettingsSafely(readerSettingsRepo, isCurrentRuntime);
+          ? activeSource.defaultBundlePromise
+          : readDefaultSettingsBundleSafely(
+              readerSettingsRepo,
+              isCurrentRuntime,
+            );
 
       void (async () => {
-        const defaultSettings = await defaultSettingsPromise;
+        const defaultBundle = await defaultBundlePromise;
+        if (!isCurrentRuntime()) {
+          return;
+        }
+        if (defaultBundle !== null) {
+          const resolvedInput = normalizeReaderInputSettings(
+            defaultBundle.input,
+          );
+          const mergedInput: ReaderInputSettings = {
+            tapPreset: hasManualTapPresetRef.current
+              ? inputSettingsRef.current.tapPreset
+              : resolvedInput.tapPreset,
+            customTapGrid: hasManualTapPresetRef.current
+              ? inputSettingsRef.current.customTapGrid
+              : resolvedInput.customTapGrid,
+            volumeKeyPagingMode: hasManualVolumeKeyModeRef.current
+              ? inputSettingsRef.current.volumeKeyPagingMode
+              : resolvedInput.volumeKeyPagingMode,
+          };
+          inputSettingsRef.current = mergedInput;
+          setInputSettings(mergedInput);
+        }
         if (
-          !isCurrentRuntime() ||
           hasManualPresetActionRef.current ||
           immediateSeriesPreset !== null
         ) {
           return;
         }
         applyResolvedSourceSettings(
-          resolveSourceReaderSettings(activeSource, defaultSettings),
+          resolveSourceReaderSettings(
+            activeSource,
+            defaultBundle?.settings ?? null,
+          ),
           true,
         );
       })();
@@ -2507,7 +2661,7 @@ export function ReaderPage({
             return;
           }
 
-          const defaultSettingsPromise = readDefaultSettingsSafely(
+          const defaultBundlePromise = readDefaultSettingsBundleSafely(
             readerSettingsRepo,
             () =>
               createdRuntime !== null
@@ -2533,7 +2687,7 @@ export function ReaderPage({
             descriptor: buildDriveArchiveSource(volume),
             seriesId: volume.seriesId,
             seriesPresetJson: activeSeries?.readerPresetJson ?? null,
-            defaultSettingsPromise,
+            defaultBundlePromise,
             displayLabel: resolvedTitle,
             logLabel: isSecretVolume ? `volumeId=${volume.id}` : resolvedTitle,
           });
@@ -2561,6 +2715,7 @@ export function ReaderPage({
     applyOpenedArchiveAnchor,
     applySessionReaderSettings,
     buildCurrentReaderSettings,
+    clearInputFeedback,
     clearSheetFeedback,
     clearSpreadHistory,
     createCoordinatorSession,
@@ -2972,6 +3127,88 @@ export function ReaderPage({
     };
   }, [goNextPage, goPrevPage, handleExitRequest]);
 
+  useEffect(() => {
+    if (initialSnapshot !== undefined) {
+      return;
+    }
+    const syncForegroundState = () => {
+      const nextForeground =
+        isAppActiveRef.current && document.visibilityState !== "hidden";
+      isAppForegroundRef.current = nextForeground;
+      setIsAppForeground(nextForeground);
+    };
+    syncForegroundState();
+    const unsubscribeAppState = appBridge.addAppStateChangeListener((event) => {
+      isAppActiveRef.current = event.isActive;
+      syncForegroundState();
+    });
+    const handleVisibilityChange = () => {
+      syncForegroundState();
+    };
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    return () => {
+      unsubscribeAppState();
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+    };
+  }, [appBridge, initialSnapshot]);
+
+  const hasFatalError = webglFatalError !== null || archiveError !== null;
+  const shouldCaptureVolumeKeys =
+    initialSnapshot === undefined &&
+    hasActiveReaderTarget &&
+    !hasFatalError &&
+    totalPages > 0 &&
+    !isOpening &&
+    !isShaderSheetOpen &&
+    isAppForeground &&
+    inputSettings.volumeKeyPagingMode !== "off";
+
+  useEffect(() => {
+    if (initialSnapshot !== undefined) {
+      return;
+    }
+    void volumeKeyBridge
+      .setCaptureEnabled(shouldCaptureVolumeKeys)
+      .catch(() => {});
+    return () => {
+      void volumeKeyBridge.setCaptureEnabled(false).catch(() => {});
+    };
+  }, [initialSnapshot, shouldCaptureVolumeKeys, volumeKeyBridge]);
+
+  useEffect(() => {
+    if (initialSnapshot !== undefined) {
+      return;
+    }
+    return volumeKeyBridge.addListener((direction) => {
+      if (
+        isClosingRef.current ||
+        isShaderSheetOpenRef.current ||
+        !isAppForegroundRef.current ||
+        !canNavigatePages()
+      ) {
+        return;
+      }
+      const action = resolveVolumeKeyNavigationAction(
+        direction,
+        inputSettingsRef.current.volumeKeyPagingMode,
+      );
+      if (action === null) {
+        return;
+      }
+      if (action === "next") {
+        goNextPage();
+        return;
+      }
+      goPrevPage();
+    });
+  }, [
+    canNavigatePages,
+    goNextPage,
+    goPrevPage,
+    initialSnapshot,
+    volumeKeyBridge,
+  ]);
+
   const executeConfirmedSingleTap = useCallback(
     (clientX: number, clientY: number, rect: DOMRect) => {
       if (isSurfaceGestureBlocked()) {
@@ -2983,12 +3220,11 @@ export function ReaderPage({
       }
       const xRatio = resolveAxisTapRatio(clientX, rect.left, rect.width);
       const yRatio = resolveAxisTapRatio(clientY, rect.top, rect.height);
-      const action = resolveDirectionActionForTapRatio(
-        xRatio,
-        readingDirectionRef.current,
-        yRatio,
-        effectiveSpreadModeRef.current,
-      );
+      const action = resolveTapZoneActionFromNormalizedPoint(xRatio, yRatio, {
+        readingDirection: readingDirectionRef.current,
+        effectiveSpreadMode: effectiveSpreadModeRef.current,
+        input: inputSettingsRef.current,
+      });
       if (action === "next") {
         startSlideNavigation("next");
         return;
@@ -3009,6 +3245,9 @@ export function ReaderPage({
           effectiveSpreadModeRef.current,
           spreadPageOffsetRef.current,
         );
+        return;
+      }
+      if (action === "none") {
         return;
       }
       setIsHudOpen((prev) => !prev);
@@ -3752,11 +3991,17 @@ export function ReaderPage({
         hasSeriesPreset={hasSeriesPreset}
         canSaveSeriesPreset={canSaveSeriesPreset}
         isSavingSettings={isSavingSettings}
+        inputSettings={inputSettings}
+        inputSaveStatus={inputSaveStatus}
+        inputSaveStatusMessage={inputSaveStatusMessage}
+        showTempSpreadHint={effectiveSpreadMode === "single"}
         onChangeShaderParams={handleChangeShaderParams}
         onChangeReadingDirection={applyReadingDirection}
         onChangeSpreadMode={applySpreadMode}
         onToggleSplitSpreadPages={handleToggleSplitSpreadPages}
         onToggleAutoCrop={handleToggleAutoCrop}
+        onSelectTapPreset={handleSelectTapPreset}
+        onSelectVolumeKeyPagingMode={handleSelectVolumeKeyPagingMode}
         onReset={handleResetReaderSettings}
         onSaveDefault={handleSaveDefaultSettings}
         onSaveSeriesPreset={handleSaveSeriesPreset}

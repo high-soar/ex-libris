@@ -10862,7 +10862,6 @@ describe("ReaderPage", () => {
       await flushMicrotasks();
     });
 
-    diagnosticLogger.clear();
     const sessionU2 = createMockCoordinatorSession();
     const { unmount: unmountU2 } = renderWithSession(
       {},
@@ -10875,8 +10874,9 @@ describe("ReaderPage", () => {
       }),
     );
     await waitFor(() => {
-      expect(sessionU2.api.openArchive).toHaveBeenCalledTimes(1);
+      expect(getLatestCanvasProps().slots).toHaveLength(1);
     });
+    diagnosticLogger.clear();
     act(() => {
       getLatestShaderSheetProps().onSelectVolumeKeyPagingMode?.("inverted");
     });
