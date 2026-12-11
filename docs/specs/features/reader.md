@@ -86,6 +86,7 @@ related_tests:
   - test/it/secret-wing-isolation.spec.ts
   - test/it/reader-layout-autocrop-preset.spec.ts
   - test/it/reader-slide-zoom.spec.ts
+  - test/it/reader-tap-volume-key.spec.ts
 ---
 
 # WebGL2 ストリーミングリーダー画面仕様書（`SCR-03`: Reader）

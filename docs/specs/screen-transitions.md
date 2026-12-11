@@ -110,6 +110,7 @@ related_tests:
   - test/it/secret-wing-isolation.spec.ts
   - test/it/reader-layout-autocrop-preset.spec.ts
   - test/it/reader-slide-zoom.spec.ts
+  - test/it/reader-tap-volume-key.spec.ts
 ---
 
 # ExLibris 主要画面一覧（`SCR-xx`）と画面遷移（`TR-xx`）

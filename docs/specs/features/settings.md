@@ -81,6 +81,7 @@ related_tests:
   - test/it/library-kinetic-bookcase.spec.ts
   - test/it/secret-wing-isolation.spec.ts
   - test/it/reader-layout-autocrop-preset.spec.ts
+  - test/it/reader-tap-volume-key.spec.ts
 ---
 
 # ストレージ連携・設定画面仕様書（`SCR-04`: Settings）
