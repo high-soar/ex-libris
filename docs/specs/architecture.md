@@ -45,6 +45,8 @@ related_tests:
   - src/bridges/http/capacitorMetadataHttpClient.test.ts
   - src/bridges/http/metadataHttpErrors.test.ts
   - src/bridges/http/mockMetadataHttpClient.test.ts
+  - src/bridges/volume-key/capacitorVolumeKeyBridge.test.ts
+  - src/bridges/volume-key/mockVolumeKeyBridge.test.ts
   - src/diagnostics/diagnosticLogger.test.ts
   - src/engine/constants.test.ts
   - src/engine/cache/L2ByteCache.test.ts
@@ -111,6 +113,7 @@ related_tests:
   - src/shared/constants/app.test.ts
   - src/shared/reader/ReaderTapZoneDiagram.test.tsx
   - src/shared/reader/readerSettings.test.ts
+  - src/shared/reader/tapZone.test.ts
   - src/shared/router/RouterProvider.test.tsx
   - src/shared/router/routeMatcher.test.ts
   - src/shared/router/routerContext.test.ts

@@ -58,6 +58,7 @@ related_tests:
   - src/shared/bookshelf/wingTheme.test.ts
   - src/shared/reader/ReaderTapZoneDiagram.test.tsx
   - src/shared/reader/readerSettings.test.ts
+  - src/shared/reader/tapZone.test.ts
   - src/shared/router/RouterProvider.test.tsx
   - src/shared/router/routeMatcher.test.ts
   - src/shared/sync/coverExtractionStateStore.test.ts
