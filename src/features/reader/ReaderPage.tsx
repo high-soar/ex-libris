@@ -646,9 +646,7 @@ function mergeHydratedReaderInputSettings(
     tapPreset: hasManualTapPreset
       ? currentInput.tapPreset
       : resolvedInput.tapPreset,
-    customTapGrid: hasManualTapPreset
-      ? currentInput.customTapGrid
-      : resolvedInput.customTapGrid,
+    customTapGrid: resolvedInput.customTapGrid,
     volumeKeyPagingMode: hasManualVolumeKeyMode
       ? currentInput.volumeKeyPagingMode
       : resolvedInput.volumeKeyPagingMode,
@@ -987,6 +985,8 @@ export function ReaderPage({
   const hasManualTapPresetRef = useRef(false);
   const hasManualVolumeKeyModeRef = useRef(false);
   const inputSaveSeqRef = useRef(0);
+  const pendingDefaultBundlePromiseRef =
+    useRef<Promise<ReaderDefaultSettingsBundle | null> | null>(null);
   const isAppActiveRef = useRef(true);
   const isAppForegroundRef = useRef(isAppForeground);
   isAppForegroundRef.current = isAppForeground;
@@ -1348,6 +1348,7 @@ export function ReaderPage({
     epochRef.current += 1;
     const invalidateEpoch = epochRef.current;
     runtimeRef.current = null;
+    pendingDefaultBundlePromiseRef.current = null;
     runtime.l1Cache.setMinActiveEpoch(invalidateEpoch);
     runtime.coordinator.api.cancelEpochBelow(invalidateEpoch);
     void runtime.coordinator.api.closeArchive().catch(() => {});
@@ -1357,6 +1358,7 @@ export function ReaderPage({
   }, []);
 
   const releaseResources = useCallback(() => {
+    pendingDefaultBundlePromiseRef.current = null;
     if (initialSnapshot === undefined) {
       void volumeKeyBridge.setCaptureEnabled(false).catch(() => {});
     }
@@ -2065,10 +2067,29 @@ export function ReaderPage({
 
       inputSaveSeqRef.current += 1;
       const saveSeq = inputSaveSeqRef.current;
+      const pendingBundlePromise = pendingDefaultBundlePromiseRef.current;
 
-      void readerSettingsRepo
-        .saveInputSettings(normalized)
-        .then((saved) => {
+      const executeSave = async (): Promise<void> => {
+        try {
+          let payloadToSave = normalized;
+          if (pendingBundlePromise !== null) {
+            const hydratedBundle = await pendingBundlePromise;
+            if (!isMountedRef.current || inputSaveSeqRef.current !== saveSeq) {
+              return;
+            }
+            if (hydratedBundle !== null) {
+              payloadToSave = mergeHydratedReaderInputSettings(
+                normalizeReaderInputSettings(hydratedBundle.input),
+                inputSettingsRef.current,
+                hasManualTapPresetRef.current,
+                hasManualVolumeKeyModeRef.current,
+              );
+              inputSettingsRef.current = payloadToSave;
+              setInputSettings(payloadToSave);
+            }
+          }
+          const saved =
+            await readerSettingsRepo.saveInputSettings(payloadToSave);
           if (!isMountedRef.current || inputSaveSeqRef.current !== saveSeq) {
             return;
           }
@@ -2077,8 +2098,7 @@ export function ReaderPage({
           setInputSettings(normalizedSaved);
           setInputSaveStatus("saved");
           setInputSaveStatusMessage("操作設定を保存しました");
-        })
-        .catch((error: unknown) => {
+        } catch (error: unknown) {
           if (!isMountedRef.current || inputSaveSeqRef.current !== saveSeq) {
             return;
           }
@@ -2089,7 +2109,10 @@ export function ReaderPage({
           );
           setInputSaveStatus("error");
           setInputSaveStatusMessage("操作設定の保存に失敗しました");
-        });
+        }
+      };
+
+      void executeSave();
     },
     [readerSettingsRepo],
   );
@@ -2360,6 +2383,7 @@ export function ReaderPage({
     clearSheetFeedback();
     clearInputFeedback();
     inputSaveSeqRef.current += 1;
+    pendingDefaultBundlePromiseRef.current = null;
     hasManualTapPresetRef.current = false;
     hasManualVolumeKeyModeRef.current = false;
     inputSettingsRef.current = DEFAULT_READER_INPUT_SETTINGS;
@@ -2457,35 +2481,42 @@ export function ReaderPage({
               readerSettingsRepo,
               isCurrentRuntime,
             );
+      pendingDefaultBundlePromiseRef.current = defaultBundlePromise;
 
       void (async () => {
-        const defaultBundle = await defaultBundlePromise;
-        if (!isCurrentRuntime()) {
-          return;
-        }
-        if (defaultBundle !== null) {
-          const mergedInput = mergeHydratedReaderInputSettings(
-            normalizeReaderInputSettings(defaultBundle.input),
-            inputSettingsRef.current,
-            hasManualTapPresetRef.current,
-            hasManualVolumeKeyModeRef.current,
+        try {
+          const defaultBundle = await defaultBundlePromise;
+          if (!isCurrentRuntime()) {
+            return;
+          }
+          if (defaultBundle !== null) {
+            const mergedInput = mergeHydratedReaderInputSettings(
+              normalizeReaderInputSettings(defaultBundle.input),
+              inputSettingsRef.current,
+              hasManualTapPresetRef.current,
+              hasManualVolumeKeyModeRef.current,
+            );
+            inputSettingsRef.current = mergedInput;
+            setInputSettings(mergedInput);
+          }
+          if (
+            hasManualPresetActionRef.current ||
+            immediateSeriesPreset !== null
+          ) {
+            return;
+          }
+          applyResolvedSourceSettings(
+            resolveSourceReaderSettings(
+              activeSource,
+              defaultBundle?.settings ?? null,
+            ),
+            true,
           );
-          inputSettingsRef.current = mergedInput;
-          setInputSettings(mergedInput);
+        } finally {
+          if (pendingDefaultBundlePromiseRef.current === defaultBundlePromise) {
+            pendingDefaultBundlePromiseRef.current = null;
+          }
         }
-        if (
-          hasManualPresetActionRef.current ||
-          immediateSeriesPreset !== null
-        ) {
-          return;
-        }
-        applyResolvedSourceSettings(
-          resolveSourceReaderSettings(
-            activeSource,
-            defaultBundle?.settings ?? null,
-          ),
-          true,
-        );
       })();
 
       const { descriptor } = activeSource;
@@ -2679,6 +2710,7 @@ export function ReaderPage({
                 ? runtimeRef.current === createdRuntime
                 : isPrevalidationActive(),
           );
+          pendingDefaultBundlePromiseRef.current = defaultBundlePromise;
           const activeSeries = await readActiveSeriesSafely(
             seriesRepo,
             volume.seriesId,
@@ -2714,6 +2746,7 @@ export function ReaderPage({
 
     return () => {
       isCancelled = true;
+      pendingDefaultBundlePromiseRef.current = null;
       if (createdRuntime !== null && runtimeRef.current === createdRuntime) {
         releaseRuntime(createdRuntime);
       }
@@ -3178,18 +3211,6 @@ export function ReaderPage({
     if (initialSnapshot !== undefined) {
       return;
     }
-    void volumeKeyBridge
-      .setCaptureEnabled(shouldCaptureVolumeKeys)
-      .catch(() => {});
-    return () => {
-      void volumeKeyBridge.setCaptureEnabled(false).catch(() => {});
-    };
-  }, [initialSnapshot, shouldCaptureVolumeKeys, volumeKeyBridge]);
-
-  useEffect(() => {
-    if (initialSnapshot !== undefined) {
-      return;
-    }
     return volumeKeyBridge.addListener((direction) => {
       if (
         isClosingRef.current ||
@@ -3219,6 +3240,18 @@ export function ReaderPage({
     initialSnapshot,
     volumeKeyBridge,
   ]);
+
+  useEffect(() => {
+    if (initialSnapshot !== undefined) {
+      return;
+    }
+    void volumeKeyBridge
+      .setCaptureEnabled(shouldCaptureVolumeKeys)
+      .catch(() => {});
+    return () => {
+      void volumeKeyBridge.setCaptureEnabled(false).catch(() => {});
+    };
+  }, [initialSnapshot, shouldCaptureVolumeKeys, volumeKeyBridge]);
 
   const executeConfirmedSingleTap = useCallback(
     (clientX: number, clientY: number, rect: DOMRect) => {
@@ -3786,6 +3819,7 @@ export function ReaderPage({
       setIsHudOpen(false);
       isShaderSheetOpenRef.current = false;
       setIsShaderSheetOpen(false);
+      pendingDefaultBundlePromiseRef.current = null;
       const runtime = runtimeRef.current;
       if (runtime !== null) {
         releaseRuntime(runtime);
