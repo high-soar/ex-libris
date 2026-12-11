@@ -763,48 +763,89 @@ test.describe("SCN-16: 3×3タップ領域カスタマイズ＆Android物理音�
     await expect(canvas).toHaveAttribute("data-rendered-page", "0");
     expect((await readSlideOffsetHistory(page)).some((v) => v < 0)).toBe(true);
 
-    // 2. none セル (セル7: 0.50, 0.85 / セル5: 0.85, 0.50) はページ移動も HUD 切替もしない完全無反応
+    // 2. 中間縦長ページ 1（prev / next / toggle-temp-spread / toggle-hud の全アクションが観測可能な状態）へ移動し、
+    //    none セル (セル7: 0.50, 0.85 / セル5: 0.85, 0.50) の完全無反応を検証
+    await tapSurfaceRatio(page, 0.72, 0.28);
+    await expect(canvas).toHaveAttribute("data-rendered-page", "1");
+    await expect(canvas).toHaveAttribute("data-rendered-pages", "1");
+    await expect(canvas).toHaveAttribute("data-filmstrip-active", "false");
+    await expect(canvas).toHaveAttribute("data-slide-offset-px", "0");
+
     await resetSlideOffsetHistory(page);
     const tapNoneBottomMs = await tapSurfaceRatio(page, 0.5, 0.85);
     await waitAtLeastFrom(page, tapNoneBottomMs, 420);
-    await expect(canvas).toHaveAttribute("data-rendered-page", "0");
+    await expect(canvas).toHaveAttribute("data-rendered-page", "1");
+    await expect(canvas).toHaveAttribute("data-rendered-pages", "1");
     await expect(canvas).toHaveAttribute("data-filmstrip-active", "false");
     await expect(page.getByTestId("reader-hud-top")).toHaveCount(0);
     expect((await readSlideOffsetHistory(page)).every((v) => v === 0)).toBe(
       true,
     );
 
+    await resetSlideOffsetHistory(page);
     const tapNoneRightMs = await tapSurfaceRatio(page, 0.85, 0.5);
     await waitAtLeastFrom(page, tapNoneRightMs, 420);
-    await expect(canvas).toHaveAttribute("data-rendered-page", "0");
+    await expect(canvas).toHaveAttribute("data-rendered-page", "1");
+    await expect(canvas).toHaveAttribute("data-rendered-pages", "1");
+    await expect(canvas).toHaveAttribute("data-filmstrip-active", "false");
     await expect(page.getByTestId("reader-hud-top")).toHaveCount(0);
+    expect((await readSlideOffsetHistory(page)).every((v) => v === 0)).toBe(
+      true,
+    );
 
-    // 3. toggle-hud セル (セル4: 0.32..0.68 境界内) の開閉確認（HUD 表示中の none セルも無反応）
+    // 3. toggle-hud セル (セル4: 0.32..0.68 境界内) の開閉確認（中間ページ 1 上で HUD 表示中の none セルも無反応）
     await expect(page.getByTestId("reader-hud-top")).toHaveCount(0);
     await tapSurfaceRatio(page, 0.32, 0.32);
     await expect(page.getByTestId("reader-hud-top")).toBeVisible();
-    await expect(page.getByTestId("reader-page-indicator")).toHaveText("1 / 7");
-    const tapNoneWhileHudOpenMs = await tapSurfaceRatio(page, 0.85, 0.5);
-    await waitAtLeastFrom(page, tapNoneWhileHudOpenMs, 420);
+    await expect(page.getByTestId("reader-page-indicator")).toHaveText("2 / 7");
+
+    await resetSlideOffsetHistory(page);
+    const tapNoneRightWhileHudOpenMs = await tapSurfaceRatio(page, 0.85, 0.5);
+    await waitAtLeastFrom(page, tapNoneRightWhileHudOpenMs, 420);
     await expect(page.getByTestId("reader-hud-top")).toBeVisible();
-    await expect(canvas).toHaveAttribute("data-rendered-page", "0");
+    await expect(canvas).toHaveAttribute("data-rendered-page", "1");
+    await expect(canvas).toHaveAttribute("data-rendered-pages", "1");
+    await expect(canvas).toHaveAttribute("data-filmstrip-active", "false");
+    expect((await readSlideOffsetHistory(page)).every((v) => v === 0)).toBe(
+      true,
+    );
+
+    const surfaceBoxWhileHudOpen = await getSurfaceBox(page);
+    const bottomHudBox = await page
+      .getByTestId("reader-hud-bottom")
+      .boundingBox();
+    expect(bottomHudBox).not.toBeNull();
+    expect(
+      surfaceBoxWhileHudOpen.y + surfaceBoxWhileHudOpen.height * 0.72,
+    ).toBeLessThan(bottomHudBox!.y);
+    await resetSlideOffsetHistory(page);
+    const tapNoneBottomWhileHudOpenMs = await tapSurfaceRatio(page, 0.5, 0.72);
+    await waitAtLeastFrom(page, tapNoneBottomWhileHudOpenMs, 420);
+    await expect(page.getByTestId("reader-hud-top")).toBeVisible();
+    await expect(canvas).toHaveAttribute("data-rendered-page", "1");
+    await expect(canvas).toHaveAttribute("data-rendered-pages", "1");
+    await expect(canvas).toHaveAttribute("data-filmstrip-active", "false");
+    expect((await readSlideOffsetHistory(page)).every((v) => v === 0)).toBe(
+      true,
+    );
+
     await tapSurfaceRatio(page, 0.68, 0.68);
     await expect(page.getByTestId("reader-hud-top")).toHaveCount(0);
 
-    // 4. toggle-temp-spread (セル1: 0.50, 0.15) — 単ページ時の一時見開きトグル
+    // 4. toggle-temp-spread (セル1: 0.50, 0.15) — 単ページ時（中間ページ 1）の一時見開きトグル
     await tapSurfaceRatio(page, 0.5, 0.15);
-    await expect(canvas).toHaveAttribute("data-rendered-pages", "0,1");
+    await expect(canvas).toHaveAttribute("data-rendered-pages", "1,2");
     await openHudFromCenter(page);
     await expect(page.getByTestId("reader-temp-spread-badge")).toHaveText(
       "一時見開き中",
     );
     await expect(page.getByTestId("reader-page-indicator")).toHaveText(
-      "1-2 / 7",
+      "2-3 / 7",
     );
     await closeHudFromCenter(page);
 
     await tapSurfaceRatio(page, 0.5, 0.15);
-    await expect(canvas).toHaveAttribute("data-rendered-pages", "0");
+    await expect(canvas).toHaveAttribute("data-rendered-pages", "1");
 
     // 5. toggle-temp-spread (セル1: 0.50, 0.15) — 半裁表示時 (4 (1/2) / 7) の半裁一時解除トグル
     await openHudFromCenter(page);

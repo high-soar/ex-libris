@@ -103,6 +103,7 @@ related_tests:
   - test/it/secret-wing-isolation.spec.ts
   - test/it/reader-layout-autocrop-preset.spec.ts
   - test/it/reader-slide-zoom.spec.ts
+  - test/it/reader-tap-volume-key.spec.ts
 ---
 
 # ExLibris 全体要件定義・機能一覧・ミニMilestoneロードマップ

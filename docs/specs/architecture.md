@@ -164,6 +164,7 @@ related_tests:
   - test/it/library-virtual-shelf-warp.spec.ts
   - test/it/reader-layout-autocrop-preset.spec.ts
   - test/it/reader-slide-zoom.spec.ts
+  - test/it/reader-tap-volume-key.spec.ts
 ---
 
 # ExLibris 4層＋マルチスレッドアーキテクチャと共通インターフェース契約
