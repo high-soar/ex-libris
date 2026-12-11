@@ -102,6 +102,7 @@ import {
   resolveNavigationDirectionForDragX,
   shouldSnapPinchZoomToOne,
 } from "./readerGesture";
+import type { ReaderInputSettings } from "../../shared/reader/types";
 import {
   DEFAULT_READER_SETTINGS,
   type ReaderSettingsSource,
@@ -156,6 +157,9 @@ export interface ReaderPageInitialSnapshot {
   readonly shaderParams?: ShaderCorrectionParams;
   readonly isShaderSheetOpen?: boolean;
   readonly shaderSaveStatus?: ShaderSaveStatus;
+  readonly inputSettings?: ReaderInputSettings;
+  readonly inputSaveStatus?: ShaderSaveStatus;
+  readonly inputSaveStatusMessage?: string | null;
   readonly displayTitle?: string;
   readonly errorBackLabel?: string;
   readonly cameraTransform?: ReaderCameraTransform;

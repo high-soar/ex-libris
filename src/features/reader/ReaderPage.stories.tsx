@@ -2,6 +2,7 @@ import type { Meta, StoryObj } from "@storybook/react";
 import { type ReactNode, useEffect, useState } from "react";
 import { ServiceProvider } from "../../app/ServiceProvider";
 import type { DecodedPageFrame } from "../../engine/types";
+import { DEFAULT_CUSTOM_TAP_GRID } from "../../shared/reader/tapZone";
 import { RouterProvider } from "../../shared/router/RouterProvider";
 import {
   ReaderPage,
@@ -719,6 +720,38 @@ export const FilmstripSlidePreview: Story = {
   render: (args) => (
     <StoryPageWithBitmaps
       specs={FILMSTRIP_SLIDE_SPECS}
+      snapshot={args.initialSnapshot!}
+      pageProps={args}
+    />
+  ),
+};
+
+/** 右手片手タップ領域プリセット・音量ボタン標準・即時保存完了表示中のシート状態 */
+export const RightHandedSheetOpen: Story = {
+  name: "表示・画質・操作設定シート状態（右手片手・音量標準）",
+  args: {
+    initialSnapshot: {
+      totalPages: 24,
+      currentPageIndex: 1,
+      readingDirection: "rtl",
+      spreadMode: "single",
+      spreadPageOffset: 0,
+      settingsSource: "default",
+      inputSettings: {
+        tapPreset: "right-handed",
+        customTapGrid: DEFAULT_CUSTOM_TAP_GRID,
+        volumeKeyPagingMode: "standard",
+      },
+      inputSaveStatus: "saved",
+      inputSaveStatusMessage: "操作設定を保存しました",
+      isShaderSheetOpen: true,
+      isOpening: false,
+      isHudOpen: false,
+    },
+  },
+  render: (args) => (
+    <StoryPageWithBitmaps
+      specs={PORTRAIT_SINGLE_SPECS}
       snapshot={args.initialSnapshot!}
       pageProps={args}
     />
