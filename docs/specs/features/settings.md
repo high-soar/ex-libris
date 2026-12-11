@@ -1,9 +1,9 @@
 ---
 type: spec-feature
 title: "ストレージ連携・設定画面仕様書（SCR-04: Settings）"
-description: "SCR-04（/settings）のGoogleアカウント連携、マンガ保管ルートフォルダ管理（ルート別書誌連携ON/OFF・シークレット館・館メタ設定インライン編集対応）、手動Drive差分同期・強制フルスキャン実行UI、表紙WebP抽出キュー進捗・エラー再試行UI、公開書誌API設定・書誌自動補完進捗/再照会UI、リーダー既定設定＆rtl/ltrタップ領域図解、診断ログ閲覧/コピー/クリア、およびTR-03/TR-09・戻る優先度1/2/4仕様の正本"
+description: "SCR-04（/settings）のGoogleアカウント連携、マンガ保管ルートフォルダ管理（ルート別書誌連携ON/OFF・シークレット館・館メタ設定インライン編集対応）、手動Drive差分同期・強制フルスキャン実行UI、表紙WebP抽出キュー進捗・エラー再試行UI、公開書誌API設定・書誌自動補完進捗/再照会UI、リーダー既定設定＆3×3カスタムタップ領域・Android音量ボタンめくり設定、診断ログ閲覧/コピー/クリア、およびTR-03/TR-09・戻る優先度1/2/4仕様の正本"
 status: "Approved"
-updated: "2026-12-08"
+updated: "2026-12-10"
 tags:
   [
     feature,
@@ -19,6 +19,7 @@ tags:
     metadata,
     reader-settings,
     tap-zones,
+    volume-key,
     diagnostics,
     back-button,
     ui,
@@ -86,7 +87,7 @@ related_tests:
 本ドキュメントは、ExLibris のストレージ連携・設定画面 **`SCR-04`（ルートパス `/settings`）** に関する機能仕様・UI コンポーネント構成・遷移および戻る制御・受け入れ条件（`AC-ST-xx`）の正本（Single Source of Truth）です。
 
 > [!NOTE]
-> `v0.2`（`#23` / `#25` / `#26`）で構築した Google アカウント連携・マンガ保管ルートフォルダ管理・手動 Drive 同期・表紙抽出進捗・診断ログ、`v0.3`（`#123` / `#124`）のルート別「書誌連携: ON/OFF」トグル＆公開書誌 API 設定・進捗セクション、`v0.4`（`#127`）の「館」メタ設定、`v0.5`（`#223` / `#227`）の「アプリ情報」カード集約およびシークレット館管理の上に、**`v0.6 [1/4]`（`#266`）** で **「リーダー既定設定」セクション（表示 4 項目＋画質 4 スライダー＋初期値リセット＆保存＋`rtl`/`ltr` 連動タップ領域図解、`#268` のタップ・キー設定拡張の受け皿兼用）** を統合します。
+> `v0.2`（`#23` / `#25` / `#26`）で構築した Google アカウント連携・マンガ保管ルートフォルダ管理・手動 Drive 同期・表紙抽出進捗・診断ログ、`v0.3`（`#123` / `#124`）のルート別「書誌連携: ON/OFF」トグル＆公開書誌 API 設定・進捗セクション、`v0.4`（`#127`）の「館」メタ設定、`v0.5`（`#223` / `#227`）の「アプリ情報」カード集約およびシークレット館管理の上に、**`v0.6 [1/4]`（`#266`）** で **「リーダー既定設定」セクション（表示 4 項目＋画質 4 スライダー＋初期値リセット＆保存）** を統合し、**`v0.6 [3/4]`（`#268`）** で同セクション内に **3×3 タップ領域プリセット＆カスタム編集グリッド（4 プリセット＋9 セル編集）および Android 音量ボタンページめくり設定（`off` / `standard` / `inverted`）** を統合します。
 
 ---
 
@@ -158,9 +159,9 @@ related_tests:
      - 各サブフォルダ行の「開く」（下位階層へ移動）および「選択して追加」（`data-testid="select-subfolder-button"`）
      - 現在開いている階層自体（`"root"` マイドライブ直下選択は全ドライブ混入防止のため不可とし、1階層目以降のフォルダで活性）を登録する **「このフォルダを追加」ボタン**（`data-testid="confirm-current-folder-button"`）
      - 「キャンセル / 閉じる」ボタン（`data-testid="close-folder-picker-button"`、確定保存中 `isSavingSyncRoot === true` の間は `disabled`）
-8. **セクション⑥：リーダー既定設定（`ReaderDefaultSettingsSection`: `data-testid="reader-default-settings-section"` / `v0.6` `#266` 新設）**:
-   - 全作品の基準となるリーダー既定設定（`syncMeta['defaultReaderSettingsJson']` `v2` 形式、`v1` 後方互換）を編集・保存する専用セクションであり、**後続 `#268` のタップ領域カスタマイズ・音量キー/Bluetooth リモコン設定拡張の受け皿を兼ねる**。
-   - マウント時に `ReaderSettingsRepository.getDefaultSettings()` を非同期取得してフォームへ水和する（Storybook / VRT 用に `SettingsPageInitialSnapshot.readerDefaultSettingsState` 同期注入に対応）。
+8. **セクション⑥：リーダー既定設定（`ReaderDefaultSettingsSection`: `data-testid="reader-default-settings-section"` / `v0.6` `#266` 新設・`#268` 拡張）**:
+   - 全作品の基準となるリーダー既定設定 5 要素および端末共通操作設定（`syncMeta['defaultReaderSettingsJson']` `v3` バンドル形式、`v2`/`v1` 後方互換）を編集・原子保存する専用セクションとする。
+   - マウント時に `ReaderSettingsRepository.getDefaultSettingsBundle()` を非同期取得してフォームへ水和する（Storybook / VRT 用に `SettingsPageInitialSnapshot.readerDefaultSettingsState` 同期注入［オプショナル `input?: ReaderInputSettings` 含む、省略時は `DEFAULT_READER_INPUT_SETTINGS`］に対応）。
    - **表示設定 4 項目**：
      - 綴じ方向（`data-testid="settings-reader-direction-rtl"` / `data-testid="settings-reader-direction-ltr"`）
      - 見開きモード（`data-testid="settings-reader-spread-auto"` / `data-testid="settings-reader-spread-spread"` / `data-testid="settings-reader-spread-single"`）
@@ -171,11 +172,16 @@ related_tests:
      - `data-testid="settings-reader-white-point-slider"`（`0.80 〜 1.00`, step `0.01`）
      - `data-testid="settings-reader-black-point-slider"`（`0.00 〜 0.25`, step `0.01`）
      - `data-testid="settings-reader-gamma-slider"`（`0.60 〜 1.60`, step `0.05`）
+   - **タップ領域プリセット ＆ 3×3 カスタマイズグリッド（`#268`）**：
+     - 4 種プリセット切替ボタン（`標準` `data-testid="settings-reader-tap-preset-standard"` / `右手片手` `data-testid="settings-reader-tap-preset-right-handed"` / `左手片手` `data-testid="settings-reader-tap-preset-left-handed"` / `カスタム` `data-testid="settings-reader-tap-preset-custom"`）。
+     - **インタラクティブ 3×3 タップ領域編集図（`ReaderTapZoneDiagram` `interactive={true}`）**：現在の `readingDirection` と選択中プリセット／`customTapGrid` を 3×3 グリッド（`30% / 40% / 30%` 比率・各セル `data-testid="tap-zone-cell-0"`〜`"tap-zone-cell-8"`）で可視化し、各セルをタップするたびに `next → prev → toggle-hud → toggle-temp-spread → none → next` の順でアクションを循環切替できる（非カスタムプリセット表示中に任意セルをタップした場合は、現在の表示グリッドを基準に `customTapGrid` へシームレスコピーした上で `tapPreset` を `"custom"` へ自動昇格させて編集を適用する）。
+     - **HUD 復帰保証ガード**：全 9 セル中で `"toggle-hud"` が残り 1 セルのみの場合はそのセルの変更を拒否（または警告状態 `data-testid="tap-zone-hud-guard-notice"` 表示）して HUD 開閉手段の消失を防止する。
+   - **Android 音量ボタンページめくり設定（`#268`）**：
+     - 3 択ラジオ/ボタングループ（`OFF` `data-testid="settings-reader-volume-key-off"`［既定］ / `標準（音量-で次 / 音量+で前）` `data-testid="settings-reader-volume-key-standard"` / `反転（音量+で次 / 音量-で前）` `data-testid="settings-reader-volume-key-inverted"`）。
+     - 補足注記（`data-testid="settings-reader-volume-key-notice"`）：「Android 実機でリーダー閲覧中のみ動作し、シート表示中や本棚画面では通常の音量調整に戻ります（Web ブラウザでは無効）」を明記する。
    - **アクション ＆ 優先度 1 保護**：
-     - **「初期値に戻す」ボタン**（`data-testid="settings-reader-reset-button"`）：編集中のフォーム下書きを `DEFAULT_READER_SETTINGS` へ戻す。
-     - **「既定設定を保存」ボタン**（`data-testid="settings-reader-save-button"`）：`ReaderSettingsRepository.saveDefaultSettings(...)` で永続化する。保存実行中（`isSavingReaderSettings === true`）はセクション内の全入力・ボタンを `disabled` とし、`isBackBlocked = true`（優先度 1 ブロック）を適用する。保存成功時は `data-testid="reader-settings-feedback"`（`role="status"`）、失敗時は `data-testid="reader-settings-error"`（`role="alert"`）を表示する。
-   - **`rtl` / `ltr` 連動タップ領域図解（`ReaderTapZoneDiagram`）**：
-     - 現在の綴じ方向選択値（`rtl` / `ltr`）にリアルタイム連動し、`SCR-03` で使用する 2D 固定タップ領域割り当て（左 30%・右 30%・中央上中 70% HUD 開閉・中央下部 30% 単ページ時一時見開き）を図解表示する。
+     - **「初期値に戻す」ボタン**（`data-testid="settings-reader-reset-button"`）：編集中のフォーム下書きを `DEFAULT_READER_SETTINGS` および `DEFAULT_READER_INPUT_SETTINGS` へ戻す。
+     - **「既定設定を保存」ボタン**（`data-testid="settings-reader-save-button"`）：`ReaderSettingsRepository.saveDefaultSettingsBundle(...)` で 5 要素と `ReaderInputSettings` を単一 `v3` JSON へ原子永続化する。保存実行中（`isSavingReaderSettings === true`）はセクション内の全入力・タップセル・ボタンを `disabled` とし、`isBackBlocked = true`（優先度 1 ブロック）を適用する。保存成功時は `data-testid="reader-settings-feedback"`（`role="status"`）、失敗時は `data-testid="reader-settings-error"`（`role="alert"`）を表示する。
 9. **セクション⑦：アプリ内診断ログ確認・コピー（`DiagnosticsSection`）**:
    - **アプリ全体の診断ログコピー導線の唯一の正本 UI（`v0.4 [1/3]`〜 `SCR-01` ヘッダーから一本化）** として、注入された `logger`（デフォルトはシングルトン `diagnosticLogger`）の保持件数バッジと、最新エントリが確認しやすい順序で並んだオンメモリログビューア（`data-testid="diagnostics-log-list"`、0 件時は空状態メッセージ `data-testid="diagnostics-empty"`）を表示する。
    - **「診断ログをコピー」ボタン**（`data-testid="settings-copy-diagnostics-button"`、`logger.formatReport()` をクリップボードへ出力し結果ステータス `data-testid="settings-copy-diagnostics-status"` を表示）および **「ログをクリア」ボタン**（`data-testid="settings-clear-diagnostics-button"`、`logger.clear()` を実行して表示を即時更新）を備える。
@@ -199,25 +205,25 @@ related_tests:
 
 ## 3. コンポーネント構成・親子分離・Storybook VRT 決定論性契約
 
-| コンポーネント                 | ファイルパス                                             | 責務（テスト分離方針）                                                                                                                                                                                                         |
-| :----------------------------- | :------------------------------------------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `SettingsPage`                 | `src/features/settings/SettingsPage.tsx`                 | `GoogleAuthBridge`・`DriveSyncRootsRepository`・`MetadataSettingsRepository`・`ReaderSettingsRepository`・`DriveFolderClient`・`driveSyncStateStore`・`coverExtractionScheduler`・`metadataEnrichmentScheduler`・`logger` 統合 |
-| `SettingsHeader`               | `src/features/settings/SettingsHeader.tsx`               | セーフエリア対応 1 行上部ヘッダー（`0.625rem` 統一）、戻るボタン（`isBackBlocked` 連動 `disabled`）、1 行省略タイトル（バージョン非表示、Pure Presentational）                                                                 |
-| `GoogleAccountSection`         | `src/features/settings/GoogleAccountSection.tsx`         | 未連携／処理中／連携済み（メール表示）UI、ログイン・ログアウト CTA、エラーアラート（Pure Presentational）                                                                                                                      |
-| `DriveSyncRootsSection`        | `src/features/settings/DriveSyncRootsSection.tsx`        | ルートフォルダ一覧、館プレビュー＆「館設定」インライン展開編集（表示名・アイコン・照明カラー）、同期有効/無効切替、書誌連携 ON/OFF 切替、削除、追加フォーム、ピッカー起動導線（Pure Presentational）                           |
-| `DriveSyncExecutionSection`    | `src/features/settings/DriveSyncExecutionSection.tsx`    | 手動「今すぐ同期（差分）」「強制フルスキャン」ボタン、最終同期日時、同期結果サマリ、エラーアラート（Pure Presentational）                                                                                                      |
-| `CoverExtractionSection`       | `src/features/settings/CoverExtractionSection.tsx`       | 表紙 WebP 抽出キュー状態バッジ、進捗バー、抽出済み／待機／エラー冊数、「エラー分を再試行」ボタン（Pure Presentational）                                                                                                        |
-| `MetadataProviderSection`      | `src/features/settings/MetadataProviderSection.tsx`      | 公開書誌 API 3 種案内、書誌自動補完進捗バッジ・内訳・「該当なし作品を再照会」ボタン、Google Books 任意 API キー保存状態バッジ（マスク保護）・入力・保存・削除 UI                                                               |
-| `DriveFolderPickerModal`       | `src/features/settings/DriveFolderPickerModal.tsx`       | アプリ内 Drive フォルダ階層移動、パンくず、ページネーション、フォルダ選択確定モーダル（Pure Presentational）                                                                                                                   |
-| `ReaderDefaultSettingsSection` | `src/features/settings/ReaderDefaultSettingsSection.tsx` | 「リーダー既定設定」セクション（表示4項目・画質4スライダー、`ReaderTapZoneDiagram` 連動プレビュー、初期値リセット、保存ボタン・保存中ロック、Pure Presentational）                                                             |
-| `ReaderTapZoneDiagram`         | `src/shared/reader/ReaderTapZoneDiagram.tsx`             | `rtl`/`ltr` 同期の固定2次元タップ領域図（左30%／右30%／中央上中70%／中央下30%）（Pure Presentational）                                                                                                                         |
-| `DiagnosticsSection`           | `src/features/settings/DiagnosticsSection.tsx`           | リングバッファ診断ログ一覧表示、1タップコピー、ログクリア UI（Pure Presentational）                                                                                                                                            |
-| `AppInfoSection`               | `src/features/settings/AppInfoSection.tsx`               | 設定画面最下部のコンパクトな「アプリ情報」カード（アプリ名 `ExLibris` ＋ `v${APP_VERSION}` `data-testid="settings-app-version"`、Pure Presentational）                                                                         |
+| コンポーネント                 | ファイルパス                                             | 責務（テスト分離方針）                                                                                                                                                                                                                                  |
+| :----------------------------- | :------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `SettingsPage`                 | `src/features/settings/SettingsPage.tsx`                 | `GoogleAuthBridge`・`DriveSyncRootsRepository`・`MetadataSettingsRepository`・`ReaderSettingsRepository`・`DriveFolderClient`・`driveSyncStateStore`・`coverExtractionScheduler`・`metadataEnrichmentScheduler`・`logger` 統合                          |
+| `SettingsHeader`               | `src/features/settings/SettingsHeader.tsx`               | セーフエリア対応 1 行上部ヘッダー（`0.625rem` 統一）、戻るボタン（`isBackBlocked` 連動 `disabled`）、1 行省略タイトル（バージョン非表示、Pure Presentational）                                                                                          |
+| `GoogleAccountSection`         | `src/features/settings/GoogleAccountSection.tsx`         | 未連携／処理中／連携済み（メール表示）UI、ログイン・ログアウト CTA、エラーアラート（Pure Presentational）                                                                                                                                               |
+| `DriveSyncRootsSection`        | `src/features/settings/DriveSyncRootsSection.tsx`        | ルートフォルダ一覧、館プレビュー＆「館設定」インライン展開編集（表示名・アイコン・照明カラー）、同期有効/無効切替、書誌連携 ON/OFF 切替、削除、追加フォーム、ピッカー起動導線（Pure Presentational）                                                    |
+| `DriveSyncExecutionSection`    | `src/features/settings/DriveSyncExecutionSection.tsx`    | 手動「今すぐ同期（差分）」「強制フルスキャン」ボタン、最終同期日時、同期結果サマリ、エラーアラート（Pure Presentational）                                                                                                                               |
+| `CoverExtractionSection`       | `src/features/settings/CoverExtractionSection.tsx`       | 表紙 WebP 抽出キュー状態バッジ、進捗バー、抽出済み／待機／エラー冊数、「エラー分を再試行」ボタン（Pure Presentational）                                                                                                                                 |
+| `MetadataProviderSection`      | `src/features/settings/MetadataProviderSection.tsx`      | 公開書誌 API 3 種案内、書誌自動補完進捗バッジ・内訳・「該当なし作品を再照会」ボタン、Google Books 任意 API キー保存状態バッジ（マスク保護）・入力・保存・削除 UI                                                                                        |
+| `DriveFolderPickerModal`       | `src/features/settings/DriveFolderPickerModal.tsx`       | アプリ内 Drive フォルダ階層移動、パンくず、ページネーション、フォルダ選択確定モーダル（Pure Presentational）                                                                                                                                            |
+| `ReaderDefaultSettingsSection` | `src/features/settings/ReaderDefaultSettingsSection.tsx` | 「リーダー既定設定」セクション（表示4項目・画質4スライダー・タッププリセット4種＆3×3 インタラクティブ編集 `ReaderTapZoneDiagram`・Android 音量ボタン3択［`off`/`standard`/`inverted`］・初期値リセット・保存ボタン・保存中ロック、Pure Presentational） |
+| `ReaderTapZoneDiagram`         | `src/shared/reader/ReaderTapZoneDiagram.tsx`             | 3×3 タップ領域（`30/40/30%`・`standard`/`right-handed`/`left-handed`/`custom`）可視化および `interactive` 時のセル循環切替・`toggle-hud` 最低 1 セルガード通知表示（Pure Presentational）                                                               |
+| `DiagnosticsSection`           | `src/features/settings/DiagnosticsSection.tsx`           | リングバッファ診断ログ一覧表示、1タップコピー、ログクリア UI（Pure Presentational）                                                                                                                                                                     |
+| `AppInfoSection`               | `src/features/settings/AppInfoSection.tsx`               | 設定画面最下部のコンパクトな「アプリ情報」カード（アプリ名 `ExLibris` ＋ `v${APP_VERSION}` `data-testid="settings-app-version"`、Pure Presentational）                                                                                                  |
 
 - **親子分離 UT**:
   - 親 `SettingsPage` の単体テストでは直下の子コンポーネント（`SettingsHeader`, `GoogleAccountSection`, `DriveSyncRootsSection`, `DriveSyncExecutionSection`, `CoverExtractionSection`, `MetadataProviderSection`, `DriveFolderPickerModal`, `ReaderDefaultSettingsSection`, `DiagnosticsSection`, `AppInfoSection`）をすべて `vi.spyOn(...).mockImplementation(() => null)` で完全分離する。
   - `ReaderDefaultSettingsSection` の単体テストでは `ReaderTapZoneDiagram` を `vi.spyOn(...).mockImplementation(() => null)` で完全分離する。
-- **Storybook / VRT 決定論性保証**: シングルトン `diagnosticLogger`・同期ストア・表紙抽出スケジューラ・書誌補完スケジューラによる VRT フレークを防ぐため、`SettingsPageProps` の `initialSnapshot?: SettingsPageInitialSnapshot`（固定タイムスタンプ付き `diagnosticEntries`・`authState`・`syncRoots`・オプショナル `syncState`・`coverExtractionState`・`metadataEnrichmentState`・`metadataSettingsState`・`readerDefaultSettingsState` を同期注入し初期非同期フェッチ・スケジューラ購読をスキップする Prop）および注入可能 `logger?: DiagnosticLogger` を維持・拡張し、タブレット縦 `768px` / スマホ縦 `375px` VRT を 100% 決定論的に描画する。
+- **Storybook / VRT 決定論性保証**: シングルトン `diagnosticLogger`・同期ストア・表紙抽出スケジューラ・書誌補完スケジューラによる VRT フレークを防ぐため、`SettingsPageProps` の `initialSnapshot?: SettingsPageInitialSnapshot`（固定タイムスタンプ付き `diagnosticEntries`・`authState`・`syncRoots`・オプショナル `syncState`・`coverExtractionState`・`metadataEnrichmentState`・`metadataSettingsState`・`readerDefaultSettingsState`［`settings` ＋ オプショナル `input?: ReaderInputSettings`］を同期注入し初期非同期フェッチ・スケジューラ購読をスキップする Prop）および注入可能 `logger?: DiagnosticLogger` を維持・拡張し、タブレット縦 `768px` / スマホ縦 `375px` VRT を 100% 決定論的に描画する。
 
 ---
 
@@ -240,3 +246,4 @@ related_tests:
 | `AC-ST-13` | `SCR-01`・`SCR-02`・`SCR-04` の上部ヘッダーからバージョンバッジが撤去され（375px でも 1 行収まり）、`SCR-04` 最下部「アプリ情報」カード（`AppInfoSection` / `data-testid="app-info-section"`）に `package.json` 動的連動バージョン（`data-testid="settings-app-version"`, `v${APP_VERSION}`）が集約表示される。                                                                                                                                                                                                                                                                                                                                                                               |
 | `AC-ST-14` | `/settings` で登録済み全ルート（シークレット設定済み含む）が一覧表示され、各ルート行の `シークレット: OFF / ON` トグル（`toggle-secret-root-button`）で `isSecret` を永続化切替でき（ON 化時は `metadataFetchEnabled = 0` へ自動連動＋書誌補完キュー再同期、後から手動で書誌連携 ON 復帰可、同期中は `disabled`、Tombstone 再登録時も維持）、かつシークレット館が 1 件以上あるときセクション上部の「シークレット館の表示: ON/OFF」トグル（`toggle-secret-mode-button`）でオンメモリ表示状態を切り替えられる。                                                                                                                                                                                 |
 | `AC-ST-15` | `/settings` の `ReaderDefaultSettingsSection` でリーダー全体既定 5 項目（開方向・表示モード・見開きスキャン分割・オートクロップ・画質 4 スライダー）と `rtl`/`ltr` 連動 `ReaderTapZoneDiagram` を編集・初期値リセット・保存でき（`v2`/`v1` 互換 JSON 永続化・リロード保持）、保存中は戻る操作・入力操作がブロック（優先度 1 `isBackBlocked`）される（`#266`）。                                                                                                                                                                                                                                                                                                                               |
+| `AC-ST-16` | `/settings` の `ReaderDefaultSettingsSection` で 4 種タッププリセット（`standard` / `right-handed` / `left-handed` / `custom`）・インタラクティブ 3×3 タップ領域編集（非カスタム時セルタップによる `custom` 自動昇格・`toggle-hud` 最低 1 セル保持ガード通知）・および Android 音量ボタンページめくり（`off` / `standard` / `inverted`）を編集・リセット・`v3` JSON へ原子保存（`v1`/`v2` 後方互換維持・リロード永続化）できる（`#268`）。                                                                                                                                                                                                                                                    |
