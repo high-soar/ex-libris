@@ -30,6 +30,70 @@ const CELL_TONE_CLASS: Record<TapZoneCellAction, string> = {
 const BASE_CELL_CLASS =
   "flex min-w-0 min-h-0 flex-col items-center justify-center px-1 py-1";
 
+function resolveTapZoneDisplayAction(
+  rawAction: TapZoneCellAction,
+  showTempSpreadHint: boolean,
+): TapZoneCellAction {
+  return !showTempSpreadHint && rawAction === "toggle-temp-spread"
+    ? "toggle-hud"
+    : rawAction;
+}
+
+function resolveTapZoneCellBorderClass(cellIndex: number): string {
+  const col = cellIndex % 3;
+  const row = Math.floor(cellIndex / 3);
+  return `${col < 2 ? "border-r " : ""}${row < 2 ? "border-b " : ""}border-slate-700/80`;
+}
+
+function TapZoneCell({
+  cellIndex,
+  displayAction,
+  interactive,
+  disabled,
+  onTapCell,
+}: {
+  readonly cellIndex: number;
+  readonly displayAction: TapZoneCellAction;
+  readonly interactive: boolean;
+  readonly disabled: boolean;
+  readonly onTapCell?: (cellIndex: number) => void;
+}): ReactNode {
+  const label = formatTapZoneCellLabel(displayAction);
+  const toneClass = CELL_TONE_CLASS[displayAction];
+  const borderClass = resolveTapZoneCellBorderClass(cellIndex);
+  const cellContent = (
+    <span className="text-[11px] font-semibold leading-tight break-words sm:text-xs">
+      {label}
+    </span>
+  );
+
+  if (interactive) {
+    return (
+      <button
+        type="button"
+        data-testid={`tap-zone-cell-${cellIndex}`}
+        data-cell-action={displayAction}
+        disabled={disabled}
+        aria-label={`セル${cellIndex + 1}: ${label}`}
+        onClick={() => onTapCell?.(cellIndex)}
+        className={`${BASE_CELL_CLASS} touch-manipulation transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-400 disabled:cursor-not-allowed disabled:opacity-50 ${borderClass} ${toneClass}${!disabled ? " hover:brightness-125" : ""}`}
+      >
+        {cellContent}
+      </button>
+    );
+  }
+
+  return (
+    <div
+      data-testid={`tap-zone-cell-${cellIndex}`}
+      data-cell-action={displayAction}
+      className={`${BASE_CELL_CLASS} ${borderClass} ${toneClass}`}
+    >
+      {cellContent}
+    </div>
+  );
+}
+
 export function ReaderTapZoneDiagram({
   readingDirection,
   tapPreset = "standard",
@@ -72,50 +136,19 @@ export function ReaderTapZoneDiagram({
       </div>
 
       <div className="grid h-44 grid-cols-[30%_40%_30%] grid-rows-[30%_40%_30%] overflow-hidden rounded-lg border border-slate-700/80 bg-slate-950/80 text-center">
-        {grid.map((rawAction, cellIndex) => {
-          const displayAction: TapZoneCellAction =
-            !showTempSpreadHint && rawAction === "toggle-temp-spread"
-              ? "toggle-hud"
-              : rawAction;
-          const label = formatTapZoneCellLabel(displayAction);
-          const toneClass = CELL_TONE_CLASS[displayAction];
-          const col = cellIndex % 3;
-          const row = Math.floor(cellIndex / 3);
-          const borderClass = `${col < 2 ? "border-r " : ""}${row < 2 ? "border-b " : ""}border-slate-700/80`;
-          const cellContent = (
-            <span className="text-[11px] font-semibold leading-tight break-words sm:text-xs">
-              {label}
-            </span>
-          );
-
-          if (interactive) {
-            return (
-              <button
-                key={cellIndex}
-                type="button"
-                data-testid={`tap-zone-cell-${cellIndex}`}
-                data-cell-action={displayAction}
-                disabled={disabled}
-                aria-label={`セル${cellIndex + 1}: ${label}`}
-                onClick={() => onTapCell?.(cellIndex)}
-                className={`${BASE_CELL_CLASS} touch-manipulation transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-400 disabled:cursor-not-allowed disabled:opacity-50 ${borderClass} ${toneClass}${!disabled ? " hover:brightness-125" : ""}`}
-              >
-                {cellContent}
-              </button>
-            );
-          }
-
-          return (
-            <div
-              key={cellIndex}
-              data-testid={`tap-zone-cell-${cellIndex}`}
-              data-cell-action={displayAction}
-              className={`${BASE_CELL_CLASS} ${borderClass} ${toneClass}`}
-            >
-              {cellContent}
-            </div>
-          );
-        })}
+        {grid.map((rawAction, cellIndex) => (
+          <TapZoneCell
+            key={cellIndex}
+            cellIndex={cellIndex}
+            displayAction={resolveTapZoneDisplayAction(
+              rawAction,
+              showTempSpreadHint,
+            )}
+            interactive={interactive}
+            disabled={disabled}
+            onTapCell={onTapCell}
+          />
+        ))}
       </div>
 
       {hasHudGuardNotice && (

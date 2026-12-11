@@ -134,6 +134,10 @@ const CHOICE_ACTIVE_CLASS =
 const CHOICE_IDLE_CLASS =
   "border-slate-700 bg-slate-800 text-slate-300 hover:bg-slate-700";
 
+const HUD_GUARD_NOTICE_MESSAGE = "HUD開閉は最低1マス残す必要があります";
+const VOLUME_KEY_NOTICE_TEXT =
+  "※ Android 実機でリーダー閲覧中のみ動作し、シート表示中や本棚画面では通常の音量調整に戻ります（Web ブラウザでは無効）";
+
 function resolveChoiceButtonClass(isActive: boolean): string {
   return isActive ? CHOICE_ACTIVE_CLASS : CHOICE_IDLE_CLASS;
 }
@@ -311,7 +315,7 @@ export function ReaderDefaultSettingsSection({
     );
     const cycled = cycleTapZoneCellAction(currentGrid, cellIndex);
     if (cycled.blockedByHudGuard) {
-      setHudGuardMessage("HUD開閉は最低1マス残す必要があります");
+      setHudGuardMessage(HUD_GUARD_NOTICE_MESSAGE);
       return;
     }
     setHudGuardMessage(null);
@@ -467,9 +471,7 @@ export function ReaderDefaultSettingsSection({
             data-testid="settings-reader-volume-key-notice"
             className="text-[11px] leading-relaxed text-slate-400"
           >
-            ※ Android
-            実機でリーダー閲覧中のみ動作し、シート表示中や本棚画面では通常の音量調整に戻ります（Web
-            ブラウザでは無効）
+            {VOLUME_KEY_NOTICE_TEXT}
           </p>
         </div>
 
