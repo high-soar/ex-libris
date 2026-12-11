@@ -6,6 +6,11 @@ import {
 } from "react";
 import { ReaderTapZoneDiagram } from "../../shared/reader/ReaderTapZoneDiagram";
 import type { ReaderSettingsSource } from "../../shared/reader/readerSettings";
+import {
+  DEFAULT_READER_INPUT_SETTINGS,
+  formatTapZonePresetLabel,
+  normalizeReaderInputSettings,
+} from "../../shared/reader/tapZone";
 import type {
   ReaderInputSettings,
   TapZonePreset,
@@ -99,6 +104,47 @@ const SPREAD_MODE_OPTIONS: readonly ChoiceOption<SpreadMode>[] = [
   { value: "auto", testId: "reader-sheet-spread-auto", label: "自動" },
   { value: "spread", testId: "reader-sheet-spread-spread", label: "見開き" },
   { value: "single", testId: "reader-sheet-spread-single", label: "単ページ" },
+];
+
+const TAP_PRESET_OPTIONS: readonly ChoiceOption<TapZonePreset>[] = [
+  {
+    value: "standard",
+    testId: "reader-sheet-tap-preset-standard",
+    label: formatTapZonePresetLabel("standard"),
+  },
+  {
+    value: "right-handed",
+    testId: "reader-sheet-tap-preset-right-handed",
+    label: formatTapZonePresetLabel("right-handed"),
+  },
+  {
+    value: "left-handed",
+    testId: "reader-sheet-tap-preset-left-handed",
+    label: formatTapZonePresetLabel("left-handed"),
+  },
+  {
+    value: "custom",
+    testId: "reader-sheet-tap-preset-custom",
+    label: formatTapZonePresetLabel("custom"),
+  },
+];
+
+const VOLUME_KEY_OPTIONS: readonly ChoiceOption<VolumeKeyPagingMode>[] = [
+  {
+    value: "off",
+    testId: "reader-sheet-volume-key-off",
+    label: "OFF",
+  },
+  {
+    value: "standard",
+    testId: "reader-sheet-volume-key-standard",
+    label: "標準（-次/+前）",
+  },
+  {
+    value: "inverted",
+    testId: "reader-sheet-volume-key-inverted",
+    label: "反転（+次/-前）",
+  },
 ];
 
 const SETTINGS_SOURCE_META: Record<
@@ -199,6 +245,38 @@ function SaveStatusMessage({
   return null;
 }
 
+function InputSaveStatusMessage({
+  inputSaveStatus,
+  inputSaveStatusMessage,
+}: {
+  readonly inputSaveStatus: ShaderSaveStatus;
+  readonly inputSaveStatusMessage: string | null;
+}): ReactNode {
+  if (inputSaveStatus === "saved") {
+    return (
+      <p
+        data-testid="reader-input-save-status"
+        role="status"
+        className="text-xs font-medium text-emerald-400"
+      >
+        {inputSaveStatusMessage || "操作設定を保存しました"}
+      </p>
+    );
+  }
+  if (inputSaveStatus === "error") {
+    return (
+      <p
+        data-testid="reader-input-save-status"
+        role="alert"
+        className="text-xs font-medium text-rose-400"
+      >
+        {inputSaveStatusMessage || "操作設定の保存に失敗しました"}
+      </p>
+    );
+  }
+  return null;
+}
+
 export function ReaderShaderSheet({
   isOpen,
   shaderParams,
@@ -212,11 +290,17 @@ export function ReaderShaderSheet({
   hasSeriesPreset = false,
   canSaveSeriesPreset = false,
   isSavingSettings = false,
+  inputSettings = DEFAULT_READER_INPUT_SETTINGS,
+  inputSaveStatus = "idle",
+  inputSaveStatusMessage = null,
+  showTempSpreadHint = true,
   onChangeShaderParams,
   onChangeReadingDirection,
   onChangeSpreadMode,
   onToggleSplitSpreadPages,
   onToggleAutoCrop,
+  onSelectTapPreset,
+  onSelectVolumeKeyPagingMode,
   onSaveSeriesPreset,
   onClearSeriesPreset,
   onReset,
@@ -231,6 +315,7 @@ export function ReaderShaderSheet({
   }
 
   const normalizedParams = normalizeShaderCorrectionParams(shaderParams);
+  const normalizedInput = normalizeReaderInputSettings(inputSettings);
   const sourceMeta = SETTINGS_SOURCE_META[settingsSource];
 
   const handleBackdropClick = (event: MouseEvent<HTMLDivElement>) => {
@@ -399,8 +484,70 @@ export function ReaderShaderSheet({
           })}
         </div>
 
-        <div className="mt-3 border-t border-slate-800/80 pt-3">
-          <ReaderTapZoneDiagram readingDirection={readingDirection} />
+        <div
+          data-testid="reader-sheet-input-settings-section"
+          className="mt-3 space-y-3 border-t border-slate-800/80 pt-3"
+        >
+          <h3 className="text-xs font-semibold text-slate-200 sm:text-sm">
+            操作設定（端末共通・即時保存）
+          </h3>
+
+          <div className="flex flex-col gap-1.5">
+            <span className="text-xs font-medium text-slate-300">
+              タップ領域プリセット
+            </span>
+            <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+              {TAP_PRESET_OPTIONS.map((option) => (
+                <button
+                  key={option.value}
+                  type="button"
+                  data-testid={option.testId}
+                  aria-pressed={normalizedInput.tapPreset === option.value}
+                  disabled={isSavingSettings}
+                  onClick={() => onSelectTapPreset?.(option.value)}
+                  className={`${CHOICE_BUTTON_BASE_CLASS} px-2 py-1.5 ${resolveChoiceClass(normalizedInput.tapPreset === option.value)}`}
+                >
+                  {option.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <ReaderTapZoneDiagram
+            readingDirection={readingDirection}
+            tapPreset={normalizedInput.tapPreset}
+            customTapGrid={normalizedInput.customTapGrid}
+            showTempSpreadHint={showTempSpreadHint}
+            interactive={false}
+          />
+
+          <div className="flex flex-col gap-1.5">
+            <span className="text-xs font-medium text-slate-300">
+              Android 音量ボタン
+            </span>
+            <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-3">
+              {VOLUME_KEY_OPTIONS.map((option) => (
+                <button
+                  key={option.value}
+                  type="button"
+                  data-testid={option.testId}
+                  aria-pressed={
+                    normalizedInput.volumeKeyPagingMode === option.value
+                  }
+                  disabled={isSavingSettings}
+                  onClick={() => onSelectVolumeKeyPagingMode?.(option.value)}
+                  className={`${CHOICE_BUTTON_BASE_CLASS} px-2 py-1.5 ${resolveChoiceClass(normalizedInput.volumeKeyPagingMode === option.value)}`}
+                >
+                  {option.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <InputSaveStatusMessage
+            inputSaveStatus={inputSaveStatus}
+            inputSaveStatusMessage={inputSaveStatusMessage}
+          />
         </div>
 
         <div className="mt-3 flex flex-col gap-2 border-t border-slate-800/80 pt-3">
