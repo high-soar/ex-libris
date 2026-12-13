@@ -1509,7 +1509,8 @@ test.describe("SCN-17: 次巻・前巻遷移(TR-06)・一言メモ付きしお�
       await expect(bmSheet).toBeVisible();
       await page.getByTestId("reader-bookmark-save-button").click();
 
-      // 保存中は全ボタン/入力 disabled ＆ Escape / backButton / バックドロップ抑止
+      // 保存中は全ボタン/入力 disabled ＆ Escape / backButton / バックドロップ / ブラウザ戻る(popstate) 抑止
+      const urlBeforeSaveBlock = page.url();
       await expect(
         page.getByTestId("reader-bookmark-note-input"),
       ).toBeDisabled();
@@ -1521,6 +1522,8 @@ test.describe("SCN-17: 次巻・前巻遷移(TR-06)・一言メモ付きしお�
       await page
         .getByTestId("reader-bookmark-backdrop")
         .click({ position: { x: 20, y: 20 } });
+      await page.goBack();
+      await expect(page).toHaveURL(urlBeforeSaveBlock);
       await expect(bmSheet).toBeVisible();
 
       await page.evaluate(() => {
@@ -1580,8 +1583,8 @@ test.describe("SCN-17: 次巻・前巻遷移(TR-06)・一言メモ付きしお�
       expect(after100CharRows).toHaveLength(1);
       expect(after100CharRows[0]!.note).toBe("あ".repeat(100));
 
-      // タブ・連続タブ・前後空白の正規化更新
-      await noteInput.fill("  \t第1話\t\t山場シーン\t  ");
+      // 改行・タブ・連続空白・前後空白の正規化更新（textarea 経由）
+      await noteInput.fill("  \n第1話\r\n\t山場シーン\r\n  ");
       await page.getByTestId("reader-bookmark-save-button").click();
       await expect(page.getByTestId("reader-bookmark-status")).toHaveText(
         "しおりを保存しました",
@@ -1622,7 +1625,7 @@ test.describe("SCN-17: 次巻・前巻遷移(TR-06)・一言メモ付きしお�
       expect(afterReviveRows[0]!.deletedAt).toBeNull();
       expect(afterReviveRows[0]!.note).toBe("Tombstone復活メモ");
 
-      // P.4 にもう 1 件登録し、リロード後も IndexedDB bookmarks が保持・復元されること
+      // P.4 (pageIndex=3) を先に登録し、続けて P.2 (pageIndex=1) を登録（作成順は P.1 -> P.4 -> P.2）
       await page.getByTestId("bookmark-sheet-close-button").click();
       await expect(bmSheet).toHaveCount(0);
       await ensureHudOpen(page);
@@ -1635,21 +1638,70 @@ test.describe("SCN-17: 次巻・前巻遷移(TR-06)・一言メモ付きしお�
       await page.getByTestId("reader-bookmark-save-button").click();
       await expect(page.getByTestId("reader-bookmark-item")).toHaveCount(2);
 
+      await page.getByTestId("bookmark-sheet-close-button").click();
+      await expect(bmSheet).toHaveCount(0);
+      await ensureHudOpen(page);
+      await dragSeekbarToValue(page, 1, 5, "rtl");
+      await expect(canvas).toHaveAttribute("data-rendered-page", "1");
+      await expect(bookmarkButton).toHaveAttribute("data-bookmarked", "false");
+      await bookmarkButton.click();
+      await expect(bmSheet).toBeVisible();
+      await noteInput.fill("  2頁目のメモ  ");
+      await page.getByTestId("reader-bookmark-save-button").click();
+      await expect(page.getByTestId("reader-bookmark-item")).toHaveCount(3);
+
+      const beforeReloadRows = await readAllBookmarksFromIdb(page);
+      const p4RowBeforeReload = beforeReloadRows.find((r) => r.pageIndex === 3);
+      const p2RowBeforeReload = beforeReloadRows.find((r) => r.pageIndex === 1);
+      expect(p4RowBeforeReload).toBeDefined();
+      expect(p2RowBeforeReload).toBeDefined();
+      expect(p2RowBeforeReload!.createdAt).toBeGreaterThanOrEqual(
+        p4RowBeforeReload!.createdAt,
+      );
+
+      // リロード後も IndexedDB bookmarks が保持され、登録順ではなく pageIndex 昇順 (P.1 -> P.2 -> P.4) で並ぶこと
       await page.reload();
       await waitForServicesReady(page);
       await expect(canvas).toHaveAttribute("data-webgl-status", "ready");
-      await expect(canvas).toHaveAttribute("data-rendered-page", "3");
+      await expect(canvas).toHaveAttribute("data-rendered-page", "1");
       await ensureHudOpen(page);
       await expect(bookmarkButton).toHaveAttribute("data-bookmarked", "true");
       await bookmarkButton.click();
       await expect(bmSheet).toBeVisible();
       const reloadedItems = page.getByTestId("reader-bookmark-item");
-      await expect(reloadedItems).toHaveCount(2);
+      await expect(reloadedItems).toHaveCount(3);
       await expect(reloadedItems.nth(0)).toContainText("P.1");
       await expect(reloadedItems.nth(0)).toContainText("Tombstone復活メモ");
-      await expect(reloadedItems.nth(1)).toContainText("P.4");
+      await expect(reloadedItems.nth(1)).toContainText("P.2");
       await expect(reloadedItems.nth(1)).toContainText("現在地");
-      await expect(reloadedItems.nth(1)).toContainText("4頁目のメモ");
+      await expect(reloadedItems.nth(1)).toContainText("2頁目のメモ");
+      await expect(reloadedItems.nth(2)).toContainText("P.4");
+      await expect(reloadedItems.nth(2)).toContainText("4頁目のメモ");
+
+      // 一覧行の削除ボタン (reader-bookmark-delete-button) で他頁 P.4 を論理削除できること
+      await reloadedItems
+        .nth(2)
+        .getByTestId("reader-bookmark-delete-button")
+        .click();
+      await expect(page.getByTestId("reader-bookmark-status")).toHaveText(
+        "しおりを削除しました",
+      );
+      await expect(reloadedItems).toHaveCount(2);
+      await expect(reloadedItems.nth(0)).toContainText("P.1");
+      await expect(reloadedItems.nth(1)).toContainText("P.2");
+      await page.getByTestId("bookmark-sheet-close-button").click();
+      await expect(bmSheet).toHaveCount(0);
+      await ensureHudOpen(page);
+      await expect(bookmarkButton).toHaveAttribute("data-bookmarked", "true");
+      const rowsAfterRowDelete = await readAllBookmarksFromIdb(page);
+      expect(
+        rowsAfterRowDelete.find((r) => r.pageIndex === 3)?.deletedAt,
+      ).not.toBeNull();
+      expect(
+        rowsAfterRowDelete
+          .filter((r) => r.deletedAt === null)
+          .map((r) => r.pageIndex),
+      ).toEqual([0, 1]);
     } finally {
       externalTracker.dispose();
     }
@@ -2256,6 +2308,7 @@ test.describe("SCN-17: 次巻・前巻遷移(TR-06)・一言メモ付きしお�
       await ensureHudClosed(page);
       await page.keyboard.press("ArrowLeft");
       await expect(driveCanvas).toHaveAttribute("data-rendered-page", "4");
+      const p5CenterPixel = readPngCenterPixel(await driveCanvas.screenshot());
 
       await ensureHudOpen(page);
       await expect(undoButton).toHaveText("↩ P.2 へ戻る");
@@ -2270,6 +2323,8 @@ test.describe("SCN-17: 次巻・前巻遷移(TR-06)・一言メモ付きしお�
         .click();
       await expect(page.getByTestId("reader-bookmark-sheet")).toHaveCount(0);
       await expect(driveCanvas).toHaveAttribute("data-rendered-page", "5");
+      const p6CenterPixel = readPngCenterPixel(await driveCanvas.screenshot());
+      expect(p6CenterPixel).not.toEqual(p5CenterPixel);
 
       // 上書き確認: P.5 からジャンプしたため ↩ P.5 へ戻る へ更新
       await ensureHudOpen(page);
@@ -2288,7 +2343,7 @@ test.describe("SCN-17: 次巻・前巻遷移(TR-06)・一言メモ付きしお�
       await ensureHudOpen(page);
       await expect(undoButton).toHaveText("↩ P.5 へ戻る");
 
-      // 0ms 原位置復元 (P.6 -> P.5)
+      // 0ms 原位置復元 (P.6 -> P.5) ＆ 実ピクセル一致検証
       await resetSlideOffsetHistory(page);
       await undoButton.click();
       await expect(driveCanvas).toHaveAttribute("data-rendered-page", "4");
@@ -2296,6 +2351,11 @@ test.describe("SCN-17: 次巻・前巻遷移(TR-06)・一言メモ付きしお�
       expect((await readSlideOffsetHistory(page)).every((v) => v === 0)).toBe(
         true,
       );
+      await ensureHudClosed(page);
+      expect(readPngCenterPixel(await driveCanvas.screenshot())).toEqual(
+        p5CenterPixel,
+      );
+      await ensureHudOpen(page);
 
       // TR-06 巻遷移時のクリア検証: P.5 -> P.3 (↩ P.5 へ戻る) の状態で次巻へ遷移
       await dragSeekbarToValue(page, 2, 6, "rtl");
