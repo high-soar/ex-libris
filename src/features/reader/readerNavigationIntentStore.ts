@@ -1,6 +1,11 @@
 import { create } from "zustand";
 import type { ReadingProgressRecord } from "../../storage/types";
 import type { SpreadPageOffset } from "../../webgl/types";
+import {
+  clampReaderPageIndex,
+  resolveAdjacentVolumeTargetPage,
+  resolveSavedReaderPage,
+} from "./readerVolumeNavigation";
 
 export interface UndoJumpTarget {
   readonly pageIndex: number;
@@ -45,23 +50,89 @@ export interface ReaderNavigationIntentState {
 }
 
 export const useReaderNavigationIntentStore =
-  create<ReaderNavigationIntentState>(() => ({
+  create<ReaderNavigationIntentState>((set, get) => ({
     intent: null,
-    setIntent: () => {},
-    setBookmarkJumpIntent: () => {},
-    consumeForVolume: () => null,
-    clearIntent: () => {},
+    setIntent: (intent) => set({ intent }),
+    setBookmarkJumpIntent: (targetVolumeId, targetPageIndex) =>
+      set({
+        intent: {
+          kind: "bookmark-jump",
+          targetVolumeId,
+          targetPageIndex,
+          createdAt: Date.now(),
+        },
+      }),
+    consumeForVolume: (volumeId) => {
+      const current = get().intent;
+      if (current === null || current.targetVolumeId !== volumeId) {
+        return null;
+      }
+      set({ intent: null });
+      return current;
+    },
+    clearIntent: () => set({ intent: null }),
   }));
 
-export function resetReaderNavigationIntent(): void {}
+export function resetReaderNavigationIntent(): void {
+  useReaderNavigationIntentStore.setState({ intent: null });
+}
 
 export function resolveInitialReaderAnchor(
   pageCount: number,
   saved: ReadingProgressRecord | null,
   intent: ReaderNavigationIntent | null,
 ): InitialReaderAnchor {
-  void pageCount;
-  void saved;
-  void intent;
-  throw new Error("resolveInitialReaderAnchor is not implemented");
+  if (pageCount <= 0) {
+    return {
+      initialPageIndex: 0,
+      initialSpreadPageOffset: 0,
+      initialUndoJumpTarget: null,
+    };
+  }
+
+  if (intent?.kind === "bookmark-jump") {
+    const targetPageIndex = clampReaderPageIndex(
+      intent.targetPageIndex,
+      pageCount,
+    );
+    const savedAnchor =
+      saved !== null ? resolveSavedReaderPage(pageCount, saved) : null;
+    return {
+      initialPageIndex: targetPageIndex,
+      initialSpreadPageOffset: 0,
+      initialUndoJumpTarget:
+        savedAnchor !== null && savedAnchor.pageIndex !== targetPageIndex
+          ? savedAnchor
+          : null,
+    };
+  }
+
+  if (intent !== null) {
+    const direction = intent.kind === "tr06-next" ? "next" : "prev";
+    const resolved = resolveAdjacentVolumeTargetPage(
+      direction,
+      pageCount,
+      saved,
+    );
+    return {
+      initialPageIndex: resolved.pageIndex,
+      initialSpreadPageOffset: resolved.spreadPageOffset,
+      initialUndoJumpTarget: null,
+    };
+  }
+
+  if (saved === null) {
+    return {
+      initialPageIndex: 0,
+      initialSpreadPageOffset: 0,
+      initialUndoJumpTarget: null,
+    };
+  }
+
+  const resolved = resolveSavedReaderPage(pageCount, saved);
+  return {
+    initialPageIndex: resolved.pageIndex,
+    initialSpreadPageOffset: resolved.spreadPageOffset,
+    initialUndoJumpTarget: null,
+  };
 }

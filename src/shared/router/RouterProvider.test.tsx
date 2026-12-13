@@ -115,6 +115,7 @@ function RouterConsumerProbe() {
           navigate("/read/volume/v-3", {
             replace: true,
             preserveReaderOrigin: true,
+            readerOrigin: "series-detail",
             seriesId: "s-override",
           })
         }
@@ -908,13 +909,14 @@ describe("RouterProvider", () => {
     const user = userEvent.setup();
     const replaceStateSpy = vi.spyOn(window.history, "replaceState");
 
-    // 1. SCR-02 (/series/s-1) -> TR-04 (/read/volume/v-1) -> TR-06 replace 連続遷移 -> TR-07 復帰
+    // 1. SCR-01 (/) -> SCR-02 (/series/s-1) -> TR-04 (/read/volume/v-1) -> TR-06 replace 連続遷移 -> TR-07 復帰
     const sdRun = render(
-      <RouterProvider initialPath="/series/s-1">
+      <RouterProvider initialPath="/">
         <RouterConsumerProbe />
       </RouterProvider>,
     );
 
+    await user.click(screen.getByTestId("btn-nav-series"));
     await user.click(screen.getByTestId("btn-nav-vol-from-series"));
     expect(screen.getByTestId("probe-current-path")).toHaveTextContent(
       "/read/volume/v-1",
@@ -947,7 +949,7 @@ describe("RouterProvider", () => {
       "/series/s-1",
     );
 
-    // seriesId のみ明示上書きしつつ canGoBackFrom と readerOrigin は継承
+    // 明示指定した readerOrigin / seriesId を優先しつつ canGoBackFrom を継承
     await user.click(screen.getByTestId("btn-nav-preserve-tr06-v3"));
     expect(replaceStateSpy).toHaveBeenLastCalledWith(
       {
@@ -960,12 +962,37 @@ describe("RouterProvider", () => {
     );
 
     await user.click(screen.getByTestId("btn-exit-reader"));
-    expect(screen.getByTestId("probe-current-path")).toHaveTextContent(
-      "/series/s-1",
-    );
+    await act(async () => {
+      await vi.waitFor(() => {
+        expect(screen.getByTestId("probe-current-path")).toHaveTextContent(
+          "/series/s-1",
+        );
+      });
+    });
     sdRun.unmount();
 
-    // 2. マウント直後（lastHistoryStateRef === null 状態）の window.history.state からも継承でき、pushState 互換も維持すること
+    // 2. SCR-01 (/) -> TR-02b (/read/volume/v-1) -> TR-06 replace 連続遷移 -> TR-08 (/) 復帰
+    window.history.replaceState(null, "", "/");
+    const bookshelfExitRun = render(
+      <RouterProvider initialPath="/">
+        <RouterConsumerProbe />
+      </RouterProvider>,
+    );
+    await user.click(screen.getByTestId("btn-nav-vol-from-bookshelf"));
+    await user.click(screen.getByTestId("btn-nav-preserve-tr06"));
+    expect(screen.getByTestId("probe-reader-origin")).toHaveTextContent(
+      "bookshelf",
+    );
+    expect(screen.getByTestId("probe-can-go-back-from")).toHaveTextContent("/");
+    await user.click(screen.getByTestId("btn-exit-reader"));
+    await act(async () => {
+      await vi.waitFor(() => {
+        expect(screen.getByTestId("probe-current-path")).toHaveTextContent("/");
+      });
+    });
+    bookshelfExitRun.unmount();
+
+    // 3. マウント直後（lastHistoryStateRef === null 状態）の window.history.state からも継承でき、pushState 互換も維持すること
     window.history.replaceState(
       {
         exLibrisCanGoBackFrom: "/",
@@ -975,7 +1002,7 @@ describe("RouterProvider", () => {
       "",
       "/read/volume/v-1",
     );
-    const bookshelfRun = render(
+    const bookshelfStateRun = render(
       <RouterProvider>
         <RouterConsumerProbe />
       </RouterProvider>,
@@ -987,11 +1014,9 @@ describe("RouterProvider", () => {
     expect(screen.getByTestId("probe-can-go-back-from")).toHaveTextContent("/");
     await user.click(screen.getByTestId("btn-nav-preserve-push"));
     expect(screen.getByTestId("probe-can-go-back-from")).toHaveTextContent("/");
-    await user.click(screen.getByTestId("btn-exit-reader"));
-    expect(screen.getByTestId("probe-current-path")).toHaveTextContent("/");
-    bookshelfRun.unmount();
+    bookshelfStateRun.unmount();
 
-    // 3. 初期 state === null の直接 URL アクセスからの TR-06 では null state を維持すること
+    // 4. 初期 state === null の直接 URL アクセスからの TR-06 では null state を維持すること
     window.history.replaceState(null, "", "/read/volume/v-direct");
     const directRun = render(
       <RouterProvider>

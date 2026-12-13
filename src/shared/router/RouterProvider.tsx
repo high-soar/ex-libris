@@ -149,10 +149,24 @@ export function RouterProvider({ children, initialPath }: RouterProviderProps) {
         return;
       }
 
-      const nextState = buildNextHistoryState(
-        options?.replace ? null : currentPathRef.current,
-        options,
-      );
+      let previousPath: string | null = options?.replace
+        ? null
+        : currentPathRef.current;
+      let resolvedOptions = options;
+      if (options?.preserveReaderOrigin) {
+        const preservedState = parseReaderOriginState(
+          lastHistoryStateRef.current ?? window.history.state,
+        );
+        previousPath = preservedState.canGoBackFrom;
+        resolvedOptions = {
+          ...options,
+          readerOrigin:
+            options.readerOrigin ?? preservedState.readerOrigin ?? undefined,
+          seriesId: options.seriesId ?? preservedState.seriesId ?? undefined,
+        };
+      }
+
+      const nextState = buildNextHistoryState(previousPath, resolvedOptions);
       lastHistoryStateRef.current = nextState;
       if (options?.replace) {
         window.history.replaceState(nextState, "", target);
