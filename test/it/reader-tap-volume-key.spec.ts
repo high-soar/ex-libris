@@ -569,7 +569,21 @@ test.describe("SCN-16: 3×3タップ領域カスタマイズ＆Android物理音�
     );
     await expect(page.getByTestId("tap-zone-hud-guard-notice")).toHaveCount(0);
 
-    // セル 1 を循環: toggle-temp-spread -> none (無操作)
+    // セル 1 を循環: toggle-temp-spread -> next-volume (次の巻) -> prev-volume (前の巻) -> none (無操作)
+    await page.getByTestId("tap-zone-cell-1").click();
+    await expect(page.getByTestId("tap-zone-cell-1")).toHaveAttribute(
+      "data-cell-action",
+      "next-volume",
+    );
+    await expect(page.getByTestId("tap-zone-cell-1")).toContainText("次の巻");
+
+    await page.getByTestId("tap-zone-cell-1").click();
+    await expect(page.getByTestId("tap-zone-cell-1")).toHaveAttribute(
+      "data-cell-action",
+      "prev-volume",
+    );
+    await expect(page.getByTestId("tap-zone-cell-1")).toContainText("前の巻");
+
     await page.getByTestId("tap-zone-cell-1").click();
     await expect(page.getByTestId("tap-zone-cell-1")).toHaveAttribute(
       "data-cell-action",
@@ -778,16 +792,18 @@ test.describe("SCN-16: 3×3タップ領域カスタマイズ＆Android物理音�
     await page.getByTestId("tap-zone-cell-0").click();
     // セル1 (0.50, 0.15): toggle-hud -> toggle-temp-spread
     await page.getByTestId("tap-zone-cell-1").click();
-    // セル2 (0.85, 0.15): prev -> toggle-hud -> toggle-temp-spread -> none -> next (4回)
-    for (let i = 0; i < 4; i += 1) {
+    // セル2 (0.85, 0.15): prev -> toggle-hud -> toggle-temp-spread -> next-volume -> prev-volume -> none -> next (6回)
+    for (let i = 0; i < 6; i += 1) {
       await page.getByTestId("tap-zone-cell-2").click();
     }
-    // セル5 (0.85, 0.50): prev -> toggle-hud -> toggle-temp-spread -> none (3回)
-    for (let i = 0; i < 3; i += 1) {
+    // セル5 (0.85, 0.50): prev -> toggle-hud -> toggle-temp-spread -> next-volume -> prev-volume -> none (5回)
+    for (let i = 0; i < 5; i += 1) {
       await page.getByTestId("tap-zone-cell-5").click();
     }
-    // セル7 (0.50, 0.85): toggle-temp-spread -> none
-    await page.getByTestId("tap-zone-cell-7").click();
+    // セル7 (0.50, 0.85): toggle-temp-spread -> next-volume -> prev-volume -> none (3回)
+    for (let i = 0; i < 3; i += 1) {
+      await page.getByTestId("tap-zone-cell-7").click();
+    }
 
     await expectTapZoneCells(page, {
       0: "prev",
@@ -1028,8 +1044,8 @@ test.describe("SCN-16: 3×3タップ領域カスタマイズ＆Android物理音�
     await page.getByTestId("settings-reader-black-point-slider").fill("0.05");
     await page.getByTestId("settings-reader-gamma-slider").fill("1.15");
 
-    // セル0 を 4回タップ (next -> prev -> toggle-hud -> toggle-temp-spread -> none) してから standard へ戻す
-    for (let i = 0; i < 4; i += 1) {
+    // セル0 を 6回タップ (next -> prev -> toggle-hud -> toggle-temp-spread -> next-volume -> prev-volume -> none) してから standard へ戻す
+    for (let i = 0; i < 6; i += 1) {
       await page.getByTestId("tap-zone-cell-0").click();
     }
     await expect(page.getByTestId("tap-zone-cell-0")).toHaveAttribute(
