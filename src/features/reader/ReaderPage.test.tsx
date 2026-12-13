@@ -13154,17 +13154,19 @@ describe("ReaderPage", () => {
 
     it("優先度 1 保存中（isSavingBookmark / isSavingSettings）に親 RouterProvider より先に子 ReaderPage の popstate が発火してもクリーンアップが暴発しないこと (PR #296 P1)", async () => {
       const saveBookmarkDeferred = createDeferred<BookmarkRecord>();
-      const saveDefaultBundleDeferred =
-        createDeferred<ReaderDefaultSettingsBundle>();
+      const saveDefaultSettingsDeferred = createDeferred<ReaderSettings>();
       const session = createMockCoordinatorSession();
-      const readingProgressRepo = createMockReadingProgressRepo();
+      const putProgress = vi.fn(async () => {});
+      const readingProgressRepo = createMockReadingProgressRepo({
+        put: putProgress,
+      });
       const bookmarksRepo = createMockBookmarksRepo({
         upsertBookmark: vi.fn().mockReturnValue(saveBookmarkDeferred.promise),
       });
       const readerSettingsRepo = createMockReaderSettingsRepo({
-        saveDefaultSettingsBundle: vi
+        saveDefaultSettings: vi
           .fn()
-          .mockReturnValue(saveDefaultBundleDeferred.promise),
+          .mockReturnValue(saveDefaultSettingsDeferred.promise),
       });
       const services = {
         createCoordinatorSession: vi.fn(() => session.handle),
@@ -13220,6 +13222,7 @@ describe("ReaderPage", () => {
       await waitFor(() => {
         expect(getLatestCanvasProps().slots.length).toBeGreaterThan(0);
       });
+      putProgress.mockClear();
 
       // 1. isSavingBookmark === true 中は親より先に popstate を受けても解放・シート閉鎖しない
       act(() => {
@@ -13244,7 +13247,7 @@ describe("ReaderPage", () => {
       expect(getLatestBookmarkSheetProps().isSavingBookmark).toBe(true);
       expect(session.api.closeArchive).not.toHaveBeenCalled();
       expect(session.handle.dispose).not.toHaveBeenCalled();
-      expect(readingProgressRepo.put).not.toHaveBeenCalled();
+      expect(putProgress).not.toHaveBeenCalled();
 
       await act(async () => {
         saveBookmarkDeferred.resolve({
@@ -13284,10 +13287,10 @@ describe("ReaderPage", () => {
       expect(getLatestShaderSheetProps().isSavingSettings).toBe(true);
       expect(session.api.closeArchive).not.toHaveBeenCalled();
       expect(session.handle.dispose).not.toHaveBeenCalled();
-      expect(readingProgressRepo.put).not.toHaveBeenCalled();
+      expect(putProgress).not.toHaveBeenCalled();
 
       await act(async () => {
-        saveDefaultBundleDeferred.resolve(createSettingsBundle());
+        saveDefaultSettingsDeferred.resolve(DEFAULT_READER_SETTINGS);
         await flushMicrotasks();
       });
       expect(getLatestShaderSheetProps().isSavingSettings).toBe(false);
@@ -13303,7 +13306,7 @@ describe("ReaderPage", () => {
       });
       expect(window.location.pathname).toBe("/");
       expect(screen.getByTestId("left-reader-route")).toHaveTextContent("/");
-      expect(readingProgressRepo.put).toHaveBeenCalledTimes(1);
+      expect(putProgress).toHaveBeenCalledTimes(1);
       expect(session.api.closeArchive).toHaveBeenCalledTimes(1);
       expect(session.handle.dispose).toHaveBeenCalledTimes(1);
       unmount();

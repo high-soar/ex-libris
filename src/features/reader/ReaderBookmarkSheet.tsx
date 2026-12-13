@@ -3,6 +3,7 @@ import {
   type ReactNode,
   type SyntheticEvent,
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
@@ -129,6 +130,7 @@ export function ReaderBookmarkSheet({
   onClose,
 }: ReaderBookmarkSheetProps): ReactNode {
   const sheetRef = useRef<HTMLElement | null>(null);
+  const errorMessageId = useId();
   useModalFocusTrap({ isOpen, containerRef: sheetRef });
 
   const currentBookmark = useMemo(
@@ -263,6 +265,9 @@ export function ReaderBookmarkSheet({
             value={draftNote}
             aria-label={`P.${currentPageIndex + 1} のしおりメモ`}
             aria-invalid={activeErrorMessage !== null}
+            aria-describedby={
+              activeErrorMessage !== null ? errorMessageId : undefined
+            }
             onChange={(event) => {
               setDraftNote(event.currentTarget.value);
               setLocalErrorMessage(null);
@@ -306,6 +311,7 @@ export function ReaderBookmarkSheet({
           )}
           {activeErrorMessage !== null && (
             <p
+              id={errorMessageId}
               data-testid="reader-bookmark-error"
               role="alert"
               className="text-xs font-medium text-rose-400"

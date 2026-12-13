@@ -3048,9 +3048,16 @@ export function ReaderPage({
       }
     };
 
-    window.addEventListener("popstate", cleanupIfLeftReaderRoute);
+    const handlePopState = () => {
+      if (isSavingSettingsRef.current || isSavingBookmarkRef.current) {
+        return;
+      }
+      cleanupIfLeftReaderRoute();
+    };
+
+    window.addEventListener("popstate", handlePopState);
     return () => {
-      window.removeEventListener("popstate", cleanupIfLeftReaderRoute);
+      window.removeEventListener("popstate", handlePopState);
       cleanupIfLeftReaderRoute();
     };
   }, [
