@@ -1748,6 +1748,7 @@ export function ReaderPage({
       reportArchiveError,
       resetSplitStepState,
       resetTransientBookmarkAndUndoUi,
+      updateFramesByPage,
       zipIndexCacheRepo,
     ],
   );
@@ -2017,7 +2018,7 @@ export function ReaderPage({
       scheduleVisibleWindowAndNeighbors(false);
       persistCurrentProgress();
     },
-    [fetchAndStorePages, persistCurrentProgress],
+    [fetchAndStorePages, persistCurrentProgress, updateFramesByPage],
   );
   loadPageWindowRef.current = loadPageWindow;
 
@@ -2985,6 +2986,7 @@ export function ReaderPage({
     reportArchiveError,
     resetSplitStepState,
     resetTransientBookmarkAndUndoUi,
+    updateFramesByPage,
   ]);
 
   useEffect(() => {
@@ -3467,65 +3469,16 @@ export function ReaderPage({
     handleNavigateVolume("next");
   }, [handleNavigateVolume]);
 
-  const handleSaveBookmark = useCallback(
-    async (note: string) => {
-      if (
-        volumeId === null ||
-        isSavingBookmarkRef.current ||
-        isClosingRef.current ||
-        isTransitioningVolumeRef.current
-      ) {
-        return;
-      }
-      const targetVolumeId = volumeId;
-      const targetPageIndex = currentPageIndexRef.current;
-      const mutationSeq = bookmarkMutationSeqRef.current + 1;
-      bookmarkMutationSeqRef.current = mutationSeq;
-      const isMutationActive = () =>
-        isMountedRef.current &&
-        bookmarkMutationSeqRef.current === mutationSeq &&
-        !isClosingRef.current &&
-        !isTransitioningVolumeRef.current;
-
-      isSavingBookmarkRef.current = true;
-      setIsSavingBookmark(true);
-      clearBookmarkFeedback();
-      try {
-        const saved = await bookmarksRepo.upsertBookmark({
-          volumeId: targetVolumeId,
-          pageIndex: targetPageIndex,
-          note,
-        });
-        if (!isMutationActive()) {
-          return;
-        }
-        setBookmarks((prev) => upsertSortedBookmark(prev, saved));
-        setBookmarkStatusMessage("しおりを保存しました");
-      } catch (saveError) {
-        if (!isMutationActive()) {
-          return;
-        }
-        diagnosticLogger.warn(
-          "reader",
-          "しおりの保存に失敗しました",
-          `volumeId=${targetVolumeId} (page=${targetPageIndex}): ${formatErrorMessage(saveError)}`,
-        );
-        setBookmarkErrorMessage("しおりの保存に失敗しました");
-      } finally {
-        if (
-          isMountedRef.current &&
-          bookmarkMutationSeqRef.current === mutationSeq
-        ) {
-          isSavingBookmarkRef.current = false;
-          setIsSavingBookmark(false);
-        }
-      }
-    },
-    [bookmarksRepo, clearBookmarkFeedback, volumeId],
-  );
-
-  const handleDeleteBookmark = useCallback(
-    async (bookmarkId: string) => {
+  const runExclusiveBookmarkMutation = useCallback(
+    async (
+      deletingId: string | null,
+      fallbackErrorMessage: string,
+      execute: (
+        targetVolumeId: string,
+        isMutationActive: () => boolean,
+      ) => Promise<void>,
+      formatDetail: (targetVolumeId: string) => string,
+    ): Promise<void> => {
       if (
         volumeId === null ||
         isSavingBookmarkRef.current ||
@@ -3545,25 +3498,20 @@ export function ReaderPage({
 
       isSavingBookmarkRef.current = true;
       setIsSavingBookmark(true);
-      setDeletingBookmarkId(bookmarkId);
+      setDeletingBookmarkId(deletingId);
       clearBookmarkFeedback();
       try {
-        await bookmarksRepo.softDeleteBookmark(bookmarkId);
-        if (!isMutationActive()) {
-          return;
-        }
-        setBookmarks((prev) => prev.filter((item) => item.id !== bookmarkId));
-        setBookmarkStatusMessage("しおりを削除しました");
-      } catch (deleteError) {
+        await execute(targetVolumeId, isMutationActive);
+      } catch (mutationError) {
         if (!isMutationActive()) {
           return;
         }
         diagnosticLogger.warn(
           "reader",
-          "しおりの削除に失敗しました",
-          `volumeId=${targetVolumeId}: ${formatErrorMessage(deleteError)}`,
+          fallbackErrorMessage,
+          `${formatDetail(targetVolumeId)}: ${formatErrorMessage(mutationError)}`,
         );
-        setBookmarkErrorMessage("しおりの削除に失敗しました");
+        setBookmarkErrorMessage(fallbackErrorMessage);
       } finally {
         if (
           isMountedRef.current &&
@@ -3575,7 +3523,51 @@ export function ReaderPage({
         }
       }
     },
-    [bookmarksRepo, clearBookmarkFeedback, volumeId],
+    [clearBookmarkFeedback, volumeId],
+  );
+
+  const handleSaveBookmark = useCallback(
+    async (note: string) => {
+      const targetPageIndex = currentPageIndexRef.current;
+      await runExclusiveBookmarkMutation(
+        null,
+        "しおりの保存に失敗しました",
+        async (targetVolumeId, isMutationActive) => {
+          const saved = await bookmarksRepo.upsertBookmark({
+            volumeId: targetVolumeId,
+            pageIndex: targetPageIndex,
+            note,
+          });
+          if (!isMutationActive()) {
+            return;
+          }
+          setBookmarks((prev) => upsertSortedBookmark(prev, saved));
+          setBookmarkStatusMessage("しおりを保存しました");
+        },
+        (targetVolumeId) =>
+          `volumeId=${targetVolumeId} (page=${targetPageIndex})`,
+      );
+    },
+    [bookmarksRepo, runExclusiveBookmarkMutation],
+  );
+
+  const handleDeleteBookmark = useCallback(
+    async (bookmarkId: string) => {
+      await runExclusiveBookmarkMutation(
+        bookmarkId,
+        "しおりの削除に失敗しました",
+        async (_targetVolumeId, isMutationActive) => {
+          await bookmarksRepo.softDeleteBookmark(bookmarkId);
+          if (!isMutationActive()) {
+            return;
+          }
+          setBookmarks((prev) => prev.filter((item) => item.id !== bookmarkId));
+          setBookmarkStatusMessage("しおりを削除しました");
+        },
+        (targetVolumeId) => `volumeId=${targetVolumeId}`,
+      );
+    },
+    [bookmarksRepo, runExclusiveBookmarkMutation],
   );
 
   const handleJumpToBookmark = useCallback(
