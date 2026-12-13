@@ -7,28 +7,23 @@ import {
   resolveAdjacentVolumeTargetPage,
   resolveSavedReaderPage,
 } from "./readerVolumeNavigation";
+import type { SplitHalfStep } from "./spreadLayout";
 
 export interface UndoJumpTarget {
   readonly pageIndex: number;
   readonly spreadPageOffset: SpreadPageOffset;
+  readonly splitHalfStep: SplitHalfStep;
 }
 
 export type ReaderNavigationIntent =
   | {
+      readonly targetVolumeId: string;
+      readonly kind: "tr06-next" | "tr06-prev";
+    }
+  | {
+      readonly targetVolumeId: string;
       readonly kind: "bookmark-jump";
-      readonly targetVolumeId: string;
-      readonly targetPageIndex: number;
-      readonly createdAt: number;
-    }
-  | {
-      readonly kind: "tr06-next";
-      readonly targetVolumeId: string;
-      readonly createdAt: number;
-    }
-  | {
-      readonly kind: "tr06-prev";
-      readonly targetVolumeId: string;
-      readonly createdAt: number;
+      readonly initialPageIndex: number;
     };
 
 export interface InitialReaderAnchor {
@@ -42,7 +37,7 @@ export interface ReaderNavigationIntentState {
   readonly setIntent: (intent: ReaderNavigationIntent | null) => void;
   readonly setBookmarkJumpIntent: (
     targetVolumeId: string,
-    targetPageIndex: number,
+    initialPageIndex: number,
   ) => void;
   readonly consumeForVolume: (
     volumeId: string,
@@ -54,13 +49,12 @@ export const useReaderNavigationIntentStore =
   create<ReaderNavigationIntentState>((set, get) => ({
     intent: null,
     setIntent: (intent) => set({ intent }),
-    setBookmarkJumpIntent: (targetVolumeId, targetPageIndex) =>
+    setBookmarkJumpIntent: (targetVolumeId, initialPageIndex) =>
       set({
         intent: {
-          kind: "bookmark-jump",
           targetVolumeId,
-          targetPageIndex,
-          createdAt: Date.now(),
+          kind: "bookmark-jump",
+          initialPageIndex,
         },
       }),
     consumeForVolume: (volumeId) => {
@@ -99,17 +93,21 @@ export function resolveInitialReaderAnchor(
 
   if (intent?.kind === "bookmark-jump") {
     const targetPageIndex = clampReaderPageIndex(
-      intent.targetPageIndex,
+      intent.initialPageIndex,
       pageCount,
     );
     const savedAnchor =
       saved !== null ? resolveSavedReaderPage(pageCount, saved) : null;
     return {
       initialPageIndex: targetPageIndex,
-      initialSpreadPageOffset: 0,
+      initialSpreadPageOffset: savedAnchor?.spreadPageOffset ?? 0,
       initialUndoJumpTarget:
         savedAnchor !== null && savedAnchor.pageIndex !== targetPageIndex
-          ? savedAnchor
+          ? {
+              pageIndex: savedAnchor.pageIndex,
+              spreadPageOffset: savedAnchor.spreadPageOffset,
+              splitHalfStep: 0,
+            }
           : null,
     };
   }

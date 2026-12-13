@@ -16,6 +16,9 @@ export function clampReaderPageIndex(
   pageIndex: number,
   pageCount: number,
 ): number {
+  if (pageCount <= 0 || !Number.isFinite(pageIndex)) {
+    return 0;
+  }
   return Math.max(0, Math.min(pageCount - 1, Math.trunc(pageIndex)));
 }
 

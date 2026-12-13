@@ -35,12 +35,11 @@ describe("readerNavigationIntentStore", () => {
       .setBookmarkJumpIntent("vol-1", 18);
 
     const stored = useReaderNavigationIntentStore.getState().intent;
-    expect(stored).toMatchObject({
+    expect(stored).toEqual({
       kind: "bookmark-jump",
       targetVolumeId: "vol-1",
-      targetPageIndex: 18,
+      initialPageIndex: 18,
     });
-    expect(typeof stored?.createdAt).toBe("number");
 
     // 別巻の consumeForVolume では null を返し、vol-1 の intent は消費しない
     expect(
@@ -60,11 +59,11 @@ describe("readerNavigationIntentStore", () => {
     useReaderNavigationIntentStore.getState().setIntent({
       kind: "tr06-next",
       targetVolumeId: "vol-2",
-      createdAt: 1234,
     });
-    expect(useReaderNavigationIntentStore.getState().intent?.kind).toBe(
-      "tr06-next",
-    );
+    expect(useReaderNavigationIntentStore.getState().intent).toEqual({
+      kind: "tr06-next",
+      targetVolumeId: "vol-2",
+    });
 
     useReaderNavigationIntentStore.getState().clearIntent();
     expect(useReaderNavigationIntentStore.getState().intent).toBeNull();
@@ -72,7 +71,6 @@ describe("readerNavigationIntentStore", () => {
     useReaderNavigationIntentStore.getState().setIntent({
       kind: "tr06-prev",
       targetVolumeId: "vol-1",
-      createdAt: 5678,
     });
     resetReaderNavigationIntent();
     expect(useReaderNavigationIntentStore.getState().intent).toBeNull();
@@ -89,8 +87,7 @@ describe("readerNavigationIntentStore", () => {
         resolveInitialReaderAnchor(0, saved, {
           kind: "bookmark-jump",
           targetVolumeId: "vol-1",
-          targetPageIndex: 5,
-          createdAt: 1000,
+          initialPageIndex: 5,
         }),
       ).toEqual({
         initialPageIndex: 0,
@@ -131,14 +128,13 @@ describe("readerNavigationIntentStore", () => {
       });
     });
 
-    it("bookmark-jump時は指定頁へジャンプし、savedがありかつ頁が異なる場合のみinitialUndoJumpTargetを返すこと", () => {
-      // 未保存時: Undo なし
+    it("bookmark-jump時は指定頁へジャンプしつつsavedのspreadPageOffsetを継承し、頁が異なる場合のみsplitHalfStep:0付きのinitialUndoJumpTargetを返すこと", () => {
+      // 未保存時: spreadPageOffset は 0、Undo なし
       expect(
         resolveInitialReaderAnchor(20, null, {
           kind: "bookmark-jump",
           targetVolumeId: "vol-1",
-          targetPageIndex: 25,
-          createdAt: 1000,
+          initialPageIndex: 25,
         }),
       ).toEqual({
         initialPageIndex: 19,
@@ -146,7 +142,7 @@ describe("readerNavigationIntentStore", () => {
         initialUndoJumpTarget: null,
       });
 
-      // saved あり & 頁異なる: Undo ターゲット生成
+      // saved あり (spreadPageOffset: 1, pageCount > 1) & 頁異なる: 着地ずらし継承 + splitHalfStep: 0 の Undo ターゲット生成
       expect(
         resolveInitialReaderAnchor(
           20,
@@ -154,20 +150,54 @@ describe("readerNavigationIntentStore", () => {
           {
             kind: "bookmark-jump",
             targetVolumeId: "vol-1",
-            targetPageIndex: 12,
-            createdAt: 1000,
+            initialPageIndex: 12,
           },
         ),
       ).toEqual({
         initialPageIndex: 12,
-        initialSpreadPageOffset: 0,
+        initialSpreadPageOffset: 1,
         initialUndoJumpTarget: {
           pageIndex: 4,
           spreadPageOffset: 1,
+          splitHalfStep: 0,
         },
       });
 
-      // saved のクランプ後頁 === ジャンプ先頁: Undo なし
+      // pageCount <= 1 時は saved.spreadPageOffset === 1 でも initialSpreadPageOffset は 0 へ丸め
+      expect(
+        resolveInitialReaderAnchor(
+          1,
+          createProgress({ currentPageIndex: 3, spreadPageOffset: 1 }),
+          {
+            kind: "bookmark-jump",
+            targetVolumeId: "vol-1",
+            initialPageIndex: 5,
+          },
+        ),
+      ).toEqual({
+        initialPageIndex: 0,
+        initialSpreadPageOffset: 0,
+        initialUndoJumpTarget: null,
+      });
+
+      // saved のクランプ後頁 === ジャンプ先頁: spreadPageOffset は継承し Undo なし
+      expect(
+        resolveInitialReaderAnchor(
+          20,
+          createProgress({ currentPageIndex: 25, spreadPageOffset: 1 }),
+          {
+            kind: "bookmark-jump",
+            targetVolumeId: "vol-1",
+            initialPageIndex: 19,
+          },
+        ),
+      ).toEqual({
+        initialPageIndex: 19,
+        initialSpreadPageOffset: 1,
+        initialUndoJumpTarget: null,
+      });
+
+      // saved.spreadPageOffset === 0 の場合は initialSpreadPageOffset も 0
       expect(
         resolveInitialReaderAnchor(
           20,
@@ -175,8 +205,7 @@ describe("readerNavigationIntentStore", () => {
           {
             kind: "bookmark-jump",
             targetVolumeId: "vol-1",
-            targetPageIndex: 19,
-            createdAt: 1000,
+            initialPageIndex: 19,
           },
         ),
       ).toEqual({
@@ -194,7 +223,6 @@ describe("readerNavigationIntentStore", () => {
           {
             kind: "tr06-next",
             targetVolumeId: "vol-2",
-            createdAt: 1000,
           },
         ),
       ).toEqual({
@@ -214,7 +242,6 @@ describe("readerNavigationIntentStore", () => {
           {
             kind: "tr06-next",
             targetVolumeId: "vol-2",
-            createdAt: 1000,
           },
         ),
       ).toEqual({
@@ -234,7 +261,6 @@ describe("readerNavigationIntentStore", () => {
           {
             kind: "tr06-prev",
             targetVolumeId: "vol-1",
-            createdAt: 1000,
           },
         ),
       ).toEqual({

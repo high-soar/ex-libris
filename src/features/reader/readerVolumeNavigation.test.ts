@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ReadingProgressRecord, VolumeRecord } from "../../storage/types";
 import {
+  clampReaderPageIndex,
   resolveAdjacentVolumeTargetPage,
   resolveAdjacentVolumes,
 } from "./readerVolumeNavigation";
@@ -47,6 +48,19 @@ function createProgress(
 }
 
 describe("readerVolumeNavigation", () => {
+  describe("clampReaderPageIndex", () => {
+    it("pageCountが0以下またはpageIndexが非有限値の場合は0を返し、正常時は整数化して範囲クランプすること", () => {
+      expect(clampReaderPageIndex(5, 0)).toBe(0);
+      expect(clampReaderPageIndex(5, -3)).toBe(0);
+      expect(clampReaderPageIndex(Number.NaN, 10)).toBe(0);
+      expect(clampReaderPageIndex(Number.POSITIVE_INFINITY, 10)).toBe(0);
+      expect(clampReaderPageIndex(Number.NEGATIVE_INFINITY, 10)).toBe(0);
+      expect(clampReaderPageIndex(-2, 10)).toBe(0);
+      expect(clampReaderPageIndex(25, 10)).toBe(9);
+      expect(clampReaderPageIndex(4.8, 10)).toBe(4);
+    });
+  });
+
   describe("resolveAdjacentVolumes", () => {
     it("非ゴミ箱かつ可視ルートに属する巻のみをcompareVolumesForDisplay順で並べて前後巻を返すこと", () => {
       const visibleRootIds = new Set(["root-visible"]);
