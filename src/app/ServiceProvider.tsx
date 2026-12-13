@@ -65,6 +65,7 @@ import {
   useMetadataEnrichmentStateStore,
 } from "../shared/sync/metadataEnrichmentStateStore";
 import { db, resetTestDb } from "../storage/db";
+import type { BookmarksRepository } from "../storage/repositories/bookmarksRepository";
 import {
   DexieCollectionsRepository,
   type CollectionsRepository,
@@ -122,6 +123,7 @@ export interface ServiceProviderProps {
   readonly driveFolderClient?: DriveFolderClient;
   readonly seriesRepo?: SeriesRepository;
   readonly volumesRepo?: VolumesRepository;
+  readonly bookmarksRepo?: BookmarksRepository;
   readonly collectionsRepo?: CollectionsRepository;
   readonly driveSyncMetaRepo?: DriveSyncMetaRepository;
   readonly driveSyncClient?: DriveSyncClient;
@@ -646,6 +648,7 @@ export function ServiceProvider({
   driveFolderClient,
   seriesRepo,
   volumesRepo,
+  bookmarksRepo,
   collectionsRepo,
   driveSyncMetaRepo,
   driveSyncClient,
@@ -722,6 +725,7 @@ export function ServiceProvider({
     volumesRepo,
     createDefaultVolumesRepo,
   );
+  void bookmarksRepo;
   const resolvedCollectionsRepo = useStableService(
     collectionsRepo,
     createDefaultCollectionsRepo,
@@ -1017,6 +1021,7 @@ export function ServiceProvider({
       driveFolderClient: resolvedDriveFolderClient,
       seriesRepo: resolvedSeriesRepo,
       volumesRepo: resolvedVolumesRepo,
+      bookmarksRepo: {} as BookmarksRepository,
       collectionsRepo: resolvedCollectionsRepo,
       driveSyncMetaRepo: resolvedDriveSyncMetaRepo,
       driveSyncClient: resolvedDriveSyncClient,

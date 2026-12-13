@@ -35,6 +35,7 @@ import type {
   CoordinatorWorkerApi,
 } from "../engine/types";
 import { useBookshelfUiStateStore } from "../features/bookshelf/bookshelfUiStateStore";
+import { useReaderNavigationIntentStore } from "../features/reader/readerNavigationIntentStore";
 import { DefaultDriveSyncEngine } from "../providers/gdrive/driveSyncEngine";
 import { GoogleDriveFolderClient } from "../providers/gdrive/googleDriveFolderClient";
 import { GoogleDriveSyncClient } from "../providers/gdrive/googleDriveSyncClient";
@@ -69,6 +70,10 @@ import {
   useMetadataEnrichmentStateStore,
 } from "../shared/sync/metadataEnrichmentStateStore";
 import { db, resetTestDb } from "../storage/db";
+import {
+  DexieBookmarksRepository,
+  type BookmarksRepository,
+} from "../storage/repositories/bookmarksRepository";
 import {
   DexieCollectionsRepository,
   type CollectionsRepository,
@@ -216,6 +221,7 @@ describe("ServiceProvider", () => {
     );
     expect(captured[0]?.seriesRepo).toBeInstanceOf(DexieSeriesRepository);
     expect(captured[0]?.volumesRepo).toBeInstanceOf(DexieVolumesRepository);
+    expect(captured[0]?.bookmarksRepo).toBeInstanceOf(DexieBookmarksRepository);
     expect(captured[0]?.collectionsRepo).toBeInstanceOf(
       DexieCollectionsRepository,
     );
@@ -241,6 +247,7 @@ describe("ServiceProvider", () => {
       driveSyncEngine: captured[0]?.driveSyncEngine,
       seriesRepo: captured[0]?.seriesRepo,
       volumesRepo: captured[0]?.volumesRepo,
+      bookmarksRepo: captured[0]?.bookmarksRepo,
       collectionsRepo: captured[0]?.collectionsRepo,
       driveSyncMetaRepo: captured[0]?.driveSyncMetaRepo,
       mockDriveSyncClient: captured[0]?.driveSyncClient,
@@ -279,6 +286,7 @@ describe("ServiceProvider", () => {
     expect(captured[1]?.driveFolderClient).toBe(captured[0]?.driveFolderClient);
     expect(captured[1]?.seriesRepo).toBe(captured[0]?.seriesRepo);
     expect(captured[1]?.volumesRepo).toBe(captured[0]?.volumesRepo);
+    expect(captured[1]?.bookmarksRepo).toBe(captured[0]?.bookmarksRepo);
     expect(captured[1]?.collectionsRepo).toBe(captured[0]?.collectionsRepo);
     expect(captured[1]?.driveSyncMetaRepo).toBe(captured[0]?.driveSyncMetaRepo);
     expect(captured[1]?.driveSyncClient).toBe(captured[0]?.driveSyncClient);
@@ -414,6 +422,7 @@ describe("ServiceProvider", () => {
     expect("driveSyncEngine" in window.__exLibrisServices!).toBe(false);
     expect("seriesRepo" in window.__exLibrisServices!).toBe(false);
     expect("volumesRepo" in window.__exLibrisServices!).toBe(false);
+    expect("bookmarksRepo" in window.__exLibrisServices!).toBe(false);
     expect("collectionsRepo" in window.__exLibrisServices!).toBe(false);
     expect("driveSyncMetaRepo" in window.__exLibrisServices!).toBe(false);
     expect("coverExtractionScheduler" in window.__exLibrisServices!).toBe(
@@ -642,6 +651,16 @@ describe("ServiceProvider", () => {
       ...customVolumesRepo1,
       markTrashedByDriveFileIds: vi.fn(async () => 1),
     };
+    const customBookmarksRepo1: BookmarksRepository = {
+      listByVolumeId: vi.fn(async () => []),
+      listActive: vi.fn(async () => []),
+      upsertBookmark: vi.fn(),
+      softDeleteBookmark: vi.fn(async () => false),
+    };
+    const customBookmarksRepo2: BookmarksRepository = {
+      ...customBookmarksRepo1,
+      softDeleteBookmark: vi.fn(async () => true),
+    };
     const customCollectionsRepo1: CollectionsRepository = {
       listActiveCollections: vi.fn(async () => []),
       createManualCollection: vi.fn(),
@@ -768,6 +787,7 @@ describe("ServiceProvider", () => {
         driveFolderClient={customFolderClient1}
         seriesRepo={customSeriesRepo1}
         volumesRepo={customVolumesRepo1}
+        bookmarksRepo={customBookmarksRepo1}
         collectionsRepo={customCollectionsRepo1}
         driveSyncMetaRepo={customSyncMetaRepo1}
         driveSyncClient={customSyncClient1}
@@ -790,6 +810,7 @@ describe("ServiceProvider", () => {
     expect(captured[0]?.driveFolderClient).toBe(customFolderClient1);
     expect(captured[0]?.seriesRepo).toBe(customSeriesRepo1);
     expect(captured[0]?.volumesRepo).toBe(customVolumesRepo1);
+    expect(captured[0]?.bookmarksRepo).toBe(customBookmarksRepo1);
     expect(captured[0]?.collectionsRepo).toBe(customCollectionsRepo1);
     expect(captured[0]?.driveSyncMetaRepo).toBe(customSyncMetaRepo1);
     expect(captured[0]?.driveSyncClient).toBe(customSyncClient1);
@@ -806,6 +827,7 @@ describe("ServiceProvider", () => {
       driveSyncEngine: customSyncEngine1,
       seriesRepo: customSeriesRepo1,
       volumesRepo: customVolumesRepo1,
+      bookmarksRepo: customBookmarksRepo1,
       collectionsRepo: customCollectionsRepo1,
       driveSyncMetaRepo: customSyncMetaRepo1,
       coverExtractionScheduler: customCoverScheduler1,
@@ -834,6 +856,7 @@ describe("ServiceProvider", () => {
         driveFolderClient={customFolderClient2}
         seriesRepo={customSeriesRepo2}
         volumesRepo={customVolumesRepo2}
+        bookmarksRepo={customBookmarksRepo2}
         collectionsRepo={customCollectionsRepo2}
         driveSyncMetaRepo={customSyncMetaRepo2}
         driveSyncClient={customSyncClient2}
@@ -855,6 +878,7 @@ describe("ServiceProvider", () => {
     expect(captured[1]?.driveFolderClient).toBe(customFolderClient2);
     expect(captured[1]?.seriesRepo).toBe(customSeriesRepo2);
     expect(captured[1]?.volumesRepo).toBe(customVolumesRepo2);
+    expect(captured[1]?.bookmarksRepo).toBe(customBookmarksRepo2);
     expect(captured[1]?.collectionsRepo).toBe(customCollectionsRepo2);
     expect(captured[1]?.driveSyncMetaRepo).toBe(customSyncMetaRepo2);
     expect(captured[1]?.driveSyncClient).toBe(customSyncClient2);
@@ -873,6 +897,7 @@ describe("ServiceProvider", () => {
       driveSyncEngine: customSyncEngine2,
       seriesRepo: customSeriesRepo2,
       volumesRepo: customVolumesRepo2,
+      bookmarksRepo: customBookmarksRepo2,
       collectionsRepo: customCollectionsRepo2,
       driveSyncMetaRepo: customSyncMetaRepo2,
       mockDriveSyncClient: customSyncClient2,
@@ -942,6 +967,10 @@ describe("ServiceProvider", () => {
     });
     useSecretModeStore.getState().setSecretVisible(true);
     expect(useSecretModeStore.getState().isSecretVisible).toBe(true);
+    useReaderNavigationIntentStore
+      .getState()
+      .setBookmarkJumpIntent("vol-reset", 9);
+    expect(useReaderNavigationIntentStore.getState().intent).not.toBeNull();
     await window.__exLibrisServices!.mockVolumeKeyBridge!.setCaptureEnabled(
       true,
     );
@@ -1018,6 +1047,7 @@ describe("ServiceProvider", () => {
       completedSyncCount: 0,
     });
     expect(useSecretModeStore.getState().isSecretVisible).toBe(false);
+    expect(useReaderNavigationIntentStore.getState().intent).toBeNull();
   });
 
   it("shouldExposeResetTestDbがネイティブ実機および通常本番ブラウザではfalse、非ネイティブかつDEV/test/WebDriverではtrueを返すこと (R1-12)", () => {
