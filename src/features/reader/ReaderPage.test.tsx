@@ -12117,6 +12117,11 @@ describe("ReaderPage", () => {
       expect(screen.getByTestId("reader-interaction-surface")).toHaveAttribute(
         "inert",
       );
+      act(() => {
+        getLatestBookmarkSheetProps().onSaveBookmark("local no-op");
+        getLatestBookmarkSheetProps().onDeleteBookmark("bm-story-1");
+      });
+      expect(getLatestBookmarkSheetProps().isSavingBookmark).toBe(false);
       unmountSheet();
 
       const { unmount: unmountHud } = render(<HudWithUndoAndVolumes />);
@@ -12267,6 +12272,11 @@ describe("ReaderPage", () => {
       expect(serializedLogs).toContain("volumeId=vol-2");
       expect(serializedLogs).not.toContain(secretTitle);
       expect(serializedLogs).not.toContain(secretFileName);
+      act(() => {
+        getLatestHudProps().onNavigateNextVolume?.();
+        getLatestHudProps().onNavigatePrevVolume?.();
+      });
+      expect(secretFallbackScene.navigate).not.toHaveBeenCalled();
       secretFallbackScene.unmount();
     });
 
@@ -12590,10 +12600,12 @@ describe("ReaderPage", () => {
       scene4.unmount();
 
       // /read/local では隣接巻バー・HUD巻行を出さないこと
+      window.history.replaceState(null, "", "/read/local");
       useLocalReaderSessionStore
         .getState()
         .openLocalFile(new File(["local"], "local.cbz"));
-      const localScene = renderWithSession();
+      const localSession = createMockCoordinatorSession();
+      const localScene = renderWithSession({}, () => localSession.handle);
       await waitFor(() => {
         expect(getLatestCanvasProps().slots.length).toBeGreaterThan(0);
       });
@@ -12683,12 +12695,20 @@ describe("ReaderPage", () => {
         getLatestBookmarkSheetProps().onClose();
         getLatestHudProps().onClose();
         getLatestHudProps().onNavigateNextVolume?.();
+        getLatestHudProps().onOpenShaderSheet?.();
+        getLatestBookmarkSheetProps().onSaveBookmark("多重保存抑止");
+        getLatestBookmarkSheetProps().onDeleteBookmark("bm-old");
+        getLatestBookmarkSheetProps().onJumpToBookmark(3);
       });
       expect(getLatestBookmarkSheetProps().isOpen).toBe(true);
+      expect(getLatestShaderSheetProps().isOpen).toBe(false);
+      expect(getLatestHudProps().currentPageIndex).toBe(0);
+      expect(upsertBookmark).toHaveBeenCalledTimes(1);
+      expect(softDeleteBookmark).not.toHaveBeenCalled();
       expect(scene.exitReader).not.toHaveBeenCalled();
       expect(scene.navigate).not.toHaveBeenCalled();
 
-      // 保存完了で状態更新・優先度1解除
+      // 保存完了で状態更新・優先度1解除（同一ページ更新も検証）
       await act(async () => {
         saveDeferred.resolve({
           id: "bm-new",
@@ -12708,6 +12728,25 @@ describe("ReaderPage", () => {
       expect(getLatestHudProps().isCurrentPageBookmarked).toBe(true);
       expect(scene.setBackBlocked).toHaveBeenLastCalledWith(false);
 
+      await act(async () => {
+        upsertBookmark.mockResolvedValueOnce({
+          id: "bm-new",
+          volumeId: "vol-2",
+          pageIndex: 0,
+          note: "更新メモ",
+          createdAt: 200,
+          updatedAt: 300,
+          deletedAt: null,
+        });
+        getLatestBookmarkSheetProps().onSaveBookmark("更新メモ");
+        await flushMicrotasks();
+      });
+      expect(
+        getLatestBookmarkSheetProps().bookmarks.filter(
+          (item) => item.pageIndex === 0,
+        ),
+      ).toHaveLength(1);
+
       // 削除実行（非同期ロック → 削除完了）
       act(() => {
         getLatestBookmarkSheetProps().onDeleteBookmark("bm-new");
@@ -12725,22 +12764,32 @@ describe("ReaderPage", () => {
       );
       expect(getLatestHudProps().isCurrentPageBookmarked).toBe(false);
 
-      // 保存エラー時の診断ログにしおりメモ文字列や秘密タイトルを出さない
+      // 保存エラー・削除エラー時の診断ログにしおりメモ文字列や秘密タイトルを出さない
       diagnosticLogger.clear();
       useSecretModeStore.setState({ isSecretVisible: true });
-      upsertBookmark.mockImplementationOnce(() =>
-        Promise.reject(new Error("idb write failed")),
-      );
-      act(() => {
-        getLatestBookmarkSheetProps().onSaveBookmark("絶対に漏らさないメモ");
-      });
-      await waitFor(() => {
-        expect(getLatestBookmarkSheetProps().errorMessage).toBe(
-          "しおりの保存に失敗しました",
+      await act(async () => {
+        upsertBookmark.mockImplementationOnce(() =>
+          Promise.reject(new Error("idb write failed")),
         );
+        getLatestBookmarkSheetProps().onSaveBookmark("絶対に漏らさないメモ");
+        await flushMicrotasks();
       });
+      expect(getLatestBookmarkSheetProps().errorMessage).toBe(
+        "しおりの保存に失敗しました",
+      );
       const logs = JSON.stringify(diagnosticLogger.getEntries());
       expect(logs).not.toContain("絶対に漏らさないメモ");
+
+      await act(async () => {
+        softDeleteBookmark.mockImplementationOnce(() =>
+          Promise.reject(new Error("idb delete failed")),
+        );
+        getLatestBookmarkSheetProps().onDeleteBookmark("bm-old");
+        await flushMicrotasks();
+      });
+      expect(getLatestBookmarkSheetProps().errorMessage).toBe(
+        "しおりの削除に失敗しました",
+      );
 
       // しおりシート開から設定シートを開くとしおりシートが閉じる（相互排他逆方向）
       act(() => {
@@ -12748,7 +12797,111 @@ describe("ReaderPage", () => {
       });
       expect(getLatestBookmarkSheetProps().isOpen).toBe(false);
       expect(getLatestShaderSheetProps().isOpen).toBe(true);
+
+      // アンマウント後の遅延保存/削除 resolve・reject は無視される
+      const staleSaveResolve = createDeferred<BookmarkRecord>();
+      upsertBookmark.mockImplementationOnce(() => staleSaveResolve.promise);
+      act(() => {
+        getLatestHudProps().onOpenBookmarkSheet?.();
+      });
+      act(() => {
+        getLatestBookmarkSheetProps().onSaveBookmark("stale");
+      });
       scene.unmount();
+      await act(async () => {
+        staleSaveResolve.resolve({
+          id: "bm-stale",
+          volumeId: "vol-2",
+          pageIndex: 0,
+          note: "stale",
+          createdAt: 400,
+          updatedAt: 400,
+          deletedAt: null,
+        });
+        await flushMicrotasks();
+      });
+
+      const staleSaveReject = createDeferred<BookmarkRecord>();
+      const staleDeleteResolve = createDeferred<boolean>();
+      const staleDeleteReject = createDeferred<boolean>();
+      const pendingSaveSettings = createDeferred<ReaderDefaultSettingsBundle>();
+
+      const staleSaveScene = mountDriveScene({
+        bookmarksRepo: createMockBookmarksRepo({
+          upsertBookmark: vi.fn(() => staleSaveReject.promise),
+          softDeleteBookmark: vi
+            .fn()
+            .mockImplementationOnce(() => staleDeleteResolve.promise)
+            .mockImplementationOnce(() => staleDeleteReject.promise),
+        }),
+        readerSettingsRepo: createMockReaderSettingsRepo({
+          saveDefaultSettingsBundle: vi.fn(() => pendingSaveSettings.promise),
+        }),
+      });
+      await waitFor(() => {
+        expect(getLatestCanvasProps().slots.length).toBeGreaterThan(0);
+      });
+      // isSavingSettings 中はしおりシート開放を抑止する
+      act(() => {
+        getLatestHudProps().onOpenShaderSheet?.();
+      });
+      act(() => {
+        getLatestShaderSheetProps().onSaveDefault?.();
+      });
+      act(() => {
+        getLatestHudProps().onOpenBookmarkSheet?.();
+      });
+      expect(getLatestBookmarkSheetProps().isOpen).toBe(false);
+      await act(async () => {
+        pendingSaveSettings.resolve(createSettingsBundle());
+        await flushMicrotasks();
+      });
+      act(() => {
+        getLatestShaderSheetProps().onClose();
+        getLatestHudProps().onOpenBookmarkSheet?.();
+      });
+      act(() => {
+        getLatestBookmarkSheetProps().onSaveBookmark("stale-rej");
+      });
+      staleSaveScene.unmount();
+      await act(async () => {
+        staleSaveReject.reject(new Error("late save error"));
+        await flushMicrotasks();
+      });
+
+      const staleDelScene1 = mountDriveScene({
+        bookmarksRepo: createMockBookmarksRepo({
+          softDeleteBookmark: vi.fn(() => staleDeleteResolve.promise),
+        }),
+      });
+      await waitFor(() => {
+        expect(getLatestCanvasProps().slots.length).toBeGreaterThan(0);
+      });
+      act(() => {
+        getLatestBookmarkSheetProps().onDeleteBookmark("bm-del-1");
+      });
+      staleDelScene1.unmount();
+      await act(async () => {
+        staleDeleteResolve.resolve(true);
+        await flushMicrotasks();
+      });
+
+      const staleDelScene2 = mountDriveScene({
+        bookmarksRepo: createMockBookmarksRepo({
+          softDeleteBookmark: vi.fn(() => staleDeleteReject.promise),
+        }),
+      });
+      await waitFor(() => {
+        expect(getLatestCanvasProps().slots.length).toBeGreaterThan(0);
+      });
+      act(() => {
+        getLatestBookmarkSheetProps().onDeleteBookmark("bm-del-2");
+      });
+      staleDelScene2.unmount();
+      await act(async () => {
+        staleDeleteReject.reject(new Error("late delete error"));
+        await flushMicrotasks();
+      });
     });
 
     it("Undo Jumpの3経路記録・維持・上書き・同ページ異ずらし/半裁0ms復元・致命エラー/キャッシュ修復クリアを検証する", async () => {
@@ -12917,20 +13070,21 @@ describe("ReaderPage", () => {
       expect(getLatestHudProps().currentPageIndex).toBe(2);
       expect(getLatestHudProps().spreadPageOffset).toBe(0);
 
-      // P.3 (offset=0) から P.5 へシーク (undo target = { pageIndex: 2, spreadPageOffset: 0 })
+      // P.3 (page=2, offset=0) から P.6 へシーク (undo target = { pageIndex: 2, spreadPageOffset: 0 })
       act(() => {
-        getLatestHudProps().onCommitSeek?.(4);
+        getLatestHudProps().onCommitSeek?.(5);
       });
       expect(getLatestHudProps().undoJumpPageIndex).toBe(2);
 
-      // 現在ページを P.3 に戻しつつ offset=1 へ変えた後、Undo で offset=0 へ同期復元されること
+      // P.6 で offset=1 へ切り替えたあと前へ戻し、pageIndex=2 同一のまま offset のみ異なる状態で Undo 実行
+      act(() => {
+        getLatestHudProps().onToggleSpreadPageOffset?.();
+      });
+      expect(getLatestHudProps().spreadPageOffset).toBe(1);
       act(() => {
         getLatestHudProps().onPrevPage();
       });
       await advanceSlideAnimation();
-      act(() => {
-        getLatestHudProps().onToggleSpreadPageOffset?.();
-      });
       expect(getLatestHudProps().currentPageIndex).toBe(2);
       expect(getLatestHudProps().spreadPageOffset).toBe(1);
 
@@ -12940,8 +13094,62 @@ describe("ReaderPage", () => {
       expect(getLatestHudProps().currentPageIndex).toBe(2);
       expect(getLatestHudProps().spreadPageOffset).toBe(0);
       expect(getLatestHudProps().undoJumpPageIndex).toBeNull();
+
+      // undoJumpTarget が null のときの呼び出しは無操作
+      act(() => {
+        getLatestHudProps().onUndoJump?.();
+      });
+      expect(getLatestHudProps().currentPageIndex).toBe(2);
       vi.useRealTimers();
       spreadScene.unmount();
+
+      // 1ページ本での Undo Jump は spreadPageOffset=0 へ正規化され、一時見開き中の同頁 Undo は一時見開きを解除する
+      const { unmount: unmountSinglePage } = render(
+        <HudWithUndoAndVolumes
+          initialSnapshot={{
+            totalPages: 1,
+            currentPageIndex: 0,
+            undoJumpTarget: {
+              pageIndex: 0,
+              spreadPageOffset: 1,
+              splitHalfStep: 0,
+            },
+            framesByPage: { 0: createReadyFrame(0, 1) },
+          }}
+        />,
+      );
+      act(() => {
+        getLatestHudProps().onUndoJump?.();
+      });
+      expect(getLatestHudProps().spreadPageOffset).toBe(0);
+      expect(getLatestHudProps().undoJumpPageIndex).toBeNull();
+      unmountSinglePage();
+
+      const { unmount: unmountTempSpread } = render(
+        <HudWithUndoAndVolumes
+          initialSnapshot={{
+            totalPages: 6,
+            currentPageIndex: 1,
+            spreadMode: "single",
+            isTempSpreadActive: true,
+            undoJumpTarget: {
+              pageIndex: 1,
+              spreadPageOffset: 0,
+              splitHalfStep: 0,
+            },
+            framesByPage: {
+              1: createReadyFrame(1, 1),
+              2: createReadyFrame(2, 1),
+            },
+          }}
+        />,
+      );
+      act(() => {
+        getLatestHudProps().onUndoJump?.();
+      });
+      expect(getLatestHudProps().isTempSpreadActive).toBe(false);
+      expect(getLatestHudProps().undoJumpPageIndex).toBeNull();
+      unmountTempSpread();
     });
   });
 });
