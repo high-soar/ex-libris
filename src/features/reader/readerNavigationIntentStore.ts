@@ -2,6 +2,7 @@ import { create } from "zustand";
 import type { ReadingProgressRecord } from "../../storage/types";
 import type { SpreadPageOffset } from "../../webgl/types";
 import {
+  type AdjacentVolumeTargetPage,
   clampReaderPageIndex,
   resolveAdjacentVolumeTargetPage,
   resolveSavedReaderPage,
@@ -77,17 +78,23 @@ export function resetReaderNavigationIntent(): void {
   useReaderNavigationIntentStore.setState({ intent: null });
 }
 
+function toPlainAnchor(
+  resolved: AdjacentVolumeTargetPage,
+): InitialReaderAnchor {
+  return {
+    initialPageIndex: resolved.pageIndex,
+    initialSpreadPageOffset: resolved.spreadPageOffset,
+    initialUndoJumpTarget: null,
+  };
+}
+
 export function resolveInitialReaderAnchor(
   pageCount: number,
   saved: ReadingProgressRecord | null,
   intent: ReaderNavigationIntent | null,
 ): InitialReaderAnchor {
   if (pageCount <= 0) {
-    return {
-      initialPageIndex: 0,
-      initialSpreadPageOffset: 0,
-      initialUndoJumpTarget: null,
-    };
+    return toPlainAnchor({ pageIndex: 0, spreadPageOffset: 0 });
   }
 
   if (intent?.kind === "bookmark-jump") {
@@ -109,30 +116,14 @@ export function resolveInitialReaderAnchor(
 
   if (intent !== null) {
     const direction = intent.kind === "tr06-next" ? "next" : "prev";
-    const resolved = resolveAdjacentVolumeTargetPage(
-      direction,
-      pageCount,
-      saved,
+    return toPlainAnchor(
+      resolveAdjacentVolumeTargetPage(direction, pageCount, saved),
     );
-    return {
-      initialPageIndex: resolved.pageIndex,
-      initialSpreadPageOffset: resolved.spreadPageOffset,
-      initialUndoJumpTarget: null,
-    };
   }
 
   if (saved === null) {
-    return {
-      initialPageIndex: 0,
-      initialSpreadPageOffset: 0,
-      initialUndoJumpTarget: null,
-    };
+    return toPlainAnchor({ pageIndex: 0, spreadPageOffset: 0 });
   }
 
-  const resolved = resolveSavedReaderPage(pageCount, saved);
-  return {
-    initialPageIndex: resolved.pageIndex,
-    initialSpreadPageOffset: resolved.spreadPageOffset,
-    initialUndoJumpTarget: null,
-  };
+  return toPlainAnchor(resolveSavedReaderPage(pageCount, saved));
 }
