@@ -13151,5 +13151,162 @@ describe("ReaderPage", () => {
       expect(getLatestHudProps().undoJumpPageIndex).toBeNull();
       unmountTempSpread();
     });
+
+    it("優先度 1 保存中（isSavingBookmark / isSavingSettings）に親 RouterProvider より先に子 ReaderPage の popstate が発火してもクリーンアップが暴発しないこと (PR #296 P1)", async () => {
+      const saveBookmarkDeferred = createDeferred<BookmarkRecord>();
+      const saveDefaultBundleDeferred =
+        createDeferred<ReaderDefaultSettingsBundle>();
+      const session = createMockCoordinatorSession();
+      const readingProgressRepo = createMockReadingProgressRepo();
+      const bookmarksRepo = createMockBookmarksRepo({
+        upsertBookmark: vi.fn().mockReturnValue(saveBookmarkDeferred.promise),
+      });
+      const readerSettingsRepo = createMockReaderSettingsRepo({
+        saveDefaultSettingsBundle: vi
+          .fn()
+          .mockReturnValue(saveDefaultBundleDeferred.promise),
+      });
+      const services = {
+        createCoordinatorSession: vi.fn(() => session.handle),
+        zipIndexCacheRepo: createMockZipIndexCacheRepo(),
+        readingProgressRepo,
+        readerSettingsRepo,
+        bookmarksRepo,
+        volumesRepo: {
+          getById: vi.fn().mockResolvedValue(makeVolume("vol-2", 2, "第02巻")),
+          listBySeriesId: vi
+            .fn()
+            .mockResolvedValue([makeVolume("vol-2", 2, "第02巻")]),
+        },
+        seriesRepo: {
+          getById: vi.fn().mockResolvedValue(defaultSeries),
+          updateLastReadAt: vi.fn().mockResolvedValue(defaultSeries),
+        },
+        driveSyncRootsRepo: {
+          listActive: vi.fn().mockResolvedValue([activeRoot]),
+        },
+        googleAuthBridge: {
+          getCachedSession: vi.fn().mockReturnValue(authSession),
+          getSession: vi.fn().mockResolvedValue(authSession),
+        },
+        appBridge: new MockAppBridge(),
+        volumeKeyBridge: new MockVolumeKeyBridge(),
+      } as unknown as ServiceContextValue;
+
+      function RealRouterHost() {
+        const { route } = useRouter();
+        return route.name === "reader-volume" ? (
+          <ReaderPage />
+        ) : (
+          <div data-testid="left-reader-route">{route.path}</div>
+        );
+      }
+
+      window.history.replaceState(null, "", "/");
+      window.history.pushState(
+        { exLibrisCanGoBackFrom: "/" },
+        "",
+        "/read/volume/vol-2",
+      );
+
+      const { unmount } = render(
+        <ServiceContext.Provider value={services}>
+          <RouterProvider>
+            <RealRouterHost />
+          </RouterProvider>
+        </ServiceContext.Provider>,
+      );
+
+      await waitFor(() => {
+        expect(getLatestCanvasProps().slots.length).toBeGreaterThan(0);
+      });
+
+      // 1. isSavingBookmark === true 中は親より先に popstate を受けても解放・シート閉鎖しない
+      act(() => {
+        getLatestHudProps().onOpenBookmarkSheet?.();
+      });
+      expect(getLatestBookmarkSheetProps().isOpen).toBe(true);
+      act(() => {
+        getLatestBookmarkSheetProps().onSaveBookmark("保存中popstate検証");
+      });
+      expect(getLatestBookmarkSheetProps().isSavingBookmark).toBe(true);
+
+      const blockedBookmarkPopstate = new Promise<void>((resolve) => {
+        window.addEventListener("popstate", () => resolve(), { once: true });
+      });
+      await act(async () => {
+        window.history.back();
+        await blockedBookmarkPopstate;
+        await flushMicrotasks();
+      });
+      expect(window.location.pathname).toBe("/read/volume/vol-2");
+      expect(getLatestBookmarkSheetProps().isOpen).toBe(true);
+      expect(getLatestBookmarkSheetProps().isSavingBookmark).toBe(true);
+      expect(session.api.closeArchive).not.toHaveBeenCalled();
+      expect(session.handle.dispose).not.toHaveBeenCalled();
+      expect(readingProgressRepo.put).not.toHaveBeenCalled();
+
+      await act(async () => {
+        saveBookmarkDeferred.resolve({
+          id: "bm-popstate",
+          volumeId: "vol-2",
+          pageIndex: 0,
+          note: "保存中popstate検証",
+          createdAt: 100,
+          updatedAt: 100,
+          deletedAt: null,
+        });
+        await flushMicrotasks();
+      });
+      expect(getLatestBookmarkSheetProps().isSavingBookmark).toBe(false);
+
+      // 2. isSavingSettings === true 中も同様に popstate で解放・シート閉鎖せず、保存完了後は正常退場する
+      act(() => {
+        getLatestHudProps().onOpenShaderSheet?.();
+      });
+      expect(getLatestBookmarkSheetProps().isOpen).toBe(false);
+      expect(getLatestShaderSheetProps().isOpen).toBe(true);
+      act(() => {
+        void getLatestShaderSheetProps().onSaveDefault();
+      });
+      expect(getLatestShaderSheetProps().isSavingSettings).toBe(true);
+
+      const blockedSettingsPopstate = new Promise<void>((resolve) => {
+        window.addEventListener("popstate", () => resolve(), { once: true });
+      });
+      await act(async () => {
+        window.history.back();
+        await blockedSettingsPopstate;
+        await flushMicrotasks();
+      });
+      expect(window.location.pathname).toBe("/read/volume/vol-2");
+      expect(getLatestShaderSheetProps().isOpen).toBe(true);
+      expect(getLatestShaderSheetProps().isSavingSettings).toBe(true);
+      expect(session.api.closeArchive).not.toHaveBeenCalled();
+      expect(session.handle.dispose).not.toHaveBeenCalled();
+      expect(readingProgressRepo.put).not.toHaveBeenCalled();
+
+      await act(async () => {
+        saveDefaultBundleDeferred.resolve(createSettingsBundle());
+        await flushMicrotasks();
+      });
+      expect(getLatestShaderSheetProps().isSavingSettings).toBe(false);
+
+      // 保存完了後は通常の popstate で "/" へ退場しリソースを解放する
+      const exitPopstate = new Promise<void>((resolve) => {
+        window.addEventListener("popstate", () => resolve(), { once: true });
+      });
+      await act(async () => {
+        window.history.back();
+        await exitPopstate;
+        await flushMicrotasks();
+      });
+      expect(window.location.pathname).toBe("/");
+      expect(screen.getByTestId("left-reader-route")).toHaveTextContent("/");
+      expect(readingProgressRepo.put).toHaveBeenCalledTimes(1);
+      expect(session.api.closeArchive).toHaveBeenCalledTimes(1);
+      expect(session.handle.dispose).toHaveBeenCalledTimes(1);
+      unmount();
+    });
   });
 });

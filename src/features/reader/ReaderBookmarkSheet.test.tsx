@@ -184,6 +184,7 @@ describe("ReaderBookmarkSheet", () => {
 
     // 2. 101文字超過時はローカルエラー (role="alert") を表示し onSaveBookmark を呼ばない
     const noteInput = screen.getByTestId("reader-bookmark-note-input");
+    expect(noteInput).not.toHaveAttribute("aria-describedby");
     fireEvent.change(noteInput, { target: { value: "あ".repeat(101) } });
     expect(screen.getByTestId("reader-bookmark-note-count")).toHaveTextContent(
       "101 / 100",
@@ -192,8 +193,10 @@ describe("ReaderBookmarkSheet", () => {
     expect(onSaveBookmark).toHaveBeenCalledTimes(1);
     const localErr = screen.getByTestId("reader-bookmark-error");
     expect(localErr).toHaveAttribute("role", "alert");
+    expect(localErr.id.length).toBeGreaterThan(0);
     expect(localErr).toHaveTextContent("100文字以内");
     expect(noteInput).toHaveAttribute("aria-invalid", "true");
+    expect(noteInput).toHaveAttribute("aria-describedby", localErr.id);
 
     // 3. 入力変更でローカルエラーが消え、改行・タブ入り入力が正規化されて保存される
     fireEvent.change(noteInput, {
@@ -203,6 +206,7 @@ describe("ReaderBookmarkSheet", () => {
       screen.queryByTestId("reader-bookmark-error"),
     ).not.toBeInTheDocument();
     expect(noteInput).toHaveAttribute("aria-invalid", "false");
+    expect(noteInput).not.toHaveAttribute("aria-describedby");
     await user.click(screen.getByTestId("reader-bookmark-save-button"));
     expect(onSaveBookmark).toHaveBeenCalledTimes(2);
     expect(onSaveBookmark).toHaveBeenLastCalledWith(
