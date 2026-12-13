@@ -25,6 +25,8 @@ function expectGridCells(
     prev: "前へ",
     "toggle-hud": "HUD開閉",
     "toggle-temp-spread": "一時見開き",
+    "next-volume": "次の巻",
+    "prev-volume": "前の巻",
     none: "無操作",
   };
   for (let i = 0; i < 9; i += 1) {
@@ -160,11 +162,19 @@ describe("ReaderTapZoneDiagram", () => {
         "next",
         "toggle-hud",
         "prev",
-        "next",
+        "next-volume",
         "toggle-temp-spread",
-        "none",
+        "prev-volume",
       ],
       "BUTTON",
+    );
+    expect(screen.getByTestId("tap-zone-cell-6")).toHaveClass(
+      "bg-emerald-500/20",
+      "text-emerald-200",
+    );
+    expect(screen.getByTestId("tap-zone-cell-8")).toHaveClass(
+      "bg-sky-500/20",
+      "text-sky-200",
     );
 
     await user.click(screen.getByTestId("tap-zone-cell-0"));

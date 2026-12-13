@@ -14,6 +14,7 @@ import type {
   MetadataEnrichmentScheduler,
   MetadataProviderClient,
 } from "../providers/metadata/types";
+import type { BookmarksRepository } from "../storage/repositories/bookmarksRepository";
 import type { CollectionsRepository } from "../storage/repositories/collectionsRepository";
 import type { DriveSyncMetaRepository } from "../storage/repositories/driveSyncMetaRepository";
 import type { DriveSyncRootsRepository } from "../storage/repositories/driveSyncRootsRepository";
@@ -37,6 +38,7 @@ export interface ServiceContextValue {
   readonly driveFolderClient: DriveFolderClient;
   readonly seriesRepo: SeriesRepository;
   readonly volumesRepo: VolumesRepository;
+  readonly bookmarksRepo: BookmarksRepository;
   readonly collectionsRepo: CollectionsRepository;
   readonly driveSyncMetaRepo: DriveSyncMetaRepository;
   readonly driveSyncClient: DriveSyncClient;

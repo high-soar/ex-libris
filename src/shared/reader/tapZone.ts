@@ -14,6 +14,8 @@ export const TAP_ZONE_CELL_ACTION_ORDER = [
   "prev",
   "toggle-hud",
   "toggle-temp-spread",
+  "next-volume",
+  "prev-volume",
   "none",
 ] as const;
 
@@ -100,6 +102,8 @@ const TAP_ZONE_CELL_LABELS: Record<TapZoneCellAction, string> = {
   prev: "前へ",
   "toggle-hud": "HUD開閉",
   "toggle-temp-spread": "一時見開き",
+  "next-volume": "次の巻",
+  "prev-volume": "前の巻",
   none: "無操作",
 };
 

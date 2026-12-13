@@ -11284,10 +11284,10 @@ describe("ReaderPage", () => {
       "prev",
       "none",
       "toggle-hud",
-      "prev",
+      "next-volume",
       "next",
       "none",
-      "prev",
+      "prev-volume",
     ];
     const mockSession = createMockCoordinatorSession({
       openArchive: vi.fn(async () => ({
@@ -11319,8 +11319,20 @@ describe("ReaderPage", () => {
     mockSurfaceRect(surface, { left: 0, width: 375, top: 0, height: 667 });
     enableGestureFakeTimers();
 
-    // 1. custom の "none" セル (中段左・下段中央) は等倍時に明示的無操作
+    // 1. custom の "none" / "next-volume" / "prev-volume" セルは等倍時に HUD 開閉へ誤フォールバックしないこと
     fireEvent.click(surface, { clientX: 40, clientY: 333 });
+    await advanceTapDelay();
+    expect(getLatestHudProps().isOpen).toBe(false);
+    expect(getLatestHudProps().currentPageIndex).toBe(0);
+    expect(getLatestHudProps().isTempSpreadActive).toBe(false);
+
+    fireEvent.click(surface, { clientX: 330, clientY: 333 });
+    await advanceTapDelay();
+    expect(getLatestHudProps().isOpen).toBe(false);
+    expect(getLatestHudProps().currentPageIndex).toBe(0);
+    expect(getLatestHudProps().isTempSpreadActive).toBe(false);
+
+    fireEvent.click(surface, { clientX: 330, clientY: 560 });
     await advanceTapDelay();
     expect(getLatestHudProps().isOpen).toBe(false);
     expect(getLatestHudProps().currentPageIndex).toBe(0);

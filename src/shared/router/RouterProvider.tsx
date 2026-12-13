@@ -87,6 +87,32 @@ function buildNextHistoryState(
   };
 }
 
+function resolveNavigateHistoryInputs(
+  currentPath: string,
+  currentHistoryState: unknown,
+  options?: NavigateOptions,
+): {
+  readonly previousPath: string | null;
+  readonly options: NavigateOptions | undefined;
+} {
+  if (options?.preserveReaderOrigin) {
+    const preservedState = parseReaderOriginState(currentHistoryState);
+    return {
+      previousPath: preservedState.canGoBackFrom,
+      options: {
+        ...options,
+        readerOrigin:
+          options.readerOrigin ?? preservedState.readerOrigin ?? undefined,
+        seriesId: options.seriesId ?? preservedState.seriesId ?? undefined,
+      },
+    };
+  }
+  return {
+    previousPath: options?.replace ? null : currentPath,
+    options,
+  };
+}
+
 export function RouterProvider({ children, initialPath }: RouterProviderProps) {
   const [currentPath, setCurrentPath] = useState<string>(() =>
     resolveInitialPath(initialPath, readWindowPath()),
@@ -149,9 +175,14 @@ export function RouterProvider({ children, initialPath }: RouterProviderProps) {
         return;
       }
 
-      const nextState = buildNextHistoryState(
-        options?.replace ? null : currentPathRef.current,
+      const historyInputs = resolveNavigateHistoryInputs(
+        currentPathRef.current,
+        lastHistoryStateRef.current ?? window.history.state,
         options,
+      );
+      const nextState = buildNextHistoryState(
+        historyInputs.previousPath,
+        historyInputs.options,
       );
       lastHistoryStateRef.current = nextState;
       if (options?.replace) {

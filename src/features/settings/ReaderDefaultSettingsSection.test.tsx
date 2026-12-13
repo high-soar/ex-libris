@@ -446,7 +446,67 @@ describe("ReaderDefaultSettingsSection", () => {
         "next",
         "toggle-hud",
         "prev",
+        "next-volume",
+        "toggle-temp-spread",
+        "prev-volume",
+      ],
+      volumeKeyPagingMode: "inverted",
+    });
+
+    onChangeCustom.mockClear();
+    act(() => {
+      getLatestTapZoneProps().onTapCell?.(7);
+    });
+    expect(onChangeCustom).toHaveBeenCalledWith({
+      tapPreset: "custom",
+      customTapGrid: [
+        "none",
+        "toggle-hud",
+        "prev",
         "next",
+        "toggle-hud",
+        "prev",
+        "next-volume",
+        "next-volume",
+        "prev-volume",
+      ],
+      volumeKeyPagingMode: "inverted",
+    });
+
+    onChangeCustom.mockClear();
+    act(() => {
+      getLatestTapZoneProps().onTapCell?.(6);
+    });
+    expect(onChangeCustom).toHaveBeenCalledWith({
+      tapPreset: "custom",
+      customTapGrid: [
+        "none",
+        "toggle-hud",
+        "prev",
+        "next",
+        "toggle-hud",
+        "prev",
+        "prev-volume",
+        "toggle-temp-spread",
+        "prev-volume",
+      ],
+      volumeKeyPagingMode: "inverted",
+    });
+
+    onChangeCustom.mockClear();
+    act(() => {
+      getLatestTapZoneProps().onTapCell?.(8);
+    });
+    expect(onChangeCustom).toHaveBeenCalledWith({
+      tapPreset: "custom",
+      customTapGrid: [
+        "none",
+        "toggle-hud",
+        "prev",
+        "next",
+        "toggle-hud",
+        "prev",
+        "next-volume",
         "toggle-temp-spread",
         "none",
       ],

@@ -15,6 +15,7 @@ import { NoopMetadataEnrichmentScheduler } from "../providers/metadata/MetadataE
 import { MetadataRequestController } from "../providers/metadata/metadataRequestController";
 import type { MetadataProviderClient } from "../providers/metadata/types";
 import { DEFAULT_READER_INPUT_SETTINGS } from "../shared/reader/tapZone";
+import type { BookmarksRepository } from "../storage/repositories/bookmarksRepository";
 import type { CollectionsRepository } from "../storage/repositories/collectionsRepository";
 import type { DriveSyncMetaRepository } from "../storage/repositories/driveSyncMetaRepository";
 import type { DriveSyncRootsRepository } from "../storage/repositories/driveSyncRootsRepository";
@@ -88,6 +89,12 @@ describe("serviceContext", () => {
       resetErrorCoversToPending: vi.fn(async () => []),
       updateCoverSettings: vi.fn(async () => []),
       resetSeriesCoversToPending: vi.fn(async () => []),
+    };
+    const bookmarksRepo: BookmarksRepository = {
+      listByVolumeId: vi.fn(async () => []),
+      listActive: vi.fn(async () => []),
+      upsertBookmark: vi.fn(),
+      softDeleteBookmark: vi.fn(async () => false),
     };
     const collectionsRepo: CollectionsRepository = {
       listActiveCollections: vi.fn(async () => []),
@@ -226,6 +233,7 @@ describe("serviceContext", () => {
       driveFolderClient,
       seriesRepo,
       volumesRepo,
+      bookmarksRepo,
       collectionsRepo,
       driveSyncMetaRepo,
       driveSyncClient,

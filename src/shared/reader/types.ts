@@ -4,7 +4,13 @@ export type TapZonePreset =
   "standard" | "right-handed" | "left-handed" | "custom";
 
 export type TapZoneCellAction =
-  "next" | "prev" | "toggle-hud" | "toggle-temp-spread" | "none";
+  | "next"
+  | "prev"
+  | "toggle-hud"
+  | "toggle-temp-spread"
+  | "next-volume"
+  | "prev-volume"
+  | "none";
 
 export type TapZoneGrid = readonly [
   TapZoneCellAction,

@@ -29,6 +29,8 @@ describe("tapZone", () => {
       "prev",
       "toggle-hud",
       "toggle-temp-spread",
+      "next-volume",
+      "prev-volume",
       "none",
     ]);
     expect(DEFAULT_CUSTOM_TAP_GRID).toEqual([
@@ -319,14 +321,16 @@ describe("tapZone", () => {
     ).toBe(false);
   });
 
-  it("cycleTapZoneCellActionが5種循環・HUD残り1セル保護ガード・範囲外インデックスガードを行うこと (AC-ST-16)", () => {
-    // 循環: next -> prev -> toggle-hud -> toggle-temp-spread -> none -> next
-    // index 1 に toggle-hud が別にあるため index 0 を 5 回循環できる
+  it("cycleTapZoneCellActionが7種循環・HUD残り1セル保護ガード・範囲外インデックスガードを行うこと (AC-ST-16)", () => {
+    // 循環: next -> prev -> toggle-hud -> toggle-temp-spread -> next-volume -> prev-volume -> none -> next
+    // index 1 に toggle-hud が別にあるため index 0 を 7 回循環できる
     let grid: TapZoneGrid = [...DEFAULT_CUSTOM_TAP_GRID];
     const expectedSequence = [
       "prev",
       "toggle-hud",
       "toggle-temp-spread",
+      "next-volume",
+      "prev-volume",
       "none",
       "next",
     ] as const;
@@ -464,6 +468,74 @@ describe("tapZone", () => {
         },
       }),
     ).toBe("none");
+
+    expect(
+      normalizeTapZoneGrid([
+        "next-volume",
+        "toggle-hud",
+        "prev-volume",
+        "next",
+        "toggle-hud",
+        "prev",
+        "next",
+        "toggle-temp-spread",
+        "none",
+      ]),
+    ).toEqual([
+      "next-volume",
+      "toggle-hud",
+      "prev-volume",
+      "next",
+      "toggle-hud",
+      "prev",
+      "next",
+      "toggle-temp-spread",
+      "none",
+    ]);
+
+    expect(
+      resolveTapZoneActionFromNormalizedPoint(0.1, 0.1, {
+        readingDirection: "rtl",
+        effectiveSpreadMode: "spread",
+        input: {
+          tapPreset: "custom",
+          customTapGrid: [
+            "next-volume",
+            "toggle-hud",
+            "prev-volume",
+            "next",
+            "toggle-hud",
+            "prev",
+            "next",
+            "toggle-temp-spread",
+            "none",
+          ],
+          volumeKeyPagingMode: "off",
+        },
+      }),
+    ).toBe("next-volume");
+
+    expect(
+      resolveTapZoneActionFromNormalizedPoint(0.9, 0.1, {
+        readingDirection: "ltr",
+        effectiveSpreadMode: "spread",
+        input: {
+          tapPreset: "custom",
+          customTapGrid: [
+            "next-volume",
+            "toggle-hud",
+            "prev-volume",
+            "next",
+            "toggle-hud",
+            "prev",
+            "next",
+            "toggle-temp-spread",
+            "none",
+          ],
+          volumeKeyPagingMode: "off",
+        },
+      }),
+    ).toBe("prev-volume");
   });
 
   it("日本語ラベル整形関数群が期待通りの表示ラベルを返すこと", () => {
@@ -471,6 +543,8 @@ describe("tapZone", () => {
     expect(formatTapZoneCellLabel("prev")).toBe("前へ");
     expect(formatTapZoneCellLabel("toggle-hud")).toBe("HUD開閉");
     expect(formatTapZoneCellLabel("toggle-temp-spread")).toBe("一時見開き");
+    expect(formatTapZoneCellLabel("next-volume")).toBe("次の巻");
+    expect(formatTapZoneCellLabel("prev-volume")).toBe("前の巻");
     expect(formatTapZoneCellLabel("none")).toBe("無操作");
 
     expect(formatTapZonePresetLabel("standard")).toBe("標準");

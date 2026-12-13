@@ -3285,10 +3285,9 @@ export function ReaderPage({
         );
         return;
       }
-      if (action === "none") {
-        return;
+      if (action === "toggle-hud") {
+        setIsHudOpen((prev) => !prev);
       }
-      setIsHudOpen((prev) => !prev);
     },
     [
       canNavigatePages,
