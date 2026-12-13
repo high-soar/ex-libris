@@ -44,6 +44,7 @@ import type {
   ZipPageEntry,
 } from "../../engine/types";
 import { ZipArchiveError } from "../../engine/zip/errors";
+import { buildReaderVolumePath } from "../../shared/router/routeMatcher";
 import { RouterProvider } from "../../shared/router/RouterProvider";
 import {
   RouterContext,
@@ -51,10 +52,12 @@ import {
   useRouter,
 } from "../../shared/router/routerContext";
 import { resetTestDb } from "../../storage/db";
+import type { BookmarksRepository } from "../../storage/repositories/bookmarksRepository";
 import type { ReaderSettingsRepository } from "../../storage/repositories/readerSettingsRepository";
 import type { ReadingProgressRepository } from "../../storage/repositories/readingProgressRepository";
 import type { ZipIndexCacheRepository } from "../../storage/repositories/zipIndexCacheRepository";
 import type {
+  BookmarkRecord,
   DriveSyncRootRecord,
   ReadingProgressRecord,
   SeriesRecord,
@@ -90,13 +93,19 @@ import {
   resetBookshelfUiState,
   useBookshelfUiStateStore,
 } from "../bookshelf/bookshelfUiStateStore";
+import * as ReaderBookmarkSheetModule from "./ReaderBookmarkSheet";
 import * as ReaderErrorViewModule from "./ReaderErrorView";
 import * as ReaderHudOverlayModule from "./ReaderHudOverlay";
+import * as ReaderNextVolumeBarModule from "./ReaderNextVolumeBar";
 import { ReaderPage, type ReaderPageProps } from "./ReaderPage";
 import * as stories from "./ReaderPage.stories";
 import * as ReaderShaderSheetModule from "./ReaderShaderSheet";
 import * as ReaderZoomResetPillModule from "./ReaderZoomResetPill";
 import { useLocalReaderSessionStore } from "./localReaderSessionStore";
+import {
+  resetReaderNavigationIntent,
+  useReaderNavigationIntentStore,
+} from "./readerNavigationIntentStore";
 
 const {
   FullscreenCanvas,
@@ -117,6 +126,9 @@ const {
   Zoomed2xWithHudOpen,
   FilmstripSlidePreview,
   RightHandedSheetOpen,
+  NextVolumeBarVisible,
+  BookmarkSheetOpen,
+  HudWithUndoAndVolumes,
 } = composeStories(stories);
 
 function createFakeBitmap(width = 800, height = 1200): ImageBitmap {
@@ -241,6 +253,32 @@ function createMockReadingProgressRepo(
     listRecentLocal: vi.fn(async () => []),
     delete: vi.fn(async () => {}),
     clearLocal: vi.fn(async () => {}),
+    ...overrides,
+  };
+}
+
+function createMockBookmarksRepo(
+  overrides: Partial<BookmarksRepository> = {},
+): BookmarksRepository {
+  return {
+    listByVolumeId: vi.fn(async () => []),
+    listActive: vi.fn(async () => []),
+    upsertBookmark: vi.fn(
+      async (input: {
+        readonly volumeId: string;
+        readonly pageIndex: number;
+        readonly note: string;
+      }): Promise<BookmarkRecord> => ({
+        id: `bm-${input.volumeId}-${input.pageIndex}`,
+        volumeId: input.volumeId,
+        pageIndex: input.pageIndex,
+        note: input.note,
+        createdAt: 1000,
+        updatedAt: 1000,
+        deletedAt: null,
+      }),
+    ),
+    softDeleteBookmark: vi.fn(async () => true),
     ...overrides,
   };
 }
@@ -430,12 +468,19 @@ describe("ReaderPage", () => {
   let zoomResetPillSpy: MockInstance<
     typeof ReaderZoomResetPillModule.ReaderZoomResetPill
   >;
+  let nextVolumeBarSpy: MockInstance<
+    typeof ReaderNextVolumeBarModule.ReaderNextVolumeBar
+  >;
+  let bookmarkSheetSpy: MockInstance<
+    typeof ReaderBookmarkSheetModule.ReaderBookmarkSheet
+  >;
 
   beforeEach(async () => {
     await resetTestDb();
     diagnosticLogger.clear();
     resetSecretModeState();
     resetBookshelfUiState();
+    resetReaderNavigationIntent();
     useLocalReaderSessionStore.setState({ session: null });
     window.history.replaceState(null, "", "/read/local");
     setWindowSize(1024, 768);
@@ -455,11 +500,18 @@ describe("ReaderPage", () => {
     zoomResetPillSpy = vi
       .spyOn(ReaderZoomResetPillModule, "ReaderZoomResetPill")
       .mockImplementation(() => null);
+    nextVolumeBarSpy = vi
+      .spyOn(ReaderNextVolumeBarModule, "ReaderNextVolumeBar")
+      .mockImplementation(() => null);
+    bookmarkSheetSpy = vi
+      .spyOn(ReaderBookmarkSheetModule, "ReaderBookmarkSheet")
+      .mockImplementation(() => null);
   });
 
   afterEach(async () => {
     vi.useRealTimers();
     cleanup();
+    resetReaderNavigationIntent();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
     if (originalInnerWidth) {
@@ -505,6 +557,20 @@ describe("ReaderPage", () => {
       const lastCall = zoomResetPillSpy.mock.calls.at(-1);
       expect(lastCall).toBeDefined();
       return lastCall![0] as ReaderZoomResetPillModule.ReaderZoomResetPillProps;
+    };
+
+  const getLatestNextVolumeBarProps =
+    (): ReaderNextVolumeBarModule.ReaderNextVolumeBarProps => {
+      const lastCall = nextVolumeBarSpy.mock.calls.at(-1);
+      expect(lastCall).toBeDefined();
+      return lastCall![0] as ReaderNextVolumeBarModule.ReaderNextVolumeBarProps;
+    };
+
+  const getLatestBookmarkSheetProps =
+    (): ReaderBookmarkSheetModule.ReaderBookmarkSheetProps => {
+      const lastCall = bookmarkSheetSpy.mock.calls.at(-1);
+      expect(lastCall).toBeDefined();
+      return lastCall![0] as ReaderBookmarkSheetModule.ReaderBookmarkSheetProps;
     };
 
   const renderWithSession = (
@@ -578,6 +644,35 @@ describe("ReaderPage", () => {
       isNextDisabled: false,
       onOpenShaderSheet: expect.any(Function),
       onCommitSeek: expect.any(Function),
+      showBookmarkButton: false,
+      isCurrentPageBookmarked: false,
+      onOpenBookmarkSheet: expect.any(Function),
+      undoJumpPageIndex: null,
+      onUndoJump: expect.any(Function),
+      prevVolumeLabel: null,
+      nextVolumeLabel: null,
+      onNavigatePrevVolume: expect.any(Function),
+      onNavigateNextVolume: expect.any(Function),
+    });
+    expect(getLatestNextVolumeBarProps()).toEqual({
+      isVisible: false,
+      nextVolumeLabel: null,
+      disabled: false,
+      onNavigateNextVolume: expect.any(Function),
+      onDismiss: expect.any(Function),
+    });
+    expect(getLatestBookmarkSheetProps()).toEqual({
+      isOpen: false,
+      currentPageIndex: 0,
+      bookmarks: [],
+      isSavingBookmark: false,
+      deletingBookmarkId: null,
+      statusMessage: null,
+      errorMessage: null,
+      onSaveBookmark: expect.any(Function),
+      onDeleteBookmark: expect.any(Function),
+      onJumpToBookmark: expect.any(Function),
+      onClose: expect.any(Function),
     });
     expect(getLatestShaderSheetProps()).toEqual({
       isOpen: false,
@@ -5402,7 +5497,7 @@ describe("ReaderPage", () => {
       volumesRepo: {
         getById: vi.fn().mockResolvedValue(sampleVolume),
         getByDriveFileId: vi.fn(),
-        listBySeriesId: vi.fn(),
+        listBySeriesId: vi.fn().mockResolvedValue([]),
         listVisibleByRootIds: vi.fn(),
         upsertByDriveFileId: vi.fn(),
         markTrashedByDriveFileId: vi.fn(),
@@ -5433,6 +5528,7 @@ describe("ReaderPage", () => {
         signOut: vi.fn(),
         refreshAccessToken: vi.fn(),
       },
+      bookmarksRepo: createMockBookmarksRepo(),
       appBridge: new MockAppBridge(),
       volumeKeyBridge: new MockVolumeKeyBridge(),
     } as unknown as ServiceContextValue;
@@ -5568,6 +5664,7 @@ describe("ReaderPage", () => {
         readerSettingsRepo,
         volumesRepo: {
           getById: vi.fn().mockResolvedValue(baseVolume),
+          listBySeriesId: vi.fn().mockResolvedValue([]),
         },
         seriesRepo: {
           getById: vi.fn().mockResolvedValue(null),
@@ -5580,6 +5677,7 @@ describe("ReaderPage", () => {
           getCachedSession: vi.fn().mockReturnValue(null),
           getSession: vi.fn().mockResolvedValue(null),
         },
+        bookmarksRepo: createMockBookmarksRepo(),
         appBridge: new MockAppBridge(),
         volumeKeyBridge: new MockVolumeKeyBridge(),
         ...serviceOverrides,
@@ -5807,6 +5905,7 @@ describe("ReaderPage", () => {
         readerSettingsRepo: createMockReaderSettingsRepo(),
         volumesRepo: {
           getById: vi.fn().mockResolvedValue(baseVolume),
+          listBySeriesId: vi.fn().mockResolvedValue([]),
         },
         seriesRepo: {
           getById: seriesGetById,
@@ -5819,6 +5918,7 @@ describe("ReaderPage", () => {
           getCachedSession: vi.fn().mockReturnValue(null),
           getSession: vi.fn().mockResolvedValue(authSession),
         },
+        bookmarksRepo: createMockBookmarksRepo(),
         appBridge: new MockAppBridge(),
         volumeKeyBridge: new MockVolumeKeyBridge(),
       }) as unknown as ServiceContextValue;
@@ -6111,7 +6211,10 @@ describe("ReaderPage", () => {
         zipIndexCacheRepo: createMockZipIndexCacheRepo(),
         readingProgressRepo: createMockReadingProgressRepo(),
         readerSettingsRepo: createMockReaderSettingsRepo(),
-        volumesRepo: { getById: vi.fn().mockResolvedValue(baseVolume) },
+        volumesRepo: {
+          getById: vi.fn().mockResolvedValue(baseVolume),
+          listBySeriesId: vi.fn().mockResolvedValue([]),
+        },
         seriesRepo: {
           getById: vi.fn().mockResolvedValue(null),
           updateLastReadAt: vi.fn(),
@@ -6123,6 +6226,7 @@ describe("ReaderPage", () => {
           getCachedSession: vi.fn().mockReturnValue(null),
           getSession: vi.fn().mockResolvedValue(authSession),
         },
+        bookmarksRepo: createMockBookmarksRepo(),
         appBridge: new MockAppBridge(),
         volumeKeyBridge: new MockVolumeKeyBridge(),
         ...overrides,
@@ -6342,7 +6446,10 @@ describe("ReaderPage", () => {
       zipIndexCacheRepo: createMockZipIndexCacheRepo(),
       readingProgressRepo: createMockReadingProgressRepo(),
       readerSettingsRepo: createMockReaderSettingsRepo(),
-      volumesRepo: { getById: vi.fn().mockResolvedValue(secretVolume) },
+      volumesRepo: {
+        getById: vi.fn().mockResolvedValue(secretVolume),
+        listBySeriesId: vi.fn().mockResolvedValue([]),
+      },
       seriesRepo: {
         getById: vi.fn().mockResolvedValue(secretSeries),
         updateLastReadAt: vi.fn().mockResolvedValue(undefined),
@@ -6354,6 +6461,7 @@ describe("ReaderPage", () => {
         getCachedSession: vi.fn().mockReturnValue(authSession),
         getSession: vi.fn().mockResolvedValue(authSession),
       },
+      bookmarksRepo: createMockBookmarksRepo(),
       appBridge: new MockAppBridge(),
       volumeKeyBridge: new MockVolumeKeyBridge(),
     } as unknown as ServiceContextValue;
@@ -6582,7 +6690,10 @@ describe("ReaderPage", () => {
       zipIndexCacheRepo: createMockZipIndexCacheRepo(),
       readingProgressRepo: createMockReadingProgressRepo(),
       readerSettingsRepo: createMockReaderSettingsRepo(),
-      volumesRepo: { getById: vi.fn().mockResolvedValue(secretVolume) },
+      volumesRepo: {
+        getById: vi.fn().mockResolvedValue(secretVolume),
+        listBySeriesId: vi.fn().mockResolvedValue([]),
+      },
       seriesRepo: {
         getById: seriesGetById1,
         updateLastReadAt: vi.fn().mockResolvedValue(undefined),
@@ -6594,6 +6705,7 @@ describe("ReaderPage", () => {
         getCachedSession: vi.fn().mockReturnValue(null),
         getSession: getSession1,
       },
+      bookmarksRepo: createMockBookmarksRepo(),
       appBridge: new MockAppBridge(),
       volumeKeyBridge: new MockVolumeKeyBridge(),
     } as unknown as ServiceContextValue;
@@ -6804,7 +6916,10 @@ describe("ReaderPage", () => {
         zipIndexCacheRepo: createMockZipIndexCacheRepo(),
         readingProgressRepo: createMockReadingProgressRepo(),
         readerSettingsRepo,
-        volumesRepo: { getById: vi.fn().mockResolvedValue(sampleVolume) },
+        volumesRepo: {
+          getById: vi.fn().mockResolvedValue(sampleVolume),
+          listBySeriesId: vi.fn().mockResolvedValue([]),
+        },
         seriesRepo: {
           getById: seriesGetById,
           updateLastReadAt: vi.fn().mockResolvedValue(sampleSeries),
@@ -6817,6 +6932,7 @@ describe("ReaderPage", () => {
           getCachedSession: vi.fn().mockReturnValue(authSession),
           getSession: vi.fn().mockResolvedValue(authSession),
         },
+        bookmarksRepo: createMockBookmarksRepo(),
         appBridge: new MockAppBridge(),
         volumeKeyBridge: new MockVolumeKeyBridge(),
       } as unknown as ServiceContextValue;
@@ -7510,7 +7626,10 @@ describe("ReaderPage", () => {
         readerSettingsRepo: createMockReaderSettingsRepo({
           getDefaultSettingsBundle: options.getDefaultSettingsBundle,
         }),
-        volumesRepo: { getById: vi.fn().mockResolvedValue(sampleVolume) },
+        volumesRepo: {
+          getById: vi.fn().mockResolvedValue(sampleVolume),
+          listBySeriesId: vi.fn().mockResolvedValue([]),
+        },
         seriesRepo: {
           getById: options.seriesGetById,
           updateLastReadAt: vi.fn().mockResolvedValue(baseSeries),
@@ -7522,6 +7641,7 @@ describe("ReaderPage", () => {
           getCachedSession: vi.fn().mockReturnValue(authSession),
           getSession: vi.fn().mockResolvedValue(authSession),
         },
+        bookmarksRepo: createMockBookmarksRepo(),
         appBridge: new MockAppBridge(),
         volumeKeyBridge: new MockVolumeKeyBridge(),
       } as unknown as ServiceContextValue;
@@ -8579,7 +8699,10 @@ describe("ReaderPage", () => {
         readingProgressRepo: createMockReadingProgressRepo(),
         readerSettingsRepo:
           options.readerSettingsRepo ?? createMockReaderSettingsRepo(),
-        volumesRepo: { getById: vi.fn().mockResolvedValue(sampleVolume) },
+        volumesRepo: {
+          getById: vi.fn().mockResolvedValue(sampleVolume),
+          listBySeriesId: vi.fn().mockResolvedValue([]),
+        },
         seriesRepo: {
           getById: vi.fn().mockResolvedValue({
             ...sampleSeries,
@@ -8595,6 +8718,7 @@ describe("ReaderPage", () => {
           getCachedSession: vi.fn().mockReturnValue(authSession),
           getSession: vi.fn().mockResolvedValue(authSession),
         },
+        bookmarksRepo: createMockBookmarksRepo(),
         appBridge: new MockAppBridge(),
         volumeKeyBridge: new MockVolumeKeyBridge(),
       } as unknown as ServiceContextValue;
@@ -10449,7 +10573,10 @@ describe("ReaderPage", () => {
       zipIndexCacheRepo: createMockZipIndexCacheRepo(),
       readingProgressRepo: createMockReadingProgressRepo(),
       readerSettingsRepo: driveRepo,
-      volumesRepo: { getById: vi.fn().mockResolvedValue(driveVolume) },
+      volumesRepo: {
+        getById: vi.fn().mockResolvedValue(driveVolume),
+        listBySeriesId: vi.fn().mockResolvedValue([]),
+      },
       seriesRepo: {
         getById: vi.fn().mockResolvedValue(driveSeries),
         updateLastReadAt: vi.fn().mockResolvedValue(driveSeries),
@@ -10464,6 +10591,7 @@ describe("ReaderPage", () => {
         getCachedSession: vi.fn().mockReturnValue(authSession),
         getSession: vi.fn().mockResolvedValue(authSession),
       },
+      bookmarksRepo: createMockBookmarksRepo(),
       appBridge: new MockAppBridge(),
       volumeKeyBridge: new MockVolumeKeyBridge(),
     } as unknown as ServiceContextValue;
@@ -10703,7 +10831,10 @@ describe("ReaderPage", () => {
         saveDefaultSettings: saveDefaultSettingsMock,
         saveDefaultSettingsBundle: saveDefaultSettingsBundleMock,
       }),
-      volumesRepo: { getById: vi.fn().mockResolvedValue(driveVolume) },
+      volumesRepo: {
+        getById: vi.fn().mockResolvedValue(driveVolume),
+        listBySeriesId: vi.fn().mockResolvedValue([]),
+      },
       seriesRepo: {
         getById: vi.fn().mockResolvedValue(driveSeries),
         updateLastReadAt: updateLastReadAtMock,
@@ -10716,6 +10847,7 @@ describe("ReaderPage", () => {
         getCachedSession: vi.fn().mockReturnValue(authSession),
         getSession: vi.fn().mockResolvedValue(authSession),
       },
+      bookmarksRepo: createMockBookmarksRepo(),
       appBridge: new MockAppBridge(),
       volumeKeyBridge: new MockVolumeKeyBridge(),
     } as unknown as ServiceContextValue;
@@ -11189,7 +11321,10 @@ describe("ReaderPage", () => {
       zipIndexCacheRepo: createMockZipIndexCacheRepo(),
       readingProgressRepo: createMockReadingProgressRepo(),
       readerSettingsRepo: repoDrive,
-      volumesRepo: { getById: vi.fn().mockResolvedValue(driveVolume) },
+      volumesRepo: {
+        getById: vi.fn().mockResolvedValue(driveVolume),
+        listBySeriesId: vi.fn().mockResolvedValue([]),
+      },
       seriesRepo: {
         getById: vi.fn(() => pendingDriveSeries.promise),
         updateLastReadAt: vi.fn().mockResolvedValue(driveSeries),
@@ -11201,6 +11336,7 @@ describe("ReaderPage", () => {
         getCachedSession: vi.fn().mockReturnValue(authSession),
         getSession: vi.fn().mockResolvedValue(authSession),
       },
+      bookmarksRepo: createMockBookmarksRepo(),
       appBridge: new MockAppBridge(),
       volumeKeyBridge: new MockVolumeKeyBridge(),
     } as unknown as ServiceContextValue;
@@ -11742,5 +11878,1070 @@ describe("ReaderPage", () => {
         delete (document as unknown as Record<string, unknown>).visibilityState;
       }
     }
+  });
+
+  describe("MK-3: TR-06連続巻遷移・しおりシート・Undo Jump統合 (AC-RD-32, AC-RD-33, AC-RD-34)", () => {
+    const activeRoot: DriveSyncRootRecord = {
+      folderId: "root-1",
+      folderName: "MangaLibrary",
+      displayName: "本棚",
+      iconPreset: "manga",
+      themePreset: "amber",
+      enabled: 1,
+      metadataFetchEnabled: 1,
+      isSecret: 0,
+      addedAt: 1,
+      updatedAt: 1,
+      deletedAt: null,
+    };
+
+    const secretRoot: DriveSyncRootRecord = {
+      ...activeRoot,
+      folderId: "root-secret",
+      folderName: "SecretArchive",
+      displayName: "奥書庫",
+      isSecret: 1,
+    };
+
+    const makeVolume = (
+      id: string,
+      volumeNumber: number | null,
+      volumeLabel: string,
+      overrides: Partial<VolumeRecord> = {},
+    ): VolumeRecord => ({
+      id,
+      seriesId: "series-1",
+      volumeNumber,
+      volumeLabel,
+      rawFileName: `sample-${id}.cbz`,
+      driveFileId: `drive-${id}`,
+      parentFolderId: "folder-1",
+      rootFolderId: "root-1",
+      fileSize: 2048,
+      md5Checksum: `md5-${id}`,
+      driveModifiedTime: 1000,
+      coverBlob: null,
+      coverStatus: "ready",
+      coverCropMode: "auto",
+      coverPageIndex: 0,
+      coverUpdatedAt: null,
+      isTrashed: 0,
+      addedAt: 1,
+      updatedAt: 1,
+      ...overrides,
+    });
+
+    const defaultSeries: SeriesRecord = {
+      id: "series-1",
+      title: "テストシリーズ",
+      titleReading: "てすとしりーず",
+      authors: ["テスト作者"],
+      publisher: "テスト社",
+      label: "",
+      tags: [],
+      synopsis: "",
+      publicationStatus: "ongoing",
+      knownTotalVolumes: 3,
+      externalIds: {},
+      metadataStatus: "resolved",
+      sourceTitleKeys: ["テストシリーズ"],
+      metadataLocked: false,
+      representativeVolumeId: "vol-1",
+      readerPresetJson: null,
+      lastReadAt: null,
+      addedAt: 1,
+      updatedAt: 1,
+      deletedAt: null,
+    };
+
+    const authSession: GoogleAuthSession = {
+      email: "reader@example.com",
+      accessToken: "token-mk3",
+      expiresAt: Date.now() + 3_600_000,
+    };
+
+    const mountDriveScene = (options?: {
+      readonly volumeId?: string;
+      readonly volumes?: readonly VolumeRecord[];
+      readonly series?: SeriesRecord | null;
+      readonly roots?: readonly DriveSyncRootRecord[];
+      readonly bookmarksRepo?: BookmarksRepository;
+      readonly listBySeriesId?: ReturnType<typeof vi.fn>;
+      readonly readingProgressRepo?: ReadingProgressRepository;
+      readonly readerSettingsRepo?: ReaderSettingsRepository;
+      readonly session?: ReturnType<typeof createMockCoordinatorSession>;
+      readonly strictMode?: boolean;
+      readonly onRegisterExit?: ReaderPageProps["onRegisterExit"];
+      readonly pageProps?: ReaderPageProps;
+    }) => {
+      const volumeId = options?.volumeId ?? "vol-2";
+      const volumes = options?.volumes ?? [
+        makeVolume("vol-1", 1, "第01巻"),
+        makeVolume("vol-2", 2, "第02巻"),
+        makeVolume("vol-3", 3, "第03巻"),
+      ];
+      const currentVolume =
+        volumes.find((item) => item.id === volumeId) ?? volumes[0];
+      const session = options?.session ?? createMockCoordinatorSession();
+      const readingProgressRepo =
+        options?.readingProgressRepo ?? createMockReadingProgressRepo();
+      const bookmarksRepo = options?.bookmarksRepo ?? createMockBookmarksRepo();
+      const readerSettingsRepo =
+        options?.readerSettingsRepo ?? createMockReaderSettingsRepo();
+      const updateLastReadAt = vi
+        .fn()
+        .mockResolvedValue(options?.series ?? defaultSeries);
+      const listBySeriesId =
+        options?.listBySeriesId ?? vi.fn().mockResolvedValue([...volumes]);
+      const navigate = vi.fn((path: string) => {
+        window.history.replaceState(null, "", path);
+      });
+      const exitReader = vi.fn();
+      const setBackBlocked = vi.fn();
+
+      window.history.replaceState(null, "", `/read/volume/${volumeId}`);
+
+      const services = {
+        createCoordinatorSession: vi.fn(() => session.handle),
+        zipIndexCacheRepo: createMockZipIndexCacheRepo(),
+        readingProgressRepo,
+        readerSettingsRepo,
+        bookmarksRepo,
+        volumesRepo: {
+          getById: vi.fn().mockResolvedValue(currentVolume),
+          listBySeriesId,
+        },
+        seriesRepo: {
+          getById: vi
+            .fn()
+            .mockResolvedValue(
+              options?.series === undefined ? defaultSeries : options.series,
+            ),
+          updateLastReadAt,
+        },
+        driveSyncRootsRepo: {
+          listActive: vi.fn().mockResolvedValue(options?.roots ?? [activeRoot]),
+        },
+        googleAuthBridge: {
+          getCachedSession: vi.fn().mockReturnValue(authSession),
+          getSession: vi.fn().mockResolvedValue(authSession),
+        },
+        appBridge: new MockAppBridge(),
+        volumeKeyBridge: new MockVolumeKeyBridge(),
+      } as unknown as ServiceContextValue;
+
+      const makeRouter = (targetVolumeId: string): RouterContextValue => ({
+        currentPath: `/read/volume/${targetVolumeId}`,
+        route: {
+          name: "reader-volume",
+          path: `/read/volume/${targetVolumeId}`,
+          volumeId: targetVolumeId,
+        },
+        readerOriginState: {
+          readerOrigin: "series-detail",
+          seriesId: defaultSeries.id,
+          canGoBackFrom: `/series/${defaultSeries.id}`,
+        },
+        navigate,
+        replace: vi.fn(),
+        back: vi.fn(),
+        exitReader,
+        isBackBlocked: false,
+        setBackBlocked,
+      });
+
+      const router = makeRouter(volumeId);
+      const tree = (
+        <ServiceContext.Provider value={services}>
+          <RouterContext.Provider value={router}>
+            <ReaderPage
+              onRegisterExit={options?.onRegisterExit}
+              {...options?.pageProps}
+            />
+          </RouterContext.Provider>
+        </ServiceContext.Provider>
+      );
+
+      const rendered = render(
+        options?.strictMode ? <StrictMode>{tree}</StrictMode> : tree,
+      );
+
+      return {
+        ...rendered,
+        session,
+        services,
+        readingProgressRepo,
+        bookmarksRepo,
+        readerSettingsRepo,
+        updateLastReadAt,
+        listBySeriesId,
+        navigate,
+        exitReader,
+        setBackBlocked,
+        makeRouter,
+      };
+    };
+
+    it("Storybookの新規3ストーリー（NextVolumeBarVisible, BookmarkSheetOpen, HudWithUndoAndVolumes）を検証する", () => {
+      const { unmount: unmountNext } = render(<NextVolumeBarVisible />);
+      expect(getLatestNextVolumeBarProps()).toEqual({
+        isVisible: true,
+        nextVolumeLabel: "第03巻",
+        disabled: false,
+        onNavigateNextVolume: expect.any(Function),
+        onDismiss: expect.any(Function),
+      });
+      act(() => {
+        getLatestNextVolumeBarProps().onDismiss();
+      });
+      expect(getLatestNextVolumeBarProps().isVisible).toBe(false);
+      unmountNext();
+
+      const { unmount: unmountSheet } = render(<BookmarkSheetOpen />);
+      expect(getLatestBookmarkSheetProps()).toEqual({
+        isOpen: true,
+        currentPageIndex: 1,
+        bookmarks: expect.arrayContaining([
+          expect.objectContaining({ id: "bm-story-1", pageIndex: 1 }),
+          expect.objectContaining({ id: "bm-story-2", pageIndex: 11 }),
+        ]),
+        isSavingBookmark: false,
+        deletingBookmarkId: null,
+        statusMessage: null,
+        errorMessage: null,
+        onSaveBookmark: expect.any(Function),
+        onDeleteBookmark: expect.any(Function),
+        onJumpToBookmark: expect.any(Function),
+        onClose: expect.any(Function),
+      });
+      expect(screen.getByTestId("reader-interaction-surface")).toHaveAttribute(
+        "inert",
+      );
+      unmountSheet();
+
+      const { unmount: unmountHud } = render(<HudWithUndoAndVolumes />);
+      expect(getLatestHudProps()).toEqual(
+        expect.objectContaining({
+          isOpen: true,
+          showBookmarkButton: true,
+          isCurrentPageBookmarked: true,
+          undoJumpPageIndex: 11,
+          prevVolumeLabel: "第01巻",
+          nextVolumeLabel: "第03巻",
+        }),
+      );
+      act(() => {
+        getLatestHudProps().onUndoJump?.();
+      });
+      expect(getLatestHudProps().currentPageIndex).toBe(11);
+      expect(getLatestHudProps().undoJumpPageIndex).toBeNull();
+      unmountHud();
+    });
+
+    it("StrictMode二重評価下でもopenArchive後に安全にインテント消費し、しおり起動・TR-06・DB読込フォールバックとシークレット秘匿を検証する", async () => {
+      const savedProgress: ReadingProgressRecord = {
+        targetKey: "drive:vol-2",
+        volumeId: "vol-2",
+        currentPageIndex: 1,
+        totalPageCount: 6,
+        readStatus: "reading",
+        spreadPageOffset: 1,
+        lastReadAt: 500,
+        updatedAt: 500,
+      };
+      useReaderNavigationIntentStore
+        .getState()
+        .setBookmarkJumpIntent("vol-2", 4);
+
+      const strictScene = mountDriveScene({
+        strictMode: true,
+        volumes: [
+          makeVolume("vol-1", 1, "   "),
+          makeVolume("vol-2", 2, "第02巻"),
+          makeVolume("vol-3", 3, "第03巻"),
+        ],
+        readingProgressRepo: createMockReadingProgressRepo({
+          get: vi.fn(async () => savedProgress),
+        }),
+        bookmarksRepo: createMockBookmarksRepo({
+          listByVolumeId: vi.fn(async () => [
+            {
+              id: "bm-4",
+              volumeId: "vol-2",
+              pageIndex: 4,
+              note: "しおり位置",
+              createdAt: 100,
+              updatedAt: 100,
+              deletedAt: null,
+            },
+          ]),
+        }),
+      });
+
+      await waitFor(() => {
+        expect(getLatestCanvasProps().slots.length).toBeGreaterThan(0);
+      });
+      expect(getLatestHudProps()).toEqual(
+        expect.objectContaining({
+          currentPageIndex: 4,
+          showBookmarkButton: true,
+          isCurrentPageBookmarked: true,
+          undoJumpPageIndex: 1,
+          prevVolumeLabel: "sample-vol-1.cbz",
+          nextVolumeLabel: "第03巻",
+        }),
+      );
+      expect(useReaderNavigationIntentStore.getState().intent).toBeNull();
+
+      // Undo Jumpでしおり起動前の保存位置（pageIndex=1, spreadPageOffset=1）へ復元
+      act(() => {
+        getLatestHudProps().onUndoJump?.();
+      });
+      expect(getLatestHudProps().currentPageIndex).toBe(1);
+      expect(getLatestHudProps().spreadPageOffset).toBe(1);
+      expect(getLatestHudProps().undoJumpPageIndex).toBeNull();
+      strictScene.unmount();
+
+      // tr06-next は completed の巻なら P.1 (pageIndex 0) から開始
+      useReaderNavigationIntentStore.getState().setIntent({
+        targetVolumeId: "vol-3",
+        kind: "tr06-next",
+      });
+      const completedNextScene = mountDriveScene({
+        volumeId: "vol-3",
+        readingProgressRepo: createMockReadingProgressRepo({
+          get: vi.fn(async (): Promise<ReadingProgressRecord> => ({
+            ...savedProgress,
+            targetKey: "drive:vol-3",
+            volumeId: "vol-3",
+            currentPageIndex: 5,
+            readStatus: "completed",
+          })),
+        }),
+      });
+      await waitFor(() => {
+        expect(getLatestCanvasProps().slots.length).toBeGreaterThan(0);
+      });
+      expect(getLatestHudProps().currentPageIndex).toBe(0);
+      expect(getLatestHudProps().undoJumpPageIndex).toBeNull();
+      completedNextScene.unmount();
+
+      // listBySeriesId・listByVolumeId失敗時も安全に起動し、シークレット作品のタイトル・ファイル名を診断ログへ漏らさない
+      diagnosticLogger.clear();
+      useSecretModeStore.setState({ isSecretVisible: true });
+      const secretTitle = "極秘タイトルZ";
+      const secretFileName = "secret-raw-file.cbz";
+      const secretFallbackScene = mountDriveScene({
+        volumes: [
+          makeVolume("vol-2", 2, "第02巻", {
+            rootFolderId: "root-secret",
+            rawFileName: secretFileName,
+          }),
+        ],
+        roots: [secretRoot],
+        series: {
+          ...defaultSeries,
+          title: secretTitle,
+        },
+        listBySeriesId: vi
+          .fn()
+          .mockRejectedValue(new Error("adjacent query error")),
+        bookmarksRepo: createMockBookmarksRepo({
+          listByVolumeId: vi
+            .fn()
+            .mockRejectedValue(new Error("bookmark query error")),
+        }),
+      });
+      await waitFor(() => {
+        expect(getLatestCanvasProps().slots.length).toBeGreaterThan(0);
+      });
+      expect(getLatestHudProps()).toEqual(
+        expect.objectContaining({
+          prevVolumeLabel: null,
+          nextVolumeLabel: null,
+          showBookmarkButton: true,
+          isCurrentPageBookmarked: false,
+        }),
+      );
+      const serializedLogs = JSON.stringify(diagnosticLogger.getEntries());
+      expect(serializedLogs).toContain("volumeId=vol-2");
+      expect(serializedLogs).not.toContain(secretTitle);
+      expect(serializedLogs).not.toContain(secretFileName);
+      secretFallbackScene.unmount();
+    });
+
+    it("ReaderNextVolumeBarの表示条件（見開き最終頁・半裁first/second・HUD/シート/ズーム/閉じる・離脱復帰）を検証する", async () => {
+      const splitSession = createMockCoordinatorSession({
+        openArchive: vi.fn(async () => ({
+          pageCount: 2,
+          entries: [],
+          fromIndexCache: false,
+        })),
+        requestVisiblePages: vi.fn(
+          async (
+            pageIndices: readonly number[],
+            _prefetch: readonly number[],
+            epoch: number,
+          ) =>
+            pageIndices.map((idx: number) =>
+              createReadyFrame(
+                idx,
+                epoch,
+                createFakeBitmap(idx === 1 ? 1600 : 800, 1200),
+              ),
+            ),
+        ),
+      });
+      const settingsRepo = createMockReaderSettingsRepo({
+        getDefaultSettingsBundle: vi.fn(async () =>
+          createSettingsBundle({
+            ...DEFAULT_READER_SETTINGS,
+            spreadMode: "single",
+            splitSpreadPages: true,
+          }),
+        ),
+      });
+
+      const scene = mountDriveScene({
+        session: splitSession,
+        readerSettingsRepo: settingsRepo,
+      });
+      await waitFor(() => {
+        expect(getLatestCanvasProps().slots.length).toBe(1);
+      });
+      // P.1 では非表示
+      expect(getLatestNextVolumeBarProps().isVisible).toBe(false);
+
+      // P.2（横長・半裁 first step）では未だ最終表示ステップでないため非表示
+      enableGestureFakeTimers();
+      act(() => {
+        getLatestHudProps().onNextPage();
+      });
+      await advanceSlideAnimation();
+      await act(async () => {
+        await flushMicrotasks();
+      });
+      expect(getLatestHudProps().currentPageIndex).toBe(1);
+      expect(getLatestCanvasProps().slots[0]?.slot.cropHalf).toBe("right");
+      expect(getLatestNextVolumeBarProps().isVisible).toBe(false);
+
+      // 半裁 second step 到達で自動表示
+      act(() => {
+        getLatestHudProps().onNextPage();
+      });
+      await advanceSlideAnimation();
+      expect(getLatestCanvasProps().slots[0]?.slot.cropHalf).toBe("left");
+      expect(getLatestNextVolumeBarProps().isVisible).toBe(true);
+      expect(getLatestNextVolumeBarProps().nextVolumeLabel).toBe("第03巻");
+
+      // HUD/シート開放時は非表示、閉鎖で再表示
+      const surface = screen.getByTestId("reader-interaction-surface");
+      mockSurfaceRect(surface, { left: 0, width: 1024, height: 800 });
+      act(() => {
+        getLatestHudProps().onOpenBookmarkSheet?.();
+      });
+      expect(getLatestNextVolumeBarProps().isVisible).toBe(false);
+      act(() => {
+        getLatestBookmarkSheetProps().onClose();
+      });
+      expect(getLatestNextVolumeBarProps().isVisible).toBe(true);
+
+      // Ctrl+Wheel ズーム拡大中も非表示、リセットで再表示
+      act(() => {
+        surface.dispatchEvent(
+          new WheelEvent("wheel", {
+            bubbles: true,
+            cancelable: true,
+            ctrlKey: true,
+            deltaY: -200,
+            clientX: 512,
+            clientY: 400,
+          }),
+        );
+      });
+      expect(getLatestZoomPillProps().zoom).toBeGreaterThan(1);
+      expect(getLatestNextVolumeBarProps().isVisible).toBe(false);
+
+      act(() => {
+        getLatestZoomPillProps().onResetZoom();
+      });
+      await advanceGestureTimers(300);
+      expect(getLatestZoomPillProps().zoom).toBe(1);
+      expect(getLatestNextVolumeBarProps().isVisible).toBe(true);
+
+      // ×で閉じると非表示、非最終ページへ戻ってから再到達すると再表示
+      act(() => {
+        getLatestNextVolumeBarProps().onDismiss();
+      });
+      expect(getLatestNextVolumeBarProps().isVisible).toBe(false);
+
+      act(() => {
+        getLatestHudProps().onPrevPage();
+      });
+      await advanceSlideAnimation();
+      expect(getLatestNextVolumeBarProps().isVisible).toBe(false);
+      act(() => {
+        getLatestHudProps().onNextPage();
+      });
+      await advanceSlideAnimation();
+      expect(getLatestNextVolumeBarProps().isVisible).toBe(true);
+      vi.useRealTimers();
+      scene.unmount();
+    });
+
+    it("TR-06連続巻遷移（次巻バー・HUD・3x3タップ・先行保存・cleanupスキップ・通常終了clearIntent・ガード）を検証する", async () => {
+      const putProgress = vi.fn(async () => {});
+      const callOrder: string[] = [];
+      const putOrdered = vi.fn(async () => {
+        callOrder.push("persist");
+      });
+      const closeArchiveOrdered = vi.fn(async () => {
+        callOrder.push("closeArchive");
+      });
+      const customGrid: TapZoneGrid = [
+        "next-volume",
+        "toggle-hud",
+        "prev-volume",
+        "next",
+        "toggle-hud",
+        "prev",
+        "next",
+        "toggle-hud",
+        "prev",
+      ];
+      const session = createMockCoordinatorSession({
+        openArchive: vi.fn(async () => ({
+          pageCount: 2,
+          entries: [],
+          fromIndexCache: false,
+        })),
+        closeArchive: closeArchiveOrdered,
+      });
+
+      const scene = mountDriveScene({
+        session,
+        readingProgressRepo: createMockReadingProgressRepo({
+          put: vi.fn(async () => {
+            await putProgress();
+            await putOrdered();
+          }),
+        }),
+        readerSettingsRepo: createMockReaderSettingsRepo({
+          getDefaultSettingsBundle: vi.fn(async () =>
+            createSettingsBundle(
+              { ...DEFAULT_READER_SETTINGS, spreadMode: "single" },
+              {
+                tapPreset: "custom",
+                customTapGrid: customGrid,
+                volumeKeyPagingMode: "standard",
+              },
+            ),
+          ),
+        }),
+      });
+      await waitFor(() => {
+        expect(getLatestCanvasProps().slots.length).toBe(1);
+      });
+
+      // 3x3 タップゾーンはズーム > 1.0 で無効
+      const surface = screen.getByTestId("reader-interaction-surface");
+      mockSurfaceRect(surface, { left: 0, width: 900, height: 900 });
+      act(() => {
+        surface.dispatchEvent(
+          new WheelEvent("wheel", {
+            bubbles: true,
+            cancelable: true,
+            ctrlKey: true,
+            deltaY: -200,
+            clientX: 450,
+            clientY: 450,
+          }),
+        );
+      });
+      expect(getLatestZoomPillProps().zoom).toBeGreaterThan(1);
+      enableGestureFakeTimers();
+      dispatchPointer(surface, "pointerdown", {
+        pointerId: 1,
+        clientX: 100,
+        clientY: 100,
+      });
+      dispatchPointer(surface, "pointerup", {
+        pointerId: 1,
+        clientX: 100,
+        clientY: 100,
+      });
+      await advanceTapDelay();
+      expect(scene.navigate).not.toHaveBeenCalled();
+
+      // 等倍へ戻し、HUD 隣接巻行から前の巻 (vol-1) へ遷移
+      act(() => {
+        getLatestZoomPillProps().onResetZoom();
+      });
+      await advanceGestureTimers(300);
+      vi.useRealTimers();
+      expect(getLatestZoomPillProps().zoom).toBe(1);
+
+      act(() => {
+        getLatestHudProps().onNavigatePrevVolume?.();
+      });
+
+      expect(callOrder.indexOf("persist")).toBeGreaterThanOrEqual(0);
+      expect(callOrder.indexOf("closeArchive")).toBeGreaterThan(
+        callOrder.indexOf("persist"),
+      );
+      expect(scene.updateLastReadAt).toHaveBeenCalledWith(
+        "series-1",
+        expect.any(Number),
+      );
+      expect(useReaderNavigationIntentStore.getState().intent).toEqual({
+        targetVolumeId: "vol-1",
+        kind: "tr06-prev",
+      });
+      expect(scene.navigate).toHaveBeenCalledWith(
+        buildReaderVolumePath("vol-1"),
+        { replace: true, preserveReaderOrigin: true },
+      );
+      // 連続巻遷移中重複実行は無視される
+      act(() => {
+        getLatestHudProps().onNavigateNextVolume?.();
+      });
+      expect(scene.navigate).toHaveBeenCalledTimes(1);
+
+      // window.location が /read/volume/vol-1 に変わって unmount されても cleanupIfLeftReaderRoute は intent を消さない
+      scene.unmount();
+      expect(useReaderNavigationIntentStore.getState().intent).toEqual({
+        targetVolumeId: "vol-1",
+        kind: "tr06-prev",
+      });
+
+      // 新規マウントで 3x3 タップ ("next-volume") からの遷移と、ReaderNextVolumeBar からの遷移も確認
+      useReaderNavigationIntentStore.getState().clearIntent();
+      const scene2 = mountDriveScene({
+        volumeId: "vol-2",
+        readerSettingsRepo: createMockReaderSettingsRepo({
+          getDefaultSettingsBundle: vi.fn(async () =>
+            createSettingsBundle(
+              { ...DEFAULT_READER_SETTINGS, spreadMode: "single" },
+              {
+                tapPreset: "custom",
+                customTapGrid: customGrid,
+                volumeKeyPagingMode: "standard",
+              },
+            ),
+          ),
+        }),
+      });
+      await waitFor(() => {
+        expect(getLatestCanvasProps().slots.length).toBe(1);
+      });
+      const surface2 = screen.getByTestId("reader-interaction-surface");
+      mockSurfaceRect(surface2, { left: 0, width: 900, height: 900 });
+      enableGestureFakeTimers();
+      dispatchPointer(surface2, "pointerdown", {
+        pointerId: 1,
+        clientX: 100,
+        clientY: 100,
+      });
+      dispatchPointer(surface2, "pointerup", {
+        pointerId: 1,
+        clientX: 100,
+        clientY: 100,
+      });
+      await advanceTapDelay();
+      vi.useRealTimers();
+      expect(scene2.navigate).toHaveBeenCalledWith(
+        buildReaderVolumePath("vol-3"),
+        { replace: true, preserveReaderOrigin: true },
+      );
+      expect(useReaderNavigationIntentStore.getState().intent).toEqual({
+        targetVolumeId: "vol-3",
+        kind: "tr06-next",
+      });
+      scene2.unmount();
+
+      // ReaderNextVolumeBar 経由の遷移、および通常終了時は clearIntent されること
+      useReaderNavigationIntentStore.getState().clearIntent();
+      const scene3 = mountDriveScene({ volumeId: "vol-2" });
+      await waitFor(() => {
+        expect(getLatestCanvasProps().slots.length).toBeGreaterThan(0);
+      });
+      act(() => {
+        getLatestHudProps().onCommitSeek?.(5);
+      });
+      expect(getLatestNextVolumeBarProps().isVisible).toBe(true);
+      act(() => {
+        getLatestNextVolumeBarProps().onNavigateNextVolume();
+      });
+      expect(scene3.navigate).toHaveBeenCalledWith(
+        buildReaderVolumePath("vol-3"),
+        { replace: true, preserveReaderOrigin: true },
+      );
+      scene3.unmount();
+
+      // 通常終了 (onClose) で tr06-* intent や undoJumpTarget が残らないこと
+      const scene4 = mountDriveScene({ volumeId: "vol-2" });
+      await waitFor(() => {
+        expect(getLatestCanvasProps().slots.length).toBeGreaterThan(0);
+      });
+      act(() => {
+        getLatestHudProps().onClose();
+      });
+      expect(useReaderNavigationIntentStore.getState().intent).toBeNull();
+      scene4.unmount();
+
+      // /read/local では隣接巻バー・HUD巻行を出さないこと
+      useLocalReaderSessionStore
+        .getState()
+        .openLocalFile(new File(["local"], "local.cbz"));
+      const localScene = renderWithSession();
+      await waitFor(() => {
+        expect(getLatestCanvasProps().slots.length).toBeGreaterThan(0);
+      });
+      expect(getLatestHudProps().showBookmarkButton).toBe(false);
+      expect(getLatestHudProps().prevVolumeLabel).toBeNull();
+      expect(getLatestHudProps().nextVolumeLabel).toBeNull();
+      expect(getLatestNextVolumeBarProps().isVisible).toBe(false);
+      localScene.unmount();
+    });
+
+    it("ReaderBookmarkSheetの保存・削除・相互排他・戻る優先度1/2・入力抑止・非同期競合・ログ秘匿を検証する", async () => {
+      let exitHandler: (() => void) | null = null;
+      const saveDeferred = createDeferred<BookmarkRecord>();
+      const deleteDeferred = createDeferred<boolean>();
+      const upsertBookmark = vi.fn(() => saveDeferred.promise);
+      const softDeleteBookmark = vi.fn(() => deleteDeferred.promise);
+
+      const scene = mountDriveScene({
+        onRegisterExit: (handler) => {
+          exitHandler = handler;
+        },
+        bookmarksRepo: createMockBookmarksRepo({
+          listByVolumeId: vi.fn(async () => [
+            {
+              id: "bm-old",
+              volumeId: "vol-2",
+              pageIndex: 3,
+              note: "既存しおり",
+              createdAt: 100,
+              updatedAt: 100,
+              deletedAt: null,
+            },
+          ]),
+          upsertBookmark,
+          softDeleteBookmark,
+        }),
+      });
+      await waitFor(() => {
+        expect(getLatestCanvasProps().slots.length).toBeGreaterThan(0);
+      });
+
+      // 相互排他：設定シートを開いている状態からしおりシートを開くと設定シートが閉じる
+      act(() => {
+        getLatestHudProps().onOpenShaderSheet?.();
+      });
+      expect(getLatestShaderSheetProps().isOpen).toBe(true);
+      act(() => {
+        getLatestHudProps().onOpenBookmarkSheet?.();
+      });
+      expect(getLatestShaderSheetProps().isOpen).toBe(false);
+      expect(getLatestBookmarkSheetProps().isOpen).toBe(true);
+      expect(screen.getByTestId("reader-interaction-surface")).toHaveAttribute(
+        "inert",
+      );
+
+      // シート開放中は音量キー抑止・Arrowキーめくり抑止
+      const volumeBridge = scene.services
+        .volumeKeyBridge as MockVolumeKeyBridge;
+      expect(volumeBridge.isCaptureEnabled()).toBe(false);
+      const textarea = document.createElement("textarea");
+      document.body.appendChild(textarea);
+      act(() => {
+        fireEvent.keyDown(textarea, { key: "ArrowLeft" });
+        fireEvent.keyDown(window, { key: "ArrowLeft" });
+      });
+      textarea.remove();
+      expect(getLatestHudProps().currentPageIndex).toBe(0);
+
+      // 優先度 2：保存中でなければ戻る操作でしおりシートを閉じる
+      act(() => {
+        exitHandler?.();
+      });
+      expect(getLatestBookmarkSheetProps().isOpen).toBe(false);
+      expect(scene.exitReader).not.toHaveBeenCalled();
+
+      // 保存中は優先度 1 により setBackBlocked(true) & 閉じる要求・戻る・TR-06 が抑止される
+      act(() => {
+        getLatestHudProps().onOpenBookmarkSheet?.();
+      });
+      act(() => {
+        getLatestBookmarkSheetProps().onSaveBookmark("秘密のメモ文字列");
+      });
+      expect(getLatestBookmarkSheetProps().isSavingBookmark).toBe(true);
+      expect(scene.setBackBlocked).toHaveBeenLastCalledWith(true);
+      act(() => {
+        exitHandler?.();
+        getLatestBookmarkSheetProps().onClose();
+        getLatestHudProps().onClose();
+        getLatestHudProps().onNavigateNextVolume?.();
+      });
+      expect(getLatestBookmarkSheetProps().isOpen).toBe(true);
+      expect(scene.exitReader).not.toHaveBeenCalled();
+      expect(scene.navigate).not.toHaveBeenCalled();
+
+      // 保存完了で状態更新・優先度1解除
+      await act(async () => {
+        saveDeferred.resolve({
+          id: "bm-new",
+          volumeId: "vol-2",
+          pageIndex: 0,
+          note: "秘密のメモ文字列",
+          createdAt: 200,
+          updatedAt: 200,
+          deletedAt: null,
+        });
+        await flushMicrotasks();
+      });
+      expect(getLatestBookmarkSheetProps().isSavingBookmark).toBe(false);
+      expect(getLatestBookmarkSheetProps().statusMessage).toBe(
+        "しおりを保存しました",
+      );
+      expect(getLatestHudProps().isCurrentPageBookmarked).toBe(true);
+      expect(scene.setBackBlocked).toHaveBeenLastCalledWith(false);
+
+      // 削除実行（非同期ロック → 削除完了）
+      act(() => {
+        getLatestBookmarkSheetProps().onDeleteBookmark("bm-new");
+      });
+      expect(getLatestBookmarkSheetProps().isSavingBookmark).toBe(true);
+      expect(getLatestBookmarkSheetProps().deletingBookmarkId).toBe("bm-new");
+      await act(async () => {
+        deleteDeferred.resolve(true);
+        await flushMicrotasks();
+      });
+      expect(getLatestBookmarkSheetProps().isSavingBookmark).toBe(false);
+      expect(getLatestBookmarkSheetProps().deletingBookmarkId).toBeNull();
+      expect(getLatestBookmarkSheetProps().statusMessage).toBe(
+        "しおりを削除しました",
+      );
+      expect(getLatestHudProps().isCurrentPageBookmarked).toBe(false);
+
+      // 保存エラー時の診断ログにしおりメモ文字列や秘密タイトルを出さない
+      diagnosticLogger.clear();
+      useSecretModeStore.setState({ isSecretVisible: true });
+      upsertBookmark.mockImplementationOnce(() =>
+        Promise.reject(new Error("idb write failed")),
+      );
+      act(() => {
+        getLatestBookmarkSheetProps().onSaveBookmark("絶対に漏らさないメモ");
+      });
+      await waitFor(() => {
+        expect(getLatestBookmarkSheetProps().errorMessage).toBe(
+          "しおりの保存に失敗しました",
+        );
+      });
+      const logs = JSON.stringify(diagnosticLogger.getEntries());
+      expect(logs).not.toContain("絶対に漏らさないメモ");
+
+      // しおりシート開から設定シートを開くとしおりシートが閉じる（相互排他逆方向）
+      act(() => {
+        getLatestHudProps().onOpenShaderSheet?.();
+      });
+      expect(getLatestBookmarkSheetProps().isOpen).toBe(false);
+      expect(getLatestShaderSheetProps().isOpen).toBe(true);
+      scene.unmount();
+    });
+
+    it("Undo Jumpの3経路記録・維持・上書き・同ページ異ずらし/半裁0ms復元・致命エラー/キャッシュ修復クリアを検証する", async () => {
+      const putProgress = vi.fn(async () => {});
+      const session = createMockCoordinatorSession({
+        openArchive: vi.fn(async () => ({
+          pageCount: 6,
+          entries: [],
+          fromIndexCache: false,
+        })),
+        requestVisiblePages: vi.fn(
+          async (
+            pageIndices: readonly number[],
+            _prefetch: readonly number[],
+            epoch: number,
+          ) =>
+            pageIndices.map((idx: number) =>
+              createReadyFrame(
+                idx,
+                epoch,
+                createFakeBitmap(idx === 1 ? 1600 : 800, 1200),
+              ),
+            ),
+        ),
+      });
+      const scene = mountDriveScene({
+        session,
+        readingProgressRepo: createMockReadingProgressRepo({
+          put: putProgress,
+        }),
+        readerSettingsRepo: createMockReaderSettingsRepo({
+          getDefaultSettingsBundle: vi.fn(async () =>
+            createSettingsBundle({
+              ...DEFAULT_READER_SETTINGS,
+              spreadMode: "single",
+              splitSpreadPages: true,
+            }),
+          ),
+        }),
+        bookmarksRepo: createMockBookmarksRepo({
+          listByVolumeId: vi.fn(async () => [
+            {
+              id: "bm-5",
+              volumeId: "vol-2",
+              pageIndex: 4,
+              note: "P.5へ",
+              createdAt: 100,
+              updatedAt: 100,
+              deletedAt: null,
+            },
+          ]),
+        }),
+      });
+      await waitFor(() => {
+        expect(getLatestCanvasProps().slots.length).toBeGreaterThan(0);
+      });
+
+      // P.2（横長見開きページ）の half=second 状態まで進める
+      enableGestureFakeTimers();
+      act(() => {
+        getLatestHudProps().onNextPage();
+      });
+      await advanceSlideAnimation();
+      await act(async () => {
+        await flushMicrotasks();
+      });
+      expect(getLatestHudProps().currentPageIndex).toBe(1);
+      expect(getLatestCanvasProps().slots[0]?.slot.cropHalf).toBe("right");
+
+      act(() => {
+        getLatestHudProps().onNextPage();
+      });
+      await advanceSlideAnimation();
+      expect(getLatestCanvasProps().slots[0]?.slot.cropHalf).toBe("left");
+
+      // シークバー移動 -> undoJumpTarget 記録（pageIndex=1, splitHalfStep="second"）
+      act(() => {
+        getLatestHudProps().onCommitSeek?.(5);
+      });
+      expect(getLatestHudProps().currentPageIndex).toBe(5);
+      expect(getLatestHudProps().undoJumpPageIndex).toBe(1);
+
+      // 通常めくり・HUD切替では維持される
+      act(() => {
+        getLatestHudProps().onPrevPage();
+      });
+      await advanceSlideAnimation();
+      expect(getLatestHudProps().undoJumpPageIndex).toBe(1);
+
+      // Ctrl+Wheel 拡大中に Undo Jump 実行 -> 0ms で半裁位置 P.2 (2/2) と等倍 1.0x を復元・進捗保存
+      const surface = screen.getByTestId("reader-interaction-surface");
+      mockSurfaceRect(surface, { left: 0, width: 1024, height: 800 });
+      act(() => {
+        surface.dispatchEvent(
+          new WheelEvent("wheel", {
+            bubbles: true,
+            cancelable: true,
+            ctrlKey: true,
+            deltaY: -200,
+            clientX: 400,
+            clientY: 300,
+          }),
+        );
+      });
+      expect(getLatestZoomPillProps().zoom).toBeGreaterThan(1);
+
+      putProgress.mockClear();
+      act(() => {
+        getLatestHudProps().onUndoJump?.();
+      });
+      expect(getLatestHudProps().currentPageIndex).toBe(1);
+      expect(getLatestCanvasProps().slots[0]?.slot.cropHalf).toBe("left");
+      expect(getLatestHudProps().undoJumpPageIndex).toBeNull();
+      expect(getLatestZoomPillProps().zoom).toBe(1);
+      expect(getLatestCanvasProps().cameraTransform).toEqual(
+        DEFAULT_CAMERA_TRANSFORM,
+      );
+      expect(putProgress).toHaveBeenCalled();
+
+      // しおり一覧ジャンプでの記録・上書き、および WebGL 致命エラー時のリセット
+      act(() => {
+        getLatestHudProps().onOpenBookmarkSheet?.();
+      });
+      act(() => {
+        getLatestBookmarkSheetProps().onJumpToBookmark(0);
+      });
+      expect(getLatestBookmarkSheetProps().isOpen).toBe(false);
+      expect(getLatestHudProps().currentPageIndex).toBe(0);
+      expect(getLatestHudProps().undoJumpPageIndex).toBe(1);
+
+      act(() => {
+        getLatestHudProps().onCommitSeek?.(4);
+        getLatestHudProps().onOpenBookmarkSheet?.();
+      });
+      expect(getLatestHudProps().undoJumpPageIndex).toBe(0);
+      expect(getLatestBookmarkSheetProps().isOpen).toBe(true);
+      act(() => {
+        getLatestCanvasProps().onFatalError?.(
+          "WEBGL_INIT_FAILED",
+          "webgl init failed",
+        );
+      });
+      expect(getLatestBookmarkSheetProps().isOpen).toBe(false);
+      expect(getLatestHudProps().undoJumpPageIndex).toBeNull();
+      vi.useRealTimers();
+      scene.unmount();
+
+      // 見開きモードで pageIndex が同一かつ spreadPageOffset のみ異なる状態からの 0ms Undo 復元を検証
+      const spreadScene = mountDriveScene({
+        readerSettingsRepo: createMockReaderSettingsRepo({
+          getDefaultSettingsBundle: vi.fn(async () =>
+            createSettingsBundle({
+              ...DEFAULT_READER_SETTINGS,
+              spreadMode: "auto",
+            }),
+          ),
+        }),
+      });
+      await waitFor(() => {
+        expect(getLatestCanvasProps().slots.length).toBeGreaterThan(0);
+      });
+      enableGestureFakeTimers();
+      act(() => {
+        getLatestHudProps().onCommitSeek?.(2);
+      });
+      expect(getLatestHudProps().currentPageIndex).toBe(2);
+      expect(getLatestHudProps().spreadPageOffset).toBe(0);
+
+      // P.3 (offset=0) から P.5 へシーク (undo target = { pageIndex: 2, spreadPageOffset: 0 })
+      act(() => {
+        getLatestHudProps().onCommitSeek?.(4);
+      });
+      expect(getLatestHudProps().undoJumpPageIndex).toBe(2);
+
+      // 現在ページを P.3 に戻しつつ offset=1 へ変えた後、Undo で offset=0 へ同期復元されること
+      act(() => {
+        getLatestHudProps().onPrevPage();
+      });
+      await advanceSlideAnimation();
+      act(() => {
+        getLatestHudProps().onToggleSpreadPageOffset?.();
+      });
+      expect(getLatestHudProps().currentPageIndex).toBe(2);
+      expect(getLatestHudProps().spreadPageOffset).toBe(1);
+
+      act(() => {
+        getLatestHudProps().onUndoJump?.();
+      });
+      expect(getLatestHudProps().currentPageIndex).toBe(2);
+      expect(getLatestHudProps().spreadPageOffset).toBe(0);
+      expect(getLatestHudProps().undoJumpPageIndex).toBeNull();
+      vi.useRealTimers();
+      spreadScene.unmount();
+    });
   });
 });

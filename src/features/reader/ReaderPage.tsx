@@ -31,6 +31,7 @@ import type { ReadingProgressRepository } from "../../storage/repositories/readi
 import type { SeriesRepository } from "../../storage/repositories/seriesRepository";
 import type { ZipIndexCacheRepository } from "../../storage/repositories/zipIndexCacheRepository";
 import type {
+  BookmarkRecord,
   ReadStatus,
   ReadingProgressRecord,
   SeriesRecord,
@@ -143,6 +144,7 @@ import {
   resolveReadingProgressStatus,
   resolveVolumeKeyNavigationAction,
 } from "./spreadLayout";
+import type { UndoJumpTarget } from "./readerNavigationIntentStore";
 
 export interface ReaderPageInitialSnapshot {
   readonly totalPages: number;
@@ -173,6 +175,12 @@ export interface ReaderPageInitialSnapshot {
   readonly displayTitle?: string;
   readonly errorBackLabel?: string;
   readonly cameraTransform?: ReaderCameraTransform;
+  readonly prevVolumeLabel?: string | null;
+  readonly nextVolumeLabel?: string | null;
+  readonly bookmarks?: readonly BookmarkRecord[];
+  readonly isBookmarkSheetOpen?: boolean;
+  readonly undoJumpTarget?: UndoJumpTarget | null;
+  readonly isNextVolumeBarDismissed?: boolean;
 }
 
 export interface ReaderPageProps {
