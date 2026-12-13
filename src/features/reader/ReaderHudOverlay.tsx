@@ -37,6 +37,15 @@ export interface ReaderHudOverlayProps {
   readonly isNextDisabled?: boolean;
   readonly onOpenShaderSheet?: () => void;
   readonly onCommitSeek?: (targetPageIndex: number) => void;
+  readonly showBookmarkButton?: boolean;
+  readonly isCurrentPageBookmarked?: boolean;
+  readonly onOpenBookmarkSheet?: () => void;
+  readonly undoJumpPageIndex?: number | null;
+  readonly onUndoJump?: () => void;
+  readonly prevVolumeLabel?: string | null;
+  readonly nextVolumeLabel?: string | null;
+  readonly onNavigatePrevVolume?: () => void;
+  readonly onNavigateNextVolume?: () => void;
 }
 
 const DEFAULT_BUTTON_COLOR_CLASS =
@@ -45,10 +54,65 @@ const DEFAULT_BUTTON_COLOR_CLASS =
 const ACTIVE_BUTTON_COLOR_CLASS =
   "border-indigo-400 bg-indigo-500/30 text-indigo-100 hover:bg-indigo-500/40";
 
+const BOOKMARK_ACTIVE_BUTTON_COLOR_CLASS =
+  "border-amber-400 bg-amber-500/30 text-amber-100 hover:bg-amber-500/40";
+
 const NAV_BUTTON_CLASS = `shrink-0 whitespace-nowrap touch-manipulation rounded-lg border ${DEFAULT_BUTTON_COLOR_CLASS} px-3 py-1.5 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40 sm:px-3.5 sm:text-sm`;
 
 const CONTROL_BUTTON_BASE_CLASS =
   "shrink-0 whitespace-nowrap touch-manipulation rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40 sm:px-3 sm:text-sm";
+
+const VOLUME_BUTTON_CLASS = `min-w-0 flex-1 truncate touch-manipulation rounded-lg border ${DEFAULT_BUTTON_COLOR_CLASS} px-2.5 py-1.5 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40 sm:px-3 sm:text-sm`;
+
+function formatVolumeNavigationLabel(
+  kind: "prev" | "next",
+  label: string | null,
+  isRtl: boolean,
+): string {
+  if (kind === "prev") {
+    if (isRtl) {
+      return label !== null ? `前の巻 (${label}) →` : "前の巻なし →";
+    }
+    return label !== null ? `← 前の巻 (${label})` : "← 前の巻なし";
+  }
+  if (isRtl) {
+    return label !== null ? `← 次の巻 (${label})` : "← 次の巻なし";
+  }
+  return label !== null ? `次の巻 (${label}) →` : "次の巻なし →";
+}
+
+interface ReaderHudVolumeButtonProps {
+  readonly kind: "prev" | "next";
+  readonly label: string | null;
+  readonly isRtl: boolean;
+  readonly onClick?: () => void;
+}
+
+function ReaderHudVolumeButton({
+  kind,
+  label,
+  isRtl,
+  onClick,
+}: ReaderHudVolumeButtonProps): ReactNode {
+  const testId =
+    kind === "prev"
+      ? "reader-hud-prev-volume-button"
+      : "reader-hud-next-volume-button";
+  const emptyTitle = kind === "prev" ? "前の巻なし" : "次の巻なし";
+
+  return (
+    <button
+      type="button"
+      data-testid={testId}
+      disabled={label === null}
+      title={label ?? emptyTitle}
+      onClick={onClick}
+      className={VOLUME_BUTTON_CLASS}
+    >
+      {formatVolumeNavigationLabel(kind, label, isRtl)}
+    </button>
+  );
+}
 
 function stopEventPropagation(event: SyntheticEvent<HTMLElement>): void {
   event.stopPropagation();
@@ -227,6 +291,15 @@ export function ReaderHudOverlay({
   isNextDisabled,
   onOpenShaderSheet,
   onCommitSeek,
+  showBookmarkButton = false,
+  isCurrentPageBookmarked = false,
+  onOpenBookmarkSheet,
+  undoJumpPageIndex = null,
+  onUndoJump,
+  prevVolumeLabel = null,
+  nextVolumeLabel = null,
+  onNavigatePrevVolume,
+  onNavigateNextVolume,
 }: ReaderHudOverlayProps): ReactNode {
   const maxSeekIndex = Math.max(0, totalPages - 1);
   const clampedCurrentPageIndex = clampSeekPageIndex(
@@ -345,6 +418,36 @@ export function ReaderHudOverlay({
             一時見開き中
           </span>
         )}
+        {showBookmarkButton && (
+          <button
+            type="button"
+            data-testid="reader-bookmark-button"
+            data-bookmarked={String(isCurrentPageBookmarked)}
+            aria-pressed={isCurrentPageBookmarked}
+            onClick={onOpenBookmarkSheet}
+            className={`${CONTROL_BUTTON_BASE_CLASS} inline-flex items-center gap-1 ${
+              isCurrentPageBookmarked
+                ? BOOKMARK_ACTIVE_BUTTON_COLOR_CLASS
+                : DEFAULT_BUTTON_COLOR_CLASS
+            }`}
+          >
+            <svg
+              viewBox="0 0 20 20"
+              fill={isCurrentPageBookmarked ? "currentColor" : "none"}
+              stroke="currentColor"
+              strokeWidth={1.8}
+              className="h-3.5 w-3.5 shrink-0"
+              aria-hidden="true"
+            >
+              <path
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                d="M5 3.75A1.75 1.75 0 0 1 6.75 2h6.5A1.75 1.75 0 0 1 15 3.75v14.25l-5-3.2-5 3.2V3.75Z"
+              />
+            </svg>
+            <span>しおり</span>
+          </button>
+        )}
         <button
           type="button"
           data-testid="reader-shader-button"
@@ -368,6 +471,21 @@ export function ReaderHudOverlay({
         }}
         className="absolute inset-x-0 bottom-0 z-20 flex flex-col gap-2 border-t border-slate-800/80 bg-slate-950/90 px-3 py-2.5 text-slate-100 backdrop-blur-sm sm:px-4 sm:py-3"
       >
+        {undoJumpPageIndex !== null && (
+          <div
+            data-testid="reader-hud-undo-jump-row"
+            className="flex w-full items-center justify-center"
+          >
+            <button
+              type="button"
+              data-testid="reader-undo-jump-button"
+              onClick={onUndoJump}
+              className={`${CONTROL_BUTTON_BASE_CLASS} border-sky-400/60 bg-sky-500/20 text-sky-100 hover:bg-sky-500/30`}
+            >
+              {`↩ P.${undoJumpPageIndex + 1} へ戻る`}
+            </button>
+          </div>
+        )}
         <div
           data-testid="reader-hud-seek-row"
           className="flex w-full items-center px-0.5"
@@ -438,6 +556,44 @@ export function ReaderHudOverlay({
             {directionLabel}
           </button>
         </div>
+
+        {(prevVolumeLabel !== null || nextVolumeLabel !== null) && (
+          <div
+            data-testid="reader-hud-volume-row"
+            className="flex w-full items-center justify-between gap-2"
+          >
+            {isRtl ? (
+              <ReaderHudVolumeButton
+                kind="next"
+                label={nextVolumeLabel}
+                isRtl={isRtl}
+                onClick={onNavigateNextVolume}
+              />
+            ) : (
+              <ReaderHudVolumeButton
+                kind="prev"
+                label={prevVolumeLabel}
+                isRtl={isRtl}
+                onClick={onNavigatePrevVolume}
+              />
+            )}
+            {isRtl ? (
+              <ReaderHudVolumeButton
+                kind="prev"
+                label={prevVolumeLabel}
+                isRtl={isRtl}
+                onClick={onNavigatePrevVolume}
+              />
+            ) : (
+              <ReaderHudVolumeButton
+                kind="next"
+                label={nextVolumeLabel}
+                isRtl={isRtl}
+                onClick={onNavigateNextVolume}
+              />
+            )}
+          </div>
+        )}
       </footer>
     </>
   );

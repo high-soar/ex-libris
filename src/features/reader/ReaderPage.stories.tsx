@@ -4,6 +4,7 @@ import { ServiceProvider } from "../../app/ServiceProvider";
 import type { DecodedPageFrame } from "../../engine/types";
 import { DEFAULT_CUSTOM_TAP_GRID } from "../../shared/reader/tapZone";
 import { RouterProvider } from "../../shared/router/RouterProvider";
+import type { BookmarkRecord } from "../../storage/types";
 import {
   ReaderPage,
   type ReaderPageInitialSnapshot,
@@ -212,6 +213,37 @@ const PORTRAIT_SINGLE_SPECS: readonly StoryPageSpec[] = [
     height: 900,
     label: "P.2",
     accentColor: "#818cf8",
+  },
+];
+
+const LAST_PAGE_SINGLE_SPECS: readonly StoryPageSpec[] = [
+  {
+    pageIndex: 23,
+    width: 600,
+    height: 900,
+    label: "P.24 最終頁",
+    accentColor: "#818cf8",
+  },
+];
+
+const STORY_BOOKMARKS: readonly BookmarkRecord[] = [
+  {
+    id: "bm-story-1",
+    volumeId: "vol-story-1",
+    pageIndex: 1,
+    note: "名シーンの見開き直前",
+    createdAt: 1000,
+    updatedAt: 1000,
+    deletedAt: null,
+  },
+  {
+    id: "bm-story-2",
+    volumeId: "vol-story-1",
+    pageIndex: 11,
+    note: "次回振り返り用の重要な伏線",
+    createdAt: 2000,
+    updatedAt: 2000,
+    deletedAt: null,
   },
 ];
 
@@ -747,6 +779,91 @@ export const RightHandedSheetOpen: Story = {
       isShaderSheetOpen: true,
       isOpening: false,
       isHudOpen: false,
+    },
+  },
+  render: (args) => (
+    <StoryPageWithBitmaps
+      specs={PORTRAIT_SINGLE_SPECS}
+      snapshot={args.initialSnapshot!}
+      pageProps={args}
+    />
+  ),
+};
+
+/** 最終ページ到達時に次の巻フローティングバーを表示している状態 */
+export const NextVolumeBarVisible: Story = {
+  name: "最終頁・次の巻フローティングバー表示状態",
+  args: {
+    initialSnapshot: {
+      totalPages: 24,
+      currentPageIndex: 23,
+      readingDirection: "rtl",
+      spreadMode: "single",
+      spreadPageOffset: 0,
+      prevVolumeLabel: "第01巻",
+      nextVolumeLabel: "第03巻",
+      isNextVolumeBarDismissed: false,
+      bookmarks: [],
+      isOpening: false,
+      isHudOpen: false,
+    },
+  },
+  render: (args) => (
+    <StoryPageWithBitmaps
+      specs={LAST_PAGE_SINGLE_SPECS}
+      snapshot={args.initialSnapshot!}
+      pageProps={args}
+    />
+  ),
+};
+
+/** しおりシートを開いた状態（現在ページ登録済み＋別ページしおり一覧） */
+export const BookmarkSheetOpen: Story = {
+  name: "しおりシート表示状態",
+  args: {
+    initialSnapshot: {
+      totalPages: 24,
+      currentPageIndex: 1,
+      readingDirection: "rtl",
+      spreadMode: "single",
+      spreadPageOffset: 0,
+      prevVolumeLabel: "第01巻",
+      nextVolumeLabel: "第03巻",
+      bookmarks: STORY_BOOKMARKS,
+      isBookmarkSheetOpen: true,
+      isOpening: false,
+      isHudOpen: false,
+    },
+  },
+  render: (args) => (
+    <StoryPageWithBitmaps
+      specs={PORTRAIT_SINGLE_SPECS}
+      snapshot={args.initialSnapshot!}
+      pageProps={args}
+    />
+  ),
+};
+
+/** HUD表示（しおり点灯・Undo Jumpバナー・前後巻ナビゲーション行）状態 */
+export const HudWithUndoAndVolumes: Story = {
+  name: "HUD表示（しおり点灯・Undo・前後巻ナビゲーション）",
+  args: {
+    initialSnapshot: {
+      totalPages: 24,
+      currentPageIndex: 1,
+      readingDirection: "rtl",
+      spreadMode: "single",
+      spreadPageOffset: 0,
+      prevVolumeLabel: "第01巻",
+      nextVolumeLabel: "第03巻",
+      bookmarks: STORY_BOOKMARKS,
+      undoJumpTarget: {
+        pageIndex: 11,
+        spreadPageOffset: 0,
+        splitHalfStep: 0,
+      },
+      isOpening: false,
+      isHudOpen: true,
     },
   },
   render: (args) => (

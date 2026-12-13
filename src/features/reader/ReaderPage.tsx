@@ -20,17 +20,23 @@ import type {
 import { ZipArchiveError, isAbortError } from "../../engine/zip/errors";
 import { resolveVisibleRootIds } from "../../shared/bookshelf/secretIsolation";
 import { useSecretModeStore } from "../../shared/bookshelf/secretModeStore";
-import { matchRoute } from "../../shared/router/routeMatcher";
+import {
+  buildReaderVolumePath,
+  matchRoute,
+} from "../../shared/router/routeMatcher";
 import {
   type ReaderOriginState,
   useRouter,
 } from "../../shared/router/routerContext";
 import { useBookshelfUiStateStore } from "../bookshelf/bookshelfUiStateStore";
+import type { BookmarksRepository } from "../../storage/repositories/bookmarksRepository";
 import type { ReaderSettingsRepository } from "../../storage/repositories/readerSettingsRepository";
 import type { ReadingProgressRepository } from "../../storage/repositories/readingProgressRepository";
 import type { SeriesRepository } from "../../storage/repositories/seriesRepository";
+import type { VolumesRepository } from "../../storage/repositories/volumesRepository";
 import type { ZipIndexCacheRepository } from "../../storage/repositories/zipIndexCacheRepository";
 import type {
+  BookmarkRecord,
   ReadStatus,
   ReadingProgressRecord,
   SeriesRecord,
@@ -71,8 +77,10 @@ import type {
   SpreadPageOffset,
   ViewportSlot,
 } from "../../webgl/types";
+import { ReaderBookmarkSheet } from "./ReaderBookmarkSheet";
 import { ReaderErrorView } from "./ReaderErrorView";
 import { ReaderHudOverlay } from "./ReaderHudOverlay";
+import { ReaderNextVolumeBar } from "./ReaderNextVolumeBar";
 import { ReaderShaderSheet, type ShaderSaveStatus } from "./ReaderShaderSheet";
 import { ReaderZoomResetPill } from "./ReaderZoomResetPill";
 import {
@@ -137,12 +145,23 @@ import {
   computeViewportSlotLayout,
   formatPageIndicator,
   getCandidateFetchPages,
+  isSplitActiveForPage,
   resolveDirectionActionForKey,
   resolveEffectiveSpreadMode,
   resolvePendingSplitHalfLanding,
   resolveReadingProgressStatus,
   resolveVolumeKeyNavigationAction,
 } from "./spreadLayout";
+import {
+  type UndoJumpTarget,
+  resolveInitialReaderAnchor,
+  useReaderNavigationIntentStore,
+} from "./readerNavigationIntentStore";
+import {
+  type AdjacentVolumesResult,
+  clampReaderPageIndex,
+  resolveAdjacentVolumes,
+} from "./readerVolumeNavigation";
 
 export interface ReaderPageInitialSnapshot {
   readonly totalPages: number;
@@ -173,6 +192,12 @@ export interface ReaderPageInitialSnapshot {
   readonly displayTitle?: string;
   readonly errorBackLabel?: string;
   readonly cameraTransform?: ReaderCameraTransform;
+  readonly prevVolumeLabel?: string | null;
+  readonly nextVolumeLabel?: string | null;
+  readonly bookmarks?: readonly BookmarkRecord[];
+  readonly isBookmarkSheetOpen?: boolean;
+  readonly undoJumpTarget?: UndoJumpTarget | null;
+  readonly isNextVolumeBarDismissed?: boolean;
 }
 
 export interface ReaderPageProps {
@@ -382,7 +407,7 @@ function isInteractiveOverlayTarget(target: EventTarget | null): boolean {
   return (
     target instanceof Element &&
     target.closest(
-      '[data-testid="reader-hud-top"], [data-testid="reader-hud-bottom"], [data-testid="reader-zoom-reset-pill"]',
+      '[data-testid="reader-hud-top"], [data-testid="reader-hud-bottom"], [data-testid="reader-zoom-reset-pill"], [data-testid="reader-next-volume-bar"]',
     ) !== null
   );
 }
@@ -725,21 +750,67 @@ function clampAnchorForPageCount(
   };
 }
 
-function resolveRestoredProgressAnchor(
-  savedProgress: ReadingProgressRecord | null,
-  pageCount: number,
-): {
-  readonly pageIndex: number;
-  readonly spreadPageOffset: SpreadPageOffset;
-} {
-  if (savedProgress === null) {
-    return { pageIndex: 0, spreadPageOffset: 0 };
+function upsertSortedBookmark(
+  bookmarks: readonly BookmarkRecord[],
+  saved: BookmarkRecord,
+): BookmarkRecord[] {
+  return [
+    ...bookmarks.filter((item) => item.pageIndex !== saved.pageIndex),
+    saved,
+  ].sort((a, b) => a.pageIndex - b.pageIndex);
+}
+
+function formatAdjacentVolumeLabel(volume: VolumeRecord | null): string | null {
+  if (volume === null) {
+    return null;
   }
-  return clampAnchorForPageCount(
-    savedProgress.currentPageIndex,
-    savedProgress.spreadPageOffset,
-    pageCount,
-  );
+  const trimmed = volume.volumeLabel.trim();
+  return trimmed.length > 0 ? trimmed : volume.rawFileName;
+}
+
+async function readAdjacentVolumesSafely(
+  repo: VolumesRepository,
+  seriesId: string,
+  currentVolumeId: string,
+  visibleRootIds: ReadonlySet<string>,
+  isCurrentAttempt: () => boolean,
+): Promise<AdjacentVolumesResult> {
+  try {
+    const seriesVolumes = await repo.listBySeriesId(seriesId);
+    return resolveAdjacentVolumes(
+      seriesVolumes,
+      currentVolumeId,
+      visibleRootIds,
+    );
+  } catch (adjacentError) {
+    if (isCurrentAttempt()) {
+      diagnosticLogger.warn(
+        "reader",
+        "隣接巻情報の取得に失敗しました",
+        `volumeId=${currentVolumeId}: ${formatErrorMessage(adjacentError)}`,
+      );
+    }
+    return { prevVolume: null, nextVolume: null };
+  }
+}
+
+async function readVolumeBookmarksSafely(
+  repo: BookmarksRepository,
+  volumeId: string,
+  isCurrentAttempt: () => boolean,
+): Promise<readonly BookmarkRecord[]> {
+  try {
+    return await repo.listByVolumeId(volumeId);
+  } catch (bookmarksError) {
+    if (isCurrentAttempt()) {
+      diagnosticLogger.warn(
+        "reader",
+        "しおり情報の取得に失敗しました",
+        `volumeId=${volumeId}: ${formatErrorMessage(bookmarksError)}`,
+      );
+    }
+    return [];
+  }
 }
 
 export function ReaderPage({
@@ -753,6 +824,7 @@ export function ReaderPage({
     zipIndexCacheRepo,
     readingProgressRepo,
     readerSettingsRepo,
+    bookmarksRepo,
     volumesRepo,
     seriesRepo,
     driveSyncRootsRepo,
@@ -761,6 +833,7 @@ export function ReaderPage({
   const {
     route,
     readerOriginState,
+    navigate,
     replace,
     back,
     exitReader,
@@ -877,6 +950,33 @@ export function ReaderPage({
   const [isAppForeground, setIsAppForeground] = useState<boolean>(
     () => document.visibilityState !== "hidden",
   );
+  const [adjacentVolumes, setAdjacentVolumes] = useState<AdjacentVolumesResult>(
+    {
+      prevVolume: null,
+      nextVolume: null,
+    },
+  );
+  const [bookmarks, setBookmarks] = useState<readonly BookmarkRecord[]>(
+    () => initialSnapshot?.bookmarks ?? [],
+  );
+  const [isBookmarkSheetOpen, setIsBookmarkSheetOpen] = useState<boolean>(
+    initialSnapshot?.isBookmarkSheetOpen ?? false,
+  );
+  const [isSavingBookmark, setIsSavingBookmark] = useState<boolean>(false);
+  const [deletingBookmarkId, setDeletingBookmarkId] = useState<string | null>(
+    null,
+  );
+  const [bookmarkStatusMessage, setBookmarkStatusMessage] = useState<
+    string | null
+  >(null);
+  const [bookmarkErrorMessage, setBookmarkErrorMessage] = useState<
+    string | null
+  >(null);
+  const [undoJumpTarget, setUndoJumpTarget] = useState<UndoJumpTarget | null>(
+    initialSnapshot?.undoJumpTarget ?? null,
+  );
+  const [isNextVolumeBarDismissed, setIsNextVolumeBarDismissed] =
+    useState<boolean>(initialSnapshot?.isNextVolumeBarDismissed ?? false);
 
   const initialCameraTransform = useMemo(
     () => normalizeCameraTransform(initialSnapshot?.cameraTransform),
@@ -992,18 +1092,46 @@ export function ReaderPage({
   isAppForegroundRef.current = isAppForeground;
   const inputSettingsRef = useRef(inputSettings);
   inputSettingsRef.current = inputSettings;
+  const adjacentVolumesRef = useRef(adjacentVolumes);
+  adjacentVolumesRef.current = adjacentVolumes;
+  const isBookmarkSheetOpenRef = useRef(isBookmarkSheetOpen);
+  isBookmarkSheetOpenRef.current = isBookmarkSheetOpen;
+  const isSavingBookmarkRef = useRef(isSavingBookmark);
+  isSavingBookmarkRef.current = isSavingBookmark;
+  const undoJumpTargetRef = useRef(undoJumpTarget);
+  undoJumpTargetRef.current = undoJumpTarget;
+  const isTransitioningVolumeRef = useRef(false);
+  const bookmarkMutationSeqRef = useRef(0);
 
   useEffect(() => {
-    setBackBlocked(isSavingSettings);
+    setBackBlocked(isSavingSettings || isSavingBookmark);
     return () => {
       setBackBlocked(false);
     };
-  }, [isSavingSettings, setBackBlocked]);
+  }, [isSavingBookmark, isSavingSettings, setBackBlocked]);
 
   const clearSheetFeedback = useCallback(() => {
     setShaderSaveStatus("idle");
     setSaveStatusMessage(null);
   }, []);
+
+  const clearBookmarkFeedback = useCallback(() => {
+    setBookmarkStatusMessage(null);
+    setBookmarkErrorMessage(null);
+  }, []);
+
+  const resetTransientBookmarkAndUndoUi = useCallback(() => {
+    bookmarkMutationSeqRef.current += 1;
+    isBookmarkSheetOpenRef.current = false;
+    setIsBookmarkSheetOpen(false);
+    isSavingBookmarkRef.current = false;
+    setIsSavingBookmark(false);
+    setDeletingBookmarkId(null);
+    clearBookmarkFeedback();
+    undoJumpTargetRef.current = null;
+    setUndoJumpTarget(null);
+    setIsNextVolumeBarDismissed(false);
+  }, [clearBookmarkFeedback]);
 
   const clearInputFeedback = useCallback(() => {
     setInputSaveStatus("idle");
@@ -1222,7 +1350,8 @@ export function ReaderPage({
       webglFatalErrorRef.current !== null ||
       archiveErrorRef.current !== null ||
       isOpeningRef.current ||
-      isShaderSheetOpenRef.current
+      isShaderSheetOpenRef.current ||
+      isBookmarkSheetOpenRef.current
     );
   }, []);
 
@@ -1382,16 +1511,24 @@ export function ReaderPage({
       setIsHudOpen(false);
       isShaderSheetOpenRef.current = false;
       setIsShaderSheetOpen(false);
+      resetTransientBookmarkAndUndoUi();
+      useReaderNavigationIntentStore.getState().clearIntent();
     },
-    [],
+    [resetTransientBookmarkAndUndoUi],
   );
 
   const handleClose = useCallback(() => {
-    if (isClosingRef.current || isSavingSettingsRef.current) {
+    if (
+      isClosingRef.current ||
+      isSavingSettingsRef.current ||
+      isSavingBookmarkRef.current
+    ) {
       return;
     }
     isClosingRef.current = true;
     persistCurrentProgress();
+    resetTransientBookmarkAndUndoUi();
+    useReaderNavigationIntentStore.getState().clearIntent();
     releaseResources();
     if (isVolumeRoute) {
       exitReader(fallbackSeriesIdRef.current);
@@ -1406,6 +1543,7 @@ export function ReaderPage({
     isVolumeRoute,
     persistCurrentProgress,
     releaseResources,
+    resetTransientBookmarkAndUndoUi,
   ]);
 
   const handleCloseShaderSheet = useCallback(() => {
@@ -1416,14 +1554,27 @@ export function ReaderPage({
     setIsShaderSheetOpen(false);
   }, []);
 
+  const handleCloseBookmarkSheet = useCallback(() => {
+    if (isSavingBookmarkRef.current) {
+      return;
+    }
+    isBookmarkSheetOpenRef.current = false;
+    setIsBookmarkSheetOpen(false);
+    clearBookmarkFeedback();
+  }, [clearBookmarkFeedback]);
+
   const handleExitRequest = useCallback(() => {
-    if (isSavingSettingsRef.current) {
+    if (isSavingSettingsRef.current || isSavingBookmarkRef.current) {
       return;
     }
     const noFatalError =
       webglFatalErrorRef.current === null && archiveErrorRef.current === null;
     if (noFatalError && isShaderSheetOpenRef.current) {
       handleCloseShaderSheet();
+      return;
+    }
+    if (noFatalError && isBookmarkSheetOpenRef.current) {
+      handleCloseBookmarkSheet();
       return;
     }
     if (
@@ -1435,15 +1586,38 @@ export function ReaderPage({
       return;
     }
     handleClose();
-  }, [handleClose, handleCloseShaderSheet, startZoomAnimation]);
+  }, [
+    handleClose,
+    handleCloseBookmarkSheet,
+    handleCloseShaderSheet,
+    startZoomAnimation,
+  ]);
 
   const handleOpenShaderSheet = useCallback(() => {
+    if (isSavingBookmarkRef.current) {
+      return;
+    }
     setIsHudOpen(false);
+    isBookmarkSheetOpenRef.current = false;
+    setIsBookmarkSheetOpen(false);
+    clearBookmarkFeedback();
     clearSheetFeedback();
     clearInputFeedback();
     isShaderSheetOpenRef.current = true;
     setIsShaderSheetOpen(true);
-  }, [clearInputFeedback, clearSheetFeedback]);
+  }, [clearBookmarkFeedback, clearInputFeedback, clearSheetFeedback]);
+
+  const handleOpenBookmarkSheet = useCallback(() => {
+    if (isSavingSettingsRef.current) {
+      return;
+    }
+    setIsHudOpen(false);
+    isShaderSheetOpenRef.current = false;
+    setIsShaderSheetOpen(false);
+    clearBookmarkFeedback();
+    isBookmarkSheetOpenRef.current = true;
+    setIsBookmarkSheetOpen(true);
+  }, [clearBookmarkFeedback]);
 
   useEffect(() => {
     onRegisterExit?.(handleExitRequest);
@@ -1489,6 +1663,7 @@ export function ReaderPage({
       updateFramesByPage({});
       clearSpreadHistory();
       resetSplitStepState();
+      resetTransientBookmarkAndUndoUi();
       isOpeningRef.current = true;
       setIsOpening(true);
 
@@ -1572,6 +1747,8 @@ export function ReaderPage({
       clearSpreadHistory,
       reportArchiveError,
       resetSplitStepState,
+      resetTransientBookmarkAndUndoUi,
+      updateFramesByPage,
       zipIndexCacheRepo,
     ],
   );
@@ -1841,7 +2018,7 @@ export function ReaderPage({
       scheduleVisibleWindowAndNeighbors(false);
       persistCurrentProgress();
     },
-    [fetchAndStorePages, persistCurrentProgress],
+    [fetchAndStorePages, persistCurrentProgress, updateFramesByPage],
   );
   loadPageWindowRef.current = loadPageWindow;
 
@@ -2367,6 +2544,7 @@ export function ReaderPage({
 
     isOpeningRef.current = true;
     setIsOpening(true);
+    isTransitioningVolumeRef.current = false;
     archiveErrorRef.current = null;
     setArchiveError(null);
     fallbackSeriesIdRef.current = null;
@@ -2376,6 +2554,10 @@ export function ReaderPage({
     setIsShaderSheetOpen(false);
     clearSheetFeedback();
     clearInputFeedback();
+    adjacentVolumesRef.current = { prevVolume: null, nextVolume: null };
+    setAdjacentVolumes({ prevVolume: null, nextVolume: null });
+    setBookmarks([]);
+    resetTransientBookmarkAndUndoUi();
     inputSaveSeqRef.current += 1;
     pendingDefaultBundlePromiseRef.current = null;
     hasManualTapPresetRef.current = false;
@@ -2567,21 +2749,32 @@ export function ReaderPage({
           return;
         }
 
-        const { pageIndex: restoredPage, spreadPageOffset: restoredOffset } =
-          resolveRestoredProgressAnchor(savedProgress, result.pageCount);
+        const consumedIntent =
+          activeSource.kind === "gdrive"
+            ? useReaderNavigationIntentStore
+                .getState()
+                .consumeForVolume(activeSource.descriptor.volumeId)
+            : null;
+        const initialAnchor = resolveInitialReaderAnchor(
+          result.pageCount,
+          savedProgress,
+          consumedIntent,
+        );
+        undoJumpTargetRef.current = initialAnchor.initialUndoJumpTarget;
+        setUndoJumpTarget(initialAnchor.initialUndoJumpTarget);
 
         applyOpenedArchiveAnchor(
-          restoredPage,
+          initialAnchor.initialPageIndex,
           result.pageCount,
-          restoredOffset,
+          initialAnchor.initialSpreadPageOffset,
         );
         await loadPageWindow(
           runtime,
-          restoredPage,
+          initialAnchor.initialPageIndex,
           result.pageCount,
           openEpoch,
           effectiveSpreadModeRef.current,
-          restoredOffset,
+          initialAnchor.initialSpreadPageOffset,
         );
       } catch (error) {
         if (isAbortError(error) || !isCurrentAttempt()) {
@@ -2674,6 +2867,8 @@ export function ReaderPage({
               return false;
             }
             isClosingRef.current = true;
+            resetTransientBookmarkAndUndoUi();
+            useReaderNavigationIntentStore.getState().clearIntent();
             releaseResources();
             useBookshelfUiStateStore.getState().returnToEntrance();
             replace("/");
@@ -2705,14 +2900,33 @@ export function ReaderPage({
                 : isPrevalidationActive(),
           );
           pendingDefaultBundlePromiseRef.current = defaultBundlePromise;
-          const activeSeries = await readActiveSeriesSafely(
-            seriesRepo,
-            volume.seriesId,
-            isPrevalidationActive,
-          );
+          const [activeSeries, resolvedAdjacentVolumes, resolvedBookmarks] =
+            await Promise.all([
+              readActiveSeriesSafely(
+                seriesRepo,
+                volume.seriesId,
+                isPrevalidationActive,
+              ),
+              readAdjacentVolumesSafely(
+                volumesRepo,
+                volume.seriesId,
+                volume.id,
+                visibleRootIds,
+                isPrevalidationActive,
+              ),
+              readVolumeBookmarksSafely(
+                bookmarksRepo,
+                volume.id,
+                isPrevalidationActive,
+              ),
+            ]);
           if (!isPrevalidationActive() || evictIfSecretHidden()) {
             return;
           }
+
+          adjacentVolumesRef.current = resolvedAdjacentVolumes;
+          setAdjacentVolumes(resolvedAdjacentVolumes);
+          setBookmarks(resolvedBookmarks);
 
           const resolvedTitle = formatDriveVolumeTitle(activeSeries, volume);
           setDisplayTitle(resolvedTitle);
@@ -2752,6 +2966,7 @@ export function ReaderPage({
     initialSnapshot,
     applyOpenedArchiveAnchor,
     applySessionReaderSettings,
+    bookmarksRepo,
     buildCurrentReaderSettings,
     clearInputFeedback,
     clearSheetFeedback,
@@ -2770,6 +2985,8 @@ export function ReaderPage({
     replace,
     reportArchiveError,
     resetSplitStepState,
+    resetTransientBookmarkAndUndoUi,
+    updateFramesByPage,
   ]);
 
   useEffect(() => {
@@ -2788,6 +3005,8 @@ export function ReaderPage({
     }
     isClosingRef.current = true;
     persistCurrentProgress();
+    resetTransientBookmarkAndUndoUi();
+    useReaderNavigationIntentStore.getState().clearIntent();
     releaseResources();
     useBookshelfUiStateStore.getState().returnToEntrance();
     replace("/");
@@ -2797,6 +3016,7 @@ export function ReaderPage({
     persistCurrentProgress,
     releaseResources,
     replace,
+    resetTransientBookmarkAndUndoUi,
   ]);
 
   useEffect(() => {
@@ -2807,12 +3027,20 @@ export function ReaderPage({
     const cleanupIfLeftReaderRoute = () => {
       const windowPath = `${window.location.pathname}${window.location.search}`;
       const matched = matchRoute(windowPath);
+      if (
+        isTransitioningVolumeRef.current &&
+        matched.name === "reader-volume"
+      ) {
+        return;
+      }
       const leftReaderRoute = isVolumeRoute
         ? matched.name !== "reader-volume" || matched.volumeId !== volumeId
         : matched.name !== "reader-local";
       if (leftReaderRoute && !isClosingRef.current) {
         isClosingRef.current = true;
         persistCurrentProgress();
+        resetTransientBookmarkAndUndoUi();
+        useReaderNavigationIntentStore.getState().clearIntent();
         releaseResources();
         if (!isVolumeRoute) {
           clearSession();
@@ -2820,9 +3048,16 @@ export function ReaderPage({
       }
     };
 
-    window.addEventListener("popstate", cleanupIfLeftReaderRoute);
+    const handlePopState = () => {
+      if (isSavingSettingsRef.current || isSavingBookmarkRef.current) {
+        return;
+      }
+      cleanupIfLeftReaderRoute();
+    };
+
+    window.addEventListener("popstate", handlePopState);
     return () => {
-      window.removeEventListener("popstate", cleanupIfLeftReaderRoute);
+      window.removeEventListener("popstate", handlePopState);
       cleanupIfLeftReaderRoute();
     };
   }, [
@@ -2832,6 +3067,7 @@ export function ReaderPage({
     isVolumeRoute,
     persistCurrentProgress,
     releaseResources,
+    resetTransientBookmarkAndUndoUi,
     volumeId,
   ]);
 
@@ -3100,8 +3336,16 @@ export function ReaderPage({
       if (!canNavigatePages()) {
         return;
       }
-      const total = totalPagesRef.current;
-      const clamped = Math.min(total - 1, Math.max(0, targetIndex));
+      const clamped = clampReaderPageIndex(targetIndex, totalPagesRef.current);
+      if (clamped !== currentPageIndexRef.current) {
+        const nextUndoTarget: UndoJumpTarget = {
+          pageIndex: currentPageIndexRef.current,
+          spreadPageOffset: spreadPageOffsetRef.current,
+          splitHalfStep: splitHalfStepRef.current,
+        };
+        undoJumpTargetRef.current = nextUndoTarget;
+        setUndoJumpTarget(nextUndoTarget);
+      }
       clearSpreadHistory();
       applyNavigationTransition({
         nextPageIndex: clamped,
@@ -3120,6 +3364,263 @@ export function ReaderPage({
       resetCameraImmediate,
     ],
   );
+
+  const handleUndoJump = useCallback(() => {
+    const target = undoJumpTargetRef.current;
+    if (target === null || !canNavigatePages()) {
+      return;
+    }
+    const total = totalPagesRef.current;
+    const restoredPage = clampReaderPageIndex(target.pageIndex, total);
+    const restoredOffset: SpreadPageOffset =
+      total > 1 ? target.spreadPageOffset : 0;
+    const pageOrOffsetOrTempChanged =
+      restoredPage !== currentPageIndexRef.current ||
+      restoredOffset !== spreadPageOffsetRef.current ||
+      isTempSpreadActiveRef.current;
+    const splitActiveAtTarget = isSplitActiveForPage({
+      pageIndex: restoredPage,
+      totalPages: total,
+      effectiveSpreadMode: effectiveSpreadModeRef.current,
+      splitSpreadPages: splitSpreadPagesRef.current,
+      isTempSpreadActive: false,
+      knownDimensions: knownDimensionsRef.current,
+    });
+    const restoredSplitStep: SplitHalfStep = splitActiveAtTarget
+      ? target.splitHalfStep
+      : 0;
+
+    clearSpreadHistory();
+    pendingSplitHalfLandingRef.current = null;
+    splitHalfStepRef.current = restoredSplitStep;
+    setSplitHalfStep(restoredSplitStep);
+    isTempSpreadActiveRef.current = false;
+    setIsTempSpreadActive(false);
+    spreadPageOffsetRef.current = restoredOffset;
+    setSpreadPageOffset(restoredOffset);
+    currentPageIndexRef.current = restoredPage;
+    setCurrentPageIndex(restoredPage);
+    undoJumpTargetRef.current = null;
+    setUndoJumpTarget(null);
+    persistCurrentProgress();
+    if (pageOrOffsetOrTempChanged) {
+      resyncCurrentWindow(
+        restoredPage,
+        effectiveSpreadModeRef.current,
+        restoredOffset,
+      );
+    }
+    resetCameraImmediate(buildRenderSceneFromRefs());
+  }, [
+    buildRenderSceneFromRefs,
+    canNavigatePages,
+    clearSpreadHistory,
+    persistCurrentProgress,
+    resetCameraImmediate,
+    resyncCurrentWindow,
+  ]);
+
+  const handleNavigateVolume = useCallback(
+    (direction: "next" | "prev") => {
+      if (
+        initialSnapshot !== undefined ||
+        volumeId === null ||
+        !canNavigatePages() ||
+        isClosingRef.current ||
+        isSavingSettingsRef.current ||
+        isSavingBookmarkRef.current ||
+        isTransitioningVolumeRef.current
+      ) {
+        return;
+      }
+      const target =
+        direction === "next"
+          ? adjacentVolumesRef.current.nextVolume
+          : adjacentVolumesRef.current.prevVolume;
+      if (target === null) {
+        return;
+      }
+      isTransitioningVolumeRef.current = true;
+      bookmarkMutationSeqRef.current += 1;
+      setIsHudOpen(false);
+      isShaderSheetOpenRef.current = false;
+      setIsShaderSheetOpen(false);
+      resetTransientBookmarkAndUndoUi();
+      persistCurrentProgress();
+      releaseResources();
+      useReaderNavigationIntentStore.getState().setIntent({
+        targetVolumeId: target.id,
+        kind: direction === "next" ? "tr06-next" : "tr06-prev",
+      });
+      navigate(buildReaderVolumePath(target.id), {
+        replace: true,
+        preserveReaderOrigin: true,
+      });
+    },
+    [
+      canNavigatePages,
+      initialSnapshot,
+      navigate,
+      persistCurrentProgress,
+      releaseResources,
+      resetTransientBookmarkAndUndoUi,
+      volumeId,
+    ],
+  );
+
+  const handleNavigatePrevVolume = useCallback(() => {
+    handleNavigateVolume("prev");
+  }, [handleNavigateVolume]);
+
+  const handleNavigateNextVolume = useCallback(() => {
+    handleNavigateVolume("next");
+  }, [handleNavigateVolume]);
+
+  const runExclusiveBookmarkMutation = useCallback(
+    async (
+      deletingId: string | null,
+      fallbackErrorMessage: string,
+      execute: (
+        targetVolumeId: string,
+        isMutationActive: () => boolean,
+      ) => Promise<void>,
+      formatDetail: (targetVolumeId: string) => string,
+    ): Promise<void> => {
+      if (
+        volumeId === null ||
+        isSavingBookmarkRef.current ||
+        isClosingRef.current ||
+        isTransitioningVolumeRef.current
+      ) {
+        return;
+      }
+      const targetVolumeId = volumeId;
+      const mutationSeq = bookmarkMutationSeqRef.current + 1;
+      bookmarkMutationSeqRef.current = mutationSeq;
+      const isMutationActive = () =>
+        isMountedRef.current &&
+        bookmarkMutationSeqRef.current === mutationSeq &&
+        !isClosingRef.current &&
+        !isTransitioningVolumeRef.current;
+
+      isSavingBookmarkRef.current = true;
+      setIsSavingBookmark(true);
+      setDeletingBookmarkId(deletingId);
+      clearBookmarkFeedback();
+      try {
+        await execute(targetVolumeId, isMutationActive);
+      } catch (mutationError) {
+        if (!isMutationActive()) {
+          return;
+        }
+        diagnosticLogger.warn(
+          "reader",
+          fallbackErrorMessage,
+          `${formatDetail(targetVolumeId)}: ${formatErrorMessage(mutationError)}`,
+        );
+        setBookmarkErrorMessage(fallbackErrorMessage);
+      } finally {
+        if (
+          isMountedRef.current &&
+          bookmarkMutationSeqRef.current === mutationSeq
+        ) {
+          isSavingBookmarkRef.current = false;
+          setIsSavingBookmark(false);
+          setDeletingBookmarkId(null);
+        }
+      }
+    },
+    [clearBookmarkFeedback, volumeId],
+  );
+
+  const handleSaveBookmark = useCallback(
+    async (note: string) => {
+      const targetPageIndex = currentPageIndexRef.current;
+      await runExclusiveBookmarkMutation(
+        null,
+        "しおりの保存に失敗しました",
+        async (targetVolumeId, isMutationActive) => {
+          const saved = await bookmarksRepo.upsertBookmark({
+            volumeId: targetVolumeId,
+            pageIndex: targetPageIndex,
+            note,
+          });
+          if (!isMutationActive()) {
+            return;
+          }
+          setBookmarks((prev) => upsertSortedBookmark(prev, saved));
+          setBookmarkStatusMessage("しおりを保存しました");
+        },
+        (targetVolumeId) =>
+          `volumeId=${targetVolumeId} (page=${targetPageIndex})`,
+      );
+    },
+    [bookmarksRepo, runExclusiveBookmarkMutation],
+  );
+
+  const handleDeleteBookmark = useCallback(
+    async (bookmarkId: string) => {
+      await runExclusiveBookmarkMutation(
+        bookmarkId,
+        "しおりの削除に失敗しました",
+        async (_targetVolumeId, isMutationActive) => {
+          await bookmarksRepo.softDeleteBookmark(bookmarkId);
+          if (!isMutationActive()) {
+            return;
+          }
+          setBookmarks((prev) => prev.filter((item) => item.id !== bookmarkId));
+          setBookmarkStatusMessage("しおりを削除しました");
+        },
+        (targetVolumeId) => `volumeId=${targetVolumeId}`,
+      );
+    },
+    [bookmarksRepo, runExclusiveBookmarkMutation],
+  );
+
+  const handleJumpToBookmark = useCallback(
+    (targetPageIndex: number) => {
+      if (isSavingBookmarkRef.current || !canNavigatePages()) {
+        return;
+      }
+      const clamped = clampReaderPageIndex(
+        targetPageIndex,
+        totalPagesRef.current,
+      );
+      if (clamped !== currentPageIndexRef.current) {
+        const nextUndoTarget: UndoJumpTarget = {
+          pageIndex: currentPageIndexRef.current,
+          spreadPageOffset: spreadPageOffsetRef.current,
+          splitHalfStep: splitHalfStepRef.current,
+        };
+        undoJumpTargetRef.current = nextUndoTarget;
+        setUndoJumpTarget(nextUndoTarget);
+        clearSpreadHistory();
+        applyNavigationTransition({
+          nextPageIndex: clamped,
+          nextSplitHalfStep: 0,
+          pendingSplitHalfLanding: null,
+          nextIsTempSpreadActive: false,
+          pushSpreadHistoryPageIndex: null,
+        });
+        resetCameraImmediate(buildRenderSceneFromRefs());
+      }
+      isBookmarkSheetOpenRef.current = false;
+      setIsBookmarkSheetOpen(false);
+      clearBookmarkFeedback();
+    },
+    [
+      applyNavigationTransition,
+      buildRenderSceneFromRefs,
+      canNavigatePages,
+      clearBookmarkFeedback,
+      clearSpreadHistory,
+      resetCameraImmediate,
+    ],
+  );
+
+  const handleDismissNextVolumeBar = useCallback(() => {
+    setIsNextVolumeBarDismissed(true);
+  }, []);
 
   const handleToggleReadingDirection = useCallback(() => {
     applyReadingDirection(
@@ -3146,7 +3647,9 @@ export function ReaderPage({
       if (action === "next" || action === "prev") {
         if (
           event.target instanceof HTMLInputElement ||
-          isShaderSheetOpenRef.current
+          event.target instanceof HTMLTextAreaElement ||
+          isShaderSheetOpenRef.current ||
+          isBookmarkSheetOpenRef.current
         ) {
           return;
         }
@@ -3198,6 +3701,7 @@ export function ReaderPage({
     totalPages > 0 &&
     !isOpening &&
     !isShaderSheetOpen &&
+    !isBookmarkSheetOpen &&
     isAppForeground &&
     inputSettings.volumeKeyPagingMode !== "off";
 
@@ -3209,6 +3713,7 @@ export function ReaderPage({
       if (
         isClosingRef.current ||
         isShaderSheetOpenRef.current ||
+        isBookmarkSheetOpenRef.current ||
         !isAppForegroundRef.current ||
         !canNavigatePages()
       ) {
@@ -3271,6 +3776,14 @@ export function ReaderPage({
         startSlideNavigation("prev");
         return;
       }
+      if (action === "next-volume") {
+        handleNavigateVolume("next");
+        return;
+      }
+      if (action === "prev-volume") {
+        handleNavigateVolume("prev");
+        return;
+      }
       if (action === "toggle-temp-spread") {
         if (!canNavigatePages()) {
           return;
@@ -3291,6 +3804,7 @@ export function ReaderPage({
     },
     [
       canNavigatePages,
+      handleNavigateVolume,
       isSurfaceGestureBlocked,
       resyncCurrentWindow,
       startSlideNavigation,
@@ -3812,14 +4326,36 @@ export function ReaderPage({
       setIsHudOpen(false);
       isShaderSheetOpenRef.current = false;
       setIsShaderSheetOpen(false);
+      resetTransientBookmarkAndUndoUi();
+      useReaderNavigationIntentStore.getState().clearIntent();
       pendingDefaultBundlePromiseRef.current = null;
       const runtime = runtimeRef.current;
       if (runtime !== null) {
         releaseRuntime(runtime);
       }
     },
-    [releaseRuntime],
+    [releaseRuntime, resetTransientBookmarkAndUndoUi],
   );
+
+  const navDisabledInput = {
+    currentPageIndex,
+    totalPages,
+    effectiveSpreadMode,
+    isTempSpreadActive,
+    spreadPageOffset,
+    splitSpreadPages,
+    splitHalfStep,
+    knownDimensions,
+  };
+  const isPrevDisabled = !canNavigatePrevPage(navDisabledInput);
+  const isNextDisabled = !canNavigateNextPage(navDisabledInput);
+  const isAtLastPage = totalPages > 0 && isNextDisabled;
+
+  useEffect(() => {
+    if (!isAtLastPage) {
+      setIsNextVolumeBarDismissed(false);
+    }
+  }, [isAtLastPage]);
 
   if (!hasActiveReaderTarget) {
     return null;
@@ -3885,19 +4421,6 @@ export function ReaderPage({
     slotLayout.slots.length > 0
       ? Math.max(...slotLayout.slots.map((slot) => slot.pageIndex))
       : currentPageIndex;
-  const navDisabledInput = {
-    currentPageIndex,
-    totalPages,
-    effectiveSpreadMode,
-    isTempSpreadActive,
-    spreadPageOffset,
-    splitSpreadPages,
-    splitHalfStep,
-    knownDimensions,
-  };
-  const isPrevDisabled = !canNavigatePrevPage(navDisabledInput);
-  const isNextDisabled = !canNavigateNextPage(navDisabledInput);
-
   const activeFatalError = webglFatalError ?? archiveError;
   const hasMissingSlotFrame =
     slotLayout.slots.length === 0 ||
@@ -3918,6 +4441,34 @@ export function ReaderPage({
       : undefined);
 
   const isShaderSheetVisible = activeFatalError === null && isShaderSheetOpen;
+  const isBookmarkSheetVisible =
+    activeFatalError === null && isBookmarkSheetOpen;
+  const isBookmarkFeatureEnabled =
+    isVolumeRoute || initialSnapshot?.bookmarks !== undefined;
+  const hasVolumeNavigationContext =
+    isVolumeRoute || initialSnapshot?.nextVolumeLabel !== undefined;
+  const resolvedPrevVolumeLabel =
+    initialSnapshot?.prevVolumeLabel !== undefined
+      ? initialSnapshot.prevVolumeLabel
+      : formatAdjacentVolumeLabel(adjacentVolumes.prevVolume);
+  const resolvedNextVolumeLabel =
+    initialSnapshot?.nextVolumeLabel !== undefined
+      ? initialSnapshot.nextVolumeLabel
+      : formatAdjacentVolumeLabel(adjacentVolumes.nextVolume);
+  const isCurrentPageBookmarked = bookmarks.some(
+    (bookmark) => bookmark.pageIndex === currentPageIndex,
+  );
+  const isNextVolumeBarVisible =
+    hasVolumeNavigationContext &&
+    resolvedNextVolumeLabel !== null &&
+    isAtLastPage &&
+    activeFatalError === null &&
+    !isOpening &&
+    !isHudOpen &&
+    !isShaderSheetVisible &&
+    !isBookmarkSheetVisible &&
+    zoomPillValue <= MIN_ZOOM &&
+    !isNextVolumeBarDismissed;
   const canSaveSeriesPreset =
     initialSnapshot?.canSaveSeriesPreset ?? activeSeriesId !== null;
   const currentReaderSettings: ReaderSettings = {
@@ -3937,7 +4488,7 @@ export function ReaderPage({
       <div
         ref={surfaceRef}
         data-testid="reader-interaction-surface"
-        inert={isShaderSheetVisible}
+        inert={isShaderSheetVisible || isBookmarkSheetVisible}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
@@ -4007,6 +4558,23 @@ export function ReaderPage({
           }
           onOpenShaderSheet={handleOpenShaderSheet}
           onCommitSeek={handleCommitSeek}
+          showBookmarkButton={isBookmarkFeatureEnabled}
+          isCurrentPageBookmarked={isCurrentPageBookmarked}
+          onOpenBookmarkSheet={handleOpenBookmarkSheet}
+          undoJumpPageIndex={undoJumpTarget?.pageIndex ?? null}
+          onUndoJump={handleUndoJump}
+          prevVolumeLabel={resolvedPrevVolumeLabel}
+          nextVolumeLabel={resolvedNextVolumeLabel}
+          onNavigatePrevVolume={handleNavigatePrevVolume}
+          onNavigateNextVolume={handleNavigateNextVolume}
+        />
+
+        <ReaderNextVolumeBar
+          isVisible={isNextVolumeBarVisible}
+          nextVolumeLabel={resolvedNextVolumeLabel}
+          disabled={isSavingSettings || isSavingBookmark}
+          onNavigateNextVolume={handleNavigateNextVolume}
+          onDismiss={handleDismissNextVolumeBar}
         />
 
         <ReaderZoomResetPill
@@ -4045,6 +4613,20 @@ export function ReaderPage({
         onSaveSeriesPreset={handleSaveSeriesPreset}
         onClearSeriesPreset={handleClearSeriesPreset}
         onClose={handleCloseShaderSheet}
+      />
+
+      <ReaderBookmarkSheet
+        isOpen={isBookmarkSheetVisible}
+        currentPageIndex={currentPageIndex}
+        bookmarks={bookmarks}
+        isSavingBookmark={isSavingBookmark}
+        deletingBookmarkId={deletingBookmarkId}
+        statusMessage={bookmarkStatusMessage}
+        errorMessage={bookmarkErrorMessage}
+        onSaveBookmark={handleSaveBookmark}
+        onDeleteBookmark={handleDeleteBookmark}
+        onJumpToBookmark={handleJumpToBookmark}
+        onClose={handleCloseBookmarkSheet}
       />
 
       {activeFatalError !== null && (

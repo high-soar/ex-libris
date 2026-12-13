@@ -85,6 +85,8 @@ related_tests:
   - src/features/reader/readerGesture.test.ts
   - src/features/reader/ReaderZoomResetPill.test.tsx
   - src/features/reader/ReaderHudOverlay.test.tsx
+  - src/features/reader/ReaderNextVolumeBar.test.tsx
+  - src/features/reader/ReaderBookmarkSheet.test.tsx
   - src/features/reader/ReaderShaderSheet.test.tsx
   - src/features/reader/ReaderPage.test.tsx
   - src/features/series-detail/SeriesCollectionsModal.test.tsx
