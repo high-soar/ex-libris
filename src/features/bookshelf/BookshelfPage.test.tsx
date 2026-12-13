@@ -7731,8 +7731,10 @@ describe("BookshelfPage", () => {
       .mockImplementationOnce(() => unmountResolve.promise)
       .mockImplementationOnce(() => unmountReject.promise);
 
-    const pendingResolveOp =
-      getLatestBookmarkShelfProps().onDeleteBookmark("bm-2");
+    let pendingResolveOp!: Promise<void> | void;
+    act(() => {
+      pendingResolveOp = getLatestBookmarkShelfProps().onDeleteBookmark("bm-2");
+    });
     unmount();
     await act(async () => {
       unmountResolve.resolve(true);
@@ -7764,8 +7766,10 @@ describe("BookshelfPage", () => {
       </TestServiceProvider>,
     );
     diagnosticLogger.clear();
-    const pendingRejectOp =
-      getLatestBookmarkShelfProps().onDeleteBookmark("bm-2");
+    let pendingRejectOp!: Promise<void> | void;
+    act(() => {
+      pendingRejectOp = getLatestBookmarkShelfProps().onDeleteBookmark("bm-2");
+    });
     unmountForReject();
     await act(async () => {
       unmountReject.reject(new Error("late delete reject"));

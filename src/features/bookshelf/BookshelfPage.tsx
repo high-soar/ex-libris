@@ -179,6 +179,8 @@ const LOCAL_ARCHIVE_INPUT_ACCEPT =
 const UNSUPPORTED_EXTENSION_MESSAGE =
   "対応形式は .zip または .cbz ファイルのみです";
 
+const BOOKMARK_DELETE_ERROR_MESSAGE = "しおりの削除に失敗しました";
+
 const EMPTY_RECENT_HISTORY: readonly LocalReadingHistoryItem[] = [];
 
 const EMPTY_ENTRANCE_BOOKMARK_ITEMS: readonly EntranceBookmarkItem[] = [];
@@ -197,6 +199,31 @@ function areEntranceBookmarkItemsEqual(
   ].every(Boolean);
 }
 
+function updateVolumeCoverInList(
+  volumes: readonly VolumeRecord[],
+  event: {
+    readonly volumeId: string;
+    readonly coverStatus: CoverStatus;
+    readonly coverBlob: Blob | null;
+    readonly coverUpdatedAt: number | null;
+  },
+): readonly VolumeRecord[] {
+  let changed = false;
+  const next = volumes.map((volume) => {
+    if (volume.id !== event.volumeId) {
+      return volume;
+    }
+    changed = true;
+    return {
+      ...volume,
+      coverStatus: event.coverStatus,
+      coverBlob: event.coverBlob,
+      coverUpdatedAt: event.coverUpdatedAt,
+    };
+  });
+  return changed ? next : volumes;
+}
+
 function isSupportedArchiveFile(fileName: string): boolean {
   const lower = fileName.toLowerCase();
   return lower.endsWith(".zip") || lower.endsWith(".cbz");
@@ -213,6 +240,30 @@ function isFormInputTarget(target: EventTarget | null): boolean {
       "input, textarea, select, [contenteditable='true'], [contenteditable='']",
     ) !== null
   );
+}
+
+function collectPendingVolumeIdsForEntrance(
+  bookmarkItems: readonly EntranceBookmarkItem[],
+  quickResume: ReturnType<typeof resolveEntranceQuickResume>,
+  wingGateItems: ReturnType<typeof buildLibraryWingGateItems>,
+): string[] {
+  const ids = new Set<string>();
+  for (const item of bookmarkItems) {
+    if (item.volume.coverStatus === "pending") {
+      ids.add(item.volume.id);
+    }
+  }
+  if (quickResume !== null && quickResume.volume.coverStatus === "pending") {
+    ids.add(quickResume.volume.id);
+  }
+  for (const gate of wingGateItems) {
+    for (const volume of gate.previewVolumes) {
+      if (volume.coverStatus === "pending") {
+        ids.add(volume.id);
+      }
+    }
+  }
+  return Array.from(ids);
 }
 
 function collectPendingVolumeIdsForActiveStack(
@@ -1116,26 +1167,11 @@ export function BookshelfPage({
       return [];
     }
     if (activeViewMode.kind === "entrance") {
-      const ids = new Set<string>();
-      for (const item of entranceBookmarkItems) {
-        if (item.volume.coverStatus === "pending") {
-          ids.add(item.volume.id);
-        }
-      }
-      if (
-        entranceQuickResume !== null &&
-        entranceQuickResume.volume.coverStatus === "pending"
-      ) {
-        ids.add(entranceQuickResume.volume.id);
-      }
-      for (const gate of wingGateItems) {
-        for (const volume of gate.previewVolumes) {
-          if (volume.coverStatus === "pending") {
-            ids.add(volume.id);
-          }
-        }
-      }
-      return Array.from(ids);
+      return collectPendingVolumeIdsForEntrance(
+        entranceBookmarkItems,
+        entranceQuickResume,
+        wingGateItems,
+      );
     }
     if (resolvedWingPosition !== null) {
       return collectPendingVolumeIdsForActiveStack(
@@ -1184,22 +1220,7 @@ export function BookshelfPage({
         next.set(event.volumeId, event.coverStatus);
         return next;
       });
-      setRawVisibleVolumes((prev) => {
-        let changed = false;
-        const next = prev.map((volume) => {
-          if (volume.id !== event.volumeId) {
-            return volume;
-          }
-          changed = true;
-          return {
-            ...volume,
-            coverStatus: event.coverStatus,
-            coverBlob: event.coverBlob,
-            coverUpdatedAt: event.coverUpdatedAt,
-          };
-        });
-        return changed ? next : prev;
-      });
+      setRawVisibleVolumes((prev) => updateVolumeCoverInList(prev, event));
       setSeriesItems((prev) => {
         let changed = false;
         const next = prev.map((item) => {
@@ -1885,10 +1906,10 @@ export function BookshelfPage({
         }
         diagnosticLogger.warn(
           "bookshelf",
-          "しおりの削除に失敗しました",
+          BOOKMARK_DELETE_ERROR_MESSAGE,
           formatErrorMessage(error),
         );
-        setBookmarkErrorMessage("しおりの削除に失敗しました");
+        setBookmarkErrorMessage(BOOKMARK_DELETE_ERROR_MESSAGE);
       } finally {
         deletingBookmarkIdRef.current = null;
         if (isMountedRef.current) {
