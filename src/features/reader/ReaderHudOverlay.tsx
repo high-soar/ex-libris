@@ -81,6 +81,39 @@ function formatVolumeNavigationLabel(
   return label !== null ? `次の巻 (${label}) →` : "次の巻なし →";
 }
 
+interface ReaderHudVolumeButtonProps {
+  readonly kind: "prev" | "next";
+  readonly label: string | null;
+  readonly isRtl: boolean;
+  readonly onClick?: () => void;
+}
+
+function ReaderHudVolumeButton({
+  kind,
+  label,
+  isRtl,
+  onClick,
+}: ReaderHudVolumeButtonProps): ReactNode {
+  const testId =
+    kind === "prev"
+      ? "reader-hud-prev-volume-button"
+      : "reader-hud-next-volume-button";
+  const emptyTitle = kind === "prev" ? "前の巻なし" : "次の巻なし";
+
+  return (
+    <button
+      type="button"
+      data-testid={testId}
+      disabled={label === null}
+      title={label ?? emptyTitle}
+      onClick={onClick}
+      className={VOLUME_BUTTON_CLASS}
+    >
+      {formatVolumeNavigationLabel(kind, label, isRtl)}
+    </button>
+  );
+}
+
 function stopEventPropagation(event: SyntheticEvent<HTMLElement>): void {
   event.stopPropagation();
 }
@@ -530,51 +563,34 @@ export function ReaderHudOverlay({
             className="flex w-full items-center justify-between gap-2"
           >
             {isRtl ? (
-              <>
-                <button
-                  type="button"
-                  data-testid="reader-hud-next-volume-button"
-                  disabled={nextVolumeLabel === null}
-                  title={nextVolumeLabel ?? "次の巻なし"}
-                  onClick={onNavigateNextVolume}
-                  className={VOLUME_BUTTON_CLASS}
-                >
-                  {formatVolumeNavigationLabel("next", nextVolumeLabel, isRtl)}
-                </button>
-                <button
-                  type="button"
-                  data-testid="reader-hud-prev-volume-button"
-                  disabled={prevVolumeLabel === null}
-                  title={prevVolumeLabel ?? "前の巻なし"}
-                  onClick={onNavigatePrevVolume}
-                  className={VOLUME_BUTTON_CLASS}
-                >
-                  {formatVolumeNavigationLabel("prev", prevVolumeLabel, isRtl)}
-                </button>
-              </>
+              <ReaderHudVolumeButton
+                kind="next"
+                label={nextVolumeLabel}
+                isRtl={isRtl}
+                onClick={onNavigateNextVolume}
+              />
             ) : (
-              <>
-                <button
-                  type="button"
-                  data-testid="reader-hud-prev-volume-button"
-                  disabled={prevVolumeLabel === null}
-                  title={prevVolumeLabel ?? "前の巻なし"}
-                  onClick={onNavigatePrevVolume}
-                  className={VOLUME_BUTTON_CLASS}
-                >
-                  {formatVolumeNavigationLabel("prev", prevVolumeLabel, isRtl)}
-                </button>
-                <button
-                  type="button"
-                  data-testid="reader-hud-next-volume-button"
-                  disabled={nextVolumeLabel === null}
-                  title={nextVolumeLabel ?? "次の巻なし"}
-                  onClick={onNavigateNextVolume}
-                  className={VOLUME_BUTTON_CLASS}
-                >
-                  {formatVolumeNavigationLabel("next", nextVolumeLabel, isRtl)}
-                </button>
-              </>
+              <ReaderHudVolumeButton
+                kind="prev"
+                label={prevVolumeLabel}
+                isRtl={isRtl}
+                onClick={onNavigatePrevVolume}
+              />
+            )}
+            {isRtl ? (
+              <ReaderHudVolumeButton
+                kind="prev"
+                label={prevVolumeLabel}
+                isRtl={isRtl}
+                onClick={onNavigatePrevVolume}
+              />
+            ) : (
+              <ReaderHudVolumeButton
+                kind="next"
+                label={nextVolumeLabel}
+                isRtl={isRtl}
+                onClick={onNavigateNextVolume}
+              />
             )}
           </div>
         )}
