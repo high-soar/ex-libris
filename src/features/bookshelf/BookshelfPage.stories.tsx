@@ -13,6 +13,7 @@ import { BookshelfPage } from "./BookshelfPage";
 import type {
   BookshelfRootOption,
   BookshelfSeriesCardItem,
+  EntranceBookmarkItem,
 } from "./bookshelfViewModel";
 
 const STORY_COVER_SCHEDULER = new NoopCoverExtractionScheduler();
@@ -217,6 +218,57 @@ export const LibraryEntrance: Story = {
     initialSnapshot: {
       driveSetupState: { kind: "ready" },
       seriesItems: SAMPLE_SERIES_ITEMS,
+      activeRoots: SAMPLE_ACTIVE_ROOTS,
+      syncPhase: "completed",
+      lastSyncedAt: FIXED_SYNCED_AT,
+      recentHistory: RECENT_HISTORY_SAMPLE_ITEMS,
+    },
+  },
+};
+
+const SAMPLE_ENTRANCE_BOOKMARK_ITEMS: readonly EntranceBookmarkItem[] = [
+  {
+    bookmark: {
+      id: "bm-entrance-1",
+      volumeId: "vol-f6",
+      pageIndex: 23,
+      note: "魔王城への出発シーン・あとで見返す",
+      createdAt: 1_730_450_000_000,
+      updatedAt: 1_730_450_000_000,
+      deletedAt: null,
+    },
+    seriesId: "series-frieren",
+    seriesTitle: "葬送のフリーレン",
+    volume: makeSampleVolume("vol-f6", "series-frieren", "第6巻"),
+    wingName: "マンガ本館",
+    sortActivityAt: 1_730_500_000_000,
+  },
+  {
+    bookmark: {
+      id: "bm-entrance-2",
+      volumeId: "vol-d1",
+      pageIndex: 11,
+      note: "",
+      createdAt: 1_730_420_000_000,
+      updatedAt: 1_730_420_000_000,
+      deletedAt: null,
+    },
+    seriesId: "series-dungeon",
+    seriesTitle: "ダンジョン飯",
+    volume: makeSampleVolume("vol-d1", "series-dungeon", "第1巻"),
+    wingName: "マンガ本館",
+    sortActivityAt: 1_730_420_000_000,
+  },
+];
+
+/** 第0層「書庫エントランス」（しおりクイックジャンプ枠＋1タップ再開バー＋館ゲート一覧） */
+export const LibraryEntranceWithBookmarks: Story = {
+  name: "第0層 書庫エントランス（しおり枠あり）",
+  args: {
+    initialSnapshot: {
+      driveSetupState: { kind: "ready" },
+      seriesItems: SAMPLE_SERIES_ITEMS,
+      entranceBookmarkItems: SAMPLE_ENTRANCE_BOOKMARK_ITEMS,
       activeRoots: SAMPLE_ACTIVE_ROOTS,
       syncPhase: "completed",
       lastSyncedAt: FIXED_SYNCED_AT,

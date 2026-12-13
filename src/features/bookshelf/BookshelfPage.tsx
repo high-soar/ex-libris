@@ -72,9 +72,11 @@ import {
   RECENT_LOCAL_HISTORY_DEFAULT_LIMIT,
 } from "../../storage/repositories/readingProgressRepository";
 import type {
+  BookmarkRecord,
   CollectionRecord,
   CoverStatus,
   SeriesCollectionRecord,
+  VolumeRecord,
 } from "../../storage/types";
 import { useLocalReaderSessionStore } from "../reader/localReaderSessionStore";
 import { BookPulloutPreviewModal } from "./BookPulloutPreviewModal";
@@ -93,6 +95,7 @@ import {
 } from "./DriveSetupBanner";
 import { DriveSyncEmptyState } from "./DriveSyncEmptyState";
 import { COMPACT_LANDSCAPE_MEDIA_QUERY } from "../../shared/bookshelf/virtualShelfMath";
+import { LibraryBookmarkShelfSection } from "./LibraryBookmarkShelfSection";
 import { LibraryBreadcrumbBar } from "./LibraryBreadcrumbBar";
 import { LibraryKineticStage } from "./LibraryKineticStage";
 import {
@@ -118,6 +121,7 @@ import {
   type BookshelfRootOption,
   type BookshelfSeriesCardItem,
   type BookshelfSortOrder,
+  type EntranceBookmarkItem,
   buildBookshelfSeriesItems,
   buildLibraryWingGateItems,
   resolveEntranceQuickResume,
@@ -130,6 +134,11 @@ export interface BookshelfPageInitialSnapshot {
   readonly previewSeriesId?: string | null;
   readonly warpHighlightSeriesId?: string | null;
   readonly seriesItems: readonly BookshelfSeriesCardItem[];
+  readonly visibleVolumes?: readonly VolumeRecord[];
+  readonly bookmarks?: readonly BookmarkRecord[];
+  readonly entranceBookmarkItems?: readonly EntranceBookmarkItem[];
+  readonly bookmarkErrorMessage?: string | null;
+  readonly deletingBookmarkId?: string | null;
   readonly activeRoots?: readonly BookshelfRootOption[];
   readonly collections?: readonly CollectionRecord[];
   readonly memberships?: readonly SeriesCollectionRecord[];
@@ -2555,6 +2564,13 @@ export function BookshelfPage({
                   {effectiveSyncErrorMessage}
                 </p>
               )}
+              <LibraryBookmarkShelfSection
+                items={[]}
+                deletingBookmarkId={null}
+                errorMessage={null}
+                onOpenBookmark={() => {}}
+                onDeleteBookmark={() => {}}
+              />
               <LibraryQuickResumeBar
                 item={entranceQuickResume}
                 onQuickRead={handleQuickRead}
