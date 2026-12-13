@@ -11,6 +11,7 @@ import type {
 } from "../../shared/bookshelf/wingTheme";
 import { compareVolumesForDisplay } from "../../storage/repositories/volumesRepository";
 import type {
+  BookmarkRecord,
   ReadingProgressRecord,
   ReadStatus,
   SeriesRecord,
@@ -18,6 +19,8 @@ import type {
 } from "../../storage/types";
 
 export { resolveRepresentativeVolume, type BookshelfSortOrder };
+
+export const ENTRANCE_BOOKMARK_DEFAULT_LIMIT = 5;
 
 export type QuickLaunchKind = "continue" | "start" | "next" | "reread";
 
@@ -56,6 +59,25 @@ export interface EntranceQuickResumeItem {
   readonly kind: "continue" | "next";
   readonly progressPercent: number | null;
   readonly wingName: string;
+}
+
+export interface EntranceBookmarkItem {
+  readonly bookmark: BookmarkRecord;
+  readonly seriesId: string;
+  readonly seriesTitle: string;
+  readonly volume: VolumeRecord;
+  readonly wingName: string;
+  readonly sortActivityAt: number;
+}
+
+export interface BuildEntranceBookmarkItemsInput {
+  readonly bookmarks: readonly BookmarkRecord[];
+  readonly visibleVolumes: readonly VolumeRecord[];
+  readonly seriesItems: readonly Pick<
+    BookshelfSeriesCardItem,
+    "seriesId" | "title" | "lastReadAt"
+  >[];
+  readonly activeRoots: readonly BookshelfRootOption[];
 }
 
 export interface LibraryWingGateItem {
@@ -357,6 +379,81 @@ export function resolveEntranceQuickResume(
   }
 
   return null;
+}
+
+function compareStringsAsc(a: string, b: string): number {
+  if (a < b) {
+    return -1;
+  }
+  if (a > b) {
+    return 1;
+  }
+  return 0;
+}
+
+function resolveWingNameForRoot(root: BookshelfRootOption): string {
+  return root.resolvedName.trim().length > 0
+    ? root.resolvedName
+    : root.folderName;
+}
+
+export function compareEntranceBookmarkItems(
+  a: EntranceBookmarkItem,
+  b: EntranceBookmarkItem,
+): number {
+  if (a.sortActivityAt !== b.sortActivityAt) {
+    return b.sortActivityAt - a.sortActivityAt;
+  }
+  if (a.bookmark.updatedAt !== b.bookmark.updatedAt) {
+    return b.bookmark.updatedAt - a.bookmark.updatedAt;
+  }
+  return compareStringsAsc(a.bookmark.id, b.bookmark.id);
+}
+
+export function buildEntranceBookmarkItems(
+  input: BuildEntranceBookmarkItemsInput,
+): EntranceBookmarkItem[] {
+  const rootByFolderId = new Map(
+    input.activeRoots.map((root) => [root.folderId, root]),
+  );
+
+  const volumeById = new Map<string, VolumeRecord>();
+  for (const volume of input.visibleVolumes) {
+    if (volume.isTrashed !== 0 || !rootByFolderId.has(volume.rootFolderId)) {
+      continue;
+    }
+    volumeById.set(volume.id, volume);
+  }
+
+  const seriesById = new Map(
+    input.seriesItems.map((series) => [series.seriesId, series]),
+  );
+
+  const items: EntranceBookmarkItem[] = [];
+  for (const bookmark of input.bookmarks) {
+    if (bookmark.deletedAt !== null) {
+      continue;
+    }
+    const volume = volumeById.get(bookmark.volumeId);
+    if (volume === undefined) {
+      continue;
+    }
+    const series = seriesById.get(volume.seriesId);
+    if (series === undefined) {
+      continue;
+    }
+    const root = rootByFolderId.get(volume.rootFolderId)!;
+    items.push({
+      bookmark,
+      seriesId: series.seriesId,
+      seriesTitle: series.title,
+      volume,
+      wingName: resolveWingNameForRoot(root),
+      sortActivityAt: series.lastReadAt ?? bookmark.updatedAt,
+    });
+  }
+
+  return items.sort(compareEntranceBookmarkItems);
 }
 
 export function buildLibraryWingGateItems(

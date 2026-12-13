@@ -72,11 +72,14 @@ import {
   RECENT_LOCAL_HISTORY_DEFAULT_LIMIT,
 } from "../../storage/repositories/readingProgressRepository";
 import type {
+  BookmarkRecord,
   CollectionRecord,
   CoverStatus,
   SeriesCollectionRecord,
+  VolumeRecord,
 } from "../../storage/types";
 import { useLocalReaderSessionStore } from "../reader/localReaderSessionStore";
+import { useReaderNavigationIntentStore } from "../reader/readerNavigationIntentStore";
 import { BookPulloutPreviewModal } from "./BookPulloutPreviewModal";
 import { BookshelfCollectionBar } from "./BookshelfCollectionBar";
 import { BookshelfHeader } from "./BookshelfHeader";
@@ -93,6 +96,7 @@ import {
 } from "./DriveSetupBanner";
 import { DriveSyncEmptyState } from "./DriveSyncEmptyState";
 import { COMPACT_LANDSCAPE_MEDIA_QUERY } from "../../shared/bookshelf/virtualShelfMath";
+import { LibraryBookmarkShelfSection } from "./LibraryBookmarkShelfSection";
 import { LibraryBreadcrumbBar } from "./LibraryBreadcrumbBar";
 import { LibraryKineticStage } from "./LibraryKineticStage";
 import {
@@ -118,7 +122,9 @@ import {
   type BookshelfRootOption,
   type BookshelfSeriesCardItem,
   type BookshelfSortOrder,
+  type EntranceBookmarkItem,
   buildBookshelfSeriesItems,
+  buildEntranceBookmarkItems,
   buildLibraryWingGateItems,
   resolveEntranceQuickResume,
 } from "./bookshelfViewModel";
@@ -130,6 +136,11 @@ export interface BookshelfPageInitialSnapshot {
   readonly previewSeriesId?: string | null;
   readonly warpHighlightSeriesId?: string | null;
   readonly seriesItems: readonly BookshelfSeriesCardItem[];
+  readonly visibleVolumes?: readonly VolumeRecord[];
+  readonly bookmarks?: readonly BookmarkRecord[];
+  readonly entranceBookmarkItems?: readonly EntranceBookmarkItem[];
+  readonly bookmarkErrorMessage?: string | null;
+  readonly deletingBookmarkId?: string | null;
   readonly activeRoots?: readonly BookshelfRootOption[];
   readonly collections?: readonly CollectionRecord[];
   readonly memberships?: readonly SeriesCollectionRecord[];
@@ -168,7 +179,50 @@ const LOCAL_ARCHIVE_INPUT_ACCEPT =
 const UNSUPPORTED_EXTENSION_MESSAGE =
   "対応形式は .zip または .cbz ファイルのみです";
 
+const BOOKMARK_DELETE_ERROR_MESSAGE = "しおりの削除に失敗しました";
+
 const EMPTY_RECENT_HISTORY: readonly LocalReadingHistoryItem[] = [];
+
+const EMPTY_ENTRANCE_BOOKMARK_ITEMS: readonly EntranceBookmarkItem[] = [];
+
+function areEntranceBookmarkItemsEqual(
+  left: EntranceBookmarkItem,
+  right: EntranceBookmarkItem,
+): boolean {
+  return [
+    left.bookmark === right.bookmark,
+    left.seriesId === right.seriesId,
+    left.seriesTitle === right.seriesTitle,
+    left.volume === right.volume,
+    left.wingName === right.wingName,
+    left.sortActivityAt === right.sortActivityAt,
+  ].every(Boolean);
+}
+
+function updateVolumeCoverInList(
+  volumes: readonly VolumeRecord[],
+  event: {
+    readonly volumeId: string;
+    readonly coverStatus: CoverStatus;
+    readonly coverBlob: Blob | null;
+    readonly coverUpdatedAt: number | null;
+  },
+): readonly VolumeRecord[] {
+  let changed = false;
+  const next = volumes.map((volume) => {
+    if (volume.id !== event.volumeId) {
+      return volume;
+    }
+    changed = true;
+    return {
+      ...volume,
+      coverStatus: event.coverStatus,
+      coverBlob: event.coverBlob,
+      coverUpdatedAt: event.coverUpdatedAt,
+    };
+  });
+  return changed ? next : volumes;
+}
 
 function isSupportedArchiveFile(fileName: string): boolean {
   const lower = fileName.toLowerCase();
@@ -186,6 +240,30 @@ function isFormInputTarget(target: EventTarget | null): boolean {
       "input, textarea, select, [contenteditable='true'], [contenteditable='']",
     ) !== null
   );
+}
+
+function collectPendingVolumeIdsForEntrance(
+  bookmarkItems: readonly EntranceBookmarkItem[],
+  quickResume: ReturnType<typeof resolveEntranceQuickResume>,
+  wingGateItems: ReturnType<typeof buildLibraryWingGateItems>,
+): string[] {
+  const ids = new Set<string>();
+  for (const item of bookmarkItems) {
+    if (item.volume.coverStatus === "pending") {
+      ids.add(item.volume.id);
+    }
+  }
+  if (quickResume !== null && quickResume.volume.coverStatus === "pending") {
+    ids.add(quickResume.volume.id);
+  }
+  for (const gate of wingGateItems) {
+    for (const volume of gate.previewVolumes) {
+      if (volume.coverStatus === "pending") {
+        ids.add(volume.id);
+      }
+    }
+  }
+  return Array.from(ids);
 }
 
 function collectPendingVolumeIdsForActiveStack(
@@ -326,6 +404,7 @@ export function BookshelfPage({
 }: BookshelfPageProps) {
   const {
     readingProgressRepo,
+    bookmarksRepo,
     googleAuthBridge,
     driveSyncRootsRepo,
     seriesRepo,
@@ -483,6 +562,20 @@ export function BookshelfPage({
   const [rawSeriesItems, setSeriesItems] = useState<
     readonly BookshelfSeriesCardItem[]
   >(() => initialSnapshot?.seriesItems ?? []);
+  const [rawVisibleVolumes, setRawVisibleVolumes] = useState<
+    readonly VolumeRecord[]
+  >(() => initialSnapshot?.visibleVolumes ?? []);
+  const [rawBookmarks, setRawBookmarks] = useState<readonly BookmarkRecord[]>(
+    () => initialSnapshot?.bookmarks ?? [],
+  );
+  const [deletingBookmarkId, setDeletingBookmarkId] = useState<string | null>(
+    () => initialSnapshot?.deletingBookmarkId ?? null,
+  );
+  const [bookmarkErrorMessage, setBookmarkErrorMessage] = useState<
+    string | null
+  >(() => initialSnapshot?.bookmarkErrorMessage ?? null);
+  const [isBookmarkShelfExpanded, setIsBookmarkShelfExpanded] =
+    useState<boolean>(false);
   const [rawActiveRoots, setActiveRoots] = useState<
     readonly BookshelfRootOption[]
   >(() => initialSnapshot?.activeRoots ?? []);
@@ -581,6 +674,11 @@ export function BookshelfPage({
   isSearchModalOpenRef.current = isSearchModalOpen;
   const isSavingCollectionRef = useRef<boolean>(isSavingCollection);
   isSavingCollectionRef.current = isSavingCollection;
+  const deletingBookmarkIdRef = useRef<string | null>(deletingBookmarkId);
+  deletingBookmarkIdRef.current = deletingBookmarkId;
+  const prevEntranceBookmarkByIdRef = useRef<
+    ReadonlyMap<string, EntranceBookmarkItem>
+  >(new Map());
 
   const isSecretVisible = hasSnapshot
     ? (initialSnapshot.isSecretVisible ?? false)
@@ -611,6 +709,15 @@ export function BookshelfPage({
       item.rootFolderIds.every((id) => !secretRootIds.has(id)),
     );
   }, [hasSnapshot, isSecretVisible, rawSeriesItems]);
+  const visibleVolumes = useMemo(() => {
+    if (hasSnapshot || isSecretVisible || secretRootIdsRef.current.size === 0) {
+      return rawVisibleVolumes;
+    }
+    const secretRootIds = secretRootIdsRef.current;
+    return rawVisibleVolumes.filter(
+      (volume) => !secretRootIds.has(volume.rootFolderId),
+    );
+  }, [hasSnapshot, isSecretVisible, rawVisibleVolumes]);
   const collections = useMemo(() => {
     if (hasSnapshot || isSecretVisible || secretRootIdsRef.current.size === 0) {
       return rawCollections;
@@ -1012,6 +1119,39 @@ export function BookshelfPage({
     };
   }, [isCompactLandscape]);
 
+  const snapshotEntranceBookmarkItems = initialSnapshot?.entranceBookmarkItems;
+  const entranceBookmarkItems = useMemo(() => {
+    if (!isEntranceView) {
+      return EMPTY_ENTRANCE_BOOKMARK_ITEMS;
+    }
+    if (snapshotEntranceBookmarkItems !== undefined) {
+      return snapshotEntranceBookmarkItems;
+    }
+    const nextItems = buildEntranceBookmarkItems({
+      bookmarks: rawBookmarks,
+      visibleVolumes,
+      seriesItems,
+      activeRoots,
+    });
+    const prevById = prevEntranceBookmarkByIdRef.current;
+    const stabilized = nextItems.map((item) => {
+      const prev = prevById.get(item.bookmark.id);
+      return prev !== undefined && areEntranceBookmarkItemsEqual(prev, item)
+        ? prev
+        : item;
+    });
+    prevEntranceBookmarkByIdRef.current = new Map(
+      stabilized.map((item) => [item.bookmark.id, item]),
+    );
+    return stabilized;
+  }, [
+    activeRoots,
+    isEntranceView,
+    rawBookmarks,
+    seriesItems,
+    snapshotEntranceBookmarkItems,
+    visibleVolumes,
+  ]);
   const entranceQuickResume = useMemo(
     () =>
       isEntranceView
@@ -1029,21 +1169,11 @@ export function BookshelfPage({
       return [];
     }
     if (activeViewMode.kind === "entrance") {
-      const ids = new Set<string>();
-      if (
-        entranceQuickResume !== null &&
-        entranceQuickResume.volume.coverStatus === "pending"
-      ) {
-        ids.add(entranceQuickResume.volume.id);
-      }
-      for (const gate of wingGateItems) {
-        for (const volume of gate.previewVolumes) {
-          if (volume.coverStatus === "pending") {
-            ids.add(volume.id);
-          }
-        }
-      }
-      return Array.from(ids);
+      return collectPendingVolumeIdsForEntrance(
+        entranceBookmarkItems,
+        entranceQuickResume,
+        wingGateItems,
+      );
     }
     if (resolvedWingPosition !== null) {
       return collectPendingVolumeIdsForActiveStack(
@@ -1056,6 +1186,7 @@ export function BookshelfPage({
   }, [
     activeViewMode.kind,
     displayedSeriesItems,
+    entranceBookmarkItems,
     entranceQuickResume,
     isBranchA,
     resolvedWingPosition,
@@ -1066,7 +1197,17 @@ export function BookshelfPage({
       ? `wing:${activeWingRootFolderId}:L${resolvedWingPosition.depth}:${resolvedWingPosition.activeStack.id}:${activeSortOrder}:${activeVisibleWindowKey}`
       : activeViewMode.kind === "wing"
         ? `wing:${activeViewMode.rootFolderId}`
-        : activeViewMode.kind;
+        : activeViewMode.kind === "entrance"
+          ? isBookmarkShelfExpanded
+            ? "entrance:expanded"
+            : "entrance"
+          : activeViewMode.kind;
+
+  useEffect(() => {
+    if (!isEntranceView) {
+      setIsBookmarkShelfExpanded(false);
+    }
+  }, [isEntranceView]);
 
   useViewportVolumeObserver({
     containerRef: mainRef,
@@ -1091,6 +1232,7 @@ export function BookshelfPage({
         next.set(event.volumeId, event.coverStatus);
         return next;
       });
+      setRawVisibleVolumes((prev) => updateVolumeCoverInList(prev, event));
       setSeriesItems((prev) => {
         let changed = false;
         const next = prev.map((item) => {
@@ -1197,11 +1339,11 @@ export function BookshelfPage({
   }, [driveSyncMetaRepo, hasSnapshot, hydrateLastSyncedAt]);
 
   useEffect(() => {
-    setBackBlocked(isSavingCollection);
+    setBackBlocked(isSavingCollection || deletingBookmarkId !== null);
     return () => {
       setBackBlocked(false);
     };
-  }, [isSavingCollection, setBackBlocked]);
+  }, [deletingBookmarkId, isSavingCollection, setBackBlocked]);
 
   useEffect(() => {
     if (hasSnapshot) {
@@ -1218,6 +1360,7 @@ export function BookshelfPage({
     setEditingSmartCollection(null);
     setCollectionErrorMessage(null);
     setSmartCollectionErrorMessage(null);
+    setBookmarkErrorMessage(null);
     const secretRootIds = secretRootIdsRef.current;
     const secretVolumeIds = secretVolumeIdsRef.current;
     setActiveRoots((prev) => prev.filter((root) => !root.isSecret));
@@ -1226,6 +1369,9 @@ export function BookshelfPage({
         prev.filter((item) =>
           item.rootFolderIds.every((id) => !secretRootIds.has(id)),
         ),
+      );
+      setRawVisibleVolumes((prev) =>
+        prev.filter((volume) => !secretRootIds.has(volume.rootFolderId)),
       );
     }
     if (secretVolumeIds.size > 0) {
@@ -1312,11 +1458,12 @@ export function BookshelfPage({
           ? disabledSecretRootIds
           : secretRootIds;
         const [
-          visibleVolumes,
+          loadedVisibleVolumes,
           extraSecretVolumes,
           seriesList,
           activeCollections,
           activeMemberships,
+          activeBookmarks,
         ] = await Promise.all([
           volumesRepo.listVisibleByEnabledRoots(visibleRootIds),
           extraSecretRootIds.size > 0
@@ -1325,8 +1472,20 @@ export function BookshelfPage({
           seriesRepo.listActive(),
           collectionsRepo.listActiveCollections(),
           collectionsRepo.listActiveMemberships(),
+          bookmarksRepo.listActive().catch((error: unknown) => {
+            if (!cancelled) {
+              diagnosticLogger.warn(
+                "bookshelf",
+                "しおりデータの読み込みに失敗しました",
+                formatErrorMessage(error),
+              );
+            }
+            return [] as readonly BookmarkRecord[];
+          }),
         ]);
-        const volumeIds = new Set(visibleVolumes.map((volume) => volume.id));
+        const volumeIds = new Set(
+          loadedVisibleVolumes.map((volume) => volume.id),
+        );
         const progressByVolumeId =
           await readingProgressRepo.listByVolumeIds(volumeIds);
 
@@ -1334,11 +1493,11 @@ export function BookshelfPage({
           return;
         }
         const visibleSeriesIds = new Set(
-          visibleVolumes.map((volume) => volume.seriesId),
+          loadedVisibleVolumes.map((volume) => volume.seriesId),
         );
         const loadedSecretVolumes = isSecretVisible
           ? [
-              ...visibleVolumes.filter((volume) =>
+              ...loadedVisibleVolumes.filter((volume) =>
                 secretRootIds.has(volume.rootFolderId),
               ),
               ...extraSecretVolumes,
@@ -1369,9 +1528,15 @@ export function BookshelfPage({
         );
         setHasEnabledSecret(nextHasEnabledSecret);
         setActiveRoots(enabledRootOptions);
+        setRawVisibleVolumes(loadedVisibleVolumes);
+        setRawBookmarks(activeBookmarks);
+        setBookmarkErrorMessage(null);
         setVisibleVolumeCoverStatusMap(
           new Map(
-            visibleVolumes.map((volume) => [volume.id, volume.coverStatus]),
+            loadedVisibleVolumes.map((volume) => [
+              volume.id,
+              volume.coverStatus,
+            ]),
           ),
         );
         setCollections(visibleCollections);
@@ -1417,7 +1582,7 @@ export function BookshelfPage({
         setSeriesItems(
           buildBookshelfSeriesItems({
             seriesList,
-            visibleVolumes,
+            visibleVolumes: loadedVisibleVolumes,
             progressByVolumeId,
             hiddenVolumeSeriesIds: isSecretVisible
               ? undefined
@@ -1444,6 +1609,7 @@ export function BookshelfPage({
       cancelled = true;
     };
   }, [
+    bookmarksRepo,
     collectionsRepo,
     completedSyncCount,
     driveSyncRootsRepo,
@@ -1587,6 +1753,7 @@ export function BookshelfPage({
   const handleEnterWing = useCallback(
     (folderId: string) => {
       saveScrollY(window.scrollY);
+      setBookmarkErrorMessage(null);
       setSnapshotViewMode(undefined);
       setSnapshotWingNavigation(undefined);
       setSnapshotAppliedFilter(undefined);
@@ -1599,6 +1766,7 @@ export function BookshelfPage({
 
   const handleReturnToEntrance = useCallback(() => {
     pendingEntranceScrollRestoreRef.current = true;
+    setBookmarkErrorMessage(null);
     setSnapshotViewMode(undefined);
     setSnapshotWingNavigation(undefined);
     setSnapshotAppliedFilter(undefined);
@@ -1712,6 +1880,59 @@ export function BookshelfPage({
       });
     },
     [navigate, pauseBackgroundTasksForReader, saveScrollY],
+  );
+
+  const handleOpenEntranceBookmark = useCallback(
+    (item: EntranceBookmarkItem) => {
+      if (deletingBookmarkIdRef.current !== null) {
+        return;
+      }
+      saveScrollY(window.scrollY);
+      pauseBackgroundTasksForReader();
+      useReaderNavigationIntentStore
+        .getState()
+        .setBookmarkJumpIntent(item.volume.id, item.bookmark.pageIndex);
+      navigate(buildReaderVolumePath(item.volume.id), {
+        readerOrigin: "bookshelf",
+        seriesId: item.seriesId,
+      });
+    },
+    [navigate, pauseBackgroundTasksForReader, saveScrollY],
+  );
+
+  const handleDeleteEntranceBookmark = useCallback(
+    async (bookmarkId: string) => {
+      if (deletingBookmarkIdRef.current !== null) {
+        return;
+      }
+      deletingBookmarkIdRef.current = bookmarkId;
+      setDeletingBookmarkId(bookmarkId);
+      setBookmarkErrorMessage(null);
+      try {
+        await bookmarksRepo.softDeleteBookmark(bookmarkId);
+        if (isMountedRef.current) {
+          setRawBookmarks((prev) =>
+            prev.filter((bookmark) => bookmark.id !== bookmarkId),
+          );
+        }
+      } catch (error: unknown) {
+        if (!isMountedRef.current) {
+          return;
+        }
+        diagnosticLogger.warn(
+          "bookshelf",
+          BOOKMARK_DELETE_ERROR_MESSAGE,
+          formatErrorMessage(error),
+        );
+        setBookmarkErrorMessage(BOOKMARK_DELETE_ERROR_MESSAGE);
+      } finally {
+        deletingBookmarkIdRef.current = null;
+        if (isMountedRef.current) {
+          setDeletingBookmarkId(null);
+        }
+      }
+    },
+    [bookmarksRepo],
   );
 
   const handleOpenSearch = useCallback(() => {
@@ -2555,6 +2776,14 @@ export function BookshelfPage({
                   {effectiveSyncErrorMessage}
                 </p>
               )}
+              <LibraryBookmarkShelfSection
+                items={entranceBookmarkItems}
+                deletingBookmarkId={deletingBookmarkId}
+                errorMessage={bookmarkErrorMessage}
+                onExpandedChange={setIsBookmarkShelfExpanded}
+                onOpenBookmark={handleOpenEntranceBookmark}
+                onDeleteBookmark={handleDeleteEntranceBookmark}
+              />
               <LibraryQuickResumeBar
                 item={entranceQuickResume}
                 onQuickRead={handleQuickRead}
