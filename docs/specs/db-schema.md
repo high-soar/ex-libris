@@ -3,9 +3,18 @@ type: spec-db-schema
 title: "Dexie.js（IndexedDB）ローカルDBスキーマ・インデックス定義"
 description: "仮想本棚、指定ルートフォルダ同期、ZIP目次キャッシュ、ローカル一時ZIP共用レジューム、および appDataFolder LWW 端末間同期を支える全9テーブル定義の正本"
 status: "Approved"
-updated: "2026-12-10"
+updated: "2026-12-13"
 tags:
-  [database, dexie, indexeddb, schema, bookshelf, lww-sync, reading-progress]
+  [
+    database,
+    dexie,
+    indexeddb,
+    schema,
+    bookshelf,
+    lww-sync,
+    reading-progress,
+    bookmarks,
+  ]
 related_specs:
   - docs/index.md
   - docs/specs/requirements.md
@@ -125,7 +134,7 @@ erDiagram
 - **`'defaultReaderSettingsJson'` 保存・正規化契約（`ReaderSettingsRepository` / `v0.1`〜`v0.6`）**:
   - `version: 3`（`#268`〜）：保存形式は `{ version: 3, readingDirection, spreadMode, splitSpreadPages, autoCrop, shader, input: { tapPreset, customTapGrid, volumeKeyPagingMode } }`（`ReaderSettings` 5 要素と端末共通操作設定 `ReaderInputSettings` のバンドル JSON 文字列）とする。
   - **既存 `version: 1` / `version: 2` 後方互換読み取り**：`{ version: 1, shader }` が保存されている場合は削除せず `shader` を正規化した上で 4 表示項目および `input`（`DEFAULT_READER_INPUT_SETTINGS`）を透過補完して返却する。`{ version: 2, readingDirection, spreadMode, splitSpreadPages, autoCrop, shader }` が保存されている場合は削除せず 5 要素を正規化した上で `input` を `DEFAULT_READER_INPUT_SETTINGS` へ透過補完して返却する。
-  - **FIFO 直列化・部分保存・破損レコード保護**：内部 Promise キューで全メソッド（`getDefaultSettingsBundle`, `saveDefaultSettingsBundle`, `getDefaultSettings`, `saveDefaultSettings`, `getInputSettings`, `saveInputSettings`, `getShaderDefaults`, `saveShaderDefaults`）を FIFO 直列実行する。`saveDefaultSettings` / `saveInputSettings` / `saveShaderDefaults` は保存済みの他ブロック（`input` / `settings` 5 要素）を維持したまま対象ブロックのみ更新して `version: 3` で原子保存する（`SCR-03` シートでの操作設定変更が未保存の作品表示設定を端末既定へ上書きしない設計）。未保存時は `{ settings: DEFAULT_READER_SETTINGS, input: DEFAULT_READER_INPUT_SETTINGS }` を返し、JSON パース失敗、ルート値が非プレーンオブジェクト（`null`・プリミティブ・配列）、または自前の `shader` / `input` プロパティ（`Object.prototype.hasOwnProperty.call` 判定）が存在するのに非プレーンオブジェクトである場合は、破損レコードとして `syncMeta` から該当キーを削除してデフォルトバンドルへフォールバックする。プレーンオブジェクト内の部分欠落・不正型フィールド・範囲外数値は項目単位でシステム初期値・許容範囲へ安全に正規化し、特に `input.customTapGrid` は 9 要素（3×3）へ正規化した上で `"toggle-hud"` セルが 0 個になる破損・不正データに対しては中央セル（index `4`）を `"toggle-hud"` へ強制クランプする。
+  - **FIFO 直列化・部分保存・破損レコード保護**：内部 Promise キューで全メソッド（`getDefaultSettingsBundle`, `saveDefaultSettingsBundle`, `getDefaultSettings`, `saveDefaultSettings`, `getInputSettings`, `saveInputSettings`, `getShaderDefaults`, `saveShaderDefaults`）を FIFO 直列実行する。`saveDefaultSettings` / `saveInputSettings` / `saveShaderDefaults` は保存済みの他ブロック（`input` / `settings` 5 要素）を維持したまま対象ブロックのみ更新して `version: 3` で原子保存する（`SCR-03` シートでの操作設定変更が未保存の作品表示設定を端末既定へ上書きしない設計）。未保存時は `{ settings: DEFAULT_READER_SETTINGS, input: DEFAULT_READER_INPUT_SETTINGS }` を返し、JSON パース失敗、ルート値が非プレーンオブジェクト（`null`・プリミティブ・配列）、または自前の `shader` / `input` プロパティ（`Object.prototype.hasOwnProperty.call` 判定）が存在するのに非プレーンオブジェクトである場合は、破損レコードとして `syncMeta` から該当キーを削除してデフォルトバンドルへフォールバックする。プレーンオブジェクト内の部分欠落・不正型フィールド・範囲外数値は項目単位でシステム初期値・許容範囲へ安全に正規化し、特に `input.customTapGrid` は 9 要素（3×3、`"next" | "prev" | "toggle-hud" | "toggle-temp-spread" | "next-volume" | "prev-volume" | "none"`、既存 `v1`/`v2`/`v3` 完全後方互換）へ正規化した上で `"toggle-hud"` セルが 0 個になる破損・不正データに対しては中央セル（index `4`）を `"toggle-hud"` へ強制クランプする。
 - **`'metadataSettingsJson'` 保存・正規化契約（`MetadataSettingsRepository` / `v0.3 [1/4]`〜）**:
   - 保存形式は `{ version: 1, googleBooksApiKey: string | null }` の JSON 文字列とする（端末ローカル固有、`appDataFolder` 同期対象外）。
   - 内部 Promise キューで FIFO 直列実行し、未保存・JSON 破損・非プレーンオブジェクト・`googleBooksApiKey` の不正型時は破損レコードを `syncMeta` から自動削除して `{ googleBooksApiKey: null }` へフォールバックする（詳細は [metadata-api.md §5](providers/metadata-api.md#5-google-books-任意-api-キー永続化契約metadatasettingsrepository)）。
@@ -291,8 +300,22 @@ erDiagram
     - 新規作成時の `sortOrder` はアクティブ棚の最大 `sortOrder + 1`（0 件時は `0`）とする。`moveCollectionOrder(id, "up" | "down")` は戻り値 `Promise<boolean>` とし、先頭を `"up"`・末尾を `"down"`・未存在/論理削除済み ID 指定時は `updatedAt` 非変更の no-op で `false` を返す。移動可能な場合は単一 `rw` トランザクションで隣接アクティブ棚と `sortOrder` をスワップし双方の `updatedAt = now` を更新して `true` を返す（将来 LWW 同期等で隣接 2 行の `sortOrder` が同値になっていた場合は、アクティブ棚全体の `sortOrder` を `0, 1, 2, ...` へ連番正規化しつつ対象 2 行の順序を入れ替え、変更対象行の `updatedAt = now` を更新して順序入替を確実に保証する）。
   - **単一 `rw` カスケード論理削除（Tombstone）**: `softDeleteCollection(id)` は戻り値 `Promise<boolean>` とし、未存在または既に論理削除済みの場合は `updatedAt` 非変更の no-op で `false` を返す。アクティブ行の場合は単一 `rw` トランザクション内で対象 `collections` 行と紐づく全アクティブ `seriesCollections` 行へ `deletedAt = now, updatedAt = now` を同時設定して `true` を返す。
   - **手動棚所属の一括同期（Tombstone 復活＆元 `addedAt` 維持）**: `setSeriesCollections(seriesId, targetCollectionIds)` は入力 `targetCollectionIds` から重複を排除した上で、現在アクティブ（`deletedAt === null`）かつ `kind === "manual"` のコレクション ID のみへ安全にフィルタし（`kind === "smart"`・論理削除済み・未存在 ID は無視）、単一 `rw` トランザクションで所属差分を同期する。新規追加は `${collectionId}:${seriesId}` で作成（`addedAt = updatedAt = now, deletedAt = null`）、過去解除済み Tombstone 行の再追加は **元の `addedAt` を維持** したまま `deletedAt = null, updatedAt = now` へ復活させ、解除対象は `deletedAt = now, updatedAt = now` を設定する。
-- **`bookmarks`（一言メモ付きページしおり / `v0.6`〜）**:
-  - `id` (PK: UUID v4), `volumeId` (Indexed), `pageIndex` (`[volumeId+pageIndex]` 複合インデックス), `note` (`string`), `createdAt`, `updatedAt` (Indexed), `deletedAt` (Indexed)
+- **`bookmarks`（一言メモ付きページしおり / `v0.6`〜 `#269`）**:
+  - カラム定義：
+    - `id` (PK: UUID v4)
+    - `volumeId` (`string`, Indexed: 対象 Google Drive 巻の `volumes.id`)
+    - `pageIndex` (`number`, `[volumeId+pageIndex]` 複合インデックス対象: 0 始まり物理基準ページ番号の安全整数 `>= 0`)
+    - `note` (`string`: 改行/タブ空白置換＋制御文字除去・前後トリム済み 0〜100 文字、空文字 `""` 許容)
+    - `createdAt` (`number`: 初回登録 UNIX ms)
+    - `updatedAt` (`number`, Indexed: LWW 同期・更新時刻 UNIX ms)
+    - `deletedAt` (`number | null`, Indexed: Tombstone 論理削除時刻 UNIX ms)
+  - **`BookmarksRepository` 契約（`src/storage/repositories/bookmarksRepository.ts` / `v0.6`〜）**:
+    - **FIFO 直列化 ＆ DI**: 内部 Promise キューで全メソッド（`listByVolumeId`, `listActive`, `upsertBookmark`, `softDeleteBookmark`）を FIFO 直列実行し、`now` / `idGenerator` を DI 可能とする。
+    - **一言メモ正規化（`normalizeBookmarkNote`）**: `\r` / `\n` / `\t` を半角スペース `" "` へ置換し、残余 C0/C1 制御文字（`<= 0x1f`, `0x7f..0x9f`）を除去した上で前後空白をトリムし、**空文字 `""`（メモなし 1 タップ登録）〜最大 `100` 文字（`BOOKMARK_NOTE_MAX_LENGTH = 100`）** を許容する（100 文字超過時は例外を送出して登録・更新を拒否する）。
+    - **読み取り時破損レコード保護**: `id`・`volumeId` が非空文字列、`pageIndex` が `0` 以上の安全整数、`typeof note === "string"` かつ `note.length <= 100`、`createdAt` / `updatedAt` が有限数、`deletedAt === null || Number.isFinite(deletedAt)` を検証し、不正レコードを検出した場合は読み取り結果から除外した上で DB から自動削除する。
+    - **1 巻 × 同一ページ最大 1 件 Upsert ＆ Tombstone 復活（`upsertBookmark({ volumeId, pageIndex, note })`）**: 入力検証（`volumeId` 非空、`pageIndex` 非負安全整数、`normalizeBookmarkNote(note)`）の後、単一 `rw` トランザクション内で `[volumeId+pageIndex]` を走査する。アクティブ行（`deletedAt === null`）が存在する場合は代表行（`updatedAt` 最大・同値時は `id` 昇順）の `id` および `createdAt` を維持したまま `{ note, updatedAt: now, deletedAt: null }` へ更新する（万が一重複アクティブ行が存在する場合は非代表行を `deletedAt = now, updatedAt = now` で整合整理する）。アクティブ行がなく Tombstone 行（`deletedAt !== null`）のみ存在する場合は、最新 Tombstone の `id` と `createdAt` を維持して `{ note, updatedAt: now, deletedAt: null }` へ復活させる。いずれも存在しない場合のみ UUID v4 で新規レコード（`createdAt = updatedAt = now, deletedAt = null`）を作成する。
+    - **論理削除（`softDeleteBookmark(id)`）**: 単一 `rw` トランザクションで実行し、戻り値 `Promise<boolean>` を返す。未存在または既に `deletedAt !== null` の場合は `updatedAt` 非変更の no-op で `false` を返し、アクティブ行の場合は `{ deletedAt: now, updatedAt: now }` を設定して `true` を返す。
+    - **一覧取得（`listByVolumeId(volumeId)` / `listActive()`）**: `listByVolumeId(volumeId)` は対象巻のアクティブ行を **`pageIndex` 昇順 → `updatedAt` 降順 → `id` 昇順** で返す。`listActive()` は全巻のアクティブ行を単一クエリで取得（N+1 回避）し、**`updatedAt` 降順 → `id` 昇順** で返す（`SCR-01` 本棚先頭「しおり」枠で可視巻・シリーズと結合して利用する）。
 
 ---
 
@@ -302,7 +325,7 @@ erDiagram
    - `Phase 1` 時点では `version(1)`（`syncMeta`）が稼働中。
    - `v0.1` で `version(2)`（`zipIndexCache`, `readingProgress`）を先行定義し、`#19` で `ZipIndexCacheRepository` による `zipIndexCache` 読み書き・LRU 整理を有効化し、`#22` で `readingProgress` の Repository / UI 利用を有効化する。
    - `v0.2` では第 1 弾の `#23` で `version(3)`（`driveSyncRoots`, `series`, `volumes`）の 3 テーブル定義を先行確定させて `DriveSyncRootsRepository`（および `SCR-04` ルートフォルダ管理 UI）を有効化し、続く `#24` で `series` / `volumes` の Repository および Drive スキャン・差分同期を有効化する。
-   - `v0.3` では第 1 弾の `#123` で `version(4)`（`driveSyncRoots` への `metadataFetchEnabled` インデックス拡張および `collections`, `seriesCollections` の 2 テーブル先行定義）を加算定義し、`.upgrade()` で既存 `version(3)` の `driveSyncRoots` 行へ `metadataFetchEnabled: 1` を `updatedAt` 非汚染で補完する（`collections` / `seriesCollections` の `CollectionsRepository` および UI は `#126` で有効化）。`v0.4`（`#127`）では `version(4)` を維持したまま `driveSyncRoots` へ館表示メタ 3 属性（`displayName`, `iconPreset`, `themePreset`）を非インデックス後方互換拡張として追加し（読み取り時透過正規化）、`v0.6` で `version(5)`（`bookmarks`）を加算的に定義する。
+   - `v0.3` では第 1 弾の `#123` で `version(4)`（`driveSyncRoots` への `metadataFetchEnabled` インデックス拡張および `collections`, `seriesCollections` の 2 テーブル先行定義）を加算定義し、`.upgrade()` で既存 `version(3)` の `driveSyncRoots` 行へ `metadataFetchEnabled: 1` を `updatedAt` 非汚染で補完する（`collections` / `seriesCollections` の `CollectionsRepository` および UI は `#126` で有効化）。`v0.4`（`#127`）では `version(4)` を維持したまま `driveSyncRoots` へ館表示メタ 3 属性（`displayName`, `iconPreset`, `themePreset`）を非インデックス後方互換拡張として追加し（読み取り時透過正規化）、`v0.6`（`#269`）で **`version(5)`（`bookmarks: "id, volumeId, [volumeId+pageIndex], updatedAt, deletedAt"`）** を加算的に定義する（新規テーブル追加のみのため `.upgrade()` は不要）。
 2. **`resetTestDb()` の不変契約**:
    - `resetTestDb(targetDb = db)` は、その時点で `ExLibrisDatabase` に定義されている **`targetDb.tables` 全件に対して `table.clear()` をトランザクションまたは並列で実行** し、テスト間の状態汚染を完全にゼロにする。
-   - `ServiceProvider` による `window.__exLibrisServices` テスト用フック（`resetTestDb`・`collectionsRepo`・`coverExtractionScheduler`・`setTestCoverExtractionAutoRun`・`metadataEnrichmentScheduler`・`setTestMetadataEnrichmentAutoRun`・`mockMetadataHttpClient`・`metadataRequestController` 等）の公開は `!Capacitor.isNativePlatform() && (import.meta.env.DEV || import.meta.env.MODE === "test" || navigator.webdriver === true)`（`shouldExposeResetTestDb`）を満たす開発・テスト・E2E（WebDriver）環境のみに限定し（`resetTestDb` ではモックアダプタ［`mockGoogleAuthAdapter` / `mockDriveFolderClient` / `mockDriveSyncClient` / `mockMetadataHttpClient`］・`sessionStorage` テストフラグ初期化に加えて `await coverExtractionScheduler.resetForTest()`・`await metadataEnrichmentScheduler.resetForTest()`［WebDriver 環境では既定の `pause("test-harness")` も再適用］・`metadataRequestController.resetForTest()`・`resetCoverExtractionState()`・`resetMetadataEnrichmentState()`・`resetBookshelfUiState()`・`resetDriveSyncState()`・`resetSecretModeState()` を同時実行して進行中バックグラウンドジョブとオンメモリ UI/同期/表紙/書誌/シークレット表示状態を完全初期化する）、Android ネイティブ実機および通常の本番ブラウザ環境ではプロパティを省略（`undefined`）して誤削除・テスト制御経路を公開しない。
+   - `ServiceProvider` による `window.__exLibrisServices` テスト用フック（`resetTestDb`・`collectionsRepo`・`bookmarksRepo`・`coverExtractionScheduler`・`setTestCoverExtractionAutoRun`・`metadataEnrichmentScheduler`・`setTestMetadataEnrichmentAutoRun`・`mockMetadataHttpClient`・`metadataRequestController` 等）の公開は `!Capacitor.isNativePlatform() && (import.meta.env.DEV || import.meta.env.MODE === "test" || navigator.webdriver === true)`（`shouldExposeResetTestDb`）を満たす開発・テスト・E2E（WebDriver）環境のみに限定し（`resetTestDb` ではモックアダプタ［`mockGoogleAuthAdapter` / `mockDriveFolderClient` / `mockDriveSyncClient` / `mockMetadataHttpClient`］・`sessionStorage` テストフラグ初期化に加えて `await coverExtractionScheduler.resetForTest()`・`await metadataEnrichmentScheduler.resetForTest()`［WebDriver 環境では既定の `pause("test-harness")` も再適用］・`metadataRequestController.resetForTest()`・`resetCoverExtractionState()`・`resetMetadataEnrichmentState()`・`resetBookshelfUiState()`・`resetDriveSyncState()`・`resetSecretModeState()`・`resetReaderNavigationIntent()` を同時実行して進行中バックグラウンドジョブとオンメモリ UI/同期/表紙/書誌/シークレット表示/リーダー遷移意図状態を完全初期化する）、Android ネイティブ実機および通常の本番ブラウザ環境ではプロパティを省略（`undefined`）して誤削除・テスト制御経路を公開しない。
