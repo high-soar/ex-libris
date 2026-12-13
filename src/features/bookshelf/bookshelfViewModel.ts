@@ -384,8 +384,70 @@ export function resolveEntranceQuickResume(
 export function buildEntranceBookmarkItems(
   input: BuildEntranceBookmarkItemsInput,
 ): EntranceBookmarkItem[] {
-  void input;
-  return [];
+  const rootByFolderId = new Map<string, BookshelfRootOption>();
+  for (const root of input.activeRoots) {
+    rootByFolderId.set(root.folderId, root);
+  }
+
+  const volumeById = new Map<string, VolumeRecord>();
+  for (const volume of input.visibleVolumes) {
+    if (volume.isTrashed !== 0 || !rootByFolderId.has(volume.rootFolderId)) {
+      continue;
+    }
+    volumeById.set(volume.id, volume);
+  }
+
+  const seriesById = new Map<
+    string,
+    Pick<BookshelfSeriesCardItem, "seriesId" | "title" | "lastReadAt">
+  >();
+  for (const series of input.seriesItems) {
+    seriesById.set(series.seriesId, series);
+  }
+
+  const items: EntranceBookmarkItem[] = [];
+  for (const bookmark of input.bookmarks) {
+    if (bookmark.deletedAt !== null) {
+      continue;
+    }
+    const volume = volumeById.get(bookmark.volumeId);
+    if (volume === undefined) {
+      continue;
+    }
+    const series = seriesById.get(volume.seriesId);
+    if (series === undefined) {
+      continue;
+    }
+    const root = rootByFolderId.get(volume.rootFolderId)!;
+    const wingName =
+      root.resolvedName.trim().length > 0 ? root.resolvedName : root.folderName;
+    items.push({
+      bookmark,
+      seriesId: series.seriesId,
+      seriesTitle: series.title,
+      volume,
+      wingName,
+      sortActivityAt: series.lastReadAt ?? bookmark.updatedAt,
+    });
+  }
+
+  items.sort((a, b) => {
+    if (a.sortActivityAt !== b.sortActivityAt) {
+      return b.sortActivityAt - a.sortActivityAt;
+    }
+    if (a.bookmark.updatedAt !== b.bookmark.updatedAt) {
+      return b.bookmark.updatedAt - a.bookmark.updatedAt;
+    }
+    if (a.bookmark.id < b.bookmark.id) {
+      return -1;
+    }
+    if (a.bookmark.id > b.bookmark.id) {
+      return 1;
+    }
+    return 0;
+  });
+
+  return items;
 }
 
 export function buildLibraryWingGateItems(
