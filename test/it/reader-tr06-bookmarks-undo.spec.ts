@@ -1700,7 +1700,8 @@ test.describe("SCN-17: 次巻・前巻遷移(TR-06)・一言メモ付きしお�
       expect(
         rowsAfterRowDelete
           .filter((r) => r.deletedAt === null)
-          .map((r) => r.pageIndex),
+          .map((r) => r.pageIndex)
+          .sort((a, b) => a - b),
       ).toEqual([0, 1]);
     } finally {
       externalTracker.dispose();
