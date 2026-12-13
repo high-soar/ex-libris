@@ -128,3 +128,13 @@ export interface SeriesCollectionRecord {
   updatedAt: number;
   deletedAt: number | null;
 }
+
+export interface BookmarkRecord {
+  id: string;
+  volumeId: string;
+  pageIndex: number;
+  note: string;
+  createdAt: number;
+  updatedAt: number;
+  deletedAt: number | null;
+}

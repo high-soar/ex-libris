@@ -1,5 +1,6 @@
 import Dexie, { type EntityTable, type Table } from "dexie";
 import type {
+  BookmarkRecord,
   CollectionRecord,
   DriveSyncRootRecord,
   ReadingProgressRecord,
@@ -19,6 +20,7 @@ export class ExLibrisDatabase extends Dexie {
   volumes!: Table<VolumeRecord, string>;
   collections!: Table<CollectionRecord, string>;
   seriesCollections!: Table<SeriesCollectionRecord, string>;
+  bookmarks!: Table<BookmarkRecord, string>;
 
   constructor(databaseName = "ExLibrisDB") {
     super(databaseName);

@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import type { ZipPageEntry } from "../engine/types";
 import { ExLibrisDatabase, db, resetTestDb } from "./db";
 import type {
+  BookmarkRecord,
   CollectionRecord,
   DriveSyncRootRecord,
   SeriesCollectionRecord,
@@ -20,7 +21,7 @@ class MultiTableTestDatabase extends ExLibrisDatabase {
 
   constructor(databaseName: string) {
     super(databaseName);
-    this.version(5).stores({
+    this.version(6).stores({
       syncMeta: "key",
       zipIndexCache: "cacheKey, cachedAt",
       readingProgress: "targetKey, volumeId, readStatus, lastReadAt, updatedAt",
@@ -32,6 +33,7 @@ class MultiTableTestDatabase extends ExLibrisDatabase {
         "id, seriesId, [seriesId+volumeNumber], &driveFileId, rootFolderId, md5Checksum, coverStatus, isTrashed, addedAt, updatedAt",
       collections: "id, kind, sortOrder, updatedAt, deletedAt",
       seriesCollections: "id, collectionId, seriesId, updatedAt, deletedAt",
+      bookmarks: "id, volumeId, [volumeId+pageIndex], updatedAt, deletedAt",
       extraNotes: "id",
     });
   }
@@ -147,6 +149,22 @@ function createSampleVolume(
   };
 }
 
+function createSampleBookmark(
+  id = "bm-1",
+  volumeId = "vol-1",
+  pageIndex = 3,
+): BookmarkRecord {
+  return {
+    id,
+    volumeId,
+    pageIndex,
+    note: "お気に入りシーン",
+    createdAt: 1000,
+    updatedAt: 1000,
+    deletedAt: null,
+  };
+}
+
 describe("ExLibrisDatabase", () => {
   beforeEach(async () => {
     await resetTestDb();
@@ -205,8 +223,9 @@ describe("ExLibrisDatabase", () => {
     expect(await db.readingProgress.count()).toBe(0);
   });
 
-  it("version(4)でcollections/seriesCollectionsを含む計8テーブルが生成されインデックス検索とresetTestDbが動作すること (AC-MD-07)", async () => {
+  it("version(5)でbookmarksを含む計9テーブルが生成されインデックス検索とresetTestDbが動作すること (AC-MD-07, AC-RD-33)", async () => {
     expect(db.tables.map((t) => t.name).sort()).toEqual([
+      "bookmarks",
       "collections",
       "driveSyncRoots",
       "readingProgress",
@@ -222,6 +241,7 @@ describe("ExLibrisDatabase", () => {
     const volume = createSampleVolume();
     const collection = createSampleCollection();
     const seriesCollection = createSampleSeriesCollection();
+    const bookmark = createSampleBookmark();
 
     await db.syncMeta.put({ key: "k1", value: "v1" });
     await db.zipIndexCache.put({
@@ -245,6 +265,7 @@ describe("ExLibrisDatabase", () => {
     await db.volumes.put(volume);
     await db.collections.put(collection);
     await db.seriesCollections.put(seriesCollection);
+    await db.bookmarks.put(bookmark);
 
     expect(
       await db.driveSyncRoots.where("enabled").equals(1).toArray(),
@@ -273,6 +294,15 @@ describe("ExLibrisDatabase", () => {
         .equals("col-1")
         .toArray(),
     ).toEqual([seriesCollection]);
+    expect(
+      await db.bookmarks.where("volumeId").equals("vol-1").toArray(),
+    ).toEqual([bookmark]);
+    expect(
+      await db.bookmarks
+        .where("[volumeId+pageIndex]")
+        .equals(["vol-1", 3])
+        .toArray(),
+    ).toEqual([bookmark]);
     await expect(
       db.volumes.add(createSampleVolume("vol-dup", "series-1", "drive-file-1")),
     ).rejects.toThrow();
@@ -287,6 +317,7 @@ describe("ExLibrisDatabase", () => {
     expect(await db.volumes.count()).toBe(0);
     expect(await db.collections.count()).toBe(0);
     expect(await db.seriesCollections.count()).toBe(0);
+    expect(await db.bookmarks.count()).toBe(0);
   });
 
   it("version(3)既存DBからversion(4)へアップグレード時にmetadataFetchEnabled未設定行へ1が補完されupdatedAtが変更されず既存0値が保持されcollections/seriesCollectionsが利用可能になること (AC-MD-07)", async () => {
@@ -458,6 +489,75 @@ describe("ExLibrisDatabase", () => {
     }
   });
 
+  it("version(4)既存DBからversion(5)へ既存データを保持したままアップグレードしbookmarksが利用可能になること (AC-RD-33)", async () => {
+    const dbNameV4 = "ExLibrisUpgradeV4ToV5TestDB";
+    const legacyV4Db = new Dexie(dbNameV4);
+    legacyV4Db.version(1).stores({ syncMeta: "key" });
+    legacyV4Db.version(2).stores({
+      syncMeta: "key",
+      zipIndexCache: "cacheKey, cachedAt",
+      readingProgress: "targetKey, volumeId, readStatus, lastReadAt, updatedAt",
+    });
+    legacyV4Db.version(3).stores({
+      syncMeta: "key",
+      zipIndexCache: "cacheKey, cachedAt",
+      readingProgress: "targetKey, volumeId, readStatus, lastReadAt, updatedAt",
+      driveSyncRoots: "folderId, enabled, updatedAt, deletedAt",
+      series:
+        "id, title, titleReading, *authors, publisher, label, *tags, publicationStatus, lastReadAt, addedAt, updatedAt, deletedAt",
+      volumes:
+        "id, seriesId, [seriesId+volumeNumber], &driveFileId, rootFolderId, md5Checksum, coverStatus, isTrashed, addedAt, updatedAt",
+    });
+    legacyV4Db.version(4).stores({
+      syncMeta: "key",
+      zipIndexCache: "cacheKey, cachedAt",
+      readingProgress: "targetKey, volumeId, readStatus, lastReadAt, updatedAt",
+      driveSyncRoots:
+        "folderId, enabled, metadataFetchEnabled, updatedAt, deletedAt",
+      series:
+        "id, title, titleReading, *authors, publisher, label, *tags, publicationStatus, lastReadAt, addedAt, updatedAt, deletedAt",
+      volumes:
+        "id, seriesId, [seriesId+volumeNumber], &driveFileId, rootFolderId, md5Checksum, coverStatus, isTrashed, addedAt, updatedAt",
+      collections: "id, kind, sortOrder, updatedAt, deletedAt",
+      seriesCollections: "id, collectionId, seriesId, updatedAt, deletedAt",
+    });
+
+    await legacyV4Db.table("driveSyncRoots").put(createSampleRoot("r-v4"));
+    await legacyV4Db.table("series").put(createSampleSeries("s-v4"));
+    await legacyV4Db
+      .table("volumes")
+      .put(createSampleVolume("v-v4", "s-v4", "df-v4"));
+    await legacyV4Db.table("collections").put(createSampleCollection("c-v4"));
+    legacyV4Db.close();
+
+    const upgradedFromV4 = new ExLibrisDatabase(dbNameV4);
+    try {
+      expect(await upgradedFromV4.driveSyncRoots.get("r-v4")).toEqual(
+        createSampleRoot("r-v4"),
+      );
+      expect(await upgradedFromV4.series.get("s-v4")).toEqual(
+        createSampleSeries("s-v4"),
+      );
+      expect(await upgradedFromV4.volumes.get("v-v4")).toEqual(
+        createSampleVolume("v-v4", "s-v4", "df-v4"),
+      );
+      expect(await upgradedFromV4.collections.get("c-v4")).toEqual(
+        createSampleCollection("c-v4"),
+      );
+
+      const bookmark = createSampleBookmark("bm-v5", "v-v4", 7);
+      await upgradedFromV4.bookmarks.put(bookmark);
+      expect(
+        await upgradedFromV4.bookmarks
+          .where("[volumeId+pageIndex]")
+          .equals(["v-v4", 7])
+          .toArray(),
+      ).toEqual([bookmark]);
+    } finally {
+      await upgradedFromV4.delete();
+    }
+  });
+
   it("カスタムDB名インスタンスでも独立して読み書きとresetTestDbが動作すること", async () => {
     const customDb = new ExLibrisDatabase("ExLibrisCustomTestDB");
     try {
@@ -474,7 +574,7 @@ describe("ExLibrisDatabase", () => {
     }
   });
 
-  it("version(5)拡張したExLibrisDatabase派生インスタンスでもresetTestDbが全テーブルを空にすること", async () => {
+  it("version(6)拡張したExLibrisDatabase派生インスタンスでもresetTestDbが全テーブルを空にすること", async () => {
     const multiDb = new MultiTableTestDatabase("ExLibrisMultiTableTestDB");
     try {
       await multiDb.syncMeta.put({ key: "k1", value: "v1" });
@@ -499,6 +599,7 @@ describe("ExLibrisDatabase", () => {
       await multiDb.volumes.put(createSampleVolume());
       await multiDb.collections.put(createSampleCollection());
       await multiDb.seriesCollections.put(createSampleSeriesCollection());
+      await multiDb.bookmarks.put(createSampleBookmark());
       await multiDb.extraNotes.put({ id: "n1", note: "test" });
 
       expect(await multiDb.driveSyncRoots.count()).toBe(1);
@@ -506,6 +607,7 @@ describe("ExLibrisDatabase", () => {
       expect(await multiDb.volumes.count()).toBe(1);
       expect(await multiDb.collections.count()).toBe(1);
       expect(await multiDb.seriesCollections.count()).toBe(1);
+      expect(await multiDb.bookmarks.count()).toBe(1);
       expect(await multiDb.extraNotes.count()).toBe(1);
 
       await resetTestDb(multiDb);
@@ -518,6 +620,7 @@ describe("ExLibrisDatabase", () => {
       expect(await multiDb.volumes.count()).toBe(0);
       expect(await multiDb.collections.count()).toBe(0);
       expect(await multiDb.seriesCollections.count()).toBe(0);
+      expect(await multiDb.bookmarks.count()).toBe(0);
       expect(await multiDb.extraNotes.count()).toBe(0);
     } finally {
       await multiDb.delete();
