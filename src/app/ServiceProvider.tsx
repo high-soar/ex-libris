@@ -32,6 +32,7 @@ import { MockCoverArchiveRangeReader } from "../engine/cover/MockCoverArchiveRan
 import type { CoverExtractionScheduler } from "../engine/cover/types";
 import { GoogleDriveRangeReader } from "../engine/io/GoogleDriveRangeReader";
 import { resetBookshelfUiState } from "../features/bookshelf/bookshelfUiStateStore";
+import { resetReaderNavigationIntent } from "../features/reader/readerNavigationIntentStore";
 import { DefaultDriveSyncEngine } from "../providers/gdrive/driveSyncEngine";
 import { GoogleDriveFolderClient } from "../providers/gdrive/googleDriveFolderClient";
 import { GoogleDriveSyncClient } from "../providers/gdrive/googleDriveSyncClient";
@@ -65,7 +66,10 @@ import {
   useMetadataEnrichmentStateStore,
 } from "../shared/sync/metadataEnrichmentStateStore";
 import { db, resetTestDb } from "../storage/db";
-import type { BookmarksRepository } from "../storage/repositories/bookmarksRepository";
+import {
+  DexieBookmarksRepository,
+  type BookmarksRepository,
+} from "../storage/repositories/bookmarksRepository";
 import {
   DexieCollectionsRepository,
   type CollectionsRepository,
@@ -159,6 +163,7 @@ interface GlobalServicesBuildParams {
   readonly driveSyncEngine: DriveSyncEngine;
   readonly seriesRepo: SeriesRepository;
   readonly volumesRepo: VolumesRepository;
+  readonly bookmarksRepo: BookmarksRepository;
   readonly collectionsRepo: CollectionsRepository;
   readonly driveSyncMetaRepo: DriveSyncMetaRepository;
   readonly mockDriveSyncClient?: MockDriveSyncClient;
@@ -315,6 +320,7 @@ function buildGlobalServicesState(
       resetBookshelfUiState();
       resetDriveSyncState();
       resetSecretModeState();
+      resetReaderNavigationIntent();
       params.mockVolumeKeyBridge?.reset();
       params.mockGoogleAuthAdapter?.reset();
       params.mockDriveFolderClient?.reset();
@@ -331,6 +337,7 @@ function buildGlobalServicesState(
     driveSyncEngine: params.driveSyncEngine,
     seriesRepo: params.seriesRepo,
     volumesRepo: params.volumesRepo,
+    bookmarksRepo: params.bookmarksRepo,
     collectionsRepo: params.collectionsRepo,
     driveSyncMetaRepo: params.driveSyncMetaRepo,
     ...(params.mockDriveSyncClient !== undefined
@@ -414,6 +421,10 @@ function createDefaultSeriesRepo(): SeriesRepository {
 
 function createDefaultVolumesRepo(): VolumesRepository {
   return new DexieVolumesRepository(db);
+}
+
+function createDefaultBookmarksRepo(): BookmarksRepository {
+  return new DexieBookmarksRepository(db);
 }
 
 function createDefaultCollectionsRepo(): CollectionsRepository {
@@ -725,7 +736,10 @@ export function ServiceProvider({
     volumesRepo,
     createDefaultVolumesRepo,
   );
-  void bookmarksRepo;
+  const resolvedBookmarksRepo = useStableService(
+    bookmarksRepo,
+    createDefaultBookmarksRepo,
+  );
   const resolvedCollectionsRepo = useStableService(
     collectionsRepo,
     createDefaultCollectionsRepo,
@@ -964,6 +978,7 @@ export function ServiceProvider({
       driveSyncEngine: resolvedDriveSyncEngine,
       seriesRepo: resolvedSeriesRepo,
       volumesRepo: resolvedVolumesRepo,
+      bookmarksRepo: resolvedBookmarksRepo,
       collectionsRepo: resolvedCollectionsRepo,
       driveSyncMetaRepo: resolvedDriveSyncMetaRepo,
       mockDriveSyncClient: resolvedMockDriveSyncClient,
@@ -982,6 +997,7 @@ export function ServiceProvider({
     resolvedDriveSyncEngine,
     resolvedSeriesRepo,
     resolvedVolumesRepo,
+    resolvedBookmarksRepo,
     resolvedCollectionsRepo,
     resolvedDriveSyncMetaRepo,
     resolvedMockDriveSyncClient,
@@ -1021,7 +1037,7 @@ export function ServiceProvider({
       driveFolderClient: resolvedDriveFolderClient,
       seriesRepo: resolvedSeriesRepo,
       volumesRepo: resolvedVolumesRepo,
-      bookmarksRepo: {} as BookmarksRepository,
+      bookmarksRepo: resolvedBookmarksRepo,
       collectionsRepo: resolvedCollectionsRepo,
       driveSyncMetaRepo: resolvedDriveSyncMetaRepo,
       driveSyncClient: resolvedDriveSyncClient,
@@ -1047,6 +1063,7 @@ export function ServiceProvider({
       resolvedDriveFolderClient,
       resolvedSeriesRepo,
       resolvedVolumesRepo,
+      resolvedBookmarksRepo,
       resolvedCollectionsRepo,
       resolvedDriveSyncMetaRepo,
       resolvedDriveSyncClient,
