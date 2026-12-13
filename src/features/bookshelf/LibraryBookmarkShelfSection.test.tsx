@@ -130,31 +130,38 @@ describe("LibraryBookmarkShelfSection", () => {
     ).toHaveTextContent("折りたたむ");
     unmountExpanded();
 
-    // 展開中に5件以下へ減少し、再度6件以上に増えた場合も破綻しないこと
+    // 展開中に5件以下へ減少し、再度6件以上に増えた場合も破綻しないこと＋onExpandedChange通知を検証
     const sevenItems = OverflowCollapsed.args.items!;
+    const onExpandedChange = vi.fn();
     const { rerender } = render(
       <LibraryBookmarkShelfSection
         items={sevenItems}
+        onExpandedChange={onExpandedChange}
         onOpenBookmark={vi.fn()}
         onDeleteBookmark={vi.fn()}
       />,
     );
+    expect(onExpandedChange).toHaveBeenLastCalledWith(false);
     await user.click(screen.getByTestId("library-bookmark-toggle-expand"));
     expect(screen.getAllByTestId("library-bookmark-card")).toHaveLength(7);
+    expect(onExpandedChange).toHaveBeenLastCalledWith(true);
 
     rerender(
       <LibraryBookmarkShelfSection
         items={sevenItems.slice(0, 5)}
+        onExpandedChange={onExpandedChange}
         onOpenBookmark={vi.fn()}
         onDeleteBookmark={vi.fn()}
       />,
     );
     expect(screen.getAllByTestId("library-bookmark-card")).toHaveLength(5);
     expect(screen.queryByTestId("library-bookmark-toggle-expand")).toBeNull();
+    expect(onExpandedChange).toHaveBeenLastCalledWith(false);
 
     rerender(
       <LibraryBookmarkShelfSection
         items={sevenItems}
+        onExpandedChange={onExpandedChange}
         onOpenBookmark={vi.fn()}
         onDeleteBookmark={vi.fn()}
       />,
@@ -163,6 +170,7 @@ describe("LibraryBookmarkShelfSection", () => {
     expect(
       screen.getByTestId("library-bookmark-toggle-expand"),
     ).toHaveTextContent("すべてのしおりを表示（他 2 件）");
+    expect(onExpandedChange).toHaveBeenLastCalledWith(false);
   });
 
   it("削除中ガードとインラインエラー警告の表示・空エラー文字列非表示を検証すること (AC-BS-41)", () => {

@@ -7999,4 +7999,168 @@ describe("BookshelfPage", () => {
       getLatestBookmarkShelfProps().items.map((item) => item.bookmark.id),
     ).toEqual(["bm-snap-1"]);
   });
+
+  it("L0しおりの展開/折りたたみでviewportScanKeyを切替・非エントランス時リセットし、館移動/L0復帰/同期再読込で削除エラーをクリアすること (PR#295-P1, PR#295-P3)", async () => {
+    const root1: DriveSyncRootRecord = {
+      folderId: "root-1",
+      folderName: "Comics",
+      displayName: "マンガ館",
+      iconPreset: "manga",
+      themePreset: "amber",
+      enabled: 1,
+      metadataFetchEnabled: 1,
+      isSecret: 0,
+      addedAt: 1,
+      updatedAt: 1,
+      deletedAt: null,
+    };
+    const seriesA = createSampleSeriesRecord({
+      id: "series-a",
+      title: "テスト作品A",
+      lastReadAt: 5_000,
+    });
+    const vol1 = createSampleVolumeRecord({
+      id: "vol-1",
+      seriesId: "series-a",
+      rootFolderId: "root-1",
+      coverStatus: "pending",
+    });
+    const bookmarks: BookmarkRecord[] = Array.from({ length: 6 }, (_, i) => ({
+      id: `bm-${i + 1}`,
+      volumeId: "vol-1",
+      pageIndex: i + 1,
+      note: "",
+      createdAt: 100 + i,
+      updatedAt: 100 + i,
+      deletedAt: null,
+    }));
+
+    const softDeleteMock = vi.fn(async () => {
+      throw new Error("delete failed");
+    });
+
+    const { unmount } = await renderAndFlush(
+      <TestServiceProvider
+        driveSyncRootsRepo={createMockDriveSyncRootsRepo({
+          listActive: vi.fn(async () => [root1]),
+        })}
+        seriesRepo={createMockSeriesRepo({
+          listActive: vi.fn(async () => [seriesA]),
+        })}
+        volumesRepo={createMockVolumesRepo({
+          listVisibleByEnabledRoots: vi.fn(async () => [vol1]),
+        })}
+        bookmarksRepo={createMockBookmarksRepo({
+          listActive: vi.fn(async () => bookmarks),
+          softDeleteBookmark: softDeleteMock,
+        })}
+      >
+        <RouterProvider initialPath="/">
+          <BookshelfPage
+            initialDriveSetupState={{ kind: "ready" }}
+            initialRecentHistory={[]}
+          />
+        </RouterProvider>
+      </TestServiceProvider>,
+    );
+
+    // PR#295-P1: 初期 L0 は scanKey === "entrance"、展開/折りたたみで "entrance:expanded" へ切替
+    expect(viewportObserverSpy).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        scanKey: "entrance",
+      }),
+    );
+
+    act(() => {
+      getLatestBookmarkShelfProps().onExpandedChange?.(true);
+    });
+    expect(viewportObserverSpy).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        scanKey: "entrance:expanded",
+      }),
+    );
+
+    act(() => {
+      getLatestBookmarkShelfProps().onExpandedChange?.(false);
+    });
+    expect(viewportObserverSpy).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        scanKey: "entrance",
+      }),
+    );
+
+    // 展開状態のまま館内へ移動 → L0復帰時は isBookmarkShelfExpanded が false へリセットされること
+    act(() => {
+      getLatestBookmarkShelfProps().onExpandedChange?.(true);
+    });
+    expect(viewportObserverSpy).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        scanKey: "entrance:expanded",
+      }),
+    );
+
+    // PR#295-P3 (1) handleEnterWing によるエラークリア＆展開リセット
+    await act(async () => {
+      await getLatestBookmarkShelfProps().onDeleteBookmark("bm-1");
+    });
+    expect(getLatestBookmarkShelfProps().errorMessage).toBe(
+      "しおりの削除に失敗しました",
+    );
+
+    act(() => {
+      getLatestWingGateListProps().onSelectWing("root-1");
+    });
+    act(() => {
+      getLatestHeaderProps().onReturnToEntrance?.();
+    });
+    expect(getLatestBookmarkShelfProps().errorMessage).toBeNull();
+    expect(viewportObserverSpy).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        scanKey: "entrance",
+      }),
+    );
+
+    // PR#295-P3 (2) 検索遷移（all-filtered）後の handleReturnToEntrance でエラークリア
+    await act(async () => {
+      await getLatestBookmarkShelfProps().onDeleteBookmark("bm-1");
+    });
+    expect(getLatestBookmarkShelfProps().errorMessage).toBe(
+      "しおりの削除に失敗しました",
+    );
+    act(() => {
+      getLatestHeaderProps().onOpenSearch?.();
+    });
+    act(() => {
+      getLatestSearchModalProps().onChangeCriteria({
+        ...getLatestSearchModalProps().criteria,
+        query: "テスト",
+      });
+    });
+    act(() => {
+      getLatestSearchModalProps().onApplyToBookshelf();
+    });
+    expect(screen.queryByTestId("library-entrance-view")).toBeNull();
+    act(() => {
+      getLatestHeaderProps().onReturnToEntrance?.();
+    });
+    expect(screen.getByTestId("library-entrance-view")).toBeInTheDocument();
+    expect(getLatestBookmarkShelfProps().errorMessage).toBeNull();
+
+    // PR#295-P3 (3) 同期完了リロード (loadShelfData) 完了時にエラークリア
+    await act(async () => {
+      await getLatestBookmarkShelfProps().onDeleteBookmark("bm-1");
+    });
+    expect(getLatestBookmarkShelfProps().errorMessage).toBe(
+      "しおりの削除に失敗しました",
+    );
+    await act(async () => {
+      useDriveSyncStateStore.setState((state) => ({
+        completedSyncCount: state.completedSyncCount + 1,
+      }));
+      await flushMicrotasks();
+    });
+    expect(getLatestBookmarkShelfProps().errorMessage).toBeNull();
+
+    unmount();
+  });
 });

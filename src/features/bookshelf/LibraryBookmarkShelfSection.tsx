@@ -10,6 +10,7 @@ export interface LibraryBookmarkShelfSectionProps {
   readonly deletingBookmarkId?: string | null;
   readonly errorMessage?: string | null;
   readonly initialExpanded?: boolean;
+  readonly onExpandedChange?: (expanded: boolean) => void;
   readonly onOpenBookmark: (item: EntranceBookmarkItem) => void;
   readonly onDeleteBookmark: (bookmarkId: string) => void;
 }
