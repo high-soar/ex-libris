@@ -15,6 +15,8 @@ const {
   OpenWithShaderModified,
   OpenTempSpread,
   OpenSplitHalf,
+  OpenWithDriveBookmarksAndVolumes,
+  OpenWithUndoAndLtrSingleVolumeSide,
   Closed,
 } = composeStories(stories);
 
@@ -671,5 +673,218 @@ describe("ReaderHudOverlay", () => {
     expect(screen.getByTestId("reader-direction-button")).toHaveClass(
       "touch-manipulation",
     );
+  });
+
+  it("任意Props省略時はしおりボタン・Undo行・隣接巻行を表示しない", () => {
+    render(
+      <ReaderHudOverlay
+        isOpen={true}
+        fileName="local.cbz"
+        currentPageIndex={0}
+        totalPages={5}
+        onClose={vi.fn()}
+        onNextPage={vi.fn()}
+        onPrevPage={vi.fn()}
+      />,
+    );
+
+    expect(
+      screen.queryByTestId("reader-bookmark-button"),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByTestId("reader-hud-undo-jump-row"),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByTestId("reader-undo-jump-button"),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByTestId("reader-hud-volume-row"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("OpenWithDriveBookmarksAndVolumesでしおり強調・Undo行・右開き前後巻行および各操作コールバックを検証する (AC-RD-32, AC-RD-33, AC-RD-34)", async () => {
+    const user = userEvent.setup();
+    const onOpenBookmarkSheet = vi.fn();
+    const onUndoJump = vi.fn();
+    const onNavigatePrevVolume = vi.fn();
+    const onNavigateNextVolume = vi.fn();
+
+    render(
+      <OpenWithDriveBookmarksAndVolumes
+        onOpenBookmarkSheet={onOpenBookmarkSheet}
+        onUndoJump={onUndoJump}
+        onNavigatePrevVolume={onNavigatePrevVolume}
+        onNavigateNextVolume={onNavigateNextVolume}
+      />,
+    );
+
+    const bookmarkButton = screen.getByTestId("reader-bookmark-button");
+    const shaderButton = screen.getByTestId("reader-shader-button");
+    expect(bookmarkButton).toHaveAttribute("data-bookmarked", "true");
+    expect(bookmarkButton).toHaveClass(
+      "touch-manipulation",
+      "border-amber-400",
+    );
+    expect(bookmarkButton).toBeVisible();
+    expect(
+      Boolean(
+        bookmarkButton.compareDocumentPosition(shaderButton) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+      ) ||
+        Boolean(
+          shaderButton.compareDocumentPosition(bookmarkButton) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+        ),
+    ).toBe(true);
+
+    const bottomBar = screen.getByTestId("reader-hud-bottom");
+    const undoRow = screen.getByTestId("reader-hud-undo-jump-row");
+    const seekRow = screen.getByTestId("reader-hud-seek-row");
+    const controlsRow = screen.getByTestId("reader-hud-controls-row");
+    const volumeRow = screen.getByTestId("reader-hud-volume-row");
+
+    const rows = Array.from(bottomBar.children);
+    expect(rows.indexOf(undoRow)).toBeLessThan(rows.indexOf(seekRow));
+    expect(rows.indexOf(controlsRow)).toBeLessThan(rows.indexOf(volumeRow));
+
+    const undoButton = screen.getByTestId("reader-undo-jump-button");
+    expect(undoButton).toHaveTextContent("↩ P.4 へ戻る");
+    expect(undoButton).toHaveClass("touch-manipulation");
+
+    const nextVolumeButton = screen.getByTestId(
+      "reader-hud-next-volume-button",
+    );
+    const prevVolumeButton = screen.getByTestId(
+      "reader-hud-prev-volume-button",
+    );
+    expect(Array.from(volumeRow.querySelectorAll("button"))).toEqual([
+      nextVolumeButton,
+      prevVolumeButton,
+    ]);
+    expect(nextVolumeButton).toHaveTextContent("← 次の巻 (第03巻)");
+    expect(prevVolumeButton).toHaveTextContent("前の巻 (第01巻) →");
+    expect(nextVolumeButton).toBeEnabled();
+    expect(prevVolumeButton).toBeEnabled();
+    expect(nextVolumeButton).toHaveClass(
+      "min-w-0",
+      "flex-1",
+      "truncate",
+      "touch-manipulation",
+    );
+    expect(prevVolumeButton).toHaveClass(
+      "min-w-0",
+      "flex-1",
+      "truncate",
+      "touch-manipulation",
+    );
+
+    await user.click(bookmarkButton);
+    await user.click(undoButton);
+    await user.click(nextVolumeButton);
+    await user.click(prevVolumeButton);
+
+    expect(onOpenBookmarkSheet).toHaveBeenCalledTimes(1);
+    expect(onUndoJump).toHaveBeenCalledTimes(1);
+    expect(onNavigateNextVolume).toHaveBeenCalledTimes(1);
+    expect(onNavigatePrevVolume).toHaveBeenCalledTimes(1);
+  });
+
+  it("OpenWithUndoAndLtrSingleVolumeSideで未登録しおり・左開き左右順序・片側欠損disabled表示を検証する (AC-RD-32, AC-RD-33, AC-RD-34)", () => {
+    const { rerender } = render(<OpenWithUndoAndLtrSingleVolumeSide />);
+
+    const bookmarkButton = screen.getByTestId("reader-bookmark-button");
+    expect(bookmarkButton).toHaveAttribute("data-bookmarked", "false");
+    expect(bookmarkButton).toHaveClass("border-slate-700");
+
+    expect(screen.getByTestId("reader-undo-jump-button")).toHaveTextContent(
+      "↩ P.19 へ戻る",
+    );
+
+    const volumeRow = screen.getByTestId("reader-hud-volume-row");
+    const prevVolumeButton = screen.getByTestId(
+      "reader-hud-prev-volume-button",
+    );
+    const nextVolumeButton = screen.getByTestId(
+      "reader-hud-next-volume-button",
+    );
+    expect(Array.from(volumeRow.querySelectorAll("button"))).toEqual([
+      prevVolumeButton,
+      nextVolumeButton,
+    ]);
+    expect(prevVolumeButton).toHaveTextContent(
+      "← 前の巻 (第13巻 とても長い巻ラベル省略表示検証用テキスト)",
+    );
+    expect(prevVolumeButton).toBeEnabled();
+    expect(nextVolumeButton).toHaveTextContent("次の巻なし →");
+    expect(nextVolumeButton).toBeDisabled();
+
+    rerender(
+      <ReaderHudOverlay
+        isOpen={true}
+        fileName="test-vol.cbz"
+        currentPageIndex={0}
+        totalPages={10}
+        readingDirection="ltr"
+        prevVolumeLabel={null}
+        nextVolumeLabel="第02巻"
+        onClose={vi.fn()}
+        onNextPage={vi.fn()}
+        onPrevPage={vi.fn()}
+      />,
+    );
+    expect(screen.getByTestId("reader-hud-prev-volume-button")).toBeDisabled();
+    expect(
+      screen.getByTestId("reader-hud-prev-volume-button"),
+    ).toHaveTextContent("← 前の巻なし");
+    expect(screen.getByTestId("reader-hud-next-volume-button")).toBeEnabled();
+    expect(
+      screen.getByTestId("reader-hud-next-volume-button"),
+    ).toHaveTextContent("次の巻 (第02巻) →");
+
+    rerender(
+      <ReaderHudOverlay
+        isOpen={true}
+        fileName="test-vol.cbz"
+        currentPageIndex={0}
+        totalPages={10}
+        readingDirection="rtl"
+        prevVolumeLabel={null}
+        nextVolumeLabel="第02巻"
+        onClose={vi.fn()}
+        onNextPage={vi.fn()}
+        onPrevPage={vi.fn()}
+      />,
+    );
+    expect(
+      screen.getByTestId("reader-hud-next-volume-button"),
+    ).toHaveTextContent("← 次の巻 (第02巻)");
+    expect(screen.getByTestId("reader-hud-next-volume-button")).toBeEnabled();
+    expect(
+      screen.getByTestId("reader-hud-prev-volume-button"),
+    ).toHaveTextContent("前の巻なし →");
+    expect(screen.getByTestId("reader-hud-prev-volume-button")).toBeDisabled();
+
+    rerender(
+      <ReaderHudOverlay
+        isOpen={true}
+        fileName="test-vol.cbz"
+        currentPageIndex={9}
+        totalPages={10}
+        readingDirection="rtl"
+        prevVolumeLabel="第01巻"
+        nextVolumeLabel={null}
+        onClose={vi.fn()}
+        onNextPage={vi.fn()}
+        onPrevPage={vi.fn()}
+      />,
+    );
+    expect(
+      screen.getByTestId("reader-hud-next-volume-button"),
+    ).toHaveTextContent("← 次の巻なし");
+    expect(screen.getByTestId("reader-hud-next-volume-button")).toBeDisabled();
+    expect(
+      screen.getByTestId("reader-hud-prev-volume-button"),
+    ).toHaveTextContent("前の巻 (第01巻) →");
+    expect(screen.getByTestId("reader-hud-prev-volume-button")).toBeEnabled();
   });
 });

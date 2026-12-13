@@ -37,6 +37,15 @@ export interface ReaderHudOverlayProps {
   readonly isNextDisabled?: boolean;
   readonly onOpenShaderSheet?: () => void;
   readonly onCommitSeek?: (targetPageIndex: number) => void;
+  readonly showBookmarkButton?: boolean;
+  readonly isCurrentPageBookmarked?: boolean;
+  readonly onOpenBookmarkSheet?: () => void;
+  readonly undoJumpPageIndex?: number | null;
+  readonly onUndoJump?: () => void;
+  readonly prevVolumeLabel?: string | null;
+  readonly nextVolumeLabel?: string | null;
+  readonly onNavigatePrevVolume?: () => void;
+  readonly onNavigateNextVolume?: () => void;
 }
 
 const DEFAULT_BUTTON_COLOR_CLASS =

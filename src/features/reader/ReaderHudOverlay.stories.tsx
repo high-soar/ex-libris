@@ -157,6 +157,54 @@ export const OpenSplitHalf: Story = {
   },
 };
 
+/** Google Drive巻（右開き）でしおり点灯・Undo Jump・前後巻ナビゲーション行を表示している状態 */
+export const OpenWithDriveBookmarksAndVolumes: Story = {
+  name: "HUD表示（Drive・しおり点灯・Undo・前後巻）",
+  args: {
+    isOpen: true,
+    fileName: "ダンジョン飯 第02巻",
+    currentPageIndex: 11,
+    maxDisplayedPageIndex: 12,
+    totalPages: 24,
+    pageIndicatorText: "12-13 / 24",
+    readingDirection: "rtl",
+    spreadMode: "auto",
+    effectiveSpreadMode: "spread",
+    showBookmarkButton: true,
+    isCurrentPageBookmarked: true,
+    undoJumpPageIndex: 3,
+    prevVolumeLabel: "第01巻",
+    nextVolumeLabel: "第03巻",
+    onOpenBookmarkSheet: () => {},
+    onUndoJump: () => {},
+    onNavigatePrevVolume: () => {},
+    onNavigateNextVolume: () => {},
+  },
+};
+
+/** 左開き・未登録しおり・Undo Jump・片側のみ巻あり（次巻なし無効）表示状態 */
+export const OpenWithUndoAndLtrSingleVolumeSide: Story = {
+  name: "HUD表示（左開き・Undo・次巻なし無効）",
+  args: {
+    isOpen: true,
+    fileName: "ダンジョン飯 最終巻",
+    currentPageIndex: 23,
+    totalPages: 24,
+    readingDirection: "ltr",
+    spreadMode: "single",
+    effectiveSpreadMode: "single",
+    showBookmarkButton: true,
+    isCurrentPageBookmarked: false,
+    undoJumpPageIndex: 18,
+    prevVolumeLabel: "第13巻 とても長い巻ラベル省略表示検証用テキスト",
+    nextVolumeLabel: null,
+    onOpenBookmarkSheet: () => {},
+    onUndoJump: () => {},
+    onNavigatePrevVolume: () => {},
+    onNavigateNextVolume: () => {},
+  },
+};
+
 /** 没入閲覧中の HUD 非表示状態 */
 export const Closed: Story = {
   name: "HUD非表示（フルスクリーン閲覧中）",
