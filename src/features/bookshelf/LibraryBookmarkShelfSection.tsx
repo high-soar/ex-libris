@@ -98,11 +98,13 @@ export function LibraryBookmarkShelfSection({
   deletingBookmarkId = null,
   errorMessage = null,
   initialExpanded = false,
+  onExpandedChange,
   onOpenBookmark,
   onDeleteBookmark,
 }: LibraryBookmarkShelfSectionProps): ReactNode {
   const [isExpanded, setIsExpanded] = useState<boolean>(initialExpanded);
   const hasOverflow = items.length > ENTRANCE_BOOKMARK_DEFAULT_LIMIT;
+  const effectiveExpanded = hasOverflow && isExpanded;
 
   useEffect(() => {
     if (!hasOverflow) {
@@ -110,11 +112,14 @@ export function LibraryBookmarkShelfSection({
     }
   }, [hasOverflow]);
 
+  useEffect(() => {
+    onExpandedChange?.(effectiveExpanded);
+  }, [effectiveExpanded, onExpandedChange]);
+
   if (items.length === 0) {
     return null;
   }
 
-  const effectiveExpanded = hasOverflow && isExpanded;
   const visibleItems = effectiveExpanded
     ? items
     : items.slice(0, ENTRANCE_BOOKMARK_DEFAULT_LIMIT);

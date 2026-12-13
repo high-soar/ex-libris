@@ -574,6 +574,8 @@ export function BookshelfPage({
   const [bookmarkErrorMessage, setBookmarkErrorMessage] = useState<
     string | null
   >(() => initialSnapshot?.bookmarkErrorMessage ?? null);
+  const [isBookmarkShelfExpanded, setIsBookmarkShelfExpanded] =
+    useState<boolean>(false);
   const [rawActiveRoots, setActiveRoots] = useState<
     readonly BookshelfRootOption[]
   >(() => initialSnapshot?.activeRoots ?? []);
@@ -1195,7 +1197,17 @@ export function BookshelfPage({
       ? `wing:${activeWingRootFolderId}:L${resolvedWingPosition.depth}:${resolvedWingPosition.activeStack.id}:${activeSortOrder}:${activeVisibleWindowKey}`
       : activeViewMode.kind === "wing"
         ? `wing:${activeViewMode.rootFolderId}`
-        : activeViewMode.kind;
+        : activeViewMode.kind === "entrance"
+          ? isBookmarkShelfExpanded
+            ? "entrance:expanded"
+            : "entrance"
+          : activeViewMode.kind;
+
+  useEffect(() => {
+    if (!isEntranceView) {
+      setIsBookmarkShelfExpanded(false);
+    }
+  }, [isEntranceView]);
 
   useViewportVolumeObserver({
     containerRef: mainRef,
@@ -1518,6 +1530,7 @@ export function BookshelfPage({
         setActiveRoots(enabledRootOptions);
         setRawVisibleVolumes(loadedVisibleVolumes);
         setRawBookmarks(activeBookmarks);
+        setBookmarkErrorMessage(null);
         setVisibleVolumeCoverStatusMap(
           new Map(
             loadedVisibleVolumes.map((volume) => [
@@ -1740,6 +1753,7 @@ export function BookshelfPage({
   const handleEnterWing = useCallback(
     (folderId: string) => {
       saveScrollY(window.scrollY);
+      setBookmarkErrorMessage(null);
       setSnapshotViewMode(undefined);
       setSnapshotWingNavigation(undefined);
       setSnapshotAppliedFilter(undefined);
@@ -1752,6 +1766,7 @@ export function BookshelfPage({
 
   const handleReturnToEntrance = useCallback(() => {
     pendingEntranceScrollRestoreRef.current = true;
+    setBookmarkErrorMessage(null);
     setSnapshotViewMode(undefined);
     setSnapshotWingNavigation(undefined);
     setSnapshotAppliedFilter(undefined);
@@ -2765,6 +2780,7 @@ export function BookshelfPage({
                 items={entranceBookmarkItems}
                 deletingBookmarkId={deletingBookmarkId}
                 errorMessage={bookmarkErrorMessage}
+                onExpandedChange={setIsBookmarkShelfExpanded}
                 onOpenBookmark={handleOpenEntranceBookmark}
                 onDeleteBookmark={handleDeleteEntranceBookmark}
               />
