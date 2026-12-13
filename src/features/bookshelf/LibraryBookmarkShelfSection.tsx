@@ -14,6 +14,84 @@ export interface LibraryBookmarkShelfSectionProps {
   readonly onDeleteBookmark: (bookmarkId: string) => void;
 }
 
+interface BookmarkCardRowProps {
+  readonly item: EntranceBookmarkItem;
+  readonly isDeletingAny: boolean;
+  readonly isDeletingThis: boolean;
+  readonly onOpenBookmark: (item: EntranceBookmarkItem) => void;
+  readonly onDeleteBookmark: (bookmarkId: string) => void;
+}
+
+function BookmarkCardRow({
+  item,
+  isDeletingAny,
+  isDeletingThis,
+  onOpenBookmark,
+  onDeleteBookmark,
+}: BookmarkCardRowProps): ReactNode {
+  const pageLabel = `P.${item.bookmark.pageIndex + 1}`;
+  return (
+    <li
+      data-testid="library-bookmark-card"
+      data-bookmark-id={item.bookmark.id}
+      className="flex items-center gap-2 rounded-xl border border-[#d9a05b]/25 bg-slate-950/75 p-2 transition-colors hover:border-[#d9a05b]/55 sm:gap-2.5 sm:p-2.5"
+    >
+      <button
+        type="button"
+        data-testid="library-bookmark-open-button"
+        disabled={isDeletingAny}
+        onClick={() => onOpenBookmark(item)}
+        className="group flex min-w-0 flex-1 touch-manipulation items-center gap-2.5 rounded-lg p-0.5 text-left transition-colors hover:bg-slate-900/70 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#d9a05b]/70 disabled:cursor-not-allowed disabled:opacity-60 sm:gap-3"
+      >
+        <div
+          className="w-10 shrink-0 sm:w-11"
+          {...(item.volume.coverStatus === "pending"
+            ? { "data-cover-volume-id": item.volume.id }
+            : {})}
+        >
+          <CoverThumbnail
+            coverBlob={item.volume.coverBlob}
+            coverStatus={item.volume.coverStatus}
+            title={item.seriesTitle}
+          />
+        </div>
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-1.5">
+            <span className="shrink-0 rounded border border-[#d9a05b]/45 bg-[#d9a05b]/15 px-1.5 py-0.5 font-mono text-[10px] font-bold text-amber-200">
+              {pageLabel}
+            </span>
+            <span className="min-w-0 truncate text-[11px] text-slate-400">
+              {item.wingName}
+            </span>
+          </div>
+          <div className="mt-0.5 truncate text-xs font-bold text-slate-100 sm:text-sm">
+            {item.seriesTitle} {item.volume.volumeLabel}
+          </div>
+          {item.bookmark.note !== "" && (
+            <p
+              data-testid="library-bookmark-note"
+              title={item.bookmark.note}
+              className="mt-0.5 truncate text-[11px] text-amber-200/85"
+            >
+              {item.bookmark.note}
+            </p>
+          )}
+        </div>
+      </button>
+      <button
+        type="button"
+        data-testid="library-bookmark-delete-button"
+        disabled={isDeletingAny}
+        aria-label={`${item.seriesTitle} ${item.volume.volumeLabel} ${pageLabel} のしおりを削除`}
+        onClick={() => onDeleteBookmark(item.bookmark.id)}
+        className="shrink-0 touch-manipulation rounded-lg border border-slate-700 bg-slate-800/90 px-2.5 py-1.5 text-xs font-medium text-slate-300 transition-colors hover:border-rose-500/50 hover:bg-rose-950/50 hover:text-rose-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-400/70 disabled:cursor-not-allowed disabled:opacity-50"
+      >
+        {isDeletingThis ? "削除中..." : "削除"}
+      </button>
+    </li>
+  );
+}
+
 export function LibraryBookmarkShelfSection({
   items,
   deletingBookmarkId = null,
@@ -74,70 +152,16 @@ export function LibraryBookmarkShelfSection({
       )}
 
       <ul className="space-y-2">
-        {visibleItems.map((item) => {
-          const isDeletingThis = deletingBookmarkId === item.bookmark.id;
-          return (
-            <li
-              key={item.bookmark.id}
-              data-testid="library-bookmark-card"
-              data-bookmark-id={item.bookmark.id}
-              className="flex items-center gap-2 rounded-xl border border-[#d9a05b]/25 bg-slate-950/75 p-2 transition-colors hover:border-[#d9a05b]/55 sm:gap-2.5 sm:p-2.5"
-            >
-              <button
-                type="button"
-                data-testid="library-bookmark-open-button"
-                disabled={isDeletingAny}
-                onClick={() => onOpenBookmark(item)}
-                className="group flex min-w-0 flex-1 touch-manipulation items-center gap-2.5 rounded-lg p-0.5 text-left transition-colors hover:bg-slate-900/70 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#d9a05b]/70 disabled:cursor-not-allowed disabled:opacity-60 sm:gap-3"
-              >
-                <div
-                  className="w-10 shrink-0 sm:w-11"
-                  {...(item.volume.coverStatus === "pending"
-                    ? { "data-cover-volume-id": item.volume.id }
-                    : {})}
-                >
-                  <CoverThumbnail
-                    coverBlob={item.volume.coverBlob}
-                    coverStatus={item.volume.coverStatus}
-                    title={item.seriesTitle}
-                  />
-                </div>
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-1.5">
-                    <span className="shrink-0 rounded border border-[#d9a05b]/45 bg-[#d9a05b]/15 px-1.5 py-0.5 font-mono text-[10px] font-bold text-amber-200">
-                      {`P.${item.bookmark.pageIndex + 1}`}
-                    </span>
-                    <span className="min-w-0 truncate text-[11px] text-slate-400">
-                      {item.wingName}
-                    </span>
-                  </div>
-                  <div className="mt-0.5 truncate text-xs font-bold text-slate-100 sm:text-sm">
-                    {item.seriesTitle} {item.volume.volumeLabel}
-                  </div>
-                  {item.bookmark.note !== "" && (
-                    <p
-                      data-testid="library-bookmark-note"
-                      title={item.bookmark.note}
-                      className="mt-0.5 truncate text-[11px] text-amber-200/85"
-                    >
-                      {item.bookmark.note}
-                    </p>
-                  )}
-                </div>
-              </button>
-              <button
-                type="button"
-                data-testid="library-bookmark-delete-button"
-                disabled={isDeletingAny}
-                aria-label={`${item.seriesTitle} ${item.volume.volumeLabel} P.${item.bookmark.pageIndex + 1} のしおりを削除`}
-                onClick={() => onDeleteBookmark(item.bookmark.id)}
-                className="shrink-0 touch-manipulation rounded-lg border border-slate-700 bg-slate-800/90 px-2.5 py-1.5 text-xs font-medium text-slate-300 transition-colors hover:border-rose-500/50 hover:bg-rose-950/50 hover:text-rose-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-400/70 disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                {isDeletingThis ? "削除中..." : "削除"}
-              </button>
-            </li>
-          );
-        })}
+        {visibleItems.map((item) => (
+          <BookmarkCardRow
+            key={item.bookmark.id}
+            item={item}
+            isDeletingAny={isDeletingAny}
+            isDeletingThis={deletingBookmarkId === item.bookmark.id}
+            onOpenBookmark={onOpenBookmark}
+            onDeleteBookmark={onDeleteBookmark}
+          />
+        ))}
       </ul>
 
       {hasOverflow && (
