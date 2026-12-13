@@ -67,6 +67,16 @@ export function isValidBookmarkRecord(record: BookmarkRecord): boolean {
   );
 }
 
+function compareStringsAsc(a: string, b: string): number {
+  if (a < b) {
+    return -1;
+  }
+  if (a > b) {
+    return 1;
+  }
+  return 0;
+}
+
 export function compareBookmarksByUpdatedDesc(
   a: BookmarkRecord,
   b: BookmarkRecord,
@@ -74,13 +84,7 @@ export function compareBookmarksByUpdatedDesc(
   if (a.updatedAt !== b.updatedAt) {
     return b.updatedAt - a.updatedAt;
   }
-  if (a.id < b.id) {
-    return -1;
-  }
-  if (a.id > b.id) {
-    return 1;
-  }
-  return 0;
+  return compareStringsAsc(a.id, b.id);
 }
 
 export function compareBookmarksByVolumePageAsc(

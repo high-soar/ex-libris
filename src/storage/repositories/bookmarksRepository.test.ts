@@ -4,6 +4,8 @@ import type { BookmarkRecord } from "../types";
 import {
   BOOKMARK_NOTE_MAX_LENGTH,
   DexieBookmarksRepository,
+  compareBookmarksByUpdatedDesc,
+  compareBookmarksByVolumePageAsc,
   isValidBookmarkRecord,
   normalizeBookmarkNote,
 } from "./bookmarksRepository";
@@ -456,5 +458,47 @@ describe("bookmarksRepository", () => {
     expect(r2).toBe("しおりメモは100文字以内で入力してください。");
     expect(r3.note).toBe("second");
     expect(r4.map((item) => item.pageIndex)).toEqual([1, 3]);
+  });
+
+  it("compareBookmarksByUpdatedDesc と compareBookmarksByVolumePageAsc の同値・大小分岐および isValidBookmarkRecord の全境界を判定すること", () => {
+    const base: BookmarkRecord = {
+      id: "bm-b",
+      volumeId: "vol-1",
+      pageIndex: 2,
+      note: "",
+      createdAt: 100,
+      updatedAt: 200,
+      deletedAt: null,
+    };
+
+    expect(
+      compareBookmarksByUpdatedDesc(base, { ...base, updatedAt: 100 }),
+    ).toBeLessThan(0);
+    expect(
+      compareBookmarksByUpdatedDesc(base, { ...base, id: "bm-c" }),
+    ).toBeLessThan(0);
+    expect(
+      compareBookmarksByUpdatedDesc(base, { ...base, id: "bm-a" }),
+    ).toBeGreaterThan(0);
+    expect(compareBookmarksByUpdatedDesc(base, { ...base })).toBe(0);
+
+    expect(
+      compareBookmarksByVolumePageAsc(base, { ...base, pageIndex: 3 }),
+    ).toBeLessThan(0);
+    expect(
+      compareBookmarksByVolumePageAsc(base, { ...base, id: "bm-a" }),
+    ).toBeGreaterThan(0);
+
+    expect(isValidBookmarkRecord({ ...base, deletedAt: 300 })).toBe(true);
+    expect(isValidBookmarkRecord({ ...base, id: " " })).toBe(false);
+    expect(isValidBookmarkRecord({ ...base, volumeId: "" })).toBe(false);
+    expect(isValidBookmarkRecord({ ...base, pageIndex: -1 })).toBe(false);
+    expect(isValidBookmarkRecord({ ...base, pageIndex: 1.5 })).toBe(false);
+    expect(
+      isValidBookmarkRecord({ ...base, note: 123 as unknown as string }),
+    ).toBe(false);
+    expect(isValidBookmarkRecord({ ...base, updatedAt: Number.NaN })).toBe(
+      false,
+    );
   });
 });
