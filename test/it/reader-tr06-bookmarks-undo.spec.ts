@@ -2097,6 +2097,34 @@ test.describe("SCN-17: 次巻・前巻遷移(TR-06)・一言メモ付きしお�
       await expect(page.getByTestId("secret-mode-banner")).toHaveCount(0);
       await expect(secretCard).toHaveCount(0);
       await expect(bmSection).toContainText("5 件");
+      await expect
+        .poll(
+          () =>
+            page.getByTestId("cover-thumbnail-image").evaluateAll((images) => {
+              const visibleImages = images.filter(
+                (img): img is HTMLImageElement => {
+                  if (!(img instanceof HTMLImageElement)) {
+                    return false;
+                  }
+                  const rect = img.getBoundingClientRect();
+                  return (
+                    rect.width > 0 &&
+                    rect.height > 0 &&
+                    rect.bottom > 0 &&
+                    rect.top < window.innerHeight
+                  );
+                },
+              );
+              return (
+                visibleImages.length > 0 &&
+                visibleImages.every(
+                  (img) => img.complete && img.naturalWidth > 0,
+                )
+              );
+            }),
+          { timeout: 10_000 },
+        )
+        .toBe(true);
 
       // 診断ログにシークレット作品タイトル・ファイル名・しおりメモが一切露出していないこと
       const diagnosticReport = await copyDiagnosticsViaSettings(page);

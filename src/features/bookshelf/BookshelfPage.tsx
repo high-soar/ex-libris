@@ -224,6 +224,43 @@ function updateVolumeCoverInList(
   return changed ? next : volumes;
 }
 
+// eslint-disable-next-line react-refresh/only-export-components
+export function reuseUnchangedCoverBlobs(
+  previousVolumes: readonly VolumeRecord[],
+  loadedVolumes: readonly VolumeRecord[],
+): readonly VolumeRecord[] {
+  if (previousVolumes.length === 0 || loadedVolumes.length === 0) {
+    return loadedVolumes;
+  }
+  const previousById = new Map<string, VolumeRecord>(
+    previousVolumes.map((volume) => [volume.id, volume]),
+  );
+  let changed = false;
+  const next = loadedVolumes.map((volume) => {
+    const previous = previousById.get(volume.id);
+    if (
+      previous !== undefined &&
+      previous.coverStatus === "ready" &&
+      volume.coverStatus === "ready" &&
+      previous.coverBlob !== null &&
+      volume.coverBlob !== null &&
+      previous.coverUpdatedAt !== null &&
+      previous.coverUpdatedAt === volume.coverUpdatedAt &&
+      previous.coverBlob.size === volume.coverBlob.size &&
+      previous.coverBlob.type === volume.coverBlob.type &&
+      previous.coverBlob !== volume.coverBlob
+    ) {
+      changed = true;
+      return {
+        ...volume,
+        coverBlob: previous.coverBlob,
+      };
+    }
+    return volume;
+  });
+  return changed ? next : loadedVolumes;
+}
+
 function isSupportedArchiveFile(fileName: string): boolean {
   const lower = fileName.toLowerCase();
   return lower.endsWith(".zip") || lower.endsWith(".cbz");
@@ -676,6 +713,9 @@ export function BookshelfPage({
   isSavingCollectionRef.current = isSavingCollection;
   const deletingBookmarkIdRef = useRef<string | null>(deletingBookmarkId);
   deletingBookmarkIdRef.current = deletingBookmarkId;
+  const rawVisibleVolumesRef =
+    useRef<readonly VolumeRecord[]>(rawVisibleVolumes);
+  rawVisibleVolumesRef.current = rawVisibleVolumes;
   const prevEntranceBookmarkByIdRef = useRef<
     ReadonlyMap<string, EntranceBookmarkItem>
   >(new Map());
@@ -1526,14 +1566,19 @@ export function BookshelfPage({
           visibleCollections,
           loggedBrokenCollectionKeysRef.current,
         );
+        const stabilizedVisibleVolumes = reuseUnchangedCoverBlobs(
+          rawVisibleVolumesRef.current,
+          loadedVisibleVolumes,
+        );
+        rawVisibleVolumesRef.current = stabilizedVisibleVolumes;
         setHasEnabledSecret(nextHasEnabledSecret);
         setActiveRoots(enabledRootOptions);
-        setRawVisibleVolumes(loadedVisibleVolumes);
+        setRawVisibleVolumes(stabilizedVisibleVolumes);
         setRawBookmarks(activeBookmarks);
         setBookmarkErrorMessage(null);
         setVisibleVolumeCoverStatusMap(
           new Map(
-            loadedVisibleVolumes.map((volume) => [
+            stabilizedVisibleVolumes.map((volume) => [
               volume.id,
               volume.coverStatus,
             ]),
@@ -1582,7 +1627,7 @@ export function BookshelfPage({
         setSeriesItems(
           buildBookshelfSeriesItems({
             seriesList,
-            visibleVolumes: loadedVisibleVolumes,
+            visibleVolumes: stabilizedVisibleVolumes,
             progressByVolumeId,
             hiddenVolumeSeriesIds: isSecretVisible
               ? undefined
