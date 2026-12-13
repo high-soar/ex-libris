@@ -13,6 +13,7 @@ export interface NavigateOptions {
   readonly replace?: boolean;
   readonly readerOrigin?: ReaderOrigin;
   readonly seriesId?: string;
+  readonly preserveReaderOrigin?: boolean;
 }
 
 export interface RouterContextValue {
