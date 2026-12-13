@@ -10,6 +10,7 @@ import {
   buildEntranceBookmarkItems,
   buildLibraryWingGateItems,
   buildSeriesDetailViewModel,
+  compareEntranceBookmarkItems,
   computeProgressPercent,
   ENTRANCE_BOOKMARK_DEFAULT_LIMIT,
   formatByteSize,
@@ -1313,7 +1314,7 @@ describe("bookshelfViewModel", () => {
     });
     expect(result[6]?.sortActivityAt).toBe(2_000);
 
-    // 同一 ID の防御的タイブレーク（比較戻り値 0）も壊れないこと
+    // 同一 ID および逆順 ID タイブレーク（比較戻り値 -1 / 1 / 0）を網羅検証すること
     const dupIdResult = buildEntranceBookmarkItems({
       bookmarks: [
         createBookmark("bm-dup", "v-read-1", { updatedAt: 1_000 }),
@@ -1324,5 +1325,10 @@ describe("bookshelfViewModel", () => {
       activeRoots,
     });
     expect(dupIdResult).toHaveLength(2);
+    expect(compareEntranceBookmarkItems(dupIdResult[0]!, dupIdResult[1]!)).toBe(
+      0,
+    );
+    expect(compareEntranceBookmarkItems(result[3]!, result[4]!)).toBe(-1);
+    expect(compareEntranceBookmarkItems(result[4]!, result[3]!)).toBe(1);
   });
 });

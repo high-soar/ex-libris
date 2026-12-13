@@ -381,13 +381,41 @@ export function resolveEntranceQuickResume(
   return null;
 }
 
+function compareStringsAsc(a: string, b: string): number {
+  if (a < b) {
+    return -1;
+  }
+  if (a > b) {
+    return 1;
+  }
+  return 0;
+}
+
+function resolveWingNameForRoot(root: BookshelfRootOption): string {
+  return root.resolvedName.trim().length > 0
+    ? root.resolvedName
+    : root.folderName;
+}
+
+export function compareEntranceBookmarkItems(
+  a: EntranceBookmarkItem,
+  b: EntranceBookmarkItem,
+): number {
+  if (a.sortActivityAt !== b.sortActivityAt) {
+    return b.sortActivityAt - a.sortActivityAt;
+  }
+  if (a.bookmark.updatedAt !== b.bookmark.updatedAt) {
+    return b.bookmark.updatedAt - a.bookmark.updatedAt;
+  }
+  return compareStringsAsc(a.bookmark.id, b.bookmark.id);
+}
+
 export function buildEntranceBookmarkItems(
   input: BuildEntranceBookmarkItemsInput,
 ): EntranceBookmarkItem[] {
-  const rootByFolderId = new Map<string, BookshelfRootOption>();
-  for (const root of input.activeRoots) {
-    rootByFolderId.set(root.folderId, root);
-  }
+  const rootByFolderId = new Map(
+    input.activeRoots.map((root) => [root.folderId, root]),
+  );
 
   const volumeById = new Map<string, VolumeRecord>();
   for (const volume of input.visibleVolumes) {
@@ -397,13 +425,9 @@ export function buildEntranceBookmarkItems(
     volumeById.set(volume.id, volume);
   }
 
-  const seriesById = new Map<
-    string,
-    Pick<BookshelfSeriesCardItem, "seriesId" | "title" | "lastReadAt">
-  >();
-  for (const series of input.seriesItems) {
-    seriesById.set(series.seriesId, series);
-  }
+  const seriesById = new Map(
+    input.seriesItems.map((series) => [series.seriesId, series]),
+  );
 
   const items: EntranceBookmarkItem[] = [];
   for (const bookmark of input.bookmarks) {
@@ -419,35 +443,17 @@ export function buildEntranceBookmarkItems(
       continue;
     }
     const root = rootByFolderId.get(volume.rootFolderId)!;
-    const wingName =
-      root.resolvedName.trim().length > 0 ? root.resolvedName : root.folderName;
     items.push({
       bookmark,
       seriesId: series.seriesId,
       seriesTitle: series.title,
       volume,
-      wingName,
+      wingName: resolveWingNameForRoot(root),
       sortActivityAt: series.lastReadAt ?? bookmark.updatedAt,
     });
   }
 
-  items.sort((a, b) => {
-    if (a.sortActivityAt !== b.sortActivityAt) {
-      return b.sortActivityAt - a.sortActivityAt;
-    }
-    if (a.bookmark.updatedAt !== b.bookmark.updatedAt) {
-      return b.bookmark.updatedAt - a.bookmark.updatedAt;
-    }
-    if (a.bookmark.id < b.bookmark.id) {
-      return -1;
-    }
-    if (a.bookmark.id > b.bookmark.id) {
-      return 1;
-    }
-    return 0;
-  });
-
-  return items;
+  return items.sort(compareEntranceBookmarkItems);
 }
 
 export function buildLibraryWingGateItems(
