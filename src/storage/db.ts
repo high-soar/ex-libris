@@ -70,6 +70,20 @@ export class ExLibrisDatabase extends Dexie {
             }
           }),
       );
+    this.version(5).stores({
+      syncMeta: "key",
+      zipIndexCache: "cacheKey, cachedAt",
+      readingProgress: "targetKey, volumeId, readStatus, lastReadAt, updatedAt",
+      driveSyncRoots:
+        "folderId, enabled, metadataFetchEnabled, updatedAt, deletedAt",
+      series:
+        "id, title, titleReading, *authors, publisher, label, *tags, publicationStatus, lastReadAt, addedAt, updatedAt, deletedAt",
+      volumes:
+        "id, seriesId, [seriesId+volumeNumber], &driveFileId, rootFolderId, md5Checksum, coverStatus, isTrashed, addedAt, updatedAt",
+      collections: "id, kind, sortOrder, updatedAt, deletedAt",
+      seriesCollections: "id, collectionId, seriesId, updatedAt, deletedAt",
+      bookmarks: "id, volumeId, [volumeId+pageIndex], updatedAt, deletedAt",
+    });
   }
 }
 
