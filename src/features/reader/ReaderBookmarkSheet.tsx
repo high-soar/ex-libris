@@ -57,6 +57,64 @@ function compareBookmarksForSheet(
   return a.id.localeCompare(b.id);
 }
 
+function BookmarkListItemRow({
+  bookmark,
+  isCurrent,
+  isSavingBookmark,
+  isDeletingThis,
+  onJumpToBookmark,
+  onDeleteBookmark,
+}: {
+  readonly bookmark: BookmarkRecord;
+  readonly isCurrent: boolean;
+  readonly isSavingBookmark: boolean;
+  readonly isDeletingThis: boolean;
+  readonly onJumpToBookmark: (pageIndex: number) => void;
+  readonly onDeleteBookmark: (bookmarkId: string) => void;
+}): ReactNode {
+  return (
+    <li
+      data-testid="reader-bookmark-item"
+      data-bookmark-id={bookmark.id}
+      className={`flex items-center gap-2 rounded-xl border p-1.5 transition-colors ${
+        isCurrent
+          ? "border-[#d9a05b]/60 bg-[#d9a05b]/10"
+          : "border-slate-800 bg-slate-900/70"
+      }`}
+    >
+      <button
+        type="button"
+        data-testid="reader-bookmark-jump-button"
+        disabled={isSavingBookmark}
+        onClick={() => onJumpToBookmark(bookmark.pageIndex)}
+        className="flex min-w-0 flex-1 touch-manipulation items-center gap-2 rounded-lg px-1.5 py-1 text-left transition-colors hover:bg-slate-800/70 disabled:cursor-not-allowed disabled:opacity-40"
+      >
+        <span className="shrink-0 rounded border border-[#d9a05b]/45 bg-[#d9a05b]/15 px-1.5 py-0.5 font-mono text-[11px] font-bold text-amber-200">
+          P.{bookmark.pageIndex + 1}
+        </span>
+        {isCurrent && (
+          <span className="shrink-0 rounded-full border border-amber-400/60 bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-amber-200">
+            現在地
+          </span>
+        )}
+        <span className="min-w-0 flex-1 truncate text-xs text-slate-200">
+          {bookmark.note.length > 0 ? bookmark.note : "（メモなし）"}
+        </span>
+      </button>
+      <button
+        type="button"
+        data-testid="reader-bookmark-delete-button"
+        disabled={isSavingBookmark}
+        aria-label={`P.${bookmark.pageIndex + 1} のしおりを削除`}
+        onClick={() => onDeleteBookmark(bookmark.id)}
+        className="shrink-0 touch-manipulation rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs font-medium text-slate-300 transition-colors hover:border-rose-500/50 hover:bg-rose-950/50 hover:text-rose-200 disabled:cursor-not-allowed disabled:opacity-40"
+      >
+        {isDeletingThis ? "削除中..." : "削除"}
+      </button>
+    </li>
+  );
+}
+
 export function ReaderBookmarkSheet({
   isOpen,
   currentPageIndex,
@@ -270,54 +328,17 @@ export function ReaderBookmarkSheet({
             </p>
           ) : (
             <ul className="space-y-1.5">
-              {sortedBookmarks.map((bookmark) => {
-                const isCurrent = bookmark.pageIndex === currentPageIndex;
-                const isDeletingThis = deletingBookmarkId === bookmark.id;
-                return (
-                  <li
-                    key={bookmark.id}
-                    data-testid="reader-bookmark-item"
-                    data-bookmark-id={bookmark.id}
-                    className={`flex items-center gap-2 rounded-xl border p-1.5 transition-colors ${
-                      isCurrent
-                        ? "border-[#d9a05b]/60 bg-[#d9a05b]/10"
-                        : "border-slate-800 bg-slate-900/70"
-                    }`}
-                  >
-                    <button
-                      type="button"
-                      data-testid="reader-bookmark-jump-button"
-                      disabled={isSavingBookmark}
-                      onClick={() => onJumpToBookmark(bookmark.pageIndex)}
-                      className="flex min-w-0 flex-1 touch-manipulation items-center gap-2 rounded-lg px-1.5 py-1 text-left transition-colors hover:bg-slate-800/70 disabled:cursor-not-allowed disabled:opacity-40"
-                    >
-                      <span className="shrink-0 rounded border border-[#d9a05b]/45 bg-[#d9a05b]/15 px-1.5 py-0.5 font-mono text-[11px] font-bold text-amber-200">
-                        P.{bookmark.pageIndex + 1}
-                      </span>
-                      {isCurrent && (
-                        <span className="shrink-0 rounded-full border border-amber-400/60 bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-amber-200">
-                          現在地
-                        </span>
-                      )}
-                      <span className="min-w-0 flex-1 truncate text-xs text-slate-200">
-                        {bookmark.note.length > 0
-                          ? bookmark.note
-                          : "（メモなし）"}
-                      </span>
-                    </button>
-                    <button
-                      type="button"
-                      data-testid="reader-bookmark-delete-button"
-                      disabled={isSavingBookmark}
-                      aria-label={`P.${bookmark.pageIndex + 1} のしおりを削除`}
-                      onClick={() => onDeleteBookmark(bookmark.id)}
-                      className="shrink-0 touch-manipulation rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs font-medium text-slate-300 transition-colors hover:border-rose-500/50 hover:bg-rose-950/50 hover:text-rose-200 disabled:cursor-not-allowed disabled:opacity-40"
-                    >
-                      {isDeletingThis ? "削除中..." : "削除"}
-                    </button>
-                  </li>
-                );
-              })}
+              {sortedBookmarks.map((bookmark) => (
+                <BookmarkListItemRow
+                  key={bookmark.id}
+                  bookmark={bookmark}
+                  isCurrent={bookmark.pageIndex === currentPageIndex}
+                  isSavingBookmark={isSavingBookmark}
+                  isDeletingThis={deletingBookmarkId === bookmark.id}
+                  onJumpToBookmark={onJumpToBookmark}
+                  onDeleteBookmark={onDeleteBookmark}
+                />
+              ))}
             </ul>
           )}
         </div>
