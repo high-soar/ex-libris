@@ -49,6 +49,7 @@ related_tests:
   - src/features/bookshelf/DriveSyncEmptyState.test.tsx
   - src/features/bookshelf/LibraryBreadcrumbBar.test.tsx
   - src/features/bookshelf/LibraryDirectoryBayList.test.tsx
+  - src/features/bookshelf/LibraryBookmarkShelfSection.test.tsx
   - src/features/bookshelf/LibraryKineticStage.test.tsx
   - src/features/bookshelf/LibraryLandscapeSidebar.test.tsx
   - src/features/bookshelf/LibraryLocalArchiveCard.test.tsx
@@ -74,6 +75,8 @@ related_tests:
   - src/features/reader/ReaderPage.test.tsx
   - src/features/reader/localReaderSessionStore.test.ts
   - src/features/reader/readerErrors.test.ts
+  - src/features/reader/readerNavigationIntentStore.test.ts
+  - src/features/reader/readerVolumeNavigation.test.ts
   - src/features/series-detail/MetadataSearchModal.test.tsx
   - src/features/series-detail/SeriesCollectionsModal.test.tsx
   - src/features/series-detail/SeriesDetailEmptyState.test.tsx
@@ -104,6 +107,7 @@ related_tests:
   - src/shared/ui/CoverThumbnail.test.tsx
   - src/shared/ui/useModalFocusTrap.test.ts
   - src/shared/ui/useViewportVolumeObserver.test.ts
+  - src/storage/repositories/bookmarksRepository.test.ts
   - src/storage/repositories/readingProgressRepository.test.ts
   - src/storage/repositories/readerSettingsRepository.test.ts
   - src/webgl/ReaderCanvas.test.tsx
@@ -124,6 +128,7 @@ related_tests:
   - test/it/reader-layout-autocrop-preset.spec.ts
   - test/it/reader-slide-zoom.spec.ts
   - test/it/reader-tap-volume-key.spec.ts
+  - test/it/reader-tr06-bookmarks-undo.spec.ts
 ---
 
 # ExLibris 主要画面一覧（`SCR-xx`）と画面遷移（`TR-xx`）

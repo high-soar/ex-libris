@@ -64,6 +64,8 @@ related_tests:
   - src/features/reader/ReaderErrorView.test.tsx
   - src/features/reader/localReaderSessionStore.test.ts
   - src/features/reader/readerErrors.test.ts
+  - src/features/reader/readerNavigationIntentStore.test.ts
+  - src/features/reader/readerVolumeNavigation.test.ts
   - src/shared/reader/ReaderTapZoneDiagram.test.tsx
   - src/shared/reader/readerSettings.test.ts
   - src/shared/reader/tapZone.test.ts
@@ -73,6 +75,7 @@ related_tests:
   - src/bridges/app/mockAppBridge.test.ts
   - src/bridges/volume-key/capacitorVolumeKeyBridge.test.ts
   - src/bridges/volume-key/mockVolumeKeyBridge.test.ts
+  - src/storage/repositories/bookmarksRepository.test.ts
   - src/storage/repositories/seriesRepository.test.ts
   - src/storage/repositories/volumesRepository.test.ts
   - src/storage/repositories/zipIndexCacheRepository.test.ts
@@ -92,6 +95,7 @@ related_tests:
   - test/it/reader-layout-autocrop-preset.spec.ts
   - test/it/reader-slide-zoom.spec.ts
   - test/it/reader-tap-volume-key.spec.ts
+  - test/it/reader-tr06-bookmarks-undo.spec.ts
 ---
 
 # WebGL2 ストリーミングリーダー画面仕様書（`SCR-03`: Reader）

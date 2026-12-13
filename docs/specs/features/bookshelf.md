@@ -62,6 +62,7 @@ related_tests:
   - src/features/bookshelf/DriveSyncEmptyState.test.tsx
   - src/features/bookshelf/LibraryBreadcrumbBar.test.tsx
   - src/features/bookshelf/LibraryDirectoryBayList.test.tsx
+  - src/features/bookshelf/LibraryBookmarkShelfSection.test.tsx
   - src/features/bookshelf/LibraryKineticStage.test.tsx
   - src/features/bookshelf/LibraryLandscapeSidebar.test.tsx
   - src/features/bookshelf/LibraryLocalArchiveCard.test.tsx
@@ -78,6 +79,7 @@ related_tests:
   - src/features/bookshelf/bookshelfViewModel.test.ts
   - src/features/bookshelf/useSecretLongPress.test.ts
   - src/features/reader/localReaderSessionStore.test.ts
+  - src/features/reader/readerNavigationIntentStore.test.ts
   - src/shared/bookshelf/bookshelfSearchEngine.test.ts
   - src/shared/bookshelf/collectionFilterCodec.test.ts
   - src/shared/bookshelf/collectionEvaluation.test.ts
@@ -92,6 +94,7 @@ related_tests:
   - src/shared/ui/CoverThumbnail.test.tsx
   - src/shared/ui/useModalFocusTrap.test.ts
   - src/shared/ui/useViewportVolumeObserver.test.ts
+  - src/storage/repositories/bookmarksRepository.test.ts
   - src/storage/repositories/collectionsRepository.test.ts
   - src/storage/repositories/readingProgressRepository.test.ts
   - src/storage/repositories/seriesRepository.test.ts
@@ -111,6 +114,7 @@ related_tests:
   - test/it/library-kinetic-bookcase.spec.ts
   - test/it/library-virtual-shelf-warp.spec.ts
   - test/it/secret-wing-isolation.spec.ts
+  - test/it/reader-tr06-bookmarks-undo.spec.ts
 ---
 
 # 仮想本棚ホーム画面仕様書（`SCR-01`: Bookshelf）

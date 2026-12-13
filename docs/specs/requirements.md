@@ -53,6 +53,7 @@ related_tests:
   - src/shared/reader/ReaderTapZoneDiagram.test.tsx
   - src/shared/reader/readerSettings.test.ts
   - src/shared/sync/metadataEnrichmentStateStore.test.ts
+  - src/storage/repositories/bookmarksRepository.test.ts
   - src/storage/repositories/collectionsRepository.test.ts
   - src/storage/repositories/metadataSettingsRepository.test.ts
   - src/storage/repositories/readingProgressRepository.test.ts
@@ -67,6 +68,7 @@ related_tests:
   - src/features/bookshelf/BookshelfSearchModal.test.tsx
   - src/features/bookshelf/BookshelfToolbar.test.tsx
   - src/features/bookshelf/CollectionManagerModal.test.tsx
+  - src/features/bookshelf/LibraryBookmarkShelfSection.test.tsx
   - src/features/bookshelf/LibraryKineticStage.test.tsx
   - src/features/bookshelf/LibraryQuickResumeBar.test.tsx
   - src/features/bookshelf/LibraryWingGateList.test.tsx
@@ -74,9 +76,13 @@ related_tests:
   - src/features/bookshelf/VirtualBookShelfTiers.test.tsx
   - src/features/bookshelf/bookshelfUiStateStore.test.ts
   - src/features/bookshelf/bookshelfViewModel.test.ts
+  - src/features/reader/ReaderBookmarkSheet.test.tsx
   - src/features/reader/ReaderHudOverlay.test.tsx
+  - src/features/reader/ReaderNextVolumeBar.test.tsx
   - src/features/reader/ReaderShaderSheet.test.tsx
   - src/features/reader/ReaderPage.test.tsx
+  - src/features/reader/readerNavigationIntentStore.test.ts
+  - src/features/reader/readerVolumeNavigation.test.ts
   - src/features/series-detail/MetadataSearchModal.test.tsx
   - src/features/series-detail/SeriesCollectionsModal.test.tsx
   - src/features/series-detail/SeriesDetailPage.test.tsx
@@ -104,6 +110,7 @@ related_tests:
   - test/it/reader-layout-autocrop-preset.spec.ts
   - test/it/reader-slide-zoom.spec.ts
   - test/it/reader-tap-volume-key.spec.ts
+  - test/it/reader-tr06-bookmarks-undo.spec.ts
 ---
 
 # ExLibris 全体要件定義・機能一覧・ミニMilestoneロードマップ
