@@ -1,14 +1,17 @@
 import { describe, expect, it } from "vitest";
 import type {
+  BookmarkRecord,
   ReadingProgressRecord,
   SeriesRecord,
   VolumeRecord,
 } from "../../storage/types";
 import {
   buildBookshelfSeriesItems,
+  buildEntranceBookmarkItems,
   buildLibraryWingGateItems,
   buildSeriesDetailViewModel,
   computeProgressPercent,
+  ENTRANCE_BOOKMARK_DEFAULT_LIMIT,
   formatByteSize,
   formatSyncTimestamp,
   isOmnibusVolume,
@@ -1103,5 +1106,223 @@ describe("bookshelfViewModel", () => {
     expect(byId.get("s-mixed-unread")?.lastReadAt).toBeNull();
     // 除外巻がないシリーズで progress 0 件の場合は後方互換で series.lastReadAt を参照する
     expect(byId.get("s-all-visible")?.lastReadAt).toBe(7_777);
+  });
+
+  it("buildEntranceBookmarkItemsが論理削除・ゴミ箱・無効ルート/シークレット館・削除済シリーズを除外し、可視lastReadAt基準で決定論ソートすること (AC-BS-38, AC-BS-41)", () => {
+    const createBookmark = (
+      id: string,
+      volumeId: string,
+      overrides: Partial<BookmarkRecord> = {},
+    ): BookmarkRecord => ({
+      id,
+      volumeId,
+      pageIndex: 9,
+      note: "",
+      createdAt: 1_000,
+      updatedAt: 1_000,
+      deletedAt: null,
+      ...overrides,
+    });
+
+    expect(ENTRANCE_BOOKMARK_DEFAULT_LIMIT).toBe(5);
+
+    const activeRoots: readonly BookshelfRootOption[] = [
+      {
+        folderId: "root-manga",
+        folderName: "Comics",
+        displayName: "マンガ館",
+        resolvedName: "マンガ館",
+        iconPreset: "manga",
+        themePreset: "amber",
+      },
+      {
+        folderId: "root-fallback",
+        folderName: "RawFolderName",
+        displayName: null,
+        resolvedName: "   ",
+        iconPreset: "novel",
+        themePreset: "emerald",
+      },
+    ];
+
+    expect(
+      buildEntranceBookmarkItems({
+        bookmarks: [],
+        visibleVolumes: [],
+        seriesItems: [],
+        activeRoots,
+      }),
+    ).toEqual([]);
+
+    const sReadHigh = createSeries("s-read-high", {
+      title: "最近読んだ作品",
+      lastReadAt: 9_000,
+    });
+    const sUnreadHighBookmark = createSeries("s-unread-high", {
+      title: "未閲覧だが新しいしおり",
+      lastReadAt: null,
+    });
+    const sTieRead = createSeries("s-tie-read", {
+      title: "同値タイブレーク作品",
+      lastReadAt: 5_000,
+    });
+    const sMixedWithSecret = createSeries("s-mixed", {
+      title: "混在通常シリーズ",
+      lastReadAt: 99_999,
+    });
+    const sDeleted = createSeries("s-deleted", {
+      title: "削除済みシリーズ",
+      deletedAt: 2_000,
+    });
+
+    const vRead1 = createVolume("v-read-1", "s-read-high", {
+      volumeNumber: 1,
+      volumeLabel: "第01巻",
+      rootFolderId: "root-manga",
+    });
+    const vUnread1 = createVolume("v-unread-1", "s-unread-high", {
+      volumeNumber: 1,
+      volumeLabel: "第01巻",
+      rootFolderId: "root-fallback",
+    });
+    const vTie1 = createVolume("v-tie-1", "s-tie-read", {
+      volumeNumber: 1,
+      volumeLabel: "第01巻",
+      rootFolderId: "root-manga",
+    });
+    const vTie2 = createVolume("v-tie-2", "s-tie-read", {
+      volumeNumber: 2,
+      volumeLabel: "第02巻",
+      rootFolderId: "root-manga",
+    });
+    const vMixedNormal = createVolume("v-mixed-normal", "s-mixed", {
+      volumeNumber: 1,
+      volumeLabel: "第01巻",
+      rootFolderId: "root-manga",
+    });
+    const vTrashed = createVolume("v-trashed", "s-read-high", {
+      volumeNumber: 2,
+      rootFolderId: "root-manga",
+      isTrashed: 1,
+    });
+    const vSecret = createVolume("v-secret", "s-read-high", {
+      volumeNumber: 3,
+      rootFolderId: "root-secret",
+    });
+    const vDeletedSeries = createVolume("v-deleted-series", "s-deleted", {
+      volumeNumber: 1,
+      rootFolderId: "root-manga",
+    });
+
+    const seriesItems = buildBookshelfSeriesItems({
+      seriesList: [
+        sReadHigh,
+        sUnreadHighBookmark,
+        sTieRead,
+        sMixedWithSecret,
+        sDeleted,
+      ],
+      visibleVolumes: [vRead1, vUnread1, vTie1, vTie2, vMixedNormal],
+      progressByVolumeId: new Map([
+        [
+          "v-read-1",
+          createProgress("v-read-1", {
+            readStatus: "reading",
+            lastReadAt: 9_000,
+          }),
+        ],
+        [
+          "v-tie-1",
+          createProgress("v-tie-1", {
+            readStatus: "reading",
+            lastReadAt: 5_000,
+          }),
+        ],
+      ]),
+      hiddenVolumeSeriesIds: new Set(["s-mixed"]),
+    });
+
+    const bookmarks: readonly BookmarkRecord[] = [
+      // 除外対象群
+      createBookmark("bm-deleted", "v-read-1", {
+        updatedAt: 50_000,
+        deletedAt: 10_000,
+      }),
+      createBookmark("bm-missing-vol", "v-not-exist", { updatedAt: 50_000 }),
+      createBookmark("bm-trashed-vol", "v-trashed", { updatedAt: 50_000 }),
+      createBookmark("bm-secret-root", "v-secret", { updatedAt: 50_000 }),
+      createBookmark("bm-deleted-series", "v-deleted-series", {
+        updatedAt: 50_000,
+      }),
+      // 有効群（意図的に逆順で入力）
+      createBookmark("bm-tie-b", "v-tie-1", { updatedAt: 3_000 }),
+      createBookmark("bm-tie-a", "v-tie-2", { updatedAt: 3_000 }),
+      createBookmark("bm-tie-newer", "v-tie-1", { updatedAt: 4_000 }),
+      createBookmark("bm-read", "v-read-1", {
+        updatedAt: 1_500,
+        pageIndex: 23,
+        note: "伏線回収",
+      }),
+      createBookmark("bm-unread-new", "v-unread-1", { updatedAt: 12_000 }),
+      // 混在シリーズの通常巻（hiddenVolumeSeriesIds により lastReadAt=null 扱いで updatedAt=2_000 がソート基準になる）
+      createBookmark("bm-mixed-normal", "v-mixed-normal", { updatedAt: 2_000 }),
+      // 6件目超過でも buildEntranceBookmarkItems 自体は全件返す（表示上限5件は UI 責務）
+      createBookmark("bm-tie-c", "v-tie-2", { updatedAt: 1_000 }),
+    ];
+    const snapshotOrder = bookmarks.map((b) => b.id);
+
+    const result = buildEntranceBookmarkItems({
+      bookmarks,
+      visibleVolumes: [
+        vRead1,
+        vUnread1,
+        vTie1,
+        vTie2,
+        vMixedNormal,
+        vTrashed,
+        vSecret,
+        vDeletedSeries,
+      ],
+      seriesItems,
+      activeRoots,
+    });
+
+    expect(bookmarks.map((b) => b.id)).toEqual(snapshotOrder);
+    expect(result.map((item) => item.bookmark.id)).toEqual([
+      "bm-unread-new", // sortActivityAt = 12_000 (lastReadAt null -> bookmark.updatedAt)
+      "bm-read", // sortActivityAt = 9_000
+      "bm-tie-newer", // sortActivityAt = 5_000, updatedAt = 4_000
+      "bm-tie-a", // sortActivityAt = 5_000, updatedAt = 3_000, id = "bm-tie-a"
+      "bm-tie-b", // sortActivityAt = 5_000, updatedAt = 3_000, id = "bm-tie-b"
+      "bm-tie-c", // sortActivityAt = 5_000, updatedAt = 1_000
+      "bm-mixed-normal", // sortActivityAt = 2_000 (99_999 は漏洩しない)
+    ]);
+    expect(result[0]).toMatchObject({
+      seriesId: "s-unread-high",
+      seriesTitle: "未閲覧だが新しいしおり",
+      volume: vUnread1,
+      wingName: "RawFolderName",
+      sortActivityAt: 12_000,
+    });
+    expect(result[1]).toMatchObject({
+      seriesId: "s-read-high",
+      seriesTitle: "最近読んだ作品",
+      volume: vRead1,
+      wingName: "マンガ館",
+      sortActivityAt: 9_000,
+    });
+    expect(result[6]?.sortActivityAt).toBe(2_000);
+
+    // 同一 ID の防御的タイブレーク（比較戻り値 0）も壊れないこと
+    const dupIdResult = buildEntranceBookmarkItems({
+      bookmarks: [
+        createBookmark("bm-dup", "v-read-1", { updatedAt: 1_000 }),
+        createBookmark("bm-dup", "v-read-1", { updatedAt: 1_000 }),
+      ],
+      visibleVolumes: [vRead1],
+      seriesItems,
+      activeRoots,
+    });
+    expect(dupIdResult).toHaveLength(2);
   });
 });

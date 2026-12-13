@@ -11,6 +11,7 @@ import type {
 } from "../../shared/bookshelf/wingTheme";
 import { compareVolumesForDisplay } from "../../storage/repositories/volumesRepository";
 import type {
+  BookmarkRecord,
   ReadingProgressRecord,
   ReadStatus,
   SeriesRecord,
@@ -18,6 +19,8 @@ import type {
 } from "../../storage/types";
 
 export { resolveRepresentativeVolume, type BookshelfSortOrder };
+
+export const ENTRANCE_BOOKMARK_DEFAULT_LIMIT = 5;
 
 export type QuickLaunchKind = "continue" | "start" | "next" | "reread";
 
@@ -56,6 +59,25 @@ export interface EntranceQuickResumeItem {
   readonly kind: "continue" | "next";
   readonly progressPercent: number | null;
   readonly wingName: string;
+}
+
+export interface EntranceBookmarkItem {
+  readonly bookmark: BookmarkRecord;
+  readonly seriesId: string;
+  readonly seriesTitle: string;
+  readonly volume: VolumeRecord;
+  readonly wingName: string;
+  readonly sortActivityAt: number;
+}
+
+export interface BuildEntranceBookmarkItemsInput {
+  readonly bookmarks: readonly BookmarkRecord[];
+  readonly visibleVolumes: readonly VolumeRecord[];
+  readonly seriesItems: readonly Pick<
+    BookshelfSeriesCardItem,
+    "seriesId" | "title" | "lastReadAt"
+  >[];
+  readonly activeRoots: readonly BookshelfRootOption[];
 }
 
 export interface LibraryWingGateItem {
@@ -357,6 +379,13 @@ export function resolveEntranceQuickResume(
   }
 
   return null;
+}
+
+export function buildEntranceBookmarkItems(
+  input: BuildEntranceBookmarkItemsInput,
+): EntranceBookmarkItem[] {
+  void input;
+  return [];
 }
 
 export function buildLibraryWingGateItems(
