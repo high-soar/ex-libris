@@ -24,6 +24,8 @@ const CELL_TONE_CLASS: Record<TapZoneCellAction, string> = {
   prev: "bg-slate-800/60 text-slate-200",
   "toggle-hud": "bg-slate-900/70 text-slate-100",
   "toggle-temp-spread": "bg-amber-500/15 text-amber-200",
+  "next-volume": "",
+  "prev-volume": "",
   none: "bg-slate-950/90 text-slate-500",
 };
 

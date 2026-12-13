@@ -100,6 +100,8 @@ const TAP_ZONE_CELL_LABELS: Record<TapZoneCellAction, string> = {
   prev: "前へ",
   "toggle-hud": "HUD開閉",
   "toggle-temp-spread": "一時見開き",
+  "next-volume": "",
+  "prev-volume": "",
   none: "無操作",
 };
 
@@ -283,7 +285,9 @@ export function cycleTapZoneCellAction(
     }
   }
 
-  const currentOrderIndex = TAP_ZONE_CELL_ACTION_ORDER.indexOf(currentAction);
+  const currentOrderIndex = (
+    TAP_ZONE_CELL_ACTION_ORDER as readonly TapZoneCellAction[]
+  ).indexOf(currentAction);
   const nextAction =
     TAP_ZONE_CELL_ACTION_ORDER[
       (currentOrderIndex + 1) % TAP_ZONE_CELL_ACTION_ORDER.length
