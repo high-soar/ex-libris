@@ -41,6 +41,7 @@ related_tests:
   - src/storage/repositories/metadataSettingsRepository.test.ts
   - src/storage/repositories/seriesRepository.test.ts
   - src/storage/repositories/volumesRepository.test.ts
+  - src/storage/repositories/bookmarksRepository.test.ts
   - src/storage/repositories/collectionsRepository.test.ts
   - src/shared/bookshelf/bookshelfSearchEngine.test.ts
   - src/shared/bookshelf/collectionFilterCodec.test.ts
@@ -71,6 +72,7 @@ related_tests:
   - test/it/secret-wing-isolation.spec.ts
   - test/it/reader-layout-autocrop-preset.spec.ts
   - test/it/reader-tap-volume-key.spec.ts
+  - test/it/reader-tr06-bookmarks-undo.spec.ts
 ---
 
 # ExLibris Dexie.js（IndexedDB）ローカルDBスキーマ定義

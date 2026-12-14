@@ -71,6 +71,7 @@ related_tests:
   - src/features/bookshelf/CollectionManagerModal.test.tsx
   - src/features/bookshelf/LibraryBreadcrumbBar.test.tsx
   - src/features/bookshelf/LibraryDirectoryBayList.test.tsx
+  - src/features/bookshelf/LibraryBookmarkShelfSection.test.tsx
   - src/features/bookshelf/LibraryKineticStage.test.tsx
   - src/features/bookshelf/LibraryLocalArchiveCard.test.tsx
   - src/features/bookshelf/LibraryNeighborNavBar.test.tsx
@@ -83,6 +84,8 @@ related_tests:
   - src/features/reader/localReaderSessionStore.test.ts
   - src/features/reader/spreadLayout.test.ts
   - src/features/reader/readerGesture.test.ts
+  - src/features/reader/readerNavigationIntentStore.test.ts
+  - src/features/reader/readerVolumeNavigation.test.ts
   - src/features/reader/ReaderZoomResetPill.test.tsx
   - src/features/reader/ReaderHudOverlay.test.tsx
   - src/features/reader/ReaderNextVolumeBar.test.tsx
@@ -126,6 +129,7 @@ related_tests:
   - src/shared/ui/useModalFocusTrap.test.ts
   - src/shared/ui/useViewportVolumeObserver.test.ts
   - src/storage/db.test.ts
+  - src/storage/repositories/bookmarksRepository.test.ts
   - src/storage/repositories/collectionsRepository.test.ts
   - src/storage/repositories/driveSyncMetaRepository.test.ts
   - src/storage/repositories/driveSyncRootsRepository.test.ts
@@ -167,6 +171,7 @@ related_tests:
   - test/it/reader-layout-autocrop-preset.spec.ts
   - test/it/reader-slide-zoom.spec.ts
   - test/it/reader-tap-volume-key.spec.ts
+  - test/it/reader-tr06-bookmarks-undo.spec.ts
 ---
 
 # ExLibris 4層＋マルチスレッドアーキテクチャと共通インターフェース契約

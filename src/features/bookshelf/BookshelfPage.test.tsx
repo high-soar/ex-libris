@@ -83,8 +83,13 @@ import * as bookshelfViewModelModule from "./bookshelfViewModel";
 import * as BookPulloutPreviewModalModule from "./BookPulloutPreviewModal";
 import * as BookshelfCollectionBarModule from "./BookshelfCollectionBar";
 import * as BookshelfHeaderModule from "./BookshelfHeader";
-import { BookshelfPage, type BookshelfPageProps } from "./BookshelfPage";
+import {
+  BookshelfPage,
+  type BookshelfPageProps,
+  reuseUnchangedCoverBlobs,
+} from "./BookshelfPage";
 import * as stories from "./BookshelfPage.stories";
+import { CoverThumbnail } from "../../shared/ui/CoverThumbnail";
 import * as BookshelfSearchModalModule from "./BookshelfSearchModal";
 import * as BookshelfToolbarModule from "./BookshelfToolbar";
 import * as BookshelfWingStatusStripModule from "./BookshelfWingStatusStrip";
@@ -8162,5 +8167,395 @@ describe("BookshelfPage", () => {
     expect(getLatestBookmarkShelfProps().errorMessage).toBeNull();
 
     unmount();
+  });
+
+  it("reuseUnchangedCoverBlobsが未変更readyカバーのBlob参照を再利用し、各種差分・境界値・同一参照時は新規VolumeRecordを維持すること (AC-BS-38)", () => {
+    const blobKeepA = new Blob(["cover-a"], { type: "image/webp" });
+    const blobKeepB = new Blob(["cover-a"], { type: "image/webp" });
+    const blobSameRef = new Blob(["same-ref"], { type: "image/webp" });
+    const blobOtherSize = new Blob(["cover-a-longer"], { type: "image/webp" });
+    const blobOtherType = new Blob(["cover-a"], { type: "image/png" });
+    const blobUpdated = new Blob(["cover-a"], { type: "image/webp" });
+    const blobPrevPending = new Blob(["pending"], { type: "image/webp" });
+    const blobLoadedPending = new Blob(["pending"], { type: "image/webp" });
+    const blobPrevNullUpdatedAt = new Blob(["null-ts"], { type: "image/webp" });
+    const blobLoadedNullUpdatedAt = new Blob(["null-ts"], {
+      type: "image/webp",
+    });
+
+    const prevVolumes = [
+      createSampleVolumeRecord({
+        id: "vol-keep",
+        coverStatus: "ready",
+        coverBlob: blobKeepA,
+        coverUpdatedAt: 1_000,
+      }),
+      createSampleVolumeRecord({
+        id: "vol-same-ref",
+        coverStatus: "ready",
+        coverBlob: blobSameRef,
+        coverUpdatedAt: 1_000,
+      }),
+      createSampleVolumeRecord({
+        id: "vol-prev-pending",
+        coverStatus: "pending",
+        coverBlob: blobPrevPending,
+        coverUpdatedAt: 1_000,
+      }),
+      createSampleVolumeRecord({
+        id: "vol-next-error",
+        coverStatus: "ready",
+        coverBlob: blobKeepA,
+        coverUpdatedAt: 1_000,
+      }),
+      createSampleVolumeRecord({
+        id: "vol-prev-null-blob",
+        coverStatus: "ready",
+        coverBlob: null,
+        coverUpdatedAt: 1_000,
+      }),
+      createSampleVolumeRecord({
+        id: "vol-next-null-blob",
+        coverStatus: "ready",
+        coverBlob: blobKeepA,
+        coverUpdatedAt: 1_000,
+      }),
+      createSampleVolumeRecord({
+        id: "vol-prev-null-ts",
+        coverStatus: "ready",
+        coverBlob: blobPrevNullUpdatedAt,
+        coverUpdatedAt: null,
+      }),
+      createSampleVolumeRecord({
+        id: "vol-diff-ts",
+        coverStatus: "ready",
+        coverBlob: blobKeepA,
+        coverUpdatedAt: 1_000,
+      }),
+      createSampleVolumeRecord({
+        id: "vol-diff-size",
+        coverStatus: "ready",
+        coverBlob: blobKeepA,
+        coverUpdatedAt: 1_000,
+      }),
+      createSampleVolumeRecord({
+        id: "vol-diff-type",
+        coverStatus: "ready",
+        coverBlob: blobKeepA,
+        coverUpdatedAt: 1_000,
+      }),
+    ];
+
+    // 1. previousVolumes / loadedVolumes が空の場合は loadedVolumes をそのまま返す
+    expect(reuseUnchangedCoverBlobs([], prevVolumes)).toBe(prevVolumes);
+    const emptyLoaded: readonly VolumeRecord[] = [];
+    expect(reuseUnchangedCoverBlobs(prevVolumes, emptyLoaded)).toBe(
+      emptyLoaded,
+    );
+
+    // 2. 全て非再利用条件に該当し変更なしの場合は loadedVolumes 参照自体を返す
+    const noReuseLoaded = [
+      createSampleVolumeRecord({
+        id: "vol-new",
+        coverStatus: "ready",
+        coverBlob: blobKeepB,
+        coverUpdatedAt: 1_000,
+      }),
+      createSampleVolumeRecord({
+        id: "vol-same-ref",
+        coverStatus: "ready",
+        coverBlob: blobSameRef,
+        coverUpdatedAt: 1_000,
+      }),
+      createSampleVolumeRecord({
+        id: "vol-prev-pending",
+        coverStatus: "ready",
+        coverBlob: blobLoadedPending,
+        coverUpdatedAt: 1_000,
+      }),
+      createSampleVolumeRecord({
+        id: "vol-next-error",
+        coverStatus: "error",
+        coverBlob: blobKeepB,
+        coverUpdatedAt: 1_000,
+      }),
+      createSampleVolumeRecord({
+        id: "vol-prev-null-blob",
+        coverStatus: "ready",
+        coverBlob: blobKeepB,
+        coverUpdatedAt: 1_000,
+      }),
+      createSampleVolumeRecord({
+        id: "vol-next-null-blob",
+        coverStatus: "ready",
+        coverBlob: null,
+        coverUpdatedAt: 1_000,
+      }),
+      createSampleVolumeRecord({
+        id: "vol-prev-null-ts",
+        coverStatus: "ready",
+        coverBlob: blobLoadedNullUpdatedAt,
+        coverUpdatedAt: null,
+      }),
+      createSampleVolumeRecord({
+        id: "vol-diff-ts",
+        coverStatus: "ready",
+        coverBlob: blobUpdated,
+        coverUpdatedAt: 2_000,
+      }),
+      createSampleVolumeRecord({
+        id: "vol-diff-size",
+        coverStatus: "ready",
+        coverBlob: blobOtherSize,
+        coverUpdatedAt: 1_000,
+      }),
+      createSampleVolumeRecord({
+        id: "vol-diff-type",
+        coverStatus: "ready",
+        coverBlob: blobOtherType,
+        coverUpdatedAt: 1_000,
+      }),
+    ];
+    expect(reuseUnchangedCoverBlobs(prevVolumes, noReuseLoaded)).toBe(
+      noReuseLoaded,
+    );
+    expect(noReuseLoaded[0]!.coverBlob).toBe(blobKeepB);
+    expect(noReuseLoaded[1]!.coverBlob).toBe(blobSameRef);
+    expect(noReuseLoaded[2]!.coverBlob).toBe(blobLoadedPending);
+    expect(noReuseLoaded[3]!.coverBlob).toBe(blobKeepB);
+    expect(noReuseLoaded[4]!.coverBlob).toBe(blobKeepB);
+    expect(noReuseLoaded[5]!.coverBlob).toBeNull();
+    expect(noReuseLoaded[6]!.coverBlob).toBe(blobLoadedNullUpdatedAt);
+    expect(noReuseLoaded[7]!.coverBlob).toBe(blobUpdated);
+    expect(noReuseLoaded[8]!.coverBlob).toBe(blobOtherSize);
+    expect(noReuseLoaded[9]!.coverBlob).toBe(blobOtherType);
+
+    // 3. 未変更 ready カバーを含む場合は previous.coverBlob の参照だけを維持し、新メタデータは loaded 側を採用する
+    const loadedWithUnchanged = [
+      createSampleVolumeRecord({
+        id: "vol-keep",
+        volumeLabel: "第1巻改",
+        coverStatus: "ready",
+        coverBlob: blobKeepB,
+        coverUpdatedAt: 1_000,
+      }),
+      ...noReuseLoaded,
+    ];
+    const stabilized = reuseUnchangedCoverBlobs(
+      prevVolumes,
+      loadedWithUnchanged,
+    );
+    expect(stabilized).not.toBe(loadedWithUnchanged);
+    expect(stabilized[0]!.volumeLabel).toBe("第1巻改");
+    expect(stabilized[0]!.coverBlob).toBe(blobKeepA);
+    expect(stabilized[0]!.coverBlob).not.toBe(blobKeepB);
+    expect(stabilized[1]).toBe(noReuseLoaded[0]);
+  });
+
+  it("BookshelfPageの連続リロードで未変更readyカバーのBlob参照を維持しCoverThumbnailのblob URL再発行・revokeObjectURLを防ぎ、更新時は差し替えること (AC-BS-38)", async () => {
+    const rootNormal: DriveSyncRootRecord = {
+      folderId: "root-1",
+      folderName: "Comics",
+      displayName: "マンガ館",
+      iconPreset: "manga",
+      themePreset: "amber",
+      enabled: 1,
+      metadataFetchEnabled: 1,
+      isSecret: 0,
+      addedAt: 1,
+      updatedAt: 1,
+      deletedAt: null,
+    };
+    const seriesA = createSampleSeriesRecord({
+      id: "series-a",
+      title: "テスト作品A",
+      lastReadAt: 5_000,
+    });
+    const initialBlob = new Blob(["same-cover-bytes"], { type: "image/webp" });
+    const clonedBlob = new Blob(["same-cover-bytes"], { type: "image/webp" });
+    const updatedBlob = new Blob(["updated-cover-bytes"], {
+      type: "image/webp",
+    });
+
+    let currentVol = createSampleVolumeRecord({
+      id: "vol-1",
+      seriesId: "series-a",
+      rootFolderId: "root-1",
+      coverStatus: "ready",
+      coverBlob: initialBlob,
+      coverUpdatedAt: 1_000,
+    });
+    const bm1: BookmarkRecord = {
+      id: "bm-1",
+      volumeId: "vol-1",
+      pageIndex: 0,
+      note: "1頁目",
+      createdAt: 100,
+      updatedAt: 100,
+      deletedAt: null,
+    };
+
+    const listVisibleMock = vi.fn(async () => [{ ...currentVol }]);
+
+    let urlSeq = 0;
+    const originalCreateDescriptor = Object.getOwnPropertyDescriptor(
+      URL,
+      "createObjectURL",
+    );
+    const originalRevokeDescriptor = Object.getOwnPropertyDescriptor(
+      URL,
+      "revokeObjectURL",
+    );
+    const createObjectUrlSpy = vi.fn(() => `blob:test-cover-${++urlSeq}`);
+    const revokeObjectUrlSpy = vi.fn();
+    Object.defineProperty(URL, "createObjectURL", {
+      configurable: true,
+      writable: true,
+      value: createObjectUrlSpy,
+    });
+    Object.defineProperty(URL, "revokeObjectURL", {
+      configurable: true,
+      writable: true,
+      value: revokeObjectUrlSpy,
+    });
+
+    try {
+      const { unmount } = await renderAndFlush(
+        <TestServiceProvider
+          driveSyncRootsRepo={createMockDriveSyncRootsRepo({
+            listActive: vi.fn(async () => [rootNormal]),
+          })}
+          seriesRepo={createMockSeriesRepo({
+            listActive: vi.fn(async () => [seriesA]),
+          })}
+          volumesRepo={createMockVolumesRepo({
+            listVisibleByEnabledRoots: listVisibleMock,
+          })}
+          readingProgressRepo={createMockReadingProgressRepo({
+            listByVolumeIds: vi.fn(
+              async () =>
+                new Map([
+                  [
+                    "vol-1",
+                    {
+                      targetKey: "vol:vol-1",
+                      volumeId: "vol-1",
+                      currentPageIndex: 2,
+                      totalPageCount: 10,
+                      readStatus: "reading" as const,
+                      spreadPageOffset: 0 as const,
+                      lastReadAt: 5_000,
+                      updatedAt: 5_000,
+                    },
+                  ],
+                ]),
+            ),
+          })}
+          bookmarksRepo={createMockBookmarksRepo({
+            listActive: vi.fn(async () => [bm1]),
+          })}
+        >
+          <RouterProvider initialPath="/">
+            <BookshelfPage
+              initialDriveSetupState={{ kind: "ready" }}
+              initialRecentHistory={[]}
+            />
+          </RouterProvider>
+        </TestServiceProvider>,
+      );
+
+      const firstBookmarkBlob =
+        getLatestBookmarkShelfProps().items[0]!.volume.coverBlob;
+      const firstResumeBlob =
+        getLatestQuickResumeBarProps().item!.volume.coverBlob;
+      const firstGateBlob =
+        getLatestWingGateListProps().items[0]!.previewVolumes[0]!.coverBlob;
+      expect(firstBookmarkBlob).toBe(initialBlob);
+      expect(firstResumeBlob).toBe(initialBlob);
+      expect(firstGateBlob).toBe(initialBlob);
+
+      // CoverThumbnail を初回描画（blob:test-cover-1 発行）
+      const renderedThumb = render(
+        <CoverThumbnail
+          coverBlob={firstBookmarkBlob}
+          coverStatus="ready"
+          title="テスト作品A"
+        />,
+      );
+      expect(createObjectUrlSpy).toHaveBeenCalledTimes(1);
+      expect(revokeObjectUrlSpy).toHaveBeenCalledTimes(0);
+
+      // IndexedDB からのクローン再読込相当（別 Blob インスタンスだが内容未変更）でシークレット切替＋同期リロード
+      currentVol = { ...currentVol, coverBlob: clonedBlob };
+      await act(async () => {
+        useSecretModeStore.getState().setSecretVisible(true);
+        await flushMicrotasks();
+      });
+      await act(async () => {
+        useSecretModeStore.getState().hideSecretMode();
+        await flushMicrotasks();
+      });
+
+      const reloadedBookmarkBlob =
+        getLatestBookmarkShelfProps().items[0]!.volume.coverBlob;
+      const reloadedResumeBlob =
+        getLatestQuickResumeBarProps().item!.volume.coverBlob;
+      const reloadedGateBlob =
+        getLatestWingGateListProps().items[0]!.previewVolumes[0]!.coverBlob;
+      expect(reloadedBookmarkBlob).toBe(initialBlob);
+      expect(reloadedResumeBlob).toBe(initialBlob);
+      expect(reloadedGateBlob).toBe(initialBlob);
+
+      renderedThumb.rerender(
+        <CoverThumbnail
+          coverBlob={reloadedBookmarkBlob}
+          coverStatus="ready"
+          title="テスト作品A"
+        />,
+      );
+      expect(createObjectUrlSpy).toHaveBeenCalledTimes(1);
+      expect(revokeObjectUrlSpy).toHaveBeenCalledTimes(0);
+
+      // coverUpdatedAt が更新された場合は新しい Blob を採用し、旧 blob URL を破棄して再発行する
+      currentVol = {
+        ...currentVol,
+        coverBlob: updatedBlob,
+        coverUpdatedAt: 2_000,
+      };
+      await act(async () => {
+        useDriveSyncStateStore.setState((state) => ({
+          completedSyncCount: state.completedSyncCount + 1,
+        }));
+        await flushMicrotasks();
+      });
+
+      const updatedBookmarkBlob =
+        getLatestBookmarkShelfProps().items[0]!.volume.coverBlob;
+      const updatedResumeBlob =
+        getLatestQuickResumeBarProps().item!.volume.coverBlob;
+      expect(updatedBookmarkBlob).toBe(updatedBlob);
+      expect(updatedResumeBlob).toBe(updatedBlob);
+
+      renderedThumb.rerender(
+        <CoverThumbnail
+          coverBlob={updatedBookmarkBlob}
+          coverStatus="ready"
+          title="テスト作品A"
+        />,
+      );
+      expect(revokeObjectUrlSpy).toHaveBeenCalledTimes(1);
+      expect(revokeObjectUrlSpy).toHaveBeenCalledWith("blob:test-cover-1");
+      expect(createObjectUrlSpy).toHaveBeenCalledTimes(2);
+
+      renderedThumb.unmount();
+      unmount();
+    } finally {
+      if (originalCreateDescriptor) {
+        Object.defineProperty(URL, "createObjectURL", originalCreateDescriptor);
+      }
+      if (originalRevokeDescriptor) {
+        Object.defineProperty(URL, "revokeObjectURL", originalRevokeDescriptor);
+      }
+    }
   });
 });
