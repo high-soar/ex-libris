@@ -3,7 +3,7 @@ type: spec-feature
 title: "WebGL2 ストリーミングリーダー画面仕様書（SCR-03: Reader）"
 description: "SCR-03（/read/local および /read/volume/:volumeId）のDrive/ローカル共通ストリーミング、閲覧最優先の表紙抽出・書誌リクエスト／自動補完プリエンプション連携、インテリジェント見開き・見開きスキャン単ページ分割（半裁）・ワンタップ一時見開き・3×3カスタムタップ領域（次巻/前巻ショートカット含む）・Android音量ボタンめくり・Kindle風指追従フィルムストリップスライド・ピンチズーム（1.0x〜4.0x）・全域ダブルタップ拡大・パン・倍率リセットピル・戻る優先度2.5、オートクロップ、1ページずらし、右開き/左開き、シークバー、3段階プリセット解決、表示・画質・操作設定ボトムシート（操作設定即時部分保存）、次巻・前巻ワンタップ連続遷移（TR-06）・一言メモ付きしおりボトムシート（ReaderBookmarkSheet）・シーク/ジャンプ元復帰（Undo Jump）、readingProgress＆series.lastReadAt自動更新、およびTR-07/TR-08/TR-10仕様の正本"
 status: "Approved"
-updated: "2026-12-13"
+updated: "2026-12-15"
 tags:
   [
     feature,
@@ -212,7 +212,7 @@ related_tests:
    - **1ページずらし切替（`computeShiftedAnchorOnOffsetToggle(currentPageIndex, nextOffset, totalPages, isTempSpreadActive)`）**:
      - `totalPages <= 1`: `0` を維持。`currentPageIndex === 0 && isTempSpreadActive === true` の一時見開き中のみ `nextOffset === 1 && totalPages >= 3` で `1`（`[1, 2]`）へシフトし、`nextOffset === 0` で `0`（`[0, 1]`）へ戻る。常時見開きで `currentPageIndex <= 0` の場合は `0` を維持する（0 頁目で `[0] ↔ [0, 1]` を切り替え）。
      - `currentPageIndex >= 1` かつ `nextOffset === 1`: `currentPageIndex + 1 < totalPages ? currentPageIndex + 1 : currentPageIndex - 1`（原則 `+1` シフト、最終頁上でのみ `-1` へ逃がしてペアを再構成）。
-     - `currentPageIndex >= 1` かつ `nextOffset === 0`: `currentPageIndex - 1 >= 1 ? currentPageIndex - 1 : currentPageIndex + 1 < totalPages ? currentPageIndex + 1 : 0`（原則 `-1` シフトで元ペアへ復帰し、`currentPageIndex === 1` 時のみ 3 頁以上なら `2` へシフトして表紙 `0` への意図しない巻戻りを防ぐ〔2 頁本時は `0`〕）。
+     - `currentPageIndex >= 1` かつ `nextOffset === 0`: 一時見開き中（`isTempSpreadActive === true`）は `currentPageIndex === 1` でも `nextOffset === 0` で `0`（`[0, 1]`）へ戻り、それ以外は `currentPageIndex - 1 >= 1 ? currentPageIndex - 1 : currentPageIndex + 1 < totalPages ? currentPageIndex + 1 : 0`（原則 `-1` シフトで元ペアへ復帰し、常時見開きで `currentPageIndex === 1` 時のみ 3 頁以上なら `2` へシフトして表紙 `0` への意図しない巻戻りを防ぐ〔2 頁本時は `0`〕）。
 6. **フィルムストリップ隣接スロット解決（`computeAdjacentViewportSlots` / `#267`）**:
    - `computeNextReaderNavigation` / `computePrevReaderNavigation`（`spreadHistory` スタックの末尾をポップせず非破壊に `peekedSpreadAnchor` 参照）および `computeViewportSlotLayout` を再利用し、単ページ・常時/自動見開き・1 ページずらし・見開きスキャン半裁（同一物理頁 `1/2 ↔ 2/2` および前後物理頁）・ワンタップ一時見開き（次/前移動による自動単頁解除後のスロット）のすべてで遷移先スロットと完全一致する `prevSlots` / `nextSlots` および遷移可否 `canNavigatePrev` / `canNavigateNext` を算出する。
    - フィルムストリップの水平並び順は **`rtl`（右開き）=`[左隣: nextSlots | 中央: current | 右隣: prevSlots]`**、**`ltr`（左開き）=`[左隣: prevSlots | 中央: current | 右隣: nextSlots]`** とする。
