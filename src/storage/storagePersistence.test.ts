@@ -367,8 +367,17 @@ describe("reportStoragePersistenceAndSummary", () => {
 
     // 2. persist() 完了直後に false -> DB 参照・ログ出力をスキップ
     const persistDeferred = createDeferred<boolean>();
+    let markPersistStarted!: () => void;
+    const persistStarted = new Promise<void>((resolve) => {
+      markPersistStarted = resolve;
+    });
     vi.stubGlobal("navigator", {
-      storage: { persist: vi.fn(() => persistDeferred.promise) },
+      storage: {
+        persist: vi.fn(() => {
+          markPersistStarted();
+          return persistDeferred.promise;
+        }),
+      },
     });
     const listRoots2 = vi.fn(async () => []);
     const listSeries2 = vi.fn(async () => []);
@@ -380,6 +389,7 @@ describe("reportStoragePersistenceAndSummary", () => {
       logger: logger2,
       isStillActive: () => active2,
     });
+    await persistStarted;
     active2 = false;
     persistDeferred.resolve(true);
     await run2;
@@ -392,15 +402,24 @@ describe("reportStoragePersistenceAndSummary", () => {
       storage: { persist: vi.fn(async () => true) },
     });
     const rootsDeferred = createDeferred<readonly DriveSyncRootRecord[]>();
+    let markRootsStarted3!: () => void;
+    const rootsStarted3 = new Promise<void>((resolve) => {
+      markRootsStarted3 = resolve;
+    });
     const logger3 = createDiagnosticLogger(10);
     let active3 = true;
     const run3 = reportStoragePersistenceAndSummary({
-      driveSyncRootsRepo: { listActive: () => rootsDeferred.promise },
+      driveSyncRootsRepo: {
+        listActive: () => {
+          markRootsStarted3();
+          return rootsDeferred.promise;
+        },
+      },
       seriesRepo: { listActive: async () => [] },
       logger: logger3,
       isStillActive: () => active3,
     });
-    await Promise.resolve();
+    await rootsStarted3;
     active3 = false;
     rootsDeferred.resolve([]);
     await run3;
@@ -408,15 +427,24 @@ describe("reportStoragePersistenceAndSummary", () => {
 
     // 4. DB 取得失敗直後に false -> warn ログ出力を抑止
     const failDeferred = createDeferred<readonly DriveSyncRootRecord[]>();
+    let markRootsStarted4!: () => void;
+    const rootsStarted4 = new Promise<void>((resolve) => {
+      markRootsStarted4 = resolve;
+    });
     const logger4 = createDiagnosticLogger(10);
     let active4 = true;
     const run4 = reportStoragePersistenceAndSummary({
-      driveSyncRootsRepo: { listActive: () => failDeferred.promise },
+      driveSyncRootsRepo: {
+        listActive: () => {
+          markRootsStarted4();
+          return failDeferred.promise;
+        },
+      },
       seriesRepo: { listActive: async () => [] },
       logger: logger4,
       isStillActive: () => active4,
     });
-    await Promise.resolve();
+    await rootsStarted4;
     active4 = false;
     failDeferred.reject(new Error("aborted after unmount"));
     await run4;

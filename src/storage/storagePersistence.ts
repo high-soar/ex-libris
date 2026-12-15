@@ -14,6 +14,29 @@ export interface ReportStoragePersistenceParams {
   readonly isStillActive?: () => boolean;
 }
 
+async function resolveStoragePersistence(): Promise<StoragePersistenceStatus> {
+  try {
+    const storage =
+      typeof navigator !== "undefined" ? navigator.storage : undefined;
+    if (!storage) {
+      return "unavailable";
+    }
+    if (typeof storage.persist === "function") {
+      return Boolean(await storage.persist());
+    }
+    if (typeof storage.persisted === "function") {
+      return Boolean(await storage.persisted());
+    }
+    return "unavailable";
+  } catch {
+    return "unavailable";
+  }
+}
+
+function formatStorageErrorDetail(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
 export async function reportStoragePersistenceAndSummary(
   params: ReportStoragePersistenceParams,
 ): Promise<void> {
@@ -25,21 +48,7 @@ export async function reportStoragePersistenceAndSummary(
     return;
   }
 
-  let persisted: StoragePersistenceStatus = "unavailable";
-  try {
-    const storage =
-      typeof navigator !== "undefined" ? navigator.storage : undefined;
-    if (storage) {
-      if (typeof storage.persist === "function") {
-        persisted = Boolean(await storage.persist());
-      } else if (typeof storage.persisted === "function") {
-        persisted = Boolean(await storage.persisted());
-      }
-    }
-  } catch {
-    persisted = "unavailable";
-  }
-
+  const persisted = await resolveStoragePersistence();
   if (!isStillActive()) {
     return;
   }
@@ -60,11 +69,10 @@ export async function reportStoragePersistenceAndSummary(
     if (!isStillActive()) {
       return;
     }
-    const detail = error instanceof Error ? error.message : String(error);
     logger.warn(
       "storage",
       `Storage summary failed (db=v${dbVersion}, persisted=${String(persisted)})`,
-      detail,
+      formatStorageErrorDetail(error),
     );
   }
 }
