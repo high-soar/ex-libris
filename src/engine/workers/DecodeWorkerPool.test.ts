@@ -268,14 +268,16 @@ describe("DecodeWorkerPool", () => {
     staleListener0?.(new Event("error"));
     expect(unsubscribe0).toHaveBeenCalledTimes(1);
 
-    // Slot 0 の元プロミスが後から resolve / reject しても影響しないこと
+    // Slot 0 の元プロミスが後から resolve しても影響せず ImageBitmap.close() が1回呼ばれること
+    const lateBrokenBitmap = createFakeBitmap(9);
     resolveHanging0({
-      bitmap: createFakeBitmap(9),
+      bitmap: lateBrokenBitmap,
       width: 99,
       height: 99,
     });
     rejectHanging0(new Error("late rejection on broken slot"));
     await Promise.resolve();
+    expect(lateBrokenBitmap.close).toHaveBeenCalledTimes(1);
 
     // 健全な Slot 1 が処理中 (activeCount=1) でも、壊れた Slot 0 には絶対割り当てず Slot 1 へルーティングすること
     const nextOnHealthy1 = pool.decodePageSlice(new Uint8Array([4]), 8);
@@ -385,14 +387,16 @@ describe("DecodeWorkerPool", () => {
       code: "DECODE_FAILED",
     });
 
-    // dispose 後の遅延リスナー発火や遅延 resolve/reject が無害であること
+    // dispose 後の遅延リスナー発火や遅延 reject が無害であり、遅延 resolve した ImageBitmap は即座に close() されること
     retainedListener?.(new Event("error"));
+    const lateDisposedBitmap = createFakeBitmap(0);
     resolveHanging({
-      bitmap: createFakeBitmap(0),
+      bitmap: lateDisposedBitmap,
       width: 100,
       height: 200,
     });
     rejectHanging2(new Error("late failure after dispose"));
     await Promise.resolve();
+    expect(lateDisposedBitmap.close).toHaveBeenCalledTimes(1);
   });
 });
