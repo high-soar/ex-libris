@@ -1,3 +1,4 @@
+import { diagnosticLogger } from "../../diagnostics/diagnosticLogger";
 import type { DiagnosticLogger } from "../../diagnostics/types";
 import {
   normalizeDefaultReaderSettingsBundle,
@@ -37,13 +38,15 @@ export interface ReaderSettingsRepository {
 
 export class DexieReaderSettingsRepository implements ReaderSettingsRepository {
   private readonly database: ExLibrisDatabase;
+  private readonly logger: DiagnosticLogger;
   private queue: Promise<void> = Promise.resolve();
 
   constructor(
     database: ExLibrisDatabase = db,
-    _options: DexieReaderSettingsRepositoryOptions = {},
+    options: DexieReaderSettingsRepositoryOptions = {},
   ) {
     this.database = database;
+    this.logger = options.logger ?? diagnosticLogger;
   }
 
   private enqueue<T>(operation: () => Promise<T>): Promise<T> {
@@ -66,6 +69,11 @@ export class DexieReaderSettingsRepository implements ReaderSettingsRepository {
     const parsed = parseStoredDefaultReaderSettingsBundleJson(record.value);
     if (parsed === null) {
       await this.database.syncMeta.delete(DEFAULT_READER_SETTINGS_META_KEY);
+      this.logger.warn(
+        "storage",
+        "破損したリーダー既定設定レコードを削除して初期値へフォールバックしました",
+        `key=${DEFAULT_READER_SETTINGS_META_KEY}`,
+      );
       return normalizeDefaultReaderSettingsBundle(undefined);
     }
 
