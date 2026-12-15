@@ -3,7 +3,7 @@ type: spec-architecture
 title: "4層＋マルチスレッドアーキテクチャと共通インターフェース契約"
 description: "Streaming & Provider・Engine Worker・Storage・Viewer & Bridge の4層責務境界、Zero-Copy 転送、メモリ予算定数、および TypeScript コア契約の正本"
 status: "Approved"
-updated: "2026-12-13"
+updated: "2026-12-15"
 tags:
   [
     architecture,
@@ -715,7 +715,7 @@ export interface ReaderRenderScene {
   - `VolumeKeyBridge` に `setCaptureEnabled(enabled: boolean): Promise<void>` および `addListener(handler: (direction: "up" | "down") => void): () => void` を定義する。
   - `CapacitorVolumeKeyBridge` は `Capacitor.isNativePlatform() === true` のときのみ `registerPlugin("VolumeKeyPlugin")` の `setCaptureEnabled({ enabled })` 呼び出しおよび `"volumeKeyPressed"` イベント購読を行い、非ネイティブ環境（Web ブラウザ）では安全に no-op 解決する。テスト環境では `MockVolumeKeyBridge` が `captureEnabled` 状態・設定履歴・テスト用発火 API（`emitVolumeKey(direction)`）を提供する。
 - **リーダー滞在・状態連動ガード ＆ 不変条件テスト**:
-  - `ReaderPage` は **`volumeKeyPagingMode !== "off"` かつ ページ閲覧可能（エラーなし・`totalPages > 0`）かつ `!isShaderSheetOpen` かつ アプリがフォアグラウンド表示中（`isAppForeground && document.visibilityState !== "hidden"`）** の全条件を満たす間のみ `volumeKeyBridge.setCaptureEnabled(true)` を有効化し、条件を外れた瞬間およびアンマウント時に即座に `setCaptureEnabled(false)` を呼び出して OS 標準音量操作へ戻す。
+  - `ReaderPage` は **`volumeKeyPagingMode !== "off"` かつ ページ閲覧可能（エラーなし・`totalPages > 0`）かつ `!isShaderSheetOpen && !isBookmarkSheetOpen` かつ アプリがフォアグラウンド表示中（`isAppForeground && document.visibilityState !== "hidden"`）** の全条件を満たす間のみ `volumeKeyBridge.setCaptureEnabled(true)` を有効化し、条件を外れた瞬間（設定/しおりシート展開時を含む）およびアンマウント時に即座に `setCaptureEnabled(false)` を呼び出して OS 標準音量操作へ戻す。
   - 既存の `ScreenPrivacyPlugin` 同等契約として、`scripts/android-build-config.test.ts` に `VolumeKeyPlugin.java`・`MainActivity.java`（`registerPlugin(VolumeKeyPlugin.class)`・`dispatchKeyEvent`）の存在・登録不変条件検証を含める。
 
 ---
