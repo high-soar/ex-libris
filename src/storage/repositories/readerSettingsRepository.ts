@@ -58,6 +58,16 @@ export class DexieReaderSettingsRepository implements ReaderSettingsRepository {
     return run;
   }
 
+  private async deleteCorruptedAndFallback(): Promise<ReaderDefaultSettingsBundle> {
+    await this.database.syncMeta.delete(DEFAULT_READER_SETTINGS_META_KEY);
+    this.logger.warn(
+      "storage",
+      "破損したリーダー既定設定レコードを削除して初期値へフォールバックしました",
+      `key=${DEFAULT_READER_SETTINGS_META_KEY}`,
+    );
+    return normalizeDefaultReaderSettingsBundle(undefined);
+  }
+
   private async readStoredBundleOrFallback(): Promise<ReaderDefaultSettingsBundle> {
     const record = await this.database.syncMeta.get(
       DEFAULT_READER_SETTINGS_META_KEY,
@@ -68,13 +78,7 @@ export class DexieReaderSettingsRepository implements ReaderSettingsRepository {
 
     const parsed = parseStoredDefaultReaderSettingsBundleJson(record.value);
     if (parsed === null) {
-      await this.database.syncMeta.delete(DEFAULT_READER_SETTINGS_META_KEY);
-      this.logger.warn(
-        "storage",
-        "破損したリーダー既定設定レコードを削除して初期値へフォールバックしました",
-        `key=${DEFAULT_READER_SETTINGS_META_KEY}`,
-      );
-      return normalizeDefaultReaderSettingsBundle(undefined);
+      return this.deleteCorruptedAndFallback();
     }
 
     return parsed;

@@ -143,6 +143,16 @@ function resolveChoiceButtonClass(isActive: boolean): string {
   return isActive ? CHOICE_ACTIVE_CLASS : CHOICE_IDLE_CLASS;
 }
 
+function resolveSaveButtonLabel(isLoading: boolean, isSaving: boolean): string {
+  if (isSaving) {
+    return "保存中...";
+  }
+  if (isLoading) {
+    return "読み込み中...";
+  }
+  return "既定設定を保存";
+}
+
 function ChoiceSettingGroup<T extends string>({
   label,
   gridColsClass,
@@ -500,11 +510,7 @@ export function ReaderDefaultSettingsSection({
             onClick={handleSave}
             className="touch-manipulation rounded-lg bg-indigo-500 px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-indigo-400 disabled:cursor-not-allowed disabled:opacity-40 sm:text-sm"
           >
-            {isSaving
-              ? "保存中..."
-              : isLoading
-                ? "読み込み中..."
-                : "既定設定を保存"}
+            {resolveSaveButtonLabel(isLoading, isSaving)}
           </button>
         </div>
 

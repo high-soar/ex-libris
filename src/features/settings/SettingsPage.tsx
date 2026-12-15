@@ -577,6 +577,10 @@ export function SettingsPage({
         syncDiagnosticsFromLogger();
       });
 
+    const finishReaderSettingsLoading = () => {
+      isLoadingReaderSettingsRef.current = false;
+      setIsLoadingReaderSettings(false);
+    };
     isLoadingReaderSettingsRef.current = true;
     setIsLoadingReaderSettings(true);
     void readerSettingsRepo
@@ -587,8 +591,7 @@ export function SettingsPage({
         }
         setReaderDefaultSettings(normalizeReaderSettings(bundle.settings));
         setReaderInputSettings(normalizeReaderInputSettings(bundle.input));
-        isLoadingReaderSettingsRef.current = false;
-        setIsLoadingReaderSettings(false);
+        finishReaderSettingsLoading();
       })
       .catch((error: unknown) => {
         if (!isActive) {
@@ -602,8 +605,7 @@ export function SettingsPage({
           "リーダー既定設定の読み込みに失敗しました。",
         );
         syncDiagnosticsFromLogger();
-        isLoadingReaderSettingsRef.current = false;
-        setIsLoadingReaderSettings(false);
+        finishReaderSettingsLoading();
       });
 
     return () => {
