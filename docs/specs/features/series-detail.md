@@ -3,7 +3,7 @@ type: spec-feature
 title: "シリーズ詳細・巻一覧画面仕様書（SCR-02: Series Detail）"
 description: "SCR-02（/series/:seriesId）の作品サマリ、続きを読むクイック起動、書誌メタデータ表示・候補再検索・手動編集・ロック制御、所属カスタムコレクションチップ＆コレクション設定モーダル、単巻＋合本混在の収録巻木製本棚コレクション表示（館照明連動・本棚/リスト切替・表紙調整モード・タップ即リーダー起動）、巻の表紙設定モーダル（見開き半裁クロップ・表紙ページ変更・全巻一括適用・代表表紙選択）、ビューポート優先表紙抽出連携・エラー再試行導線、未存在/0件エンプティ案内、およびTR-01/TR-04/TR-05/TR-07・スクロール復元・優先度1/2/4戻る制御の正本"
 status: "Approved"
-updated: "2026-12-08"
+updated: "2026-12-15"
 tags:
   [
     feature,
@@ -121,7 +121,7 @@ related_tests:
      - 外部ソース識別子表示（`data-testid="series-detail-external-sources"`：`externalIds` に `ndlId` / `anilistId` / `googleBooksId` が 1 件以上ある場合、`NDL` / `AniList` / `Google Books` バッジを表示）
      - **作品別リーダー設定サマリ＆リセット行（`v0.6` `#266` 新設：`data-testid="series-reader-preset-section"`）**：`parseReaderPresetJson(activeSeries.readerPresetJson) !== null`（作品別プリセット保存済み）の時のみ `SeriesSummaryCard` 内に表示し、未設定（`null`）または破損時は一切表示しない。設定要約文字列（`data-testid="series-reader-preset-summary"`、`formatReaderSettingsSummary(preset)` 例: `左開き・単ページ・半裁ON・余白カットON・画質調整あり`）および **「作品設定をリセット」ボタン**（`data-testid="series-reset-reader-preset-button"`, `disabled={isSavingMetadata || isSavingCollections || isSavingReaderPreset}`）を配置する。押下時は `isSavingReaderPreset = true`（優先度 1 ブロック）として `SeriesRepository.setReaderPreset(seriesId, null)`（`updatedAt` 更新）を実行し、成功時に `viewModel.series` をインプレース更新してセクションを非表示化、失敗時は直前の状態へロールバックして `role="alert"` で通知する。
    - **アクション行（プライマリ CTA ＋ 書誌管理・コレクション設定ボタン群）**:
-     - **プライマリ CTA（クイック起動ボタン：`data-testid="series-detail-primary-read-button"`, `TR-04`）**: [bookshelf.md §1](bookshelf.md#1-画面責務とレイアウト構成v01--v04-33) と同一の決定論ルール（`resolveQuickLaunchVolume`）で対象巻を決定し起動する。
+     - **プライマリ CTA（クイック起動ボタン：`data-testid="series-detail-primary-read-button"`, `TR-04`）**: [bookshelf.md §1](bookshelf.md#1-画面責務とレイアウト構成v01--v04-33) と同一の決定論ルール（`resolveQuickLaunchVolume`）で対象巻を決定し起動する（`isBackBlocked` 中は `disabled={isReadDisabled}`［`disabled={isBackBlocked}`］および起動ハンドラ側同期ガードでリーダー起動を抑止）。
      - **「コレクション設定」ボタン**（`data-testid="series-open-collections-button"`, `v0.3 [4/4]` 新設）：`SeriesCollectionsModal` を開く（書誌またはコレクション・プリセット保存中は `disabled`）。
      - **「書誌を再検索」ボタン**（`data-testid="series-open-metadata-search-button"`）：`MetadataSearchModal` を開く（書誌連携 OFF ルート所属シリーズでも利用可）。
      - **「手動で編集」ボタン**（`data-testid="series-open-metadata-edit-button"`）：`SeriesMetadataEditModal` を開く。
@@ -162,10 +162,10 @@ related_tests:
    - **木製本棚モード（`displayMode === "shelf"`：既定）**:
      - `SCR-01` と同系統の木製棚板（`.shelf-tier` / `.shelf-plank`）＋ `aspect-[5/7]` `.book-cover-frame` 表紙タイルで構成し、所属館（代表巻／先頭巻の `rootFolderId` に対応する有効 `driveSyncRoots.themePreset`、未解決時は `"amber"`）の照明トーン（`data-wing-theme` / `--wing-accent` / `--wing-light`）を棚コンテナ（`data-testid="series-volume-shelf"`）へ連動させる。
      - コンテナ実幅（`ResizeObserver`＋初回 `useLayoutEffect` 計測、テスト決定論注入 `shelfWidthPx` 対応）および `isCompactLandscape` に対し、`resolveBookShelfColumns(widthPx, isCompactLandscape)` で **スマホ縦 3 列 / タブレット縦 4 列（横向き狭高時は `>= 400px` で 4 列） / ワイド 5 列（横向き狭高時は `>= 480px` で 5 列）** の棚段（`data-testid="series-shelf-tier"`）へ分割描画し、最下段に `— 棚の最下段 —`（`data-testid="series-shelf-bottom-marker"`）を表示する（ページ通常縦スクロールを維持し、`TR-04`/`TR-07` の `window.scrollY` 復元と `useViewportVolumeObserver` をそのまま機能させる）。
-     - **通常時（`!isCoverEditMode`）**: タイル上へ常設設定アイコン等を重ねず美観最優先とし、タップ（`data-testid="open-volume-reader-button"`）で即座にリーダー（`/read/volume/:volumeId`, `TR-04`）を起動する。`CoverThumbnail`（`variant="shelf-tile"`）・左上 `合本` バッジ（`isOmnibus` 時：`volume-omnibus-badge`）・右上 `済` バッジ（`completed` 時：`volume-completed-badge`）・下端暗グラデ帯上の巻ラベル（`volume-label`）・最下端極細進捗バー（読了 100% 緑 / 読書中 % 琥珀 / 未読非表示：`volume-progress-bar`）を表示する。
+     - **通常時（`!isCoverEditMode`）**: タイル上へ常設設定アイコン等を重ねず美観最優先とし、タップ（`data-testid="open-volume-reader-button"`）で即座にリーダー（`/read/volume/:volumeId`, `TR-04`）を起動する（`isBackBlocked` 中は `disabled={isReadDisabled}`［`disabled={isBackBlocked}`］および起動ハンドラ側同期ガードでリーダー起動を抑止）。`CoverThumbnail`（`variant="shelf-tile"`）・左上 `合本` バッジ（`isOmnibus` 時：`volume-omnibus-badge`）・右上 `済` バッジ（`completed` 時：`volume-completed-badge`）・下端暗グラデ帯上の巻ラベル（`volume-label`）・最下端極細進捗バー（読了 100% 緑 / 読書中 % 琥珀 / 未読非表示：`volume-progress-bar`）を表示する。
      - **表紙調整モード時（`isCoverEditMode`）**: 各巻タイル（`data-testid="edit-volume-cover-button"`）に琥珀ハイライト枠を付与し、タップで `VolumeCoverSettingsModal` を開く。解決済み代表表紙巻（`viewModel.representativeVolume.id`）には `代表` バッジ（`data-testid="volume-representative-badge"`）、カスタム設定（`coverCropMode !== "auto" || coverPageIndex > 0`）を持つ巻には設定要約バッジ（`data-testid="volume-cover-custom-badge"`、例: `2P`・`左半`・`右半`・`全体`）を表示する。
    - **リストモード（`displayMode === "list"`）**:
-     - 従来の横長カード縦リスト（巻ラベル・`合本` バッジ・解決済み代表表紙巻 `viewModel.representativeVolume.id` の `代表` バッジ・読書ステータス・ファイル名・ファイルサイズ・詳細ページ進捗バー、本体タップ `open-volume-reader-button` で `TR-04` 起動）を維持し、各巻行右側に独立した常設 **「表紙設定」ボタン**（`data-testid="open-volume-cover-settings-button"`、`disabled={isSavingCoverSettings}`）を兄弟要素で配置する（`<button>` 入れ子禁止）。
+     - 従来の横長カード縦リスト（巻ラベル・`合本` バッジ・解決済み代表表紙巻 `viewModel.representativeVolume.id` の `代表` バッジ・読書ステータス・ファイル名・ファイルサイズ・詳細ページ進捗バー、本体タップ `open-volume-reader-button` で `TR-04` 起動。`isBackBlocked` 中は `disabled={isReadDisabled}`［`disabled={isBackBlocked}`］および起動ハンドラ側同期ガードでリーダー起動を抑止）を維持し、各巻行右側に独立した常設 **「表紙設定」ボタン**（`data-testid="open-volume-cover-settings-button"`、`disabled={isSavingCoverSettings}`）を兄弟要素で配置する（`<button>` 入れ子禁止）。
 9. **モーダル④：巻の表紙設定モーダル（`VolumeCoverSettingsModal` / `v0.5 [3/4]` `#224` 新設）**:
    - `isOpen === false || volumeItem === null` 時は `null` を返す（閉鎖 Story のみ `tags: ["skip-vrt"]` 許可）。
    - `isOpen === true` 時は背面メインコンテンツを `inert` 化し、`role="dialog"`, `aria-modal="true"`, `aria-label="表紙設定"`, `data-testid="volume-cover-settings-modal"` で表示し、`useModalFocusTrap`（`useLayoutEffect` フォーカス捕捉＋トリガー要素への `fallbackFocusRef` 復帰）を適用する。

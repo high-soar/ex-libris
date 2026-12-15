@@ -4574,4 +4574,67 @@ describe("SeriesDetailPage", () => {
 
     unmount();
   });
+
+  it("保存開始と同一ティック（再レンダー前）にリーダー起動を連続発火してもTR-04が抑止される (R1-05, AC-SD-03)", async () => {
+    const router = createMockRouter();
+    let resolveLock!: (value: SeriesRecord | null) => void;
+    const setLockedSpy = vi.fn(
+      () =>
+        new Promise<SeriesRecord | null>((resolve) => {
+          resolveLock = resolve;
+        }),
+    );
+    const services = createMockServices({
+      seriesRepo: createMockSeriesRepository({
+        setMetadataLocked: setLockedSpy,
+      }),
+    });
+    const metadataPauseSpy = vi.spyOn(
+      services.metadataRequestController,
+      "pause",
+    );
+
+    const { unmount } = render(
+      <ServiceContext.Provider value={services}>
+        <RouterContext.Provider value={router}>
+          <SeriesDetailPage seriesId="series-1" />
+        </RouterContext.Provider>
+      </ServiceContext.Provider>,
+    );
+
+    await waitFor(() => {
+      expect(summarySpy).toHaveBeenCalled();
+      expect(volumeListSpy).toHaveBeenCalled();
+    });
+
+    const latestSummaryProps = summarySpy.mock.calls.at(-1)![0];
+    const latestVolumeListProps = volumeListSpy.mock.calls.at(-1)![0];
+
+    // 再レンダー前（isBackBlockedRef.current === false かつ isTogglingLockRef.current === true の同一ティック）で連続発火
+    act(() => {
+      latestSummaryProps.onToggleMetadataLock();
+      latestVolumeListProps.onSelectVolume("vol-1");
+    });
+
+    expect(setLockedSpy).toHaveBeenCalledTimes(1);
+    expect(router.navigate).not.toHaveBeenCalled();
+    expect(services.coverExtractionScheduler.pause).not.toHaveBeenCalled();
+    expect(metadataPauseSpy).not.toHaveBeenCalled();
+    expect(services.metadataEnrichmentScheduler.pause).not.toHaveBeenCalled();
+
+    await act(async () => {
+      resolveLock(createSeries({ metadataLocked: true }));
+      await Promise.resolve();
+    });
+
+    act(() => {
+      volumeListSpy.mock.calls.at(-1)![0].onSelectVolume("vol-1");
+    });
+    expect(router.navigate).toHaveBeenCalledWith("/read/volume/vol-1", {
+      readerOrigin: "series-detail",
+      seriesId: "series-1",
+    });
+
+    unmount();
+  });
 });

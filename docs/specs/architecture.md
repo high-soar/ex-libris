@@ -622,7 +622,7 @@ export interface ReaderRenderScene {
   - **見開きスキャン単ページ分割（`splitSpreadPages`）**: 実効 `"single"` かつ一時見開き OFF の間のみ有効とし、`width / height >= ENGINE_BUDGETS.SPLIT_SPREAD_ASPECT_RATIO`（`1.2`）の横長画像を `rtl` 時 `"right" (1/2) → "left" (2/2)`、`ltr` 時 `"left" (1/2) → "right" (2/2)` で半裁表示する（物理 `pageIndex`・`totalPages` を維持）。
   - **ワンタップ一時見開き（`isTempSpreadActive`）**: 実効 `"single"` 中の 2D 中央下部タップで ON/OFF トグルし、単ページ画像は表紙 `N = 0` を含め `[N, N + 1]` 強制ペア（`1ページずらし` 操作可能）、半裁対象横長画像は分割一時解除で全体表示とし、ページ移動・シーク時に自動で単ページ表示へ解除する。
   - 通常 2 ページ見開き時は `ReadingDirection` に従い、`rtl` は `[次: left, 現: right]`、`ltr` は `[現: left, 次: right]` に配置する。途中に横長画像（見開き結合済みスキャン等）が存在しても次頁へ `displayedSlots.length` 分だけ進行して後続ページから自動再ペアリングし、セッション内既知寸法＋遷移履歴（`spreadPageOffset` 変更・シークジャンプ・`effectiveSpreadMode === "single"` 遷移時にクリア）により前頁戻りも整合させる。
-  - ユーザーが「1ページずらし」トグル（`spreadPageOffset: 0 | 1`）を切り替えた場合、`pageIndex === 0`（または `totalPages <= 1`）では基準 `0` を維持して `[0] ↔ [0, 1]` を切り替え、`pageIndex >= 1` では `nextOffset === 1` 時に原則 `+1`（最終頁時のみ `-1`）、`nextOffset === 0` 時に原則 `-1`（`pageIndex === 1` 時のみ 3 頁以上なら `2`、2 頁本なら `0`）へ基準ページをシフトして即座に再レイアウト・窓再同期を行う。
+  - ユーザーが「1ページずらし」トグル（`spreadPageOffset: 0 | 1`）を切り替えた場合、`totalPages <= 1` または常時見開きの `pageIndex === 0` では基準 `0` を維持して `[0] ↔ [0, 1]` を切り替え（一時見開き `isTempSpreadActive === true` の `pageIndex === 0` かつ `totalPages >= 3` のみ `nextOffset === 1` で `1`［`[1, 2]`］へシフト）、`pageIndex >= 1` では `nextOffset === 1` 時に原則 `+1`（最終頁時のみ `-1`）、`nextOffset === 0` 時に原則 `-1`（`pageIndex === 1` 時は一時見開き `isTempSpreadActive === true` 中なら `0`［`[0, 1]`］へ戻り、常時見開き時は 3 頁以上なら `2`、2 頁本なら `0`）へ基準ページをシフトして即座に再レイアウト・窓再同期を行う。
 
 ### 3.2 GPU テクスチャ・`MAX_TEXTURE_SIZE` ガード・L1 解放規律
 

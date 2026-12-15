@@ -846,7 +846,16 @@ export function SeriesDetailPage({
 
   const handleSelectVolume = useCallback(
     (volumeId: string) => {
-      if (isBackBlockedRef.current) {
+      const isAnyMutationInFlight = [
+        isBackBlockedRef,
+        isApplyingCandidateRef,
+        isSavingEditRef,
+        isTogglingLockRef,
+        isSavingCollectionsRef,
+        isSavingCoverSettingsRef,
+        isSavingReaderPresetRef,
+      ].some((ref) => ref.current);
+      if (isAnyMutationInFlight) {
         return;
       }
       saveSeriesDetailScroll(seriesId, window.scrollY);
