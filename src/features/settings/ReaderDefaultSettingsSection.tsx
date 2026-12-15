@@ -27,6 +27,7 @@ import type {
 export interface ReaderDefaultSettingsSectionProps {
   readonly settings: ReaderSettings;
   readonly inputSettings: ReaderInputSettings;
+  readonly isLoading?: boolean;
   readonly isSaving: boolean;
   readonly feedbackMessage: string | null;
   readonly errorMessage: string | null;

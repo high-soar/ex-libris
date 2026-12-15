@@ -1,3 +1,4 @@
+import type { DiagnosticLogger } from "../../diagnostics/types";
 import {
   normalizeDefaultReaderSettingsBundle,
   normalizeReaderSettings,
@@ -14,6 +15,10 @@ import type { ReaderSettings, ShaderCorrectionParams } from "../../webgl/types";
 import { ExLibrisDatabase, db } from "../db";
 
 export const DEFAULT_READER_SETTINGS_META_KEY = "defaultReaderSettingsJson";
+
+export interface DexieReaderSettingsRepositoryOptions {
+  readonly logger?: DiagnosticLogger;
+}
 
 export interface ReaderSettingsRepository {
   getDefaultSettingsBundle(): Promise<ReaderDefaultSettingsBundle>;
@@ -34,7 +39,10 @@ export class DexieReaderSettingsRepository implements ReaderSettingsRepository {
   private readonly database: ExLibrisDatabase;
   private queue: Promise<void> = Promise.resolve();
 
-  constructor(database: ExLibrisDatabase = db) {
+  constructor(
+    database: ExLibrisDatabase = db,
+    _options: DexieReaderSettingsRepositoryOptions = {},
+  ) {
     this.database = database;
   }
 
