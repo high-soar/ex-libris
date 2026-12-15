@@ -79,7 +79,12 @@ test.describe("SCN-01: 初期シェル起動・WebGL2環境・診断ログ・ロ
     await expect(
       page.getByTestId("app-info-section").getByTestId("settings-app-version"),
     ).toHaveText(`v${APP_VERSION}`);
-    await page.getByTestId("settings-copy-diagnostics-button").click();
+    await expect
+      .poll(async () => {
+        await page.getByTestId("settings-copy-diagnostics-button").click();
+        return page.evaluate(() => navigator.clipboard.readText());
+      })
+      .toContain("[INFO] [storage] Storage initialized (db=v5, persisted=");
     await expect
       .poll(async () => page.evaluate(() => navigator.clipboard.readText()))
       .toContain("[WARN] [bookshelf] Unsupported archive extension");
@@ -89,6 +94,9 @@ test.describe("SCN-01: 初期シェル起動・WebGL2環境・診断ログ・ロ
     expect(updatedClipboardText).toContain("# ExLibris Diagnostic Report");
     expect(updatedClipboardText).toContain(
       "[INFO] [app] ExLibris shell initialized",
+    );
+    expect(updatedClipboardText).toContain(
+      "[INFO] [storage] Storage initialized (db=v5, persisted=",
     );
     expect(updatedClipboardText).toContain(
       "[WARN] [bookshelf] Unsupported archive extension",
