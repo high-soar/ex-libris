@@ -767,8 +767,8 @@ describe("Android build, Capacitor & Remote Agent governance invariants", () => 
 
     const qualityGateSection = ci.slice(qualityGateIdx);
     expect(qualityGateSection).toContain("name: Lint, Test & Quality Gates");
-    expect(qualityGateSection).toContain(
-      "needs: [detect-changes, lint-and-unit, storybook-vrt, playwright-it, android-compile]",
+    expect(qualityGateSection).toMatch(
+      /needs:\s*\[\s*detect-changes,\s*lint-and-unit,\s*storybook-vrt,\s*playwright-it,\s*android-compile,?\s*\]/,
     );
     expect(qualityGateSection).toContain("if: always()");
     expect(qualityGateSection).toContain(

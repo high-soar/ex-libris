@@ -100,13 +100,17 @@ jobs:
         if: needs.detect-changes.outputs.has_code != 'false'
         run: npm run test:coverage
 
-  vrt-and-e2e:
-    name: VRT, WebGL2 E2E & Build (Debian 12 Parity)
+  storybook-vrt:
+    name: Storybook VRT (Shard ${{ matrix.shard }}/2)
     needs: [detect-changes]
     if: needs.detect-changes.outputs.has_code != 'false'
     runs-on: ubuntu-latest
     container:
       image: node:24-bookworm
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
 
     steps:
       - name: Checkout code
@@ -145,20 +149,87 @@ jobs:
       - name: Install Playwright Chromium with system dependencies
         run: npx playwright install --with-deps chromium
 
+      - name: Build Storybook
+        run: npm run build-storybook
+
       - name: Storybook VRT (768px/1280px & 375px)
-        run: npm run test:vrt
+        env:
+          VRT_SHARD_INDEX: ${{ matrix.shard }}
+          VRT_SHARD_TOTAL: "2"
+        run: npx playwright test -c playwright.vrt.config.ts --shard="${VRT_SHARD_INDEX}/${VRT_SHARD_TOTAL}"
+
+      - name: Upload VRT test results on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: vrt-test-results-shard-${{ matrix.shard }}
+          path: |
+            test-results/
+            playwright-report/
+
+  playwright-it:
+    name: Playwright IT (Shard ${{ matrix.shard }}/4)
+    needs: [detect-changes]
+    if: needs.detect-changes.outputs.has_code != 'false'
+    runs-on: ubuntu-latest
+    container:
+      image: node:24-bookworm
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Cache npm
+        uses: actions/cache@v4
+        with:
+          path: /root/.npm
+          key: npm-bookworm-${{ hashFiles('package-lock.json') }}
+
+      - name: Configure APT retries and install Japanese fonts
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          echo 'Acquire::Retries "5";' > /etc/apt/apt.conf.d/99-retries
+          echo 'Acquire::http::Timeout "60";' >> /etc/apt/apt.conf.d/99-retries
+          echo 'Acquire::https::Timeout "60";' >> /etc/apt/apt.conf.d/99-retries
+          apt-get update --fix-missing || apt-get update
+          apt-get install -y --no-install-recommends \
+            fonts-dejavu-core \
+            fonts-noto-cjk \
+            fontconfig
+          fc-cache -fv
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Cache Playwright Chromium
+        uses: actions/cache@v4
+        id: playwright-cache
+        with:
+          path: /root/.cache/ms-playwright
+          key: playwright-chromium-bookworm-${{ hashFiles('package-lock.json') }}
+
+      - name: Install Playwright Chromium with system dependencies
+        run: npx playwright install --with-deps chromium
 
       - name: Production build
         run: npm run build
 
       - name: Playwright integration tests (IT)
-        run: npx playwright test -c playwright.it.config.ts
+        env:
+          IT_SHARD_INDEX: ${{ matrix.shard }}
+          IT_SHARD_TOTAL: "4"
+        run: npx playwright test -c playwright.it.config.ts --shard="${IT_SHARD_INDEX}/${IT_SHARD_TOTAL}"
 
       - name: Upload Playwright test results on failure
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: playwright-test-results
+          name: playwright-test-results-shard-${{ matrix.shard }}
           path: |
             test-results/
             playwright-report/
@@ -289,7 +360,14 @@ jobs:
 
   quality-gate:
     name: Lint, Test & Quality Gates
-    needs: [detect-changes, lint-and-unit, vrt-and-e2e, android-compile]
+    needs:
+      [
+        detect-changes,
+        lint-and-unit,
+        storybook-vrt,
+        playwright-it,
+        android-compile,
+      ]
     runs-on: ubuntu-latest
     if: always()
 
@@ -299,7 +377,8 @@ jobs:
           DETECT_RESULT: ${{ needs.detect-changes.result }}
           HAS_CODE: ${{ needs.detect-changes.outputs.has_code }}
           LINT_UNIT_RESULT: ${{ needs.lint-and-unit.result }}
-          VRT_E2E_RESULT: ${{ needs.vrt-and-e2e.result }}
+          STORYBOOK_VRT_RESULT: ${{ needs.storybook-vrt.result }}
+          PLAYWRIGHT_IT_RESULT: ${{ needs.playwright-it.result }}
           ANDROID_COMPILE_RESULT: ${{ needs.android-compile.result }}
         run: |
           if [ "${DETECT_RESULT}" != "success" ] || [ "${LINT_UNIT_RESULT}" != "success" ]; then
@@ -307,8 +386,12 @@ jobs:
             exit 1
           fi
           if [ "${HAS_CODE}" = "false" ]; then
-            if [ "${VRT_E2E_RESULT}" != "skipped" ] && [ "${VRT_E2E_RESULT}" != "success" ]; then
-              echo "Quality Gate Failed (docs-only): vrt-and-e2e=${VRT_E2E_RESULT}"
+            if [ "${STORYBOOK_VRT_RESULT}" != "skipped" ] && [ "${STORYBOOK_VRT_RESULT}" != "success" ]; then
+              echo "Quality Gate Failed (docs-only): storybook-vrt=${STORYBOOK_VRT_RESULT}"
+              exit 1
+            fi
+            if [ "${PLAYWRIGHT_IT_RESULT}" != "skipped" ] && [ "${PLAYWRIGHT_IT_RESULT}" != "success" ]; then
+              echo "Quality Gate Failed (docs-only): playwright-it=${PLAYWRIGHT_IT_RESULT}"
               exit 1
             fi
             if [ "${ANDROID_COMPILE_RESULT}" != "skipped" ] && [ "${ANDROID_COMPILE_RESULT}" != "success" ]; then
@@ -318,8 +401,8 @@ jobs:
             echo "All docs-only quality gate checks passed successfully."
             exit 0
           fi
-          if [ "${VRT_E2E_RESULT}" != "success" ] || [ "${ANDROID_COMPILE_RESULT}" != "success" ]; then
-            echo "Quality Gate Failed: vrt-and-e2e=${VRT_E2E_RESULT}, android-compile=${ANDROID_COMPILE_RESULT}"
+          if [ "${STORYBOOK_VRT_RESULT}" != "success" ] || [ "${PLAYWRIGHT_IT_RESULT}" != "success" ] || [ "${ANDROID_COMPILE_RESULT}" != "success" ]; then
+            echo "Quality Gate Failed: storybook-vrt=${STORYBOOK_VRT_RESULT}, playwright-it=${PLAYWRIGHT_IT_RESULT}, android-compile=${ANDROID_COMPILE_RESULT}"
             exit 1
           fi
           echo "All quality gate checks passed successfully."
