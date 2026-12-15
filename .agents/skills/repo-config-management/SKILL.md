@@ -64,7 +64,7 @@ To prevent configuration drift and duplication between human documentation and A
 1. **Target Files**: `.agents/environment.json`, `.github/workflows/ci.yml`.
 2. **Requirements**:
    - Never use `sudo` or `apt-get` in `.agents/environment.json` (`/` is read-only in the Remote Agent sandbox; use `npx playwright install chromium` without `--with-deps`).
-   - Keep the `vrt-and-e2e` job in `.github/workflows/ci.yml` on `container: node:24-bookworm` with `fonts-dejavu-core` and `fonts-noto-cjk` so OS/FreeType font rendering stays 100% identical to the Debian 12 Remote Agent VM.
+   - Keep the parallel `storybook-vrt` and `playwright-it` jobs in `.github/workflows/ci.yml` on `container: node:24-bookworm` with `fonts-dejavu-core` and `fonts-noto-cjk` so OS/FreeType font rendering stays 100% identical to the Debian 12 Remote Agent VM.
    - Update `AGENTS.md` §1 if runtime versions or VM boundaries change.
 
 ### D. Adding or Modifying Git Hooks
