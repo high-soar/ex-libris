@@ -614,6 +614,50 @@ describe("Android build, Capacitor & Remote Agent governance invariants", () => 
     expect(pluginSource).toContain("notifyListeners(");
   });
 
+  it("VolumeKeyPlugin.javaがWebView再読み込み時・リスナー不在時に音量キー捕捉を自動解除しスレッドセーフ保護を行うこと (AC-RD-31, R1-03)", () => {
+    const pluginPath = path.resolve(
+      repoRoot,
+      "android/app/src/main/java/com/highsoar/exlibris/VolumeKeyPlugin.java",
+    );
+    const pluginSource = fs.readFileSync(pluginPath, "utf8");
+
+    expect(pluginSource).toContain("import android.webkit.WebView;");
+    expect(pluginSource).toContain("import com.getcapacitor.Bridge;");
+    expect(pluginSource).toContain("import com.getcapacitor.WebViewListener;");
+    expect(pluginSource).toContain("WebViewListener");
+    expect(pluginSource).toMatch(
+      /public\s+void\s+onPageStarted\s*\(\s*WebView\s+webView\s*\)[\s\S]*?captureEnabled\s*=\s*false\s*;/,
+    );
+    expect(pluginSource).toMatch(
+      /public\s+void\s+load\s*\(\s*\)[\s\S]*?getBridge\(\)[\s\S]*?if\s*\([^)]*bridge\s*!=\s*null[^)]*\)[\s\S]*?bridge\.addWebViewListener\(/,
+    );
+    expect(pluginSource).toMatch(
+      /protected\s+void\s+handleOnDestroy\s*\(\s*\)[\s\S]*?getBridge\(\)[\s\S]*?if\s*\([^)]*bridge\s*!=\s*null[^)]*webViewListener\s*!=\s*null[^)]*\)[\s\S]*?bridge\.removeWebViewListener\(/,
+    );
+
+    expect(pluginSource).toContain("synchronized (");
+    expect(pluginSource).toMatch(
+      /@Override[\s\S]*?@PluginMethod\s*\(\s*returnType\s*=\s*PluginMethod\.RETURN_NONE\s*\)[\s\S]*?public\s+void\s+addListener\s*\(\s*PluginCall\s+call\s*\)/,
+    );
+    expect(pluginSource).toMatch(
+      /@Override[\s\S]*?@PluginMethod\s*\(\s*returnType\s*=\s*PluginMethod\.RETURN_NONE\s*\)[\s\S]*?public\s+void\s+removeListener\s*\(\s*PluginCall\s+call\s*\)[\s\S]*?hasListeners\([\s\S]*?captureEnabled\s*=\s*false\s*;/,
+    );
+    expect(pluginSource).toMatch(
+      /@Override[\s\S]*?@PluginMethod\s*\(\s*returnType\s*=\s*PluginMethod\.RETURN_PROMISE\s*\)[\s\S]*?public\s+void\s+removeAllListeners\s*\(\s*PluginCall\s+call\s*\)[\s\S]*?captureEnabled\s*=\s*false\s*;[\s\S]*?super\.removeAllListeners\s*\(\s*call\s*\)\s*;/,
+    );
+    expect(pluginSource).toMatch(
+      /@Override[\s\S]*?public\s+void\s+removeAllListeners\s*\(\s*\)[\s\S]*?captureEnabled\s*=\s*false\s*;[\s\S]*?super\.removeAllListeners\s*\(\s*\)\s*;/,
+    );
+
+    expect(pluginSource).toContain("hasListeners(");
+    expect(pluginSource).toMatch(
+      /public\s+static\s+boolean\s+isCaptureEnabled\s*\(\s*\)[\s\S]*?(?:hasListeners\(|isCaptureActiveLocked\()/,
+    );
+    expect(pluginSource).toMatch(
+      /public\s+static\s+void\s+emitVolumeKey\s*\(\s*String\s+direction\s*\)[\s\S]*?(?:hasListeners\(|isCaptureActiveLocked\()/,
+    );
+  });
+
   it("MainActivity.javaがVolumeKeyPluginを登録しdispatchKeyEventでcaptureEnabled時のみ音量キー(repeatCount==0/ACTION_UP)を捕捉消費すること (AC-RD-31)", () => {
     const mainActivityPath = path.resolve(
       repoRoot,
