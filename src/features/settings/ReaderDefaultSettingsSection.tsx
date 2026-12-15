@@ -27,6 +27,7 @@ import type {
 export interface ReaderDefaultSettingsSectionProps {
   readonly settings: ReaderSettings;
   readonly inputSettings: ReaderInputSettings;
+  readonly isLoading?: boolean;
   readonly isSaving: boolean;
   readonly feedbackMessage: string | null;
   readonly errorMessage: string | null;
@@ -140,6 +141,16 @@ const VOLUME_KEY_NOTICE_TEXT =
 
 function resolveChoiceButtonClass(isActive: boolean): string {
   return isActive ? CHOICE_ACTIVE_CLASS : CHOICE_IDLE_CLASS;
+}
+
+function resolveSaveButtonLabel(isLoading: boolean, isSaving: boolean): string {
+  if (isSaving) {
+    return "保存中...";
+  }
+  if (isLoading) {
+    return "読み込み中...";
+  }
+  return "既定設定を保存";
 }
 
 function ChoiceSettingGroup<T extends string>({
@@ -284,6 +295,7 @@ function SettingsNotice({
 export function ReaderDefaultSettingsSection({
   settings,
   inputSettings,
+  isLoading = false,
   isSaving,
   feedbackMessage,
   errorMessage,
@@ -295,6 +307,7 @@ export function ReaderDefaultSettingsSection({
   const [hudGuardMessage, setHudGuardMessage] = useState<string | null>(null);
   const normalizedSettings = normalizeReaderSettings(settings);
   const normalizedInput = normalizeReaderInputSettings(inputSettings);
+  const isInteractionDisabled = isLoading || isSaving;
 
   const handleSelectTapPreset = (tapPreset: TapZonePreset) => {
     setHudGuardMessage(null);
@@ -305,7 +318,7 @@ export function ReaderDefaultSettingsSection({
   };
 
   const handleTapZoneCell = (cellIndex: number) => {
-    if (isSaving) {
+    if (isInteractionDisabled) {
       return;
     }
     const currentGrid = resolvePresetTapGrid(
@@ -360,7 +373,7 @@ export function ReaderDefaultSettingsSection({
             buttonPaddingClass="px-3 py-2"
             options={DIRECTION_OPTIONS}
             selectedValue={normalizedSettings.readingDirection}
-            disabled={isSaving}
+            disabled={isInteractionDisabled}
             onSelect={(readingDirection) =>
               onChangeSettings({
                 ...normalizedSettings,
@@ -374,7 +387,7 @@ export function ReaderDefaultSettingsSection({
             buttonPaddingClass="px-2.5 py-2"
             options={SPREAD_MODE_OPTIONS}
             selectedValue={normalizedSettings.spreadMode}
-            disabled={isSaving}
+            disabled={isInteractionDisabled}
             onSelect={(spreadMode) =>
               onChangeSettings({
                 ...normalizedSettings,
@@ -389,7 +402,7 @@ export function ReaderDefaultSettingsSection({
             testId="settings-reader-split-spread-toggle"
             label="見開きスキャン単ページ分割（半裁）"
             isEnabled={normalizedSettings.splitSpreadPages}
-            disabled={isSaving}
+            disabled={isInteractionDisabled}
             onToggle={() =>
               onChangeSettings({
                 ...normalizedSettings,
@@ -401,7 +414,7 @@ export function ReaderDefaultSettingsSection({
             testId="settings-reader-auto-crop-toggle"
             label="オートクロップ（余白カット）"
             isEnabled={normalizedSettings.autoCrop}
-            disabled={isSaving}
+            disabled={isInteractionDisabled}
             onToggle={() =>
               onChangeSettings({
                 ...normalizedSettings,
@@ -417,7 +430,7 @@ export function ReaderDefaultSettingsSection({
             <button
               type="button"
               data-testid="settings-reader-reset-button"
-              disabled={isSaving}
+              disabled={isInteractionDisabled}
               onClick={handleResetShader}
               className="touch-manipulation rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs font-medium text-slate-200 transition-colors hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-40"
             >
@@ -430,7 +443,7 @@ export function ReaderDefaultSettingsSection({
                 key={config.key}
                 config={config}
                 value={normalizedSettings.shader[config.key]}
-                disabled={isSaving}
+                disabled={isInteractionDisabled}
                 onChange={(nextValue) =>
                   onChangeSettings({
                     ...normalizedSettings,
@@ -452,7 +465,7 @@ export function ReaderDefaultSettingsSection({
             buttonPaddingClass="px-2.5 py-2"
             options={TAP_PRESET_OPTIONS}
             selectedValue={normalizedInput.tapPreset}
-            disabled={isSaving}
+            disabled={isInteractionDisabled}
             onSelect={handleSelectTapPreset}
           />
           <ReaderTapZoneDiagram
@@ -460,7 +473,7 @@ export function ReaderDefaultSettingsSection({
             tapPreset={normalizedInput.tapPreset}
             customTapGrid={normalizedInput.customTapGrid}
             interactive={true}
-            disabled={isSaving}
+            disabled={isInteractionDisabled}
             hudGuardMessage={hudGuardMessage}
             onTapCell={handleTapZoneCell}
           />
@@ -473,7 +486,7 @@ export function ReaderDefaultSettingsSection({
             buttonPaddingClass="px-3 py-2"
             options={VOLUME_KEY_OPTIONS}
             selectedValue={normalizedInput.volumeKeyPagingMode}
-            disabled={isSaving}
+            disabled={isInteractionDisabled}
             onSelect={(volumeKeyPagingMode) =>
               onChangeInputSettings({
                 ...normalizedInput,
@@ -493,11 +506,11 @@ export function ReaderDefaultSettingsSection({
           <button
             type="button"
             data-testid="settings-reader-save-button"
-            disabled={isSaving}
+            disabled={isInteractionDisabled}
             onClick={handleSave}
             className="touch-manipulation rounded-lg bg-indigo-500 px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-indigo-400 disabled:cursor-not-allowed disabled:opacity-40 sm:text-sm"
           >
-            {isSaving ? "保存中..." : "既定設定を保存"}
+            {resolveSaveButtonLabel(isLoading, isSaving)}
           </button>
         </div>
 

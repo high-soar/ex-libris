@@ -623,6 +623,70 @@ describe("ReaderDefaultSettingsSection", () => {
     expect(onSave).not.toHaveBeenCalled();
   });
 
+  it("isLoading=true時に全コントロール・タップ図解・保存ボタンが非活性で「読み込み中...」表示になり、クリック・セルタップを抑止すること (AC-ST-15, AC-ST-16)", async () => {
+    const user = userEvent.setup();
+    const onChangeSettings = vi.fn();
+    const onChangeInputSettings = vi.fn();
+    const onResetShader = vi.fn();
+    const onSave = vi.fn();
+
+    render(
+      <DefaultSettings
+        isLoading={true}
+        onChangeSettings={onChangeSettings}
+        onChangeInputSettings={onChangeInputSettings}
+        onResetShader={onResetShader}
+        onSave={onSave}
+      />,
+    );
+
+    const disabledTestIds = [
+      "settings-reader-direction-rtl",
+      "settings-reader-direction-ltr",
+      "settings-reader-spread-auto",
+      "settings-reader-spread-spread",
+      "settings-reader-spread-single",
+      "settings-reader-split-spread-toggle",
+      "settings-reader-auto-crop-toggle",
+      "settings-reader-sharpness-slider",
+      "settings-reader-white-point-slider",
+      "settings-reader-black-point-slider",
+      "settings-reader-gamma-slider",
+      "settings-reader-tap-preset-standard",
+      "settings-reader-tap-preset-right-handed",
+      "settings-reader-tap-preset-left-handed",
+      "settings-reader-tap-preset-custom",
+      "settings-reader-volume-key-off",
+      "settings-reader-volume-key-standard",
+      "settings-reader-volume-key-inverted",
+      "settings-reader-reset-button",
+      "settings-reader-save-button",
+    ] as const;
+
+    for (const testId of disabledTestIds) {
+      expect(screen.getByTestId(testId)).toBeDisabled();
+    }
+    expect(getLatestTapZoneProps().disabled).toBe(true);
+    expect(screen.getByTestId("settings-reader-save-button")).toHaveTextContent(
+      "読み込み中...",
+    );
+
+    await user.click(screen.getByTestId("settings-reader-direction-ltr"));
+    await user.click(screen.getByTestId("settings-reader-spread-single"));
+    await user.click(screen.getByTestId("settings-reader-split-spread-toggle"));
+    await user.click(screen.getByTestId("settings-reader-tap-preset-standard"));
+    await user.click(screen.getByTestId("settings-reader-volume-key-off"));
+    await user.click(screen.getByTestId("settings-reader-reset-button"));
+    await user.click(screen.getByTestId("settings-reader-save-button"));
+    act(() => {
+      getLatestTapZoneProps().onTapCell?.(0);
+    });
+    expect(onChangeSettings).not.toHaveBeenCalled();
+    expect(onChangeInputSettings).not.toHaveBeenCalled();
+    expect(onResetShader).not.toHaveBeenCalled();
+    expect(onSave).not.toHaveBeenCalled();
+  });
+
   it("FeedbackSavedとErrorStateおよび空文字列時の表示・非表示とroleを検証すること (AC-ST-15)", () => {
     const { unmount: unmountFeedback } = render(<FeedbackSaved />);
     const feedback = screen.getByTestId("reader-settings-feedback");

@@ -506,6 +506,7 @@ describe("SeriesDetailPage", () => {
         series: expect.objectContaining({ title: "ダンジョン飯" }),
         volumeCount: 3,
         completedCount: 1,
+        isReadDisabled: false,
         onQuickRead: expect.any(Function),
         onOpenMetadataSearch: expect.any(Function),
         onOpenMetadataEdit: expect.any(Function),
@@ -518,6 +519,7 @@ describe("SeriesDetailPage", () => {
         volumes: expect.arrayContaining([
           expect.objectContaining({ isOmnibus: true }),
         ]),
+        isReadDisabled: false,
         onSelectVolume: expect.any(Function),
       }),
       undefined,
@@ -4394,5 +4396,245 @@ describe("SeriesDetailPage", () => {
       await Promise.resolve();
     });
     expect(diagnosticLogger.getEntries()).toEqual([]);
+  });
+
+  it("DB保存中（isBackBlocked=true）にリーダー起動（TR-04）が抑止され、SeriesSummaryCardとSeriesVolumeListSectionへisReadDisabled=trueが渡される (R1-05, AC-SD-03, AC-SD-21)", async () => {
+    const presetJson = serializeReaderSettingsV2({
+      readingDirection: "rtl",
+      spreadMode: "auto",
+      splitSpreadPages: false,
+      autoCrop: false,
+      shader: {
+        sharpness: 0.2,
+        whitePoint: 0.96,
+        blackPoint: 0.04,
+        gamma: 1,
+      },
+    });
+    const seriesWithPreset = createSeries({
+      id: "series-1",
+      readerPresetJson: presetJson,
+    });
+    const vol1 = createVolume({
+      id: "vol-1",
+      seriesId: "series-1",
+      coverStatus: "ready",
+    });
+
+    let resolveReset!: (value: SeriesRecord | null) => void;
+    let resolveLock!: (value: SeriesRecord | null) => void;
+    let resolveCollections!: (value: string[]) => void;
+    let resolveCoverSettings!: (value: VolumeRecord[]) => void;
+
+    const services = createMockServices({
+      seriesRepo: createMockSeriesRepository({
+        getById: vi.fn().mockResolvedValue(seriesWithPreset),
+        setReaderPreset: vi.fn(
+          () =>
+            new Promise<SeriesRecord | null>((resolve) => {
+              resolveReset = resolve;
+            }),
+        ),
+        setMetadataLocked: vi.fn(
+          () =>
+            new Promise<SeriesRecord | null>((resolve) => {
+              resolveLock = resolve;
+            }),
+        ),
+      }),
+      volumesRepo: createMockVolumesRepository({
+        listBySeriesId: vi.fn().mockResolvedValue([vol1]),
+        updateCoverSettings: vi.fn(
+          () =>
+            new Promise<VolumeRecord[]>((resolve) => {
+              resolveCoverSettings = resolve;
+            }),
+        ),
+      }),
+      collectionsRepo: createMockCollectionsRepository({
+        setSeriesCollections: vi.fn(
+          () =>
+            new Promise<string[]>((resolve) => {
+              resolveCollections = resolve;
+            }),
+        ),
+      }),
+    });
+    const router = createMockRouter();
+
+    const assertBlockedAndNoNavigation = () => {
+      expect(summarySpy).toHaveBeenLastCalledWith(
+        expect.objectContaining({ isReadDisabled: true }),
+        undefined,
+      );
+      expect(volumeListSpy).toHaveBeenLastCalledWith(
+        expect.objectContaining({ isReadDisabled: true }),
+        undefined,
+      );
+
+      act(() => {
+        summarySpy.mock.calls.at(-1)![0].onQuickRead("vol-1");
+        volumeListSpy.mock.calls.at(-1)![0].onSelectVolume("vol-1");
+      });
+
+      expect(router.navigate).not.toHaveBeenCalled();
+      expect(services.coverExtractionScheduler.pause).not.toHaveBeenCalled();
+      expect(services.metadataEnrichmentScheduler.pause).not.toHaveBeenCalled();
+      expect(useBookshelfUiStateStore.getState().seriesDetailScroll).toBeNull();
+    };
+
+    const { unmount } = render(
+      <ServiceContext.Provider value={services}>
+        <RouterContext.Provider value={router}>
+          <SeriesDetailPage seriesId="series-1" />
+        </RouterContext.Provider>
+      </ServiceContext.Provider>,
+    );
+    await waitFor(() => expect(summarySpy).toHaveBeenCalled());
+
+    expect(summarySpy).toHaveBeenLastCalledWith(
+      expect.objectContaining({ isReadDisabled: false }),
+      undefined,
+    );
+    expect(volumeListSpy).toHaveBeenLastCalledWith(
+      expect.objectContaining({ isReadDisabled: false }),
+      undefined,
+    );
+
+    // 1. isSavingReaderPreset 中
+    act(() => {
+      summarySpy.mock.calls.at(-1)![0].onResetReaderPreset?.();
+    });
+    assertBlockedAndNoNavigation();
+    await act(async () => {
+      resolveReset({ ...seriesWithPreset, readerPresetJson: null });
+      await Promise.resolve();
+    });
+
+    // 2. isSavingMetadata (setMetadataLocked) 中
+    act(() => {
+      summarySpy.mock.calls.at(-1)![0].onToggleMetadataLock();
+    });
+    assertBlockedAndNoNavigation();
+    await act(async () => {
+      resolveLock({ ...seriesWithPreset, metadataLocked: true });
+      await Promise.resolve();
+    });
+
+    // 3. isSavingCollections 中
+    act(() => {
+      summarySpy.mock.calls.at(-1)![0].onOpenCollections?.();
+    });
+    act(() => {
+      void collectionsModalSpy.mock.calls.at(-1)![0].onSave([]);
+    });
+    assertBlockedAndNoNavigation();
+    await act(async () => {
+      resolveCollections([]);
+      await Promise.resolve();
+    });
+
+    // 4. isSavingCoverSettings 中
+    act(() => {
+      volumeListSpy.mock.calls.at(-1)![0].onOpenVolumeCoverSettings?.("vol-1");
+    });
+    act(() => {
+      void coverSettingsModalSpy.mock.calls.at(-1)![0].onSubmit({
+        coverCropMode: "left-half",
+        coverPageIndex: 1,
+        applyToSeries: false,
+        setAsRepresentative: false,
+      });
+    });
+    assertBlockedAndNoNavigation();
+    await act(async () => {
+      resolveCoverSettings([vol1]);
+      await Promise.resolve();
+    });
+
+    // 保存完了後は isReadDisabled=false に戻り、TR-04 起動できること
+    expect(summarySpy).toHaveBeenLastCalledWith(
+      expect.objectContaining({ isReadDisabled: false }),
+      undefined,
+    );
+    expect(volumeListSpy).toHaveBeenLastCalledWith(
+      expect.objectContaining({ isReadDisabled: false }),
+      undefined,
+    );
+    act(() => {
+      volumeListSpy.mock.calls.at(-1)![0].onSelectVolume("vol-1");
+    });
+    expect(router.navigate).toHaveBeenCalledWith("/read/volume/vol-1", {
+      readerOrigin: "series-detail",
+      seriesId: "series-1",
+    });
+    expect(services.coverExtractionScheduler.pause).toHaveBeenCalledWith(
+      "reader",
+    );
+
+    unmount();
+  });
+
+  it("保存開始と同一ティック（再レンダー前）にリーダー起動を連続発火してもTR-04が抑止される (R1-05, AC-SD-03)", async () => {
+    const router = createMockRouter();
+    let resolveLock!: (value: SeriesRecord | null) => void;
+    const setLockedSpy = vi.fn(
+      () =>
+        new Promise<SeriesRecord | null>((resolve) => {
+          resolveLock = resolve;
+        }),
+    );
+    const services = createMockServices({
+      seriesRepo: createMockSeriesRepository({
+        setMetadataLocked: setLockedSpy,
+      }),
+    });
+    const metadataPauseSpy = vi.spyOn(
+      services.metadataRequestController,
+      "pause",
+    );
+
+    const { unmount } = render(
+      <ServiceContext.Provider value={services}>
+        <RouterContext.Provider value={router}>
+          <SeriesDetailPage seriesId="series-1" />
+        </RouterContext.Provider>
+      </ServiceContext.Provider>,
+    );
+
+    await waitFor(() => {
+      expect(summarySpy).toHaveBeenCalled();
+      expect(volumeListSpy).toHaveBeenCalled();
+    });
+
+    const latestSummaryProps = summarySpy.mock.calls.at(-1)![0];
+    const latestVolumeListProps = volumeListSpy.mock.calls.at(-1)![0];
+
+    // 再レンダー前（isBackBlockedRef.current === false かつ isTogglingLockRef.current === true の同一ティック）で連続発火
+    act(() => {
+      latestSummaryProps.onToggleMetadataLock();
+      latestVolumeListProps.onSelectVolume("vol-1");
+    });
+
+    expect(setLockedSpy).toHaveBeenCalledTimes(1);
+    expect(router.navigate).not.toHaveBeenCalled();
+    expect(services.coverExtractionScheduler.pause).not.toHaveBeenCalled();
+    expect(metadataPauseSpy).not.toHaveBeenCalled();
+    expect(services.metadataEnrichmentScheduler.pause).not.toHaveBeenCalled();
+
+    await act(async () => {
+      resolveLock(createSeries({ metadataLocked: true }));
+      await Promise.resolve();
+    });
+
+    act(() => {
+      volumeListSpy.mock.calls.at(-1)![0].onSelectVolume("vol-1");
+    });
+    expect(router.navigate).toHaveBeenCalledWith("/read/volume/vol-1", {
+      readerOrigin: "series-detail",
+      seriesId: "series-1",
+    });
+
+    unmount();
   });
 });

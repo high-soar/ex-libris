@@ -2448,4 +2448,277 @@ test.describe("SCN-17: 次巻・前巻遷移(TR-06)・一言メモ付きしお�
     expect(pageErrors).toEqual([]);
     expect(consoleErrors).toEqual([]);
   });
+
+  test("SCN-17 ⑤: L0折りたたみ状態で先頭しおりを削除した際、6件目（館ゲート・QuickResume外の別シリーズpending巻）が5枠目へ繰り上がりIntersectionObserver再走査で背景キューより先にviewport-high最優先抽出されること (R1-04, AC-BS-41)", async ({
+    context,
+    page,
+  }) => {
+    test.setTimeout(60_000);
+    const pageErrors = trackPageErrors(page);
+    const consoleErrors = trackConsoleErrors(page);
+    const externalTracker = trackUnexpectedExternalRequests(page);
+
+    const fivePageZip = buildSolidColorArchive([
+      [220, 40, 40, 255],
+      [40, 180, 60, 255],
+      [40, 90, 220, 255],
+      [220, 180, 40, 255],
+      [180, 40, 200, 255],
+    ]);
+
+    const routeController = await installDriveMediaRangeRoute(
+      context,
+      new Map([
+        ["drive-v-r104-bg1", fivePageZip],
+        ["drive-v-r104-bg2", fivePageZip],
+        ["drive-v-r104-bg3", fivePageZip],
+        ["drive-v-r104-6th", fivePageZip],
+      ]),
+    );
+
+    try {
+      await page.setViewportSize({ width: 768, height: 1024 });
+      await page.goto("/");
+      await waitForServicesReady(page);
+      await resetTestDatabase(page);
+      await signInMockGoogle(page);
+
+      const base = 1_760_000_000_000;
+      await seedIndexedDbCatalog(page, {
+        roots: [
+          makeRoot("root-r104", "R104Wing", {
+            displayName: "繰り上がり検証館",
+            isSecret: 0,
+            addedAt: base + 1_000,
+          }),
+        ],
+        series: [
+          makeSeries("s-r104-1", "一位作品", { lastReadAt: base + 90_000 }),
+          makeSeries("s-r104-2", "二位作品", { lastReadAt: base + 80_000 }),
+          makeSeries("s-r104-3", "三位作品", { lastReadAt: base + 70_000 }),
+          makeSeries("s-r104-bg1", "背景候補一", {
+            lastReadAt: base + 60_000,
+          }),
+          makeSeries("s-r104-bg2", "背景候補二", {
+            lastReadAt: base + 50_000,
+          }),
+          makeSeries("s-r104-bg3", "背景候補三", {
+            lastReadAt: base + 40_000,
+          }),
+          makeSeries("s-r104-6th", "六番目しおり作品", {
+            lastReadAt: base + 10_000,
+          }),
+          makeSeries("s-r104-7th", "七番目しおり作品", {
+            lastReadAt: base + 5_000,
+          }),
+        ],
+        volumes: [
+          makeVolume("v-r104-1", "s-r104-1", "root-r104", 1, {
+            coverStatus: "ready",
+          }),
+          makeVolume("v-r104-2", "s-r104-2", "root-r104", 1, {
+            coverStatus: "ready",
+          }),
+          makeVolume("v-r104-3", "s-r104-3", "root-r104", 1, {
+            coverStatus: "ready",
+          }),
+          makeVolume("v-r104-bg1", "s-r104-bg1", "root-r104", 1, {
+            driveFileId: "drive-v-r104-bg1",
+            fileSize: fivePageZip.byteLength,
+            coverStatus: "pending",
+            coverUpdatedAt: null,
+            updatedAt: base + 100,
+          }),
+          makeVolume("v-r104-bg2", "s-r104-bg2", "root-r104", 1, {
+            driveFileId: "drive-v-r104-bg2",
+            fileSize: fivePageZip.byteLength,
+            coverStatus: "pending",
+            coverUpdatedAt: null,
+            updatedAt: base + 200,
+          }),
+          makeVolume("v-r104-bg3", "s-r104-bg3", "root-r104", 1, {
+            driveFileId: "drive-v-r104-bg3",
+            fileSize: fivePageZip.byteLength,
+            coverStatus: "pending",
+            coverUpdatedAt: null,
+            updatedAt: base + 300,
+          }),
+          makeVolume("v-r104-6th", "s-r104-6th", "root-r104", 1, {
+            driveFileId: "drive-v-r104-6th",
+            fileSize: fivePageZip.byteLength,
+            coverStatus: "pending",
+            coverUpdatedAt: null,
+            updatedAt: base + 400,
+          }),
+          makeVolume("v-r104-7th", "s-r104-7th", "root-r104", 1, {
+            coverStatus: "ready",
+          }),
+        ],
+        progress: [
+          makeProgress("v-r104-1", "reading", {
+            currentPageIndex: 1,
+            totalPageCount: 5,
+            lastReadAt: base + 90_000,
+          }),
+          makeProgress("v-r104-2", "completed", {
+            currentPageIndex: 4,
+            totalPageCount: 5,
+            lastReadAt: base + 80_000,
+          }),
+          makeProgress("v-r104-3", "completed", {
+            currentPageIndex: 4,
+            totalPageCount: 5,
+            lastReadAt: base + 70_000,
+          }),
+        ],
+        bookmarks: [
+          makeBookmark("bm-r1", "v-r104-1", 0, "先頭しおり", {
+            updatedAt: base + 50_000,
+          }),
+          makeBookmark("bm-r2", "v-r104-1", 1, "2番目しおり", {
+            updatedAt: base + 40_000,
+          }),
+          makeBookmark("bm-r3", "v-r104-2", 0, "3番目しおり", {
+            updatedAt: base + 30_000,
+          }),
+          makeBookmark("bm-r4", "v-r104-2", 1, "4番目しおり", {
+            updatedAt: base + 20_000,
+          }),
+          makeBookmark("bm-r5", "v-r104-3", 0, "5番目しおり", {
+            updatedAt: base + 10_000,
+          }),
+          makeBookmark("bm-r6", "v-r104-6th", 0, "6番目繰り上がり", {
+            updatedAt: base + 5_000,
+          }),
+          makeBookmark("bm-r7", "v-r104-7th", 0, "7番目待機", {
+            updatedAt: base + 1_000,
+          }),
+        ],
+      });
+
+      await page.reload();
+      await waitForServicesReady(page);
+
+      const bmSection = page.getByTestId("library-bookmark-section");
+      const quickResume = page.getByTestId("library-quick-resume-bar");
+      const expandToggle = page.getByTestId("library-bookmark-toggle-expand");
+      await expect(bmSection).toBeVisible();
+      await expect(bmSection).toContainText("7 件");
+      await expect(expandToggle).toHaveText("すべてのしおりを表示（他 2 件）");
+      await expect(quickResume).toContainText("一位作品");
+
+      const readVisibleBookmarkIds = async () =>
+        page
+          .getByTestId("library-bookmark-card")
+          .evaluateAll((nodes) =>
+            nodes.map((node) => node.getAttribute("data-bookmark-id") ?? ""),
+          );
+
+      expect(await readVisibleBookmarkIds()).toEqual([
+        "bm-r1",
+        "bm-r2",
+        "bm-r3",
+        "bm-r4",
+        "bm-r5",
+      ]);
+
+      // 初期折りたたみ状態の L0 DOM には pending 巻が存在しない（館ゲート top3・QuickResume とも別巻のため）
+      await expect(page.locator("[data-cover-volume-id]")).toHaveCount(0);
+
+      // 背景キュー先頭の v-r104-bg1 を Route ゲートで保持した状態で自動抽出を開始
+      const holdBg1 = routeController.holdFileOnce("drive-v-r104-bg1");
+      await setCoverExtractionAutoRun(page, true);
+      await holdBg1.arrived;
+
+      // 次の背景候補 v-r104-bg2 を事前にゲート保持し、6件目が背景キューより先に完了することを決定論的に証明
+      const holdBg2 = routeController.holdFileOnce("drive-v-r104-bg2");
+
+      // 折りたたみ状態のまま先頭しおり bm-r1 を削除 -> bm-r6 (v-r104-6th) が 5 枠目へ繰り上がる
+      await page
+        .locator(
+          '[data-testid="library-bookmark-card"][data-bookmark-id="bm-r1"]',
+        )
+        .getByTestId("library-bookmark-delete-button")
+        .click();
+
+      await expect(bmSection).toContainText("6 件");
+      await expect(expandToggle).toHaveText("すべてのしおりを表示（他 1 件）");
+      expect(await readVisibleBookmarkIds()).toEqual([
+        "bm-r2",
+        "bm-r3",
+        "bm-r4",
+        "bm-r5",
+        "bm-r6",
+      ]);
+
+      const bm6Card = page.locator(
+        '[data-testid="library-bookmark-card"][data-bookmark-id="bm-r6"]',
+      );
+      await expect(bm6Card).toBeVisible();
+      await expect(
+        bm6Card.locator('[data-cover-volume-id="v-r104-6th"]'),
+      ).toBeAttached();
+
+      // DOM 更新後の IntersectionObserver 再走査フレームを確定させてから v-r104-bg1 のゲートを解放
+      await page.evaluate(
+        () =>
+          new Promise<void>((resolve) => {
+            requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+          }),
+      );
+      holdBg1.release();
+
+      // holdBg2 で v-r104-bg2 を遮断したまま、v-r104-6th が viewport-high 最優先で blob: 抽出完了すること
+      await expect(
+        bm6Card.getByTestId("cover-thumbnail-image"),
+      ).toHaveAttribute("src", /^blob:/, { timeout: 15_000 });
+      expect((await readVolumeFromIdb(page, "v-r104-6th"))?.coverStatus).toBe(
+        "ready",
+      );
+      expect((await readVolumeFromIdb(page, "v-r104-6th"))?.updatedAt).toBe(
+        base + 400,
+      );
+      expect((await readVolumeFromIdb(page, "v-r104-bg2"))?.coverStatus).toBe(
+        "pending",
+      );
+      expect((await readVolumeFromIdb(page, "v-r104-bg3"))?.coverStatus).toBe(
+        "pending",
+      );
+
+      // 背景キューの次順 v-r104-bg2 到達を確認して解放し、残りの背景抽出も全件完了を確認
+      await holdBg2.arrived;
+      holdBg2.release();
+
+      await expect
+        .poll(
+          () =>
+            page.evaluate(
+              () =>
+                window.__exLibrisServices?.coverExtractionScheduler?.getSnapshot()
+                  .pendingCount ?? -1,
+            ),
+          { timeout: 15_000 },
+        )
+        .toBe(0);
+
+      const firstSeenOrder: string[] = [];
+      for (const req of routeController.requests) {
+        if (!firstSeenOrder.includes(req.fileId)) {
+          firstSeenOrder.push(req.fileId);
+        }
+      }
+      expect(firstSeenOrder).toEqual([
+        "drive-v-r104-bg1",
+        "drive-v-r104-6th",
+        "drive-v-r104-bg2",
+        "drive-v-r104-bg3",
+      ]);
+    } finally {
+      externalTracker.dispose();
+    }
+
+    expect(externalTracker.urls).toEqual([]);
+    expect(pageErrors).toEqual([]);
+    expect(consoleErrors).toEqual([]);
+  });
 });

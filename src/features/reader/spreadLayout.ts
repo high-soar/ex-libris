@@ -426,6 +426,9 @@ export function computeShiftedAnchorOnOffsetToggle(
   if (nextOffset === 1) {
     return clamped + 1 < totalPages ? clamped + 1 : clamped - 1;
   }
+  if (isTempSpreadActive === true && clamped === 1) {
+    return 0;
+  }
   if (clamped - 1 >= 1) {
     return clamped - 1;
   }

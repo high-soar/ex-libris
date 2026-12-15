@@ -325,6 +325,8 @@ export function SettingsPage({
           DEFAULT_READER_INPUT_SETTINGS,
       ),
     );
+  const [isLoadingReaderSettings, setIsLoadingReaderSettings] =
+    useState<boolean>(initialSnapshot === undefined);
   const [isSavingReaderSettings, setIsSavingReaderSettings] = useState<boolean>(
     initialSnapshot?.readerDefaultSettingsState?.isSaving ?? false,
   );
@@ -404,7 +406,6 @@ export function SettingsPage({
   const authFlowEpochRef = useRef<number>(0);
   const rootsMutationSeqRef = useRef<number>(0);
   const metadataSettingsMutationSeqRef = useRef<number>(0);
-  const readerSettingsMutationSeqRef = useRef<number>(0);
   const pickerEpochRef = useRef<number>(0);
   const addInputAbortRef = useRef<AbortController | null>(null);
   const pickerAbortRef = useRef<AbortController | null>(null);
@@ -418,6 +419,8 @@ export function SettingsPage({
   isSavingSyncRootRef.current = isSavingSyncRoot;
   const isSavingMetadataSettingsRef = useRef<boolean>(isSavingMetadataSettings);
   isSavingMetadataSettingsRef.current = isSavingMetadataSettings;
+  const isLoadingReaderSettingsRef = useRef<boolean>(isLoadingReaderSettings);
+  isLoadingReaderSettingsRef.current = isLoadingReaderSettings;
   const isSavingReaderSettingsRef = useRef<boolean>(isSavingReaderSettings);
   isSavingReaderSettingsRef.current = isSavingReaderSettings;
 
@@ -574,24 +577,24 @@ export function SettingsPage({
         syncDiagnosticsFromLogger();
       });
 
-    const initialReaderSettingsSeq = readerSettingsMutationSeqRef.current;
+    const finishReaderSettingsLoading = () => {
+      isLoadingReaderSettingsRef.current = false;
+      setIsLoadingReaderSettings(false);
+    };
+    isLoadingReaderSettingsRef.current = true;
+    setIsLoadingReaderSettings(true);
     void readerSettingsRepo
       .getDefaultSettingsBundle()
       .then((bundle) => {
-        if (
-          !isActive ||
-          readerSettingsMutationSeqRef.current !== initialReaderSettingsSeq
-        ) {
+        if (!isActive) {
           return;
         }
         setReaderDefaultSettings(normalizeReaderSettings(bundle.settings));
         setReaderInputSettings(normalizeReaderInputSettings(bundle.input));
+        finishReaderSettingsLoading();
       })
       .catch((error: unknown) => {
-        if (
-          !isActive ||
-          readerSettingsMutationSeqRef.current !== initialReaderSettingsSeq
-        ) {
+        if (!isActive) {
           return;
         }
         reportSettingsWarning(
@@ -602,6 +605,7 @@ export function SettingsPage({
           "リーダー既定設定の読み込みに失敗しました。",
         );
         syncDiagnosticsFromLogger();
+        finishReaderSettingsLoading();
       });
 
     return () => {
@@ -1504,10 +1508,12 @@ export function SettingsPage({
   }, [logger, metadataSettingsRepo, syncDiagnosticsFromLogger]);
 
   const applyLocalReaderSettingsUpdate = useCallback((updater: () => void) => {
-    if (isSavingReaderSettingsRef.current) {
+    if (
+      isLoadingReaderSettingsRef.current ||
+      isSavingReaderSettingsRef.current
+    ) {
       return;
     }
-    readerSettingsMutationSeqRef.current += 1;
     updater();
     setReaderSettingsFeedbackMessage(null);
     setReaderSettingsErrorMessage(null);
@@ -1543,7 +1549,10 @@ export function SettingsPage({
   }, [applyLocalReaderSettingsUpdate]);
 
   const handleSaveReaderDefaultSettings = useCallback(async () => {
-    if (isSavingReaderSettingsRef.current) {
+    if (
+      isLoadingReaderSettingsRef.current ||
+      isSavingReaderSettingsRef.current
+    ) {
       return;
     }
     const targetBundle: ReaderDefaultSettingsBundle = {
@@ -1551,7 +1560,6 @@ export function SettingsPage({
       input: normalizeReaderInputSettings(readerInputSettingsRef.current),
     };
     isSavingReaderSettingsRef.current = true;
-    readerSettingsMutationSeqRef.current += 1;
     setIsSavingReaderSettings(true);
     setReaderSettingsFeedbackMessage(null);
     setReaderSettingsErrorMessage(null);
@@ -1690,6 +1698,7 @@ export function SettingsPage({
           <ReaderDefaultSettingsSection
             settings={readerDefaultSettings}
             inputSettings={readerInputSettings}
+            isLoading={isLoadingReaderSettings}
             isSaving={isSavingReaderSettings}
             feedbackMessage={readerSettingsFeedbackMessage}
             errorMessage={readerSettingsErrorMessage}

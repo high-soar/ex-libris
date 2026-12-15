@@ -3658,6 +3658,7 @@ describe("SettingsPage", () => {
     expect(getReaderDefaultSettingsProps()).toMatchObject({
       settings: customSettings,
       inputSettings: customInput,
+      isLoading: false,
       isSaving: false,
       feedbackMessage: "リーダー既定設定を保存しました。",
       errorMessage: null,
@@ -3703,6 +3704,7 @@ describe("SettingsPage", () => {
     expect(getReaderDefaultSettingsProps()).toMatchObject({
       settings: customSettings,
       inputSettings: DEFAULT_READER_INPUT_SETTINGS,
+      isLoading: false,
       isSaving: true,
       feedbackMessage: null,
       errorMessage: "テストエラー",
@@ -3736,6 +3738,7 @@ describe("SettingsPage", () => {
     );
 
     expect(readerRepo.getDefaultSettingsBundle).toHaveBeenCalledTimes(1);
+    expect(getReaderDefaultSettingsProps().isLoading).toBe(false);
     expect(getReaderDefaultSettingsProps().settings).toEqual(customSettings);
     expect(getReaderDefaultSettingsProps().inputSettings).toEqual(customInput);
     expect(getHeaderProps().isBackBlocked).toBe(false);
@@ -3759,6 +3762,7 @@ describe("SettingsPage", () => {
     expect(getReaderDefaultSettingsProps()).toMatchObject({
       settings: editedSettings,
       inputSettings: editedInput,
+      isLoading: false,
       isSaving: false,
       feedbackMessage: null,
       errorMessage: "リーダー既定設定の保存に失敗しました。",
@@ -3826,6 +3830,7 @@ describe("SettingsPage", () => {
     expect(getReaderDefaultSettingsProps()).toMatchObject({
       settings: editedSettings,
       inputSettings: editedInput,
+      isLoading: false,
       isSaving: false,
       feedbackMessage: "リーダー既定設定を保存しました。",
       errorMessage: null,
@@ -3842,7 +3847,7 @@ describe("SettingsPage", () => {
     );
     unmount();
 
-    // 3. マウント読込失敗時の warn & エラー表示
+    // 3. マウント読込失敗時の warn & エラー表示 & isLoading 解除
     const loggerHydrateErr = createDiagnosticLogger(20);
     const { unmount: unmountHydrateErr } = await renderSettings(
       {
@@ -3857,6 +3862,7 @@ describe("SettingsPage", () => {
     expect(getReaderDefaultSettingsProps()).toMatchObject({
       settings: DEFAULT_READER_SETTINGS,
       inputSettings: DEFAULT_READER_INPUT_SETTINGS,
+      isLoading: false,
       errorMessage: "リーダー既定設定の読み込みに失敗しました。",
     });
     expect(getDiagnosticsProps().entries).toEqual(
@@ -3870,16 +3876,39 @@ describe("SettingsPage", () => {
     );
     unmountHydrateErr();
 
-    // 4. 遅延読込のresolve/reject前に手動変更した場合は上書きしない（readerSettingsMutationSeqRef）
+    // 4. 遅延読込の完了前（resolve/reject 前）は isLoading=true で変更・リセット・保存を抑止（isBackBlocked=false）し、完了後に編集・保存可能になること
     const lateResolveDeferred = createDeferred<ReaderDefaultSettingsBundle>();
-    const { unmount: unmountSeq1 } = await renderSettings({
+    const saveAfterLoadMock = vi.fn<
+      ReaderSettingsRepository["saveDefaultSettingsBundle"]
+    >(async (bundle) => bundle);
+    routerBlockedStates.length = 0;
+    const { unmount: unmountLoadingResolve } = await renderSettings({
       readerSettingsRepo: createMockReaderSettingsRepo({
         getDefaultSettingsBundle: vi.fn(() => lateResolveDeferred.promise),
+        saveDefaultSettingsBundle: saveAfterLoadMock,
       }),
+      routerProbe: (blocked) => routerBlockedStates.push(blocked),
     });
+
+    expect(getReaderDefaultSettingsProps().isLoading).toBe(true);
+    expect(getHeaderProps().isBackBlocked).toBe(false);
+    expect(routerBlockedStates.at(-1)).toBe(false);
+
     act(() => {
       getReaderDefaultSettingsProps().onChangeSettings(editedSettings);
+      getReaderDefaultSettingsProps().onChangeInputSettings(editedInput);
+      getReaderDefaultSettingsProps().onResetShader();
+      getReaderDefaultSettingsProps().onSave();
     });
+    expect(getReaderDefaultSettingsProps().settings).toEqual(
+      DEFAULT_READER_SETTINGS,
+    );
+    expect(getReaderDefaultSettingsProps().inputSettings).toEqual(
+      DEFAULT_READER_INPUT_SETTINGS,
+    );
+    expect(getReaderDefaultSettingsProps().isSaving).toBe(false);
+    expect(saveAfterLoadMock).not.toHaveBeenCalled();
+
     await act(async () => {
       lateResolveDeferred.resolve({
         settings: customSettings,
@@ -3887,50 +3916,68 @@ describe("SettingsPage", () => {
       });
       await flushMicrotasks();
     });
-    expect(getReaderDefaultSettingsProps().settings).toEqual(editedSettings);
-    expect(getReaderDefaultSettingsProps().inputSettings).toEqual(
-      DEFAULT_READER_INPUT_SETTINGS,
-    );
-    unmountSeq1();
+    expect(getReaderDefaultSettingsProps().isLoading).toBe(false);
+    expect(getReaderDefaultSettingsProps().settings).toEqual(customSettings);
+    expect(getReaderDefaultSettingsProps().inputSettings).toEqual(customInput);
 
-    const lateResolveInputDeferred =
-      createDeferred<ReaderDefaultSettingsBundle>();
-    const { unmount: unmountSeqInput } = await renderSettings({
-      readerSettingsRepo: createMockReaderSettingsRepo({
-        getDefaultSettingsBundle: vi.fn(() => lateResolveInputDeferred.promise),
-      }),
-    });
     act(() => {
+      getReaderDefaultSettingsProps().onChangeSettings(editedSettings);
       getReaderDefaultSettingsProps().onChangeInputSettings(editedInput);
     });
+    expect(getReaderDefaultSettingsProps().settings).toEqual(editedSettings);
+    expect(getReaderDefaultSettingsProps().inputSettings).toEqual(editedInput);
     await act(async () => {
-      lateResolveInputDeferred.resolve({
-        settings: customSettings,
-        input: customInput,
-      });
+      getReaderDefaultSettingsProps().onSave();
       await flushMicrotasks();
     });
-    expect(getReaderDefaultSettingsProps().inputSettings).toEqual(editedInput);
-    expect(getReaderDefaultSettingsProps().settings).toEqual(
-      DEFAULT_READER_SETTINGS,
-    );
-    unmountSeqInput();
+    expect(saveAfterLoadMock).toHaveBeenCalledTimes(1);
+    expect(saveAfterLoadMock).toHaveBeenCalledWith({
+      settings: editedSettings,
+      input: editedInput,
+    });
+    unmountLoadingResolve();
 
+    // 4b. 遅延読込の reject 前は編集・保存抑止、reject 後はエラー表示してブロック解除・再編集可能になること
     const lateRejectDeferred = createDeferred<ReaderDefaultSettingsBundle>();
-    const { unmount: unmountSeq2 } = await renderSettings({
+    const saveAfterRejectMock = vi.fn<
+      ReaderSettingsRepository["saveDefaultSettingsBundle"]
+    >(async (bundle) => bundle);
+    const { unmount: unmountLoadingReject } = await renderSettings({
       readerSettingsRepo: createMockReaderSettingsRepo({
         getDefaultSettingsBundle: vi.fn(() => lateRejectDeferred.promise),
+        saveDefaultSettingsBundle: saveAfterRejectMock,
       }),
     });
+    expect(getReaderDefaultSettingsProps().isLoading).toBe(true);
+    expect(getHeaderProps().isBackBlocked).toBe(false);
+
     act(() => {
       getReaderDefaultSettingsProps().onResetShader();
+      getReaderDefaultSettingsProps().onSave();
     });
+    expect(saveAfterRejectMock).not.toHaveBeenCalled();
+
     await act(async () => {
       lateRejectDeferred.reject(new Error("late hydration error"));
       await flushMicrotasks();
     });
+    expect(getReaderDefaultSettingsProps().isLoading).toBe(false);
+    expect(getReaderDefaultSettingsProps().errorMessage).toBe(
+      "リーダー既定設定の読み込みに失敗しました。",
+    );
+    expect(getHeaderProps().isBackBlocked).toBe(false);
+
+    act(() => {
+      getReaderDefaultSettingsProps().onChangeSettings(editedSettings);
+    });
+    expect(getReaderDefaultSettingsProps().settings).toEqual(editedSettings);
     expect(getReaderDefaultSettingsProps().errorMessage).toBeNull();
-    unmountSeq2();
+    await act(async () => {
+      getReaderDefaultSettingsProps().onSave();
+      await flushMicrotasks();
+    });
+    expect(saveAfterRejectMock).toHaveBeenCalledTimes(1);
+    unmountLoadingReject();
 
     // 5. アンマウント後の getDefaultSettingsBundle / saveDefaultSettingsBundle resolve & reject 耐性
     const unmountGetResDeferred = createDeferred<ReaderDefaultSettingsBundle>();

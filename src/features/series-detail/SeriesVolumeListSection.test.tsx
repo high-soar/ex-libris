@@ -530,4 +530,54 @@ describe("SeriesVolumeListSection", () => {
 
     clientWidthSpy.mockRestore();
   });
+
+  it("isReadDisabled=true 時は木製本棚モード・リストモード双方のリーダー起動ボタンを無効化する (R1-05, AC-SD-03)", () => {
+    const onSelectVolume = vi.fn();
+
+    // 1. 木製本棚モード
+    const { rerender, unmount } = render(
+      <MixedVolumes
+        shelfWidthPx={600}
+        isReadDisabled={true}
+        onSelectVolume={onSelectVolume}
+      />,
+    );
+    for (const btn of screen.getAllByTestId("open-volume-reader-button")) {
+      expect(btn).toBeDisabled();
+      fireEvent.click(btn);
+    }
+    expect(onSelectVolume).not.toHaveBeenCalled();
+
+    rerender(
+      <MixedVolumes
+        shelfWidthPx={600}
+        isReadDisabled={false}
+        onSelectVolume={onSelectVolume}
+      />,
+    );
+    const shelfButtons = screen.getAllByTestId("open-volume-reader-button");
+    expect(shelfButtons[0]).toBeEnabled();
+    fireEvent.click(shelfButtons[0]!);
+    expect(onSelectVolume).toHaveBeenCalledTimes(1);
+    unmount();
+
+    // 2. リスト表示モード
+    onSelectVolume.mockClear();
+    const { rerender: rerenderList } = render(
+      <ListView isReadDisabled={true} onSelectVolume={onSelectVolume} />,
+    );
+    for (const btn of screen.getAllByTestId("open-volume-reader-button")) {
+      expect(btn).toBeDisabled();
+      fireEvent.click(btn);
+    }
+    expect(onSelectVolume).not.toHaveBeenCalled();
+
+    rerenderList(
+      <ListView isReadDisabled={false} onSelectVolume={onSelectVolume} />,
+    );
+    const listButtons = screen.getAllByTestId("open-volume-reader-button");
+    expect(listButtons[0]).toBeEnabled();
+    fireEvent.click(listButtons[0]!);
+    expect(onSelectVolume).toHaveBeenCalledTimes(1);
+  });
 });

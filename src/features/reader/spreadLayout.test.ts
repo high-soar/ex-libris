@@ -739,9 +739,22 @@ describe("spreadLayout", () => {
       ]);
 
       expect(computeShiftedAnchorOnOffsetToggle(0, 1, 5, true)).toBe(1);
+      expect(computeShiftedAnchorOnOffsetToggle(1, 0, 5, true)).toBe(0);
+      expect(computeShiftedAnchorOnOffsetToggle(2, 0, 5, true)).toBe(1);
+      const anchorAfterOffsetOne = computeShiftedAnchorOnOffsetToggle(
+        0,
+        1,
+        3,
+        true,
+      );
+      expect(anchorAfterOffsetOne).toBe(1);
+      expect(
+        computeShiftedAnchorOnOffsetToggle(anchorAfterOffsetOne, 0, 3, true),
+      ).toBe(0);
       expect(computeShiftedAnchorOnOffsetToggle(0, 1, 2, true)).toBe(0);
       expect(computeShiftedAnchorOnOffsetToggle(0, 0, 5, true)).toBe(0);
       expect(computeShiftedAnchorOnOffsetToggle(0, 1, 5, false)).toBe(0);
+      expect(computeShiftedAnchorOnOffsetToggle(1, 0, 5, false)).toBe(2);
       expect(computeShiftedAnchorOnOffsetToggle(2, 1, 10, true)).toBe(3);
 
       expect(

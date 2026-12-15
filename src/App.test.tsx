@@ -38,9 +38,22 @@ import {
   useSecretModeStore,
 } from "./shared/bookshelf/secretModeStore";
 import { useRouter } from "./shared/router/routerContext";
+import { db, resetTestDb } from "./storage/db";
+import { DexieDriveSyncRootsRepository } from "./storage/repositories/driveSyncRootsRepository";
+import type { DriveSyncRootRecord } from "./storage/types";
 
 const { Default, SettingsRoute, ReaderLocalFallback, SeriesDetailRoute } =
   composeStories(stories);
+
+function createDeferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
 
 function flushMicrotasks(): Promise<void> {
   return new Promise((resolve) => {
@@ -58,7 +71,8 @@ describe("App", () => {
   >;
   let settingsSpy: MockInstance<typeof SettingsPageModule.SettingsPage>;
 
-  beforeEach(() => {
+  beforeEach(async () => {
+    await resetTestDb();
     diagnosticLogger.clear();
     resetSecretModeState();
     resetBookshelfUiState();
@@ -79,9 +93,11 @@ describe("App", () => {
       .mockImplementation(() => null);
   });
 
-  afterEach(() => {
+  afterEach(async () => {
     cleanup();
+    vi.unstubAllGlobals();
     vi.restoreAllMocks();
+    await resetTestDb();
     window.history.replaceState(null, "", originalUrl || "/");
     delete window.__exLibrisServices;
   });
@@ -1217,6 +1233,191 @@ describe("App", () => {
       unmount();
     } finally {
       process.off("unhandledRejection", onUnhandled);
+    }
+  });
+
+  it("起動時にnavigator.storage.persist()と[storage]診断要約ログを記録し、アンマウント時はログ出力を抑止すること", async () => {
+    const originalStorageDescriptor = Object.getOwnPropertyDescriptor(
+      navigator,
+      "storage",
+    );
+
+    try {
+      await db.driveSyncRoots.bulkPut([
+        {
+          folderId: "root-active",
+          folderName: "秘匿フォルダ名",
+          displayName: "極秘館名",
+          iconPreset: "manga",
+          themePreset: "amber",
+          enabled: 1,
+          metadataFetchEnabled: 1,
+          isSecret: 0,
+          addedAt: 1_000,
+          updatedAt: 1_000,
+          deletedAt: null,
+        },
+        {
+          folderId: "root-deleted",
+          folderName: "削除済みフォルダ",
+          displayName: null,
+          iconPreset: "manga",
+          themePreset: "amber",
+          enabled: 0,
+          metadataFetchEnabled: 1,
+          isSecret: 0,
+          addedAt: 1_000,
+          updatedAt: 2_000,
+          deletedAt: 2_000,
+        },
+      ]);
+      await db.series.bulkPut([
+        {
+          id: "series-1",
+          title: "極秘シリーズA",
+          titleReading: "ごくひしりーずa",
+          authors: ["著者A"],
+          publisher: "出版社",
+          label: "レーベル",
+          tags: [],
+          synopsis: "",
+          publicationStatus: "unknown",
+          knownTotalVolumes: null,
+          externalIds: {},
+          metadataStatus: "pending",
+          sourceTitleKeys: ["極秘シリーズA"],
+          metadataLocked: false,
+          representativeVolumeId: null,
+          readerPresetJson: null,
+          lastReadAt: null,
+          addedAt: 1_000,
+          updatedAt: 1_000,
+          deletedAt: null,
+        },
+        {
+          id: "series-2",
+          title: "極秘シリーズB",
+          titleReading: "ごくひしりーずb",
+          authors: ["著者B"],
+          publisher: "出版社",
+          label: "レーベル",
+          tags: [],
+          synopsis: "",
+          publicationStatus: "unknown",
+          knownTotalVolumes: null,
+          externalIds: {},
+          metadataStatus: "pending",
+          sourceTitleKeys: ["極秘シリーズB"],
+          metadataLocked: false,
+          representativeVolumeId: null,
+          readerPresetJson: null,
+          lastReadAt: null,
+          addedAt: 1_000,
+          updatedAt: 1_000,
+          deletedAt: null,
+        },
+        {
+          id: "series-deleted",
+          title: "削除済みシリーズ",
+          titleReading: "さくじょずみ",
+          authors: [],
+          publisher: "",
+          label: "",
+          tags: [],
+          synopsis: "",
+          publicationStatus: "unknown",
+          knownTotalVolumes: null,
+          externalIds: {},
+          metadataStatus: "pending",
+          sourceTitleKeys: ["削除済みシリーズ"],
+          metadataLocked: false,
+          representativeVolumeId: null,
+          readerPresetJson: null,
+          lastReadAt: null,
+          addedAt: 1_000,
+          updatedAt: 2_000,
+          deletedAt: 2_000,
+        },
+      ]);
+
+      const persistSpy = vi.fn(async () => true);
+      Object.defineProperty(navigator, "storage", {
+        configurable: true,
+        value: { persist: persistSpy },
+      });
+
+      const { unmount } = render(<App initialPath="/" />);
+
+      await vi.waitFor(() => {
+        expect(diagnosticLogger.getEntries()).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({
+              level: "info",
+              scope: "app",
+              message: "ExLibris shell initialized",
+            }),
+            expect.objectContaining({
+              level: "info",
+              scope: "storage",
+              message:
+                "Storage initialized (db=v5, persisted=true, roots=1, series=2)",
+            }),
+          ]),
+        );
+      });
+      expect(persistSpy).toHaveBeenCalledTimes(1);
+      const report = diagnosticLogger.formatReport();
+      expect(report).not.toContain("秘匿フォルダ名");
+      expect(report).not.toContain("極秘館名");
+      expect(report).not.toContain("極秘シリーズA");
+      expect(report).not.toContain("極秘シリーズB");
+      unmount();
+
+      // DB 参照中のアンマウントで [storage] ログが出力されないこと
+      diagnosticLogger.clear();
+      const rootsDeferred = createDeferred<readonly DriveSyncRootRecord[]>();
+      const listActiveSpy = vi
+        .spyOn(DexieDriveSyncRootsRepository.prototype, "listActive")
+        .mockImplementationOnce(() => rootsDeferred.promise);
+      const { unmount: unmountDuringDb } = render(<App initialPath="/" />);
+      await vi.waitFor(() => {
+        expect(listActiveSpy).toHaveBeenCalledTimes(1);
+      });
+      unmountDuringDb();
+      await act(async () => {
+        rootsDeferred.resolve([]);
+        await flushMicrotasks();
+      });
+      expect(
+        diagnosticLogger
+          .getEntries()
+          .filter((entry) => entry.scope === "storage"),
+      ).toEqual([]);
+
+      // persist() 待機中のアンマウントでも [storage] ログが出力されないこと
+      diagnosticLogger.clear();
+      const persistDeferred = createDeferred<boolean>();
+      Object.defineProperty(navigator, "storage", {
+        configurable: true,
+        value: { persist: vi.fn(() => persistDeferred.promise) },
+      });
+      const { unmount: unmountDuringPersist } = render(<App initialPath="/" />);
+      unmountDuringPersist();
+      await act(async () => {
+        persistDeferred.resolve(true);
+        await flushMicrotasks();
+      });
+      expect(
+        diagnosticLogger
+          .getEntries()
+          .filter((entry) => entry.scope === "storage"),
+      ).toEqual([]);
+    } finally {
+      if (originalStorageDescriptor !== undefined) {
+        Object.defineProperty(navigator, "storage", originalStorageDescriptor);
+      } else {
+        Reflect.deleteProperty(navigator, "storage");
+      }
     }
   });
 });

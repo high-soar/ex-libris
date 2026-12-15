@@ -122,6 +122,7 @@ import {
   type BookshelfRootOption,
   type BookshelfSeriesCardItem,
   type BookshelfSortOrder,
+  ENTRANCE_BOOKMARK_DEFAULT_LIMIT,
   type EntranceBookmarkItem,
   buildBookshelfSeriesItems,
   buildEntranceBookmarkItems,
@@ -301,6 +302,20 @@ function collectPendingVolumeIdsForEntrance(
     }
   }
   return Array.from(ids);
+}
+
+function buildEntranceViewportScanKey(
+  visibleBookmarkItems: readonly EntranceBookmarkItem[],
+  isExpanded: boolean,
+): string {
+  const prefix = isExpanded ? "entrance:expanded" : "entrance";
+  if (visibleBookmarkItems.length === 0) {
+    return prefix;
+  }
+  const visibleIds = visibleBookmarkItems
+    .map((item) => item.bookmark.id)
+    .join(",");
+  return `${prefix}:${visibleIds}`;
 }
 
 function collectPendingVolumeIdsForActiveStack(
@@ -1192,6 +1207,13 @@ export function BookshelfPage({
     snapshotEntranceBookmarkItems,
     visibleVolumes,
   ]);
+  const visibleEntranceBookmarkItems = useMemo(
+    () =>
+      isBookmarkShelfExpanded
+        ? entranceBookmarkItems
+        : entranceBookmarkItems.slice(0, ENTRANCE_BOOKMARK_DEFAULT_LIMIT),
+    [entranceBookmarkItems, isBookmarkShelfExpanded],
+  );
   const entranceQuickResume = useMemo(
     () =>
       isEntranceView
@@ -1210,7 +1232,7 @@ export function BookshelfPage({
     }
     if (activeViewMode.kind === "entrance") {
       return collectPendingVolumeIdsForEntrance(
-        entranceBookmarkItems,
+        visibleEntranceBookmarkItems,
         entranceQuickResume,
         wingGateItems,
       );
@@ -1226,10 +1248,10 @@ export function BookshelfPage({
   }, [
     activeViewMode.kind,
     displayedSeriesItems,
-    entranceBookmarkItems,
     entranceQuickResume,
     isBranchA,
     resolvedWingPosition,
+    visibleEntranceBookmarkItems,
     wingGateItems,
   ]);
   const viewportScanKey =
@@ -1238,9 +1260,10 @@ export function BookshelfPage({
       : activeViewMode.kind === "wing"
         ? `wing:${activeViewMode.rootFolderId}`
         : activeViewMode.kind === "entrance"
-          ? isBookmarkShelfExpanded
-            ? "entrance:expanded"
-            : "entrance"
+          ? buildEntranceViewportScanKey(
+              visibleEntranceBookmarkItems,
+              isBookmarkShelfExpanded,
+            )
           : activeViewMode.kind;
 
   useEffect(() => {
@@ -1784,6 +1807,9 @@ export function BookshelfPage({
   }, [driveSyncRootsRepo, googleAuthBridge, resolvedInitialDriveSetup]);
 
   const handleOpenSettings = useCallback(() => {
+    if (deletingBookmarkIdRef.current !== null) {
+      return;
+    }
     saveScrollY(window.scrollY);
     navigate(SETTINGS_ROUTE.path);
   }, [navigate, saveScrollY]);
@@ -1797,6 +1823,9 @@ export function BookshelfPage({
 
   const handleEnterWing = useCallback(
     (folderId: string) => {
+      if (deletingBookmarkIdRef.current !== null) {
+        return;
+      }
       saveScrollY(window.scrollY);
       setBookmarkErrorMessage(null);
       setSnapshotViewMode(undefined);
@@ -1894,6 +1923,9 @@ export function BookshelfPage({
 
   const handleOpenSeriesDetail = useCallback(
     (seriesId: string) => {
+      if (deletingBookmarkIdRef.current !== null) {
+        return;
+      }
       saveScrollY(window.scrollY);
       clearSeriesDetailScroll();
       navigate(buildSeriesDetailPath(seriesId));
@@ -1917,6 +1949,9 @@ export function BookshelfPage({
 
   const handleQuickRead = useCallback(
     (seriesId: string, volumeId: string) => {
+      if (deletingBookmarkIdRef.current !== null) {
+        return;
+      }
       saveScrollY(window.scrollY);
       pauseBackgroundTasksForReader();
       navigate(buildReaderVolumePath(volumeId), {
@@ -1981,7 +2016,10 @@ export function BookshelfPage({
   );
 
   const handleOpenSearch = useCallback(() => {
-    if (isSavingCollectionRef.current) {
+    if (
+      isSavingCollectionRef.current ||
+      deletingBookmarkIdRef.current !== null
+    ) {
       return;
     }
     setPreviewSeriesId(null);
@@ -2480,11 +2518,17 @@ export function BookshelfPage({
   ]);
 
   const handleOpenLocalZip = useCallback(() => {
+    if (deletingBookmarkIdRef.current !== null) {
+      return;
+    }
     (fileInputRef.current as HTMLInputElement).click();
   }, []);
 
   const handleSelectedFile = useCallback(
     (file: File | undefined) => {
+      if (deletingBookmarkIdRef.current !== null) {
+        return;
+      }
       if (!file) {
         return;
       }

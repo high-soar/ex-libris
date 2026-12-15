@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { diagnosticLogger } from "../../diagnostics/diagnosticLogger";
+import type { DiagnosticLogger } from "../../diagnostics/types";
 import {
   DEFAULT_READER_SETTINGS,
   serializeDefaultReaderSettingsV3,
@@ -27,13 +29,27 @@ function createDeferred<T>() {
   return { promise, resolve, reject };
 }
 
+function createMockLogger(): DiagnosticLogger {
+  return {
+    log: vi.fn(),
+    info: vi.fn(),
+    warn: vi.fn(),
+    error: vi.fn(),
+    getEntries: vi.fn(() => []),
+    clear: vi.fn(),
+    formatReport: vi.fn(() => ""),
+  };
+}
+
 describe("DexieReaderSettingsRepository", () => {
   beforeEach(async () => {
+    diagnosticLogger.clear();
     await resetTestDb();
   });
 
   afterEach(async () => {
     vi.restoreAllMocks();
+    diagnosticLogger.clear();
     await resetTestDb();
   });
 
@@ -251,8 +267,23 @@ describe("DexieReaderSettingsRepository", () => {
     ).toBe(v2Raw);
   });
 
-  it("部分欠落・ルート直下配置・プロトタイプ汚染JSONを安全に正規化して返すこと (AC-RD-13, AC-ST-16)", async () => {
-    const repo = new DexieReaderSettingsRepository(db);
+  it("部分欠落・ルート直下配置・プロトタイプ汚染JSONをwarnなしで安全に正規化して返すこと (AC-RD-13, AC-ST-16)", async () => {
+    const logger = createMockLogger();
+    const repo = new DexieReaderSettingsRepository(db, { logger });
+
+    // 未保存・正常 v3 でも warn を発火しないこと
+    expect(await repo.getDefaultSettingsBundle()).toEqual({
+      settings: DEFAULT_READER_SETTINGS,
+      input: DEFAULT_READER_INPUT_SETTINGS,
+    });
+    await repo.saveDefaultSettingsBundle({
+      settings: DEFAULT_READER_SETTINGS,
+      input: DEFAULT_READER_INPUT_SETTINGS,
+    });
+    expect(await repo.getDefaultSettingsBundle()).toEqual({
+      settings: DEFAULT_READER_SETTINGS,
+      input: DEFAULT_READER_INPUT_SETTINGS,
+    });
 
     await db.syncMeta.put({
       key: DEFAULT_READER_SETTINGS_META_KEY,
@@ -286,10 +317,12 @@ describe("DexieReaderSettingsRepository", () => {
     expect(await repo.getInputSettings()).toEqual(
       DEFAULT_READER_INPUT_SETTINGS,
     );
+    expect(logger.warn).not.toHaveBeenCalled();
   });
 
-  it("JSON構文エラー・非プレーンルート・非プレーン自前shader/input検知時はレコードを削除し初期値へフォールバックすること (AC-RD-13, AC-ST-16)", async () => {
-    const repo = new DexieReaderSettingsRepository(db);
+  it("JSON構文エラー・非プレーンルート・非プレーン自前shader/input検知時はレコードを削除して診断警告を記録し初期値へフォールバックすること (AC-RD-13, AC-ST-16)", async () => {
+    const logger = createMockLogger();
+    const repo = new DexieReaderSettingsRepository(db, { logger });
 
     const corruptedPayloads = [
       "{not-valid-json",
@@ -333,6 +366,32 @@ describe("DexieReaderSettingsRepository", () => {
         await db.syncMeta.get(DEFAULT_READER_SETTINGS_META_KEY),
       ).toBeUndefined();
     }
+
+    expect(logger.warn).toHaveBeenCalledTimes(corruptedPayloads.length * 2);
+    expect(logger.warn).toHaveBeenCalledWith(
+      "storage",
+      "破損したリーダー既定設定レコードを削除して初期値へフォールバックしました",
+      expect.stringContaining(DEFAULT_READER_SETTINGS_META_KEY),
+    );
+
+    // logger 省略時は既定の diagnosticLogger へ記録されること
+    const defaultLoggerRepo = new DexieReaderSettingsRepository(db);
+    await db.syncMeta.put({
+      key: DEFAULT_READER_SETTINGS_META_KEY,
+      value: "{broken",
+    });
+    expect(await defaultLoggerRepo.getDefaultSettingsBundle()).toEqual({
+      settings: DEFAULT_READER_SETTINGS,
+      input: DEFAULT_READER_INPUT_SETTINGS,
+    });
+    expect(diagnosticLogger.getEntries()).toEqual([
+      expect.objectContaining({
+        level: "warn",
+        scope: "storage",
+        message:
+          "破損したリーダー既定設定レコードを削除して初期値へフォールバックしました",
+      }),
+    ]);
   });
 
   it("全メソッドがFIFO直列化され前段失敗時も後続キューが停滞しないこと", async () => {

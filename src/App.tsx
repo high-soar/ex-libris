@@ -22,6 +22,7 @@ import type { SettingsPageInitialSnapshot } from "./features/settings/types";
 import { useSecretModeStore } from "./shared/bookshelf/secretModeStore";
 import { RouterProvider } from "./shared/router/RouterProvider";
 import { useRouter } from "./shared/router/routerContext";
+import { reportStoragePersistenceAndSummary } from "./storage/storagePersistence";
 
 export interface AppProps {
   readonly initialPath?: string;
@@ -57,6 +58,8 @@ function AppShell({
     coverExtractionScheduler,
     metadataRequestController,
     metadataEnrichmentScheduler,
+    driveSyncRootsRepo,
+    seriesRepo,
   } = useServices();
   const { route, back, isBackBlocked } = useRouter();
   const readerExitRef = useRef<(() => void) | null>(null);
@@ -91,7 +94,16 @@ function AppShell({
 
   useEffect(() => {
     diagnosticLogger.info("app", "ExLibris shell initialized");
-  }, []);
+    let isActive = true;
+    void reportStoragePersistenceAndSummary({
+      driveSyncRootsRepo,
+      seriesRepo,
+      isStillActive: () => isActive,
+    });
+    return () => {
+      isActive = false;
+    };
+  }, [driveSyncRootsRepo, seriesRepo]);
 
   useEffect(() => {
     return useSecretModeStore.subscribe((state, prevState) => {

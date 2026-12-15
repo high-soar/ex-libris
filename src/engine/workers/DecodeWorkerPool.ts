@@ -165,7 +165,13 @@ export class DecodeWorkerPool implements DecodeWorkerApi {
       }
 
       rpcPromise.then(
-        (result) => settleFromWorker(() => resolve(result)),
+        (result) => {
+          if (settled) {
+            result.bitmap.close();
+            return;
+          }
+          settleFromWorker(() => resolve(result));
+        },
         (error) => settleFromWorker(() => reject(error)),
       );
     });
