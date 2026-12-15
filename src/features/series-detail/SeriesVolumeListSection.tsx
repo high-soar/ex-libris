@@ -28,6 +28,7 @@ export interface SeriesVolumeListSectionProps {
   readonly representativeVolumeId?: string | null;
   readonly wingThemePreset?: WingThemePreset;
   readonly isSavingCoverSettings?: boolean;
+  readonly isReadDisabled?: boolean;
   readonly shelfWidthPx?: number;
   readonly isCompactLandscape?: boolean;
   readonly canRetryCovers?: boolean;

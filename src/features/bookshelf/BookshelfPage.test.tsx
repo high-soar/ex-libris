@@ -8795,4 +8795,216 @@ describe("BookshelfPage", () => {
       vi.unstubAllGlobals();
     }
   });
+
+  it("L0しおり削除実行中（deletingBookmarkId !== null）は別画面遷移・検索・ローカルZIP起動をすべて抑止し、完了後に復帰すること (R1-05, AC-BS-41)", async () => {
+    const root1: DriveSyncRootRecord = {
+      folderId: "root-1",
+      folderName: "Comics",
+      displayName: "マンガ館",
+      iconPreset: "manga",
+      themePreset: "amber",
+      enabled: 1,
+      metadataFetchEnabled: 1,
+      isSecret: 0,
+      addedAt: 1,
+      updatedAt: 1,
+      deletedAt: null,
+    };
+    const seriesA = createSampleSeriesRecord({
+      id: "series-a",
+      title: "作品A",
+      lastReadAt: 5_000,
+    });
+    const volA = createSampleVolumeRecord({
+      id: "vol-a1",
+      seriesId: "series-a",
+      rootFolderId: "root-1",
+      coverStatus: "ready",
+    });
+    const bm1: BookmarkRecord = {
+      id: "bm-1",
+      volumeId: "vol-a1",
+      pageIndex: 4,
+      note: "",
+      createdAt: 100,
+      updatedAt: 200,
+      deletedAt: null,
+    };
+
+    const deleteDeferred = createDeferred<boolean>();
+    const scheduler = createMockCoverExtractionScheduler();
+    const metadataController = new MetadataRequestController({
+      httpClient: new MockMetadataHttpClient(),
+    });
+    const metadataPauseSpy = vi.spyOn(metadataController, "pause");
+    const enrichmentScheduler = createMockMetadataEnrichmentScheduler();
+
+    const { unmount } = await renderAndFlush(
+      <TestServiceProvider
+        driveSyncRootsRepo={createMockDriveSyncRootsRepo({
+          listActive: vi.fn(async () => [root1]),
+        })}
+        seriesRepo={createMockSeriesRepo({
+          listActive: vi.fn(async () => [seriesA]),
+        })}
+        volumesRepo={createMockVolumesRepo({
+          listVisibleByEnabledRoots: vi.fn(async () => [volA]),
+        })}
+        readingProgressRepo={createMockReadingProgressRepo({
+          listByVolumeIds: vi.fn(
+            async () =>
+              new Map([
+                [
+                  "vol-a1",
+                  {
+                    targetKey: "vol:vol-a1",
+                    volumeId: "vol-a1",
+                    currentPageIndex: 5,
+                    totalPageCount: 20,
+                    readStatus: "reading" as const,
+                    spreadPageOffset: 0 as const,
+                    lastReadAt: 5_000,
+                    updatedAt: 5_000,
+                  },
+                ],
+              ]),
+          ),
+        })}
+        bookmarksRepo={createMockBookmarksRepo({
+          listActive: vi.fn(async () => [bm1]),
+          softDeleteBookmark: vi.fn(() => deleteDeferred.promise),
+        })}
+        coverExtractionScheduler={scheduler}
+        metadataRequestController={metadataController}
+        metadataEnrichmentScheduler={enrichmentScheduler}
+      >
+        <RouterProvider initialPath="/">
+          <BookshelfPage
+            initialDriveSetupState={{ kind: "unauthenticated" }}
+            initialRecentHistory={[]}
+          />
+        </RouterProvider>
+      </TestServiceProvider>,
+    );
+
+    const fileInput = screen.getByTestId(
+      "local-zip-file-input",
+    ) as HTMLInputElement;
+    const fileInputClickSpy = vi
+      .spyOn(fileInput, "click")
+      .mockImplementation(() => {});
+
+    let deletePromise!: Promise<void> | void;
+    act(() => {
+      deletePromise = getLatestBookmarkShelfProps().onDeleteBookmark("bm-1");
+    });
+    expect(getLatestBookmarkShelfProps().deletingBookmarkId).toBe("bm-1");
+
+    const mainEl = screen
+      .getByTestId("bookshelf-main-content")
+      .querySelector("main")!;
+    const validZip = new File(["zip-bytes"], "sample.zip", {
+      type: "application/zip",
+    });
+
+    // 削除中は handleQuickRead, handleEnterWing, handleOpenSettings, handleOpenSearch, handleOpenLocalZip, handleSelectedFile がすべて抑止される
+    act(() => {
+      getLatestQuickResumeBarProps().onQuickRead("series-a", "vol-a1");
+      getLatestWingGateListProps().onSelectWing("root-1");
+      getLatestHeaderProps().onOpenSettings?.();
+      getLatestDriveBannerProps().onOpenSettings();
+      getLatestHeaderProps().onOpenSearch?.();
+      getLatestLocalArchiveCardProps().onOpenLocalZip();
+      fireEvent.drop(mainEl, {
+        dataTransfer: { files: [validZip] },
+      });
+    });
+
+    expect(window.location.pathname).toBe("/");
+    expect(useBookshelfUiStateStore.getState().viewMode).toEqual({
+      kind: "entrance",
+    });
+    expect(getLatestSearchModalProps().isOpen).toBe(false);
+    expect(fileInputClickSpy).not.toHaveBeenCalled();
+    expect(useLocalReaderSessionStore.getState().session).toBeNull();
+    expect(scheduler.pause).not.toHaveBeenCalled();
+    expect(metadataPauseSpy).not.toHaveBeenCalled();
+    expect(enrichmentScheduler.pause).not.toHaveBeenCalled();
+
+    await act(async () => {
+      deleteDeferred.resolve(true);
+      await deletePromise;
+    });
+    expect(getLatestBookmarkShelfProps().deletingBookmarkId).toBeNull();
+
+    // 削除完了後は通常通り遷移・起動できること
+    act(() => {
+      getLatestLocalArchiveCardProps().onOpenLocalZip();
+    });
+    expect(fileInputClickSpy).toHaveBeenCalledTimes(1);
+
+    act(() => {
+      getLatestHeaderProps().onOpenSettings?.();
+    });
+    expect(window.location.pathname).toBe("/settings");
+    unmount();
+
+    // initialSnapshot で deletingBookmarkId 注入時の handleOpenSeriesDetail も抑止されること
+    const seriesItem: bookshelfViewModelModule.BookshelfSeriesCardItem = {
+      seriesId: "series-a",
+      title: "作品A",
+      titleReading: "さくひんa",
+      authors: [],
+      publisher: "",
+      label: "",
+      tags: [],
+      rootFolderIds: ["root-1"],
+      volumeCount: 1,
+      completedCount: 0,
+      readStatus: "reading",
+      lastReadAt: 5_000,
+      latestVolumeAddedAt: 1_000,
+      seriesAddedAt: 1_000,
+      representativeVolume: volA,
+      quickLaunchVolume: volA,
+      quickLaunchVolumeId: volA.id,
+      quickLaunchKind: "continue",
+      quickLaunchProgressPercent: 25,
+      quickLaunchLabel: "続きを読む (第1巻)",
+      volumeCountByRootFolderId: { "root-1": 1 },
+    };
+    const { unmount: unmountDetailGuard } = await renderAndFlush(
+      <TestServiceProvider>
+        <RouterProvider initialPath="/">
+          <BookshelfPage
+            initialSnapshot={{
+              driveSetupState: { kind: "ready" },
+              initialViewMode: {
+                kind: "all-filtered",
+                returnToEntranceOnClear: false,
+              },
+              seriesItems: [seriesItem],
+              deletingBookmarkId: "bm-1",
+              activeRoots: [
+                {
+                  folderId: "root-1",
+                  folderName: "Comics",
+                  displayName: "マンガ館",
+                  resolvedName: "マンガ館",
+                  iconPreset: "manga",
+                  themePreset: "amber",
+                },
+              ],
+            }}
+          />
+        </RouterProvider>
+      </TestServiceProvider>,
+    );
+
+    act(() => {
+      getLatestSeriesGridProps().onOpenDetail("series-a");
+    });
+    expect(window.location.pathname).toBe("/");
+    unmountDetailGuard();
+  });
 });

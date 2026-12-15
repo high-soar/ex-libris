@@ -412,8 +412,11 @@ describe("SeriesSummaryCard", () => {
     expect(onResetReaderPreset).toHaveBeenCalledTimes(1);
     unmountPreset();
 
-    // 4. SavingReaderPreset ストーリー: リセットボタン＋アクション行4ボタンすべてが disabled 保護される
+    // 4. SavingReaderPreset ストーリー: プライマリ起動ボタン＋リセットボタン＋アクション行4ボタンすべてが disabled 保護される
     const { unmount: unmountSaving } = render(<SavingReaderPreset />);
+    expect(
+      screen.getByTestId("series-detail-primary-read-button"),
+    ).toBeDisabled();
     expect(
       screen.getByTestId("series-reset-reader-preset-button"),
     ).toBeDisabled();
@@ -438,10 +441,13 @@ describe("SeriesSummaryCard", () => {
     );
     unmountError();
 
-    // 6. isSavingMetadata / isSavingCollections 中もリセットボタンは disabled、空文字エラーは非表示
+    // 6. isSavingMetadata / isSavingCollections / isReadDisabled=true 中もプライマリ起動ボタン・リセットボタンは disabled、空文字エラーは非表示
     const { rerender } = render(
       <WithReaderPreset isSavingMetadata={true} readerPresetActionError="" />,
     );
+    expect(
+      screen.getByTestId("series-detail-primary-read-button"),
+    ).toBeDisabled();
     expect(
       screen.getByTestId("series-reset-reader-preset-button"),
     ).toBeDisabled();
@@ -449,7 +455,20 @@ describe("SeriesSummaryCard", () => {
 
     rerender(<WithReaderPreset isSavingCollections={true} />);
     expect(
+      screen.getByTestId("series-detail-primary-read-button"),
+    ).toBeDisabled();
+    expect(
       screen.getByTestId("series-reset-reader-preset-button"),
     ).toBeDisabled();
+
+    rerender(<WithReaderPreset isReadDisabled={true} />);
+    expect(
+      screen.getByTestId("series-detail-primary-read-button"),
+    ).toBeDisabled();
+
+    rerender(<WithReaderPreset isReadDisabled={false} />);
+    expect(
+      screen.getByTestId("series-detail-primary-read-button"),
+    ).toBeEnabled();
   });
 });

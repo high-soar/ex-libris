@@ -30,6 +30,7 @@ export interface SeriesSummaryCardProps {
   readonly isSavingMetadata?: boolean;
   readonly isSavingCollections?: boolean;
   readonly isSavingReaderPreset?: boolean;
+  readonly isReadDisabled?: boolean;
   readonly metadataActionError?: string | null;
   readonly readerPresetActionError?: string | null;
   readonly collectionsButtonRef?: RefObject<HTMLButtonElement | null>;
