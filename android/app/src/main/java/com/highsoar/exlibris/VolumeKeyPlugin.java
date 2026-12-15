@@ -12,6 +12,8 @@ import com.getcapacitor.annotation.CapacitorPlugin;
 @CapacitorPlugin(name = "VolumeKeyPlugin")
 public class VolumeKeyPlugin extends Plugin {
 
+    private static final String EVENT_VOLUME_KEY_PRESSED = "volumeKeyPressed";
+
     private static volatile boolean captureEnabled = false;
     private static volatile VolumeKeyPlugin instance;
 
@@ -76,7 +78,7 @@ public class VolumeKeyPlugin extends Plugin {
             if (call != null && getBridge() != null) {
                 super.removeListener(call);
             }
-            if (instance == this && !hasListeners("volumeKeyPressed")) {
+            if (instance == this && !hasListeners(EVENT_VOLUME_KEY_PRESSED)) {
                 captureEnabled = false;
             }
         }
@@ -116,20 +118,24 @@ public class VolumeKeyPlugin extends Plugin {
         call.resolve();
     }
 
+    private boolean isCaptureActiveLocked() {
+        if (instance != this) {
+            return false;
+        }
+        if (!captureEnabled || !hasListeners(EVENT_VOLUME_KEY_PRESSED)) {
+            captureEnabled = false;
+            return false;
+        }
+        return true;
+    }
+
     public static boolean isCaptureEnabled() {
         VolumeKeyPlugin plugin = instance;
         if (plugin == null || !captureEnabled) {
             return false;
         }
         synchronized (plugin) {
-            if (instance != plugin) {
-                return false;
-            }
-            if (!captureEnabled || !plugin.hasListeners("volumeKeyPressed")) {
-                captureEnabled = false;
-                return false;
-            }
-            return true;
+            return plugin.isCaptureActiveLocked();
         }
     }
 
@@ -139,16 +145,12 @@ public class VolumeKeyPlugin extends Plugin {
             return;
         }
         synchronized (plugin) {
-            if (instance != plugin) {
-                return;
-            }
-            if (!captureEnabled || !plugin.hasListeners("volumeKeyPressed")) {
-                captureEnabled = false;
+            if (!plugin.isCaptureActiveLocked()) {
                 return;
             }
             JSObject payload = new JSObject();
             payload.put("direction", direction);
-            plugin.notifyListeners("volumeKeyPressed", payload);
+            plugin.notifyListeners(EVENT_VOLUME_KEY_PRESSED, payload);
         }
     }
 }
