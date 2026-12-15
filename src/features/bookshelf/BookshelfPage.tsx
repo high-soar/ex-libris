@@ -122,6 +122,7 @@ import {
   type BookshelfRootOption,
   type BookshelfSeriesCardItem,
   type BookshelfSortOrder,
+  ENTRANCE_BOOKMARK_DEFAULT_LIMIT,
   type EntranceBookmarkItem,
   buildBookshelfSeriesItems,
   buildEntranceBookmarkItems,
@@ -1192,6 +1193,13 @@ export function BookshelfPage({
     snapshotEntranceBookmarkItems,
     visibleVolumes,
   ]);
+  const visibleEntranceBookmarkItems = useMemo(
+    () =>
+      isBookmarkShelfExpanded
+        ? entranceBookmarkItems
+        : entranceBookmarkItems.slice(0, ENTRANCE_BOOKMARK_DEFAULT_LIMIT),
+    [entranceBookmarkItems, isBookmarkShelfExpanded],
+  );
   const entranceQuickResume = useMemo(
     () =>
       isEntranceView
@@ -1210,7 +1218,7 @@ export function BookshelfPage({
     }
     if (activeViewMode.kind === "entrance") {
       return collectPendingVolumeIdsForEntrance(
-        entranceBookmarkItems,
+        visibleEntranceBookmarkItems,
         entranceQuickResume,
         wingGateItems,
       );
@@ -1226,21 +1234,27 @@ export function BookshelfPage({
   }, [
     activeViewMode.kind,
     displayedSeriesItems,
-    entranceBookmarkItems,
     entranceQuickResume,
     isBranchA,
     resolvedWingPosition,
+    visibleEntranceBookmarkItems,
     wingGateItems,
   ]);
+  const visibleEntranceBookmarkIdsKey = visibleEntranceBookmarkItems
+    .map((item) => item.bookmark.id)
+    .join(",");
+  const entranceScanPrefix = isBookmarkShelfExpanded
+    ? "entrance:expanded"
+    : "entrance";
   const viewportScanKey =
     resolvedWingPosition !== null
       ? `wing:${activeWingRootFolderId}:L${resolvedWingPosition.depth}:${resolvedWingPosition.activeStack.id}:${activeSortOrder}:${activeVisibleWindowKey}`
       : activeViewMode.kind === "wing"
         ? `wing:${activeViewMode.rootFolderId}`
         : activeViewMode.kind === "entrance"
-          ? isBookmarkShelfExpanded
-            ? "entrance:expanded"
-            : "entrance"
+          ? visibleEntranceBookmarkIdsKey.length > 0
+            ? `${entranceScanPrefix}:${visibleEntranceBookmarkIdsKey}`
+            : entranceScanPrefix
           : activeViewMode.kind;
 
   useEffect(() => {
