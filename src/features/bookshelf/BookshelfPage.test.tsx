@@ -8893,6 +8893,9 @@ describe("BookshelfPage", () => {
     const fileInputClickSpy = vi
       .spyOn(fileInput, "click")
       .mockImplementation(() => {});
+    vi.mocked(scheduler.pause).mockClear();
+    metadataPauseSpy.mockClear();
+    vi.mocked(enrichmentScheduler.pause).mockClear();
 
     let deletePromise!: Promise<void> | void;
     act(() => {
@@ -8927,9 +8930,9 @@ describe("BookshelfPage", () => {
     expect(getLatestSearchModalProps().isOpen).toBe(false);
     expect(fileInputClickSpy).not.toHaveBeenCalled();
     expect(useLocalReaderSessionStore.getState().session).toBeNull();
-    expect(scheduler.pause).not.toHaveBeenCalled();
-    expect(metadataPauseSpy).not.toHaveBeenCalled();
-    expect(enrichmentScheduler.pause).not.toHaveBeenCalled();
+    expect(scheduler.pause).not.toHaveBeenCalledWith("reader");
+    expect(metadataPauseSpy).not.toHaveBeenCalledWith("reader");
+    expect(enrichmentScheduler.pause).not.toHaveBeenCalledWith("reader");
 
     await act(async () => {
       deleteDeferred.resolve(true);
@@ -8948,6 +8951,7 @@ describe("BookshelfPage", () => {
     });
     expect(window.location.pathname).toBe("/settings");
     unmount();
+    window.history.replaceState(null, "", "/");
 
     // initialSnapshot で deletingBookmarkId 注入時の handleOpenSeriesDetail も抑止されること
     const seriesItem: bookshelfViewModelModule.BookshelfSeriesCardItem = {

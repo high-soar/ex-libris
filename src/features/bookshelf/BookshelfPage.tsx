@@ -1807,6 +1807,9 @@ export function BookshelfPage({
   }, [driveSyncRootsRepo, googleAuthBridge, resolvedInitialDriveSetup]);
 
   const handleOpenSettings = useCallback(() => {
+    if (deletingBookmarkIdRef.current !== null) {
+      return;
+    }
     saveScrollY(window.scrollY);
     navigate(SETTINGS_ROUTE.path);
   }, [navigate, saveScrollY]);
@@ -1820,6 +1823,9 @@ export function BookshelfPage({
 
   const handleEnterWing = useCallback(
     (folderId: string) => {
+      if (deletingBookmarkIdRef.current !== null) {
+        return;
+      }
       saveScrollY(window.scrollY);
       setBookmarkErrorMessage(null);
       setSnapshotViewMode(undefined);
@@ -1917,6 +1923,9 @@ export function BookshelfPage({
 
   const handleOpenSeriesDetail = useCallback(
     (seriesId: string) => {
+      if (deletingBookmarkIdRef.current !== null) {
+        return;
+      }
       saveScrollY(window.scrollY);
       clearSeriesDetailScroll();
       navigate(buildSeriesDetailPath(seriesId));
@@ -1940,6 +1949,9 @@ export function BookshelfPage({
 
   const handleQuickRead = useCallback(
     (seriesId: string, volumeId: string) => {
+      if (deletingBookmarkIdRef.current !== null) {
+        return;
+      }
       saveScrollY(window.scrollY);
       pauseBackgroundTasksForReader();
       navigate(buildReaderVolumePath(volumeId), {
@@ -2004,7 +2016,10 @@ export function BookshelfPage({
   );
 
   const handleOpenSearch = useCallback(() => {
-    if (isSavingCollectionRef.current) {
+    if (
+      isSavingCollectionRef.current ||
+      deletingBookmarkIdRef.current !== null
+    ) {
       return;
     }
     setPreviewSeriesId(null);
@@ -2503,11 +2518,17 @@ export function BookshelfPage({
   ]);
 
   const handleOpenLocalZip = useCallback(() => {
+    if (deletingBookmarkIdRef.current !== null) {
+      return;
+    }
     (fileInputRef.current as HTMLInputElement).click();
   }, []);
 
   const handleSelectedFile = useCallback(
     (file: File | undefined) => {
+      if (deletingBookmarkIdRef.current !== null) {
+        return;
+      }
       if (!file) {
         return;
       }

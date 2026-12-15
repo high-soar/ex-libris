@@ -120,6 +120,7 @@ export function SeriesSummaryCard({
   isSavingMetadata = false,
   isSavingCollections = false,
   isSavingReaderPreset = false,
+  isReadDisabled = false,
   metadataActionError = null,
   readerPresetActionError = null,
   collectionsButtonRef,
@@ -338,8 +339,9 @@ export function SeriesSummaryCard({
             <button
               type="button"
               data-testid="series-detail-primary-read-button"
+              disabled={isCollectionOrPresetDisabled || isReadDisabled}
               onClick={() => onQuickRead(quickLaunch.volume.id)}
-              className="w-full touch-manipulation rounded-xl bg-indigo-500 px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-indigo-400 sm:w-auto"
+              className="w-full touch-manipulation rounded-xl bg-indigo-500 px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-indigo-400 disabled:cursor-not-allowed disabled:opacity-40 sm:w-auto"
             >
               {quickLaunch.seriesDetailLabel}
             </button>

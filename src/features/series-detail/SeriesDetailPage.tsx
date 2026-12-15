@@ -846,6 +846,9 @@ export function SeriesDetailPage({
 
   const handleSelectVolume = useCallback(
     (volumeId: string) => {
+      if (isBackBlockedRef.current) {
+        return;
+      }
       saveSeriesDetailScroll(seriesId, window.scrollY);
       coverExtractionScheduler.pause("reader");
       metadataRequestController.pause("reader");
@@ -1543,6 +1546,7 @@ export function SeriesDetailPage({
                 isSavingMetadata={isSavingMetadata}
                 isSavingCollections={isSavingCollections}
                 isSavingReaderPreset={isSavingReaderPreset}
+                isReadDisabled={isBackBlocked}
                 metadataActionError={metadataActionError}
                 readerPresetActionError={readerPresetActionError}
                 collectionsButtonRef={collectionsButtonRef}
@@ -1566,6 +1570,7 @@ export function SeriesDetailPage({
                 representativeVolumeId={viewModel.representativeVolume.id}
                 wingThemePreset={wingThemePreset}
                 isSavingCoverSettings={isSavingCoverSettings}
+                isReadDisabled={isBackBlocked}
                 canRetryCovers={canRetryCovers}
                 onRetryFailedCovers={handleRetryFailedCovers}
                 onChangeDisplayMode={handleChangeVolumeDisplayMode}

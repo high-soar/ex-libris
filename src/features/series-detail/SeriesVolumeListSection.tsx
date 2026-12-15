@@ -124,6 +124,7 @@ interface ShelfVolumeTileProps {
   readonly isCoverEditMode: boolean;
   readonly isRepresentative: boolean;
   readonly isSavingCoverSettings: boolean;
+  readonly isReadDisabled: boolean;
   readonly onSelectVolume: (volumeId: string) => void;
   readonly onOpenVolumeCoverSettings?: (
     volumeId: string,
@@ -136,6 +137,7 @@ function ShelfVolumeTile({
   isCoverEditMode,
   isRepresentative,
   isSavingCoverSettings,
+  isReadDisabled,
   onSelectVolume,
   onOpenVolumeCoverSettings,
 }: ShelfVolumeTileProps): ReactNode {
@@ -198,8 +200,9 @@ function ShelfVolumeTile({
         <button
           type="button"
           data-testid="open-volume-reader-button"
+          disabled={isReadDisabled}
           onClick={() => onSelectVolume(item.volume.id)}
-          className="book-cover-frame group block aspect-[5/7] w-full touch-manipulation text-left transition-transform duration-150 hover:-translate-y-1 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#f6d59e] active:scale-[0.98]"
+          className="book-cover-frame group block aspect-[5/7] w-full touch-manipulation text-left transition-transform duration-150 hover:-translate-y-1 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#f6d59e] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-40"
         >
           <CoverThumbnail
             coverBlob={item.volume.coverBlob}
@@ -257,6 +260,7 @@ interface ListVolumeRowProps {
   readonly item: SeriesDetailVolumeItem;
   readonly isRepresentative: boolean;
   readonly isSavingCoverSettings: boolean;
+  readonly isReadDisabled: boolean;
   readonly onSelectVolume: (volumeId: string) => void;
   readonly onOpenVolumeCoverSettings?: (
     volumeId: string,
@@ -268,6 +272,7 @@ function ListVolumeRow({
   item,
   isRepresentative,
   isSavingCoverSettings,
+  isReadDisabled,
   onSelectVolume,
   onOpenVolumeCoverSettings,
 }: ListVolumeRowProps): ReactNode {
@@ -285,8 +290,9 @@ function ListVolumeRow({
       <button
         type="button"
         data-testid="open-volume-reader-button"
+        disabled={isReadDisabled}
         onClick={() => onSelectVolume(item.volume.id)}
-        className="flex min-w-0 flex-1 touch-manipulation items-center gap-3 rounded-l-xl p-3 text-left transition-colors hover:bg-slate-900/80 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 sm:gap-4 sm:p-4"
+        className="flex min-w-0 flex-1 touch-manipulation items-center gap-3 rounded-l-xl p-3 text-left transition-colors hover:bg-slate-900/80 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 disabled:cursor-not-allowed disabled:opacity-40 sm:gap-4 sm:p-4"
       >
         <div className="w-14 shrink-0 sm:w-16">
           <CoverThumbnail
@@ -401,6 +407,7 @@ export function SeriesVolumeListSection({
   representativeVolumeId = null,
   wingThemePreset = "amber",
   isSavingCoverSettings = false,
+  isReadDisabled = false,
   shelfWidthPx,
   isCompactLandscape,
   canRetryCovers = false,
@@ -601,6 +608,7 @@ export function SeriesVolumeListSection({
                     isCoverEditMode={isCoverEditMode}
                     isRepresentative={representativeVolumeId === item.volume.id}
                     isSavingCoverSettings={isSavingCoverSettings}
+                    isReadDisabled={isReadDisabled}
                     onSelectVolume={onSelectVolume}
                     onOpenVolumeCoverSettings={onOpenVolumeCoverSettings}
                   />
@@ -626,6 +634,7 @@ export function SeriesVolumeListSection({
               item={item}
               isRepresentative={representativeVolumeId === item.volume.id}
               isSavingCoverSettings={isSavingCoverSettings}
+              isReadDisabled={isReadDisabled}
               onSelectVolume={onSelectVolume}
               onOpenVolumeCoverSettings={onOpenVolumeCoverSettings}
             />
