@@ -304,6 +304,20 @@ function collectPendingVolumeIdsForEntrance(
   return Array.from(ids);
 }
 
+function buildEntranceViewportScanKey(
+  visibleBookmarkItems: readonly EntranceBookmarkItem[],
+  isExpanded: boolean,
+): string {
+  const prefix = isExpanded ? "entrance:expanded" : "entrance";
+  if (visibleBookmarkItems.length === 0) {
+    return prefix;
+  }
+  const visibleIds = visibleBookmarkItems
+    .map((item) => item.bookmark.id)
+    .join(",");
+  return `${prefix}:${visibleIds}`;
+}
+
 function collectPendingVolumeIdsForActiveStack(
   activeStack: LibraryL1Stack | LibrarySubBayItem,
 ): string[] {
@@ -1240,21 +1254,16 @@ export function BookshelfPage({
     visibleEntranceBookmarkItems,
     wingGateItems,
   ]);
-  const visibleEntranceBookmarkIdsKey = visibleEntranceBookmarkItems
-    .map((item) => item.bookmark.id)
-    .join(",");
-  const entranceScanPrefix = isBookmarkShelfExpanded
-    ? "entrance:expanded"
-    : "entrance";
   const viewportScanKey =
     resolvedWingPosition !== null
       ? `wing:${activeWingRootFolderId}:L${resolvedWingPosition.depth}:${resolvedWingPosition.activeStack.id}:${activeSortOrder}:${activeVisibleWindowKey}`
       : activeViewMode.kind === "wing"
         ? `wing:${activeViewMode.rootFolderId}`
         : activeViewMode.kind === "entrance"
-          ? visibleEntranceBookmarkIdsKey.length > 0
-            ? `${entranceScanPrefix}:${visibleEntranceBookmarkIdsKey}`
-            : entranceScanPrefix
+          ? buildEntranceViewportScanKey(
+              visibleEntranceBookmarkItems,
+              isBookmarkShelfExpanded,
+            )
           : activeViewMode.kind;
 
   useEffect(() => {
