@@ -688,4 +688,116 @@ describe("Android build, Capacitor & Remote Agent governance invariants", () => 
     expect(mainActivity).toContain("return true;");
     expect(mainActivity).toContain("return super.dispatchKeyEvent(event);");
   });
+
+  it("ci.yml が vrt-and-e2e を廃止し storybook-vrt (2シャード) と playwright-it (4シャード) を node:24-bookworm 上で並列実行し quality-gate が全ジョブを needs すること", () => {
+    const ci = fs.readFileSync(
+      path.resolve(repoRoot, ".github/workflows/ci.yml"),
+      "utf8",
+    );
+
+    expect(ci).not.toContain("vrt-and-e2e:");
+
+    const storybookIdx = ci.indexOf("  storybook-vrt:");
+    const playwrightItIdx = ci.indexOf("  playwright-it:");
+    const androidCompileIdx = ci.indexOf("  android-compile:");
+    const qualityGateIdx = ci.indexOf("  quality-gate:");
+
+    expect(storybookIdx).toBeGreaterThan(-1);
+    expect(playwrightItIdx).toBeGreaterThan(storybookIdx);
+    expect(androidCompileIdx).toBeGreaterThan(playwrightItIdx);
+    expect(qualityGateIdx).toBeGreaterThan(androidCompileIdx);
+
+    const storybookSection = ci.slice(storybookIdx, playwrightItIdx);
+    expect(storybookSection).toContain(
+      "name: Storybook VRT (Shard ${{ matrix.shard }}/2)",
+    );
+    expect(storybookSection).toContain("needs: [detect-changes]");
+    expect(storybookSection).toContain(
+      "if: needs.detect-changes.outputs.has_code != 'false'",
+    );
+    expect(storybookSection).toContain("image: node:24-bookworm");
+    expect(storybookSection).toContain("fail-fast: false");
+    expect(storybookSection).toContain("shard: [1, 2]");
+    expect(storybookSection).toContain("fonts-dejavu-core");
+    expect(storybookSection).toContain("fonts-noto-cjk");
+    expect(storybookSection).toContain("fontconfig");
+    expect(storybookSection).toContain("actions/cache@v4");
+    expect(storybookSection).toContain(
+      "npx playwright install --with-deps chromium",
+    );
+    expect(storybookSection).toContain("npm run build-storybook");
+    expect(storybookSection).toContain("VRT_SHARD_INDEX: ${{ matrix.shard }}");
+    expect(storybookSection).toContain('VRT_SHARD_TOTAL: "2"');
+    expect(storybookSection).toContain(
+      'npx playwright test -c playwright.vrt.config.ts --shard="${VRT_SHARD_INDEX}/${VRT_SHARD_TOTAL}"',
+    );
+    expect(storybookSection).toContain(
+      "name: vrt-test-results-shard-${{ matrix.shard }}",
+    );
+
+    const playwrightItSection = ci.slice(playwrightItIdx, androidCompileIdx);
+    expect(playwrightItSection).toContain(
+      "name: Playwright IT (Shard ${{ matrix.shard }}/4)",
+    );
+    expect(playwrightItSection).toContain("needs: [detect-changes]");
+    expect(playwrightItSection).toContain(
+      "if: needs.detect-changes.outputs.has_code != 'false'",
+    );
+    expect(playwrightItSection).toContain("image: node:24-bookworm");
+    expect(playwrightItSection).toContain("fail-fast: false");
+    expect(playwrightItSection).toContain("shard: [1, 2, 3, 4]");
+    expect(playwrightItSection).toContain("fonts-dejavu-core");
+    expect(playwrightItSection).toContain("fonts-noto-cjk");
+    expect(playwrightItSection).toContain("fontconfig");
+    expect(playwrightItSection).toContain("actions/cache@v4");
+    expect(playwrightItSection).toContain(
+      "npx playwright install --with-deps chromium",
+    );
+    expect(playwrightItSection).toContain("npm run build");
+    expect(playwrightItSection).toContain(
+      "IT_SHARD_INDEX: ${{ matrix.shard }}",
+    );
+    expect(playwrightItSection).toContain('IT_SHARD_TOTAL: "4"');
+    expect(playwrightItSection).toContain(
+      'npx playwright test -c playwright.it.config.ts --shard="${IT_SHARD_INDEX}/${IT_SHARD_TOTAL}"',
+    );
+    expect(playwrightItSection).toContain(
+      "name: playwright-test-results-shard-${{ matrix.shard }}",
+    );
+
+    const qualityGateSection = ci.slice(qualityGateIdx);
+    expect(qualityGateSection).toContain("name: Lint, Test & Quality Gates");
+    expect(qualityGateSection).toContain(
+      "needs: [detect-changes, lint-and-unit, storybook-vrt, playwright-it, android-compile]",
+    );
+    expect(qualityGateSection).toContain("if: always()");
+    expect(qualityGateSection).toContain(
+      "DETECT_RESULT: ${{ needs.detect-changes.result }}",
+    );
+    expect(qualityGateSection).toContain(
+      "HAS_CODE: ${{ needs.detect-changes.outputs.has_code }}",
+    );
+    expect(qualityGateSection).toContain(
+      "LINT_UNIT_RESULT: ${{ needs.lint-and-unit.result }}",
+    );
+    expect(qualityGateSection).toContain(
+      "STORYBOOK_VRT_RESULT: ${{ needs.storybook-vrt.result }}",
+    );
+    expect(qualityGateSection).toContain(
+      "PLAYWRIGHT_IT_RESULT: ${{ needs.playwright-it.result }}",
+    );
+    expect(qualityGateSection).toContain(
+      "ANDROID_COMPILE_RESULT: ${{ needs.android-compile.result }}",
+    );
+  });
+
+  it('playwright.it.config.ts が失敗時のみスクリーンショットを保存する screenshot: "only-on-failure" を設定していること', () => {
+    const itConfig = fs.readFileSync(
+      path.resolve(repoRoot, "playwright.it.config.ts"),
+      "utf8",
+    );
+
+    expect(itConfig).toMatch(/screenshot:\s*"only-on-failure"/);
+    expect(itConfig).not.toMatch(/screenshot:\s*"on"/);
+  });
 });
