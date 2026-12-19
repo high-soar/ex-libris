@@ -3,10 +3,26 @@ import {
   createDiagnosticLogger,
   diagnosticLogger,
 } from "../diagnostics/diagnosticLogger";
+import { ExLibrisDatabase, db, resetTestDb } from "./db";
 import type { DriveSyncRootsRepository } from "./repositories/driveSyncRootsRepository";
 import type { SeriesRepository } from "./repositories/seriesRepository";
-import { reportStoragePersistenceAndSummary } from "./storagePersistence";
-import type { DriveSyncRootRecord, SeriesRecord } from "./types";
+import {
+  getStorageHealthSnapshot,
+  resetStorageHealthState,
+} from "./storageHealthStore";
+import {
+  collectStorageDiagnosticsSnapshot,
+  refreshStorageDiagnostics,
+  reportStoragePersistenceAndSummary,
+  resolveStorageEstimate,
+  resolveStoragePersistence,
+} from "./storagePersistence";
+import type {
+  DriveSyncRootRecord,
+  SeriesRecord,
+  VolumeRecord,
+  ZipIndexCacheRecord,
+} from "./types";
 
 function createDeferred<T>() {
   let resolve!: (value: T) => void;
@@ -21,6 +37,7 @@ function createDeferred<T>() {
 function createSampleRoot(
   folderId: string,
   folderName: string,
+  overrides: Partial<DriveSyncRootRecord> = {},
 ): DriveSyncRootRecord {
   return {
     folderId,
@@ -34,10 +51,15 @@ function createSampleRoot(
     addedAt: 1_000,
     updatedAt: 1_000,
     deletedAt: null,
+    ...overrides,
   };
 }
 
-function createSampleSeries(id: string, title: string): SeriesRecord {
+function createSampleSeries(
+  id: string,
+  title: string,
+  overrides: Partial<SeriesRecord> = {},
+): SeriesRecord {
   return {
     id,
     title,
@@ -59,6 +81,56 @@ function createSampleSeries(id: string, title: string): SeriesRecord {
     addedAt: 1_000,
     updatedAt: 1_000,
     deletedAt: null,
+    ...overrides,
+  };
+}
+
+function createSampleVolume(
+  id: string,
+  overrides: Partial<VolumeRecord> = {},
+): VolumeRecord {
+  return {
+    id,
+    seriesId: "s-1",
+    volumeNumber: 1,
+    volumeLabel: "第01巻",
+    rawFileName: `${id}.cbz`,
+    driveFileId: `df-${id}`,
+    parentFolderId: "root-1",
+    rootFolderId: "root-1",
+    fileSize: 1_024,
+    md5Checksum: "md5-1",
+    driveModifiedTime: 1_000,
+    coverBlob: null,
+    coverStatus: "pending",
+    coverCropMode: "auto",
+    coverPageIndex: 0,
+    coverUpdatedAt: null,
+    isTrashed: 0,
+    addedAt: 1_000,
+    updatedAt: 1_000,
+    ...overrides,
+  };
+}
+
+function createSampleZipCache(cacheKey: string): ZipIndexCacheRecord {
+  return {
+    cacheKey,
+    pageCount: 1,
+    entries: [
+      {
+        pageIndex: 0,
+        entryName: "001.jpg",
+        entryNameByteLength: 7,
+        compressionMethod: 0,
+        compressedSize: 100,
+        uncompressedSize: 100,
+        localHeaderOffset: 0,
+        physicalEnd: 200,
+        crc32: 0x1234,
+      },
+    ],
+    cachedAt: 1_000,
   };
 }
 
@@ -85,25 +157,397 @@ function createRepos(
   return { driveSyncRootsRepo, seriesRepo };
 }
 
-describe("reportStoragePersistenceAndSummary", () => {
-  beforeEach(() => {
+describe("storagePersistence", () => {
+  beforeEach(async () => {
     diagnosticLogger.clear();
+    resetStorageHealthState();
+    await resetTestDb();
   });
 
-  afterEach(() => {
+  afterEach(async () => {
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
     diagnosticLogger.clear();
+    resetStorageHealthState();
+    await resetTestDb();
   });
 
-  it("navigator.storage.persist()の結果(true/false)とDB要約(roots/series/dbVersion)を秘匿情報なし1行で記録すること", async () => {
-    const logger = createDiagnosticLogger(20);
-    const persistTrue = vi.fn(async () => true);
+  it("resolveStoragePersistenceがpersist()/persisted()・未定義・例外をgranted/denied/unavailableへ正規化すること", async () => {
+    // 1. persist() -> true / false
+    vi.stubGlobal("navigator", {
+      storage: { persist: vi.fn(async () => true) },
+    });
+    expect(await resolveStoragePersistence()).toBe("granted");
+
+    vi.stubGlobal("navigator", {
+      storage: { persist: vi.fn(async () => false) },
+    });
+    expect(await resolveStoragePersistence()).toBe("denied");
+
+    // 2. persist 不在 -> persisted() -> true / false
+    vi.stubGlobal("navigator", {
+      storage: { persisted: vi.fn(async () => true) },
+    });
+    expect(await resolveStoragePersistence()).toBe("granted");
+
+    vi.stubGlobal("navigator", {
+      storage: { persisted: vi.fn(async () => false) },
+    });
+    expect(await resolveStoragePersistence()).toBe("denied");
+
+    // 3. persist() / persisted() reject -> unavailable
     vi.stubGlobal("navigator", {
       storage: {
-        persist: persistTrue,
+        persist: vi.fn(async () => {
+          throw new Error("persist error");
+        }),
       },
     });
+    expect(await resolveStoragePersistence()).toBe("unavailable");
+
+    vi.stubGlobal("navigator", {
+      storage: {
+        persisted: vi.fn(async () => {
+          throw new Error("persisted error");
+        }),
+      },
+    });
+    expect(await resolveStoragePersistence()).toBe("unavailable");
+
+    // 4. API 未定義 / navigator 未定義 / getter 例外 -> unavailable
+    vi.stubGlobal("navigator", { storage: {} });
+    expect(await resolveStoragePersistence()).toBe("unavailable");
+
+    vi.stubGlobal("navigator", {});
+    expect(await resolveStoragePersistence()).toBe("unavailable");
+
+    vi.stubGlobal("navigator", undefined);
+    expect(await resolveStoragePersistence()).toBe("unavailable");
+
+    const brokenNavigator = {};
+    Object.defineProperty(brokenNavigator, "storage", {
+      get() {
+        throw new Error("blocked");
+      },
+    });
+    vi.stubGlobal("navigator", brokenNavigator);
+    expect(await resolveStoragePersistence()).toBe("unavailable");
+  });
+
+  it("resolveStorageEstimateがnavigator.storage.estimate()から有限非負整数を抽出し未対応・異常値・例外時にnullを返すこと", async () => {
+    vi.stubGlobal("navigator", {
+      storage: {
+        estimate: vi.fn(async () => ({
+          usage: 123_456.9,
+          quota: 987_654_321.2,
+        })),
+      },
+    });
+    expect(await resolveStorageEstimate()).toEqual({
+      usageBytes: 123_456,
+      quotaBytes: 987_654_321,
+    });
+
+    // 0 は有効、負値・NaN・Infinity・非数値・undefined は null
+    vi.stubGlobal("navigator", {
+      storage: {
+        estimate: vi.fn(async () => ({
+          usage: 0,
+          quota: -1,
+        })),
+      },
+    });
+    expect(await resolveStorageEstimate()).toEqual({
+      usageBytes: 0,
+      quotaBytes: null,
+    });
+
+    vi.stubGlobal("navigator", {
+      storage: {
+        estimate: vi.fn(async () => ({
+          usage: Number.NaN,
+          quota: Number.POSITIVE_INFINITY,
+        })),
+      },
+    });
+    expect(await resolveStorageEstimate()).toEqual({
+      usageBytes: null,
+      quotaBytes: null,
+    });
+
+    vi.stubGlobal("navigator", {
+      storage: {
+        estimate: vi.fn(async () => undefined as unknown as StorageEstimate),
+      },
+    });
+    expect(await resolveStorageEstimate()).toEqual({
+      usageBytes: null,
+      quotaBytes: null,
+    });
+
+    vi.stubGlobal("navigator", {
+      storage: {
+        estimate: vi.fn(async () => {
+          throw new Error("estimate failed");
+        }),
+      },
+    });
+    expect(await resolveStorageEstimate()).toEqual({
+      usageBytes: null,
+      quotaBytes: null,
+    });
+
+    vi.stubGlobal("navigator", { storage: {} });
+    expect(await resolveStorageEstimate()).toEqual({
+      usageBytes: null,
+      quotaBytes: null,
+    });
+
+    vi.stubGlobal("navigator", undefined);
+    expect(await resolveStorageEstimate()).toEqual({
+      usageBytes: null,
+      quotaBytes: null,
+    });
+  });
+
+  it("collectStorageDiagnosticsSnapshotがvolumes.toArray()を使わずカーソル走査で全件数を集計し破損行を除外・警告記録すること", async () => {
+    const logger = createDiagnosticLogger(20);
+    vi.stubGlobal("navigator", {
+      storage: {
+        persist: vi.fn(async () => true),
+        estimate: vi.fn(async () => ({ usage: 50_000, quota: 1_000_000 })),
+      },
+    });
+
+    await db.driveSyncRoots.bulkPut([
+      createSampleRoot("r-normal", "通常館"),
+      createSampleRoot("r-secret", "シークレット館", { isSecret: 1 }),
+      createSampleRoot("r-deleted", "削除済み館", { deletedAt: 2_000 }),
+      {
+        ...createSampleRoot("r-corrupt", "破損館"),
+        enabled: 9 as 0 | 1,
+      },
+    ]);
+    await db.series.bulkPut([
+      createSampleSeries("s-1", "作品1"),
+      createSampleSeries("s-deleted", "削除作品", { deletedAt: 2_000 }),
+      createSampleSeries("s-corrupt", ""),
+    ]);
+    await db.volumes.bulkPut([
+      // 非ゴミ箱 + coverStatus=ready + coverBlob あり -> active + cached
+      createSampleVolume("v-ready", {
+        coverStatus: "ready",
+        coverBlob: new Blob(["a"], { type: "image/webp" }),
+        coverUpdatedAt: 2_000,
+      }),
+      // 非ゴミ箱 + coverStatus=ready だが coverBlob=null -> active + cached
+      createSampleVolume("v-ready-no-blob", {
+        coverStatus: "ready",
+        coverBlob: null,
+        coverUpdatedAt: 2_000,
+      }),
+      // 非ゴミ箱 + coverStatus=pending + coverBlob=null -> active のみ
+      createSampleVolume("v-pending", {
+        coverStatus: "pending",
+        coverBlob: null,
+      }),
+      // 非ゴミ箱 + coverStatus=error + coverBlob=null -> active のみ（cachedCoverCount に含めない）
+      createSampleVolume("v-error", {
+        coverStatus: "error",
+        coverBlob: null,
+        coverUpdatedAt: 2_000,
+      }),
+      // ゴミ箱（旧 v0.6 残留）+ coverBlob あり -> active には含めず cachedCoverCount に含める
+      createSampleVolume("v-trashed-with-blob", {
+        isTrashed: 1,
+        coverStatus: "pending",
+        coverBlob: new Blob(["legacy"], { type: "image/webp" }),
+      }),
+      // 破損巻 -> 両方から除外し skipped 警告記録
+      createSampleVolume("v-corrupt", {
+        fileSize: -1,
+        coverStatus: "ready",
+        coverBlob: new Blob(["bad"], { type: "image/webp" }),
+      }),
+    ]);
+    await db.zipIndexCache.bulkPut([
+      createSampleZipCache("gdrive:df-1:md5-1"),
+      createSampleZipCache("local:book.cbz:1024"),
+    ]);
+
+    const toArraySpy = vi.spyOn(db.volumes, "toArray");
+    const eachSpy = vi.spyOn(db.volumes, "each");
+
+    const snapshot = await collectStorageDiagnosticsSnapshot({
+      logger,
+      now: () => 55_000,
+    });
+
+    expect(toArraySpy).not.toHaveBeenCalled();
+    expect(eachSpy).toHaveBeenCalledTimes(1);
+    expect(snapshot).toEqual({
+      dbVersion: 5,
+      persistence: "granted",
+      usageBytes: 50_000,
+      quotaBytes: 1_000_000,
+      counts: {
+        activeRootCount: 2,
+        activeSeriesCount: 1,
+        activeVolumeCount: 4,
+        cachedCoverCount: 3,
+        zipIndexCacheCount: 2,
+      },
+      checkedAt: 55_000,
+    });
+
+    expect(logger.getEntries()).toEqual([
+      expect.objectContaining({
+        level: "warn",
+        scope: "storage",
+        message:
+          "Storage corruption detected (table=driveSyncRoots, count=1, reason=invalid-record, action=skipped)",
+      }),
+      expect.objectContaining({
+        level: "warn",
+        scope: "storage",
+        message:
+          "Storage corruption detected (table=series, count=1, reason=invalid-record, action=skipped)",
+      }),
+      expect.objectContaining({
+        level: "warn",
+        scope: "storage",
+        message:
+          "Storage corruption detected (table=volumes, count=1, reason=invalid-record, action=skipped)",
+      }),
+    ]);
+
+    // 引数省略時（既定 db / diagnosticLogger / Date.now）でも動作すること
+    const defaultSnap = await collectStorageDiagnosticsSnapshot();
+    expect(defaultSnap.dbVersion).toBe(5);
+    expect(defaultSnap.counts.activeVolumeCount).toBe(4);
+  });
+
+  it("refreshStorageDiagnosticsが先頭でopenDatabaseSafelyを経由し障害維持・再計測回復・集計例外分類を正しくストア反映すること", async () => {
+    const customDb = new ExLibrisDatabase("ExLibrisRefreshDiagnosticsTestDB");
+    const logger = createDiagnosticLogger(20);
+    vi.stubGlobal("navigator", {
+      storage: {
+        persist: vi.fn(async () => false),
+        estimate: vi.fn(async () => ({ usage: 4_096, quota: 40_960 })),
+      },
+    });
+
+    try {
+      // 1. open 失敗 -> phase: "error", healthKind: "migration-error", errorCode: "VersionError"
+      const openSpy = vi
+        .spyOn(customDb, "open")
+        .mockRejectedValueOnce(
+          new DOMException("downgrade blocked", "VersionError"),
+        );
+
+      const errSnap = await refreshStorageDiagnostics({
+        database: customDb,
+        logger,
+        now: () => 1_000,
+      });
+      expect(errSnap).toEqual({
+        phase: "error",
+        healthKind: "migration-error",
+        dbVersion: 5,
+        persistence: "denied",
+        usageBytes: 4_096,
+        quotaBytes: 40_960,
+        counts: {
+          activeRootCount: 0,
+          activeSeriesCount: 0,
+          activeVolumeCount: 0,
+          cachedCoverCount: 0,
+          zipIndexCacheCount: 0,
+        },
+        errorCode: "VersionError",
+        lastCheckedAt: 1_000,
+      });
+      expect(getStorageHealthSnapshot()).toEqual(errSnap);
+
+      // 2. open 成功で回復 -> phase: "ready", healthKind: "healthy", errorCode: null
+      openSpy.mockRestore();
+      await customDb.driveSyncRoots.put(createSampleRoot("r-1", "蔵書館"));
+      const recoveredSnap = await refreshStorageDiagnostics({
+        database: customDb,
+        logger,
+        now: () => 2_000,
+      });
+      expect(recoveredSnap).toEqual({
+        phase: "ready",
+        healthKind: "healthy",
+        dbVersion: 5,
+        persistence: "denied",
+        usageBytes: 4_096,
+        quotaBytes: 40_960,
+        counts: {
+          activeRootCount: 1,
+          activeSeriesCount: 0,
+          activeVolumeCount: 0,
+          cachedCoverCount: 0,
+          zipIndexCacheCount: 0,
+        },
+        errorCode: null,
+        lastCheckedAt: 2_000,
+      });
+
+      // 3. open 成功後のテーブル読取で例外発生時は db-error を記録してクラッシュしないこと
+      const failSnap = await refreshStorageDiagnostics({
+        database: customDb,
+        ...createRepos({
+          listRoots: vi.fn(async () => {
+            throw new DOMException("tx failed", "InvalidStateError");
+          }),
+        }),
+        logger,
+        now: () => 3_000,
+      });
+      expect(failSnap).toMatchObject({
+        phase: "error",
+        healthKind: "db-error",
+        errorCode: "InvalidStateError",
+        lastCheckedAt: 3_000,
+      });
+      expect(logger.getEntries()).toContainEqual(
+        expect.objectContaining({
+          level: "warn",
+          scope: "storage",
+          message:
+            "Storage summary failed (db=v5, persisted=false, code=InvalidStateError)",
+        }),
+      );
+    } finally {
+      await customDb.delete();
+    }
+  });
+
+  it("reportStoragePersistenceAndSummaryがusage/quota/volumes/covers/zipCacheを含む非機密1行要約ログを記録しopen失敗時はinfoログを抑止すること", async () => {
+    const logger = createDiagnosticLogger(20);
+    vi.stubGlobal("navigator", {
+      storage: {
+        persist: vi.fn(async () => true),
+        estimate: vi.fn(async () => ({
+          usage: 123_456,
+          quota: 987_654_321,
+        })),
+      },
+    });
+
+    await db.volumes.bulkPut([
+      createSampleVolume("v-1", {
+        coverStatus: "ready",
+        coverBlob: new Blob(["webp"], { type: "image/webp" }),
+      }),
+      createSampleVolume("v-2", {
+        coverStatus: "pending",
+        coverBlob: null,
+      }),
+    ]);
+    await db.zipIndexCache.put(createSampleZipCache("gdrive:df-v-1:md5-1"));
 
     const { driveSyncRootsRepo, seriesRepo } = createRepos({
       roots: [
@@ -117,255 +561,111 @@ describe("reportStoragePersistenceAndSummary", () => {
       ],
     });
 
-    await reportStoragePersistenceAndSummary({
+    const snapshot = await reportStoragePersistenceAndSummary({
       driveSyncRootsRepo,
       seriesRepo,
       dbVersion: 5,
       logger,
+      now: () => 10_000,
     });
 
-    expect(persistTrue).toHaveBeenCalledTimes(1);
-    const entries = logger.getEntries();
-    expect(entries).toHaveLength(1);
-    expect(entries[0]).toMatchObject({
-      level: "info",
-      scope: "storage",
-      message: "Storage initialized (db=v5, persisted=true, roots=2, series=3)",
-    });
-    expect(entries[0]?.detail).toBeUndefined();
-    const report = logger.formatReport(new Date("2026-12-15T00:00:00.000Z"));
-    expect(report).not.toContain("SecretFolderAlpha");
-    expect(report).not.toContain("SecretFolderBeta");
-    expect(report).not.toContain("SecretComicTitle1");
-    expect(report.split("\n")).toHaveLength(5);
-
-    // persist() が false を返す場合
-    const loggerFalse = createDiagnosticLogger(20);
-    vi.stubGlobal("navigator", {
-      storage: {
-        persist: vi.fn(async () => false),
-      },
-    });
-    await reportStoragePersistenceAndSummary({
-      ...createRepos(),
-      dbVersion: 5,
-      logger: loggerFalse,
-    });
-    expect(loggerFalse.getEntries()[0]).toMatchObject({
-      level: "info",
-      scope: "storage",
-      message:
-        "Storage initialized (db=v5, persisted=false, roots=0, series=0)",
-    });
-  });
-
-  it("persist不在時のpersisted()フォールバック・API未定義・例外発生時もpersistedを解決して未処理拒否を出さず継続すること", async () => {
-    const unhandledRejections: unknown[] = [];
-    const onUnhandled = (reason: unknown) => {
-      unhandledRejections.push(reason);
-    };
-    process.on("unhandledRejection", onUnhandled);
-
-    try {
-      // 1. persist 不在 -> persisted() が true
-      const persistedTrue = vi.fn(async () => true);
-      vi.stubGlobal("navigator", {
-        storage: {
-          persisted: persistedTrue,
-        },
-      });
-      const logger1 = createDiagnosticLogger(10);
-      await reportStoragePersistenceAndSummary({
-        ...createRepos(),
-        dbVersion: 5,
-        logger: logger1,
-      });
-      expect(persistedTrue).toHaveBeenCalledTimes(1);
-      expect(logger1.getEntries()[0]?.message).toBe(
-        "Storage initialized (db=v5, persisted=true, roots=0, series=0)",
-      );
-
-      // 2. persist 不在 -> persisted() が false
-      vi.stubGlobal("navigator", {
-        storage: {
-          persisted: vi.fn(async () => false),
-        },
-      });
-      const logger2 = createDiagnosticLogger(10);
-      await reportStoragePersistenceAndSummary({
-        ...createRepos(),
-        dbVersion: 5,
-        logger: logger2,
-      });
-      expect(logger2.getEntries()[0]?.message).toBe(
-        "Storage initialized (db=v5, persisted=false, roots=0, series=0)",
-      );
-
-      // 3. persist() reject -> "unavailable"
-      vi.stubGlobal("navigator", {
-        storage: {
-          persist: vi.fn(async () => {
-            throw new Error("persist denied");
-          }),
-        },
-      });
-      const logger3 = createDiagnosticLogger(10);
-      await reportStoragePersistenceAndSummary({
-        ...createRepos(),
-        dbVersion: 5,
-        logger: logger3,
-      });
-      expect(logger3.getEntries()[0]?.message).toBe(
-        "Storage initialized (db=v5, persisted=unavailable, roots=0, series=0)",
-      );
-
-      // 4. persisted() reject -> "unavailable"
-      vi.stubGlobal("navigator", {
-        storage: {
-          persisted: vi.fn(async () => {
-            throw new Error("persisted failed");
-          }),
-        },
-      });
-      const logger4 = createDiagnosticLogger(10);
-      await reportStoragePersistenceAndSummary({
-        ...createRepos(),
-        dbVersion: 5,
-        logger: logger4,
-      });
-      expect(logger4.getEntries()[0]?.message).toBe(
-        "Storage initialized (db=v5, persisted=unavailable, roots=0, series=0)",
-      );
-
-      // 5. storage に persist も persisted も無い -> "unavailable"
-      vi.stubGlobal("navigator", {
-        storage: {},
-      });
-      const logger5 = createDiagnosticLogger(10);
-      await reportStoragePersistenceAndSummary({
-        ...createRepos(),
-        dbVersion: 5,
-        logger: logger5,
-      });
-      expect(logger5.getEntries()[0]?.message).toBe(
-        "Storage initialized (db=v5, persisted=unavailable, roots=0, series=0)",
-      );
-
-      // 6. navigator.storage が未定義 -> "unavailable"
-      vi.stubGlobal("navigator", {});
-      const logger6 = createDiagnosticLogger(10);
-      await reportStoragePersistenceAndSummary({
-        ...createRepos(),
-        dbVersion: 5,
-        logger: logger6,
-      });
-      expect(logger6.getEntries()[0]?.message).toBe(
-        "Storage initialized (db=v5, persisted=unavailable, roots=0, series=0)",
-      );
-
-      // 7. navigator 自体が undefined -> "unavailable"（dbVersion と logger 省略で既定 db.verno=5 / diagnosticLogger を使用）
-      vi.stubGlobal("navigator", undefined);
-      await reportStoragePersistenceAndSummary({
-        ...createRepos(),
-      });
-      expect(diagnosticLogger.getEntries()[0]).toMatchObject({
+    expect(snapshot?.phase).toBe("ready");
+    expect(logger.getEntries()).toEqual([
+      expect.objectContaining({
         level: "info",
         scope: "storage",
         message:
-          "Storage initialized (db=v5, persisted=unavailable, roots=0, series=0)",
-      });
+          "Storage initialized (db=v5, persisted=true, usage=123456, quota=987654321, roots=2, series=3, volumes=2, covers=1, zipCache=1)",
+      }),
+    ]);
+    const report = logger.formatReport(new Date("2026-12-15T00:00:00.000Z"));
+    expect(report).not.toContain("SecretFolderAlpha");
+    expect(report).not.toContain("SecretComicTitle1");
 
-      // 8. navigator.storage getter 自体が同期例外を送出 -> "unavailable"
-      const brokenNavigator = {};
-      Object.defineProperty(brokenNavigator, "storage", {
-        get() {
-          throw new Error("storage getter blocked");
-        },
-      });
-      vi.stubGlobal("navigator", brokenNavigator);
-      const logger8 = createDiagnosticLogger(10);
-      await reportStoragePersistenceAndSummary({
-        ...createRepos(),
-        dbVersion: 5,
-        logger: logger8,
-      });
-      expect(logger8.getEntries()[0]?.message).toBe(
-        "Storage initialized (db=v5, persisted=unavailable, roots=0, series=0)",
+    // usage/quota 取得不可時は unavailable 表記 + persisted=false/unavailable 表記
+    const loggerUnavailable = createDiagnosticLogger(20);
+    vi.stubGlobal("navigator", {
+      storage: { persist: vi.fn(async () => false) },
+    });
+    resetStorageHealthState();
+    await reportStoragePersistenceAndSummary({
+      ...createRepos(),
+      dbVersion: 5,
+      logger: loggerUnavailable,
+    });
+    expect(loggerUnavailable.getEntries()[0]?.message).toBe(
+      "Storage initialized (db=v5, persisted=false, usage=unavailable, quota=unavailable, roots=0, series=0, volumes=2, covers=1, zipCache=1)",
+    );
+
+    vi.stubGlobal("navigator", undefined);
+    resetStorageHealthState();
+    await reportStoragePersistenceAndSummary();
+    expect(diagnosticLogger.getEntries()[0]?.message).toBe(
+      "Storage initialized (db=v5, persisted=unavailable, usage=unavailable, quota=unavailable, roots=0, series=0, volumes=2, covers=1, zipCache=1)",
+    );
+
+    // open 失敗時は info 要約ログを出さず error のみ記録する
+    const customFailDb = new ExLibrisDatabase("ExLibrisSummaryOpenFailDB");
+    try {
+      vi.spyOn(customFailDb, "open").mockRejectedValueOnce(
+        new DOMException("open failed", "UnknownError"),
       );
-
-      expect(unhandledRejections).toEqual([]);
+      const failLogger = createDiagnosticLogger(10);
+      const failed = await reportStoragePersistenceAndSummary({
+        database: customFailDb,
+        logger: failLogger,
+      });
+      expect(failed?.phase).toBe("error");
+      expect(failLogger.getEntries().filter((e) => e.level === "info")).toEqual(
+        [],
+      );
     } finally {
-      process.off("unhandledRejection", onUnhandled);
+      await customFailDb.delete();
     }
   });
 
-  it("DB参照失敗時はクラッシュせずlogger.warn('storage', ...)へdbVersion・persisted・エラー内容(Errorおよび非Error)を記録すること", async () => {
-    vi.stubGlobal("navigator", {
-      storage: {
-        persist: vi.fn(async () => true),
-      },
-    });
-
-    const loggerError = createDiagnosticLogger(10);
-    await reportStoragePersistenceAndSummary({
-      ...createRepos({
-        listRoots: vi.fn(async () => {
-          throw new Error("IndexedDB unavailable");
-        }),
-      }),
-      dbVersion: 5,
-      logger: loggerError,
-    });
-    expect(loggerError.getEntries()).toEqual([
-      expect.objectContaining({
-        level: "warn",
-        scope: "storage",
-        message: "Storage summary failed (db=v5, persisted=true)",
-        detail: "IndexedDB unavailable",
-      }),
-    ]);
-
-    // Error 以外の値で reject したケース
-    vi.stubGlobal("navigator", {});
-    const loggerNonError = createDiagnosticLogger(10);
-    await reportStoragePersistenceAndSummary({
-      ...createRepos({
-        listSeries: vi.fn(async () => Promise.reject("raw-string-error")),
-      }),
-      dbVersion: 5,
-      logger: loggerNonError,
-    });
-    expect(loggerNonError.getEntries()).toEqual([
-      expect.objectContaining({
-        level: "warn",
-        scope: "storage",
-        message: "Storage summary failed (db=v5, persisted=unavailable)",
-        detail: "raw-string-error",
-      }),
-    ]);
-  });
-
-  it("isStillActive()がfalseの場合、各await前後・成功時・失敗時のいずれでも早期returnしログ出力を抑止すること", async () => {
-    // 1. 開始時点で既に false -> persist() も DB も呼ばれない
-    const persistInitialFalse = vi.fn(async () => true);
-    vi.stubGlobal("navigator", {
-      storage: { persist: persistInitialFalse },
-    });
-    const listRoots1 = vi.fn(async () => []);
-    const listSeries1 = vi.fn(async () => []);
+  it("isStillActive()がfalseの場合、各await前後・open中・persist中・DB取得中・失敗時のいずれでも早期returnしログ出力とストア更新を抑止すること", async () => {
+    // 1. 開始時点で既に false
+    const persistSpy1 = vi.fn(async () => true);
+    vi.stubGlobal("navigator", { storage: { persist: persistSpy1 } });
     const logger1 = createDiagnosticLogger(10);
-    await reportStoragePersistenceAndSummary({
-      driveSyncRootsRepo: { listActive: listRoots1 },
-      seriesRepo: { listActive: listSeries1 },
-      logger: logger1,
-      isStillActive: () => false,
-    });
-    expect(persistInitialFalse).not.toHaveBeenCalled();
-    expect(listRoots1).not.toHaveBeenCalled();
-    expect(listSeries1).not.toHaveBeenCalled();
+    expect(
+      await reportStoragePersistenceAndSummary({
+        logger: logger1,
+        isStillActive: () => false,
+      }),
+    ).toBeNull();
+    expect(persistSpy1).not.toHaveBeenCalled();
     expect(logger1.getEntries()).toEqual([]);
 
-    // 2. persist() 完了直後に false -> DB 参照・ログ出力をスキップ
+    // 2. openDatabaseSafely() 完了直後に false
+    const customDb2 = new ExLibrisDatabase("ExLibrisInactiveDuringOpenDB");
+    try {
+      const openGate = createDeferred<typeof customDb2>();
+      const originalOpen = customDb2.open.bind(customDb2);
+      vi.spyOn(customDb2, "open").mockImplementationOnce(
+        (() => openGate.promise) as unknown as typeof customDb2.open,
+      );
+      let active2 = true;
+      const persistSpy2 = vi.fn(async () => true);
+      vi.stubGlobal("navigator", { storage: { persist: persistSpy2 } });
+      const logger2 = createDiagnosticLogger(10);
+      const run2 = reportStoragePersistenceAndSummary({
+        database: customDb2,
+        logger: logger2,
+        isStillActive: () => active2,
+      });
+      active2 = false;
+      await originalOpen();
+      openGate.resolve(customDb2);
+      expect(await run2).toBeNull();
+      expect(persistSpy2).not.toHaveBeenCalled();
+      expect(logger2.getEntries()).toEqual([]);
+    } finally {
+      await customDb2.delete();
+    }
+
+    // 3. persist() 完了直後に false -> DB 参照・ログ出力をスキップ
     const persistDeferred = createDeferred<boolean>();
     let markPersistStarted!: () => void;
     const persistStarted = new Promise<void>((resolve) => {
@@ -379,54 +679,29 @@ describe("reportStoragePersistenceAndSummary", () => {
         }),
       },
     });
-    const listRoots2 = vi.fn(async () => []);
-    const listSeries2 = vi.fn(async () => []);
-    const logger2 = createDiagnosticLogger(10);
-    let active2 = true;
-    const run2 = reportStoragePersistenceAndSummary({
-      driveSyncRootsRepo: { listActive: listRoots2 },
-      seriesRepo: { listActive: listSeries2 },
-      logger: logger2,
-      isStillActive: () => active2,
+    const listRoots3 = vi.fn(async () => []);
+    const listSeries3 = vi.fn(async () => []);
+    const logger3 = createDiagnosticLogger(10);
+    let active3 = true;
+    const run3 = reportStoragePersistenceAndSummary({
+      driveSyncRootsRepo: { listActive: listRoots3 },
+      seriesRepo: { listActive: listSeries3 },
+      logger: logger3,
+      isStillActive: () => active3,
     });
     await persistStarted;
-    active2 = false;
+    active3 = false;
     persistDeferred.resolve(true);
-    await run2;
-    expect(listRoots2).not.toHaveBeenCalled();
-    expect(listSeries2).not.toHaveBeenCalled();
-    expect(logger2.getEntries()).toEqual([]);
+    expect(await run3).toBeNull();
+    expect(listRoots3).not.toHaveBeenCalled();
+    expect(listSeries3).not.toHaveBeenCalled();
+    expect(logger3.getEntries()).toEqual([]);
 
-    // 3. DB 取得成功直後に false -> info ログ出力を抑止
+    // 4. DB 取得成功直後に false -> info ログ出力を抑止
     vi.stubGlobal("navigator", {
       storage: { persist: vi.fn(async () => true) },
     });
     const rootsDeferred = createDeferred<readonly DriveSyncRootRecord[]>();
-    let markRootsStarted3!: () => void;
-    const rootsStarted3 = new Promise<void>((resolve) => {
-      markRootsStarted3 = resolve;
-    });
-    const logger3 = createDiagnosticLogger(10);
-    let active3 = true;
-    const run3 = reportStoragePersistenceAndSummary({
-      driveSyncRootsRepo: {
-        listActive: () => {
-          markRootsStarted3();
-          return rootsDeferred.promise;
-        },
-      },
-      seriesRepo: { listActive: async () => [] },
-      logger: logger3,
-      isStillActive: () => active3,
-    });
-    await rootsStarted3;
-    active3 = false;
-    rootsDeferred.resolve([]);
-    await run3;
-    expect(logger3.getEntries()).toEqual([]);
-
-    // 4. DB 取得失敗直後に false -> warn ログ出力を抑止
-    const failDeferred = createDeferred<readonly DriveSyncRootRecord[]>();
     let markRootsStarted4!: () => void;
     const rootsStarted4 = new Promise<void>((resolve) => {
       markRootsStarted4 = resolve;
@@ -437,7 +712,7 @@ describe("reportStoragePersistenceAndSummary", () => {
       driveSyncRootsRepo: {
         listActive: () => {
           markRootsStarted4();
-          return failDeferred.promise;
+          return rootsDeferred.promise;
         },
       },
       seriesRepo: { listActive: async () => [] },
@@ -446,8 +721,33 @@ describe("reportStoragePersistenceAndSummary", () => {
     });
     await rootsStarted4;
     active4 = false;
-    failDeferred.reject(new Error("aborted after unmount"));
-    await run4;
+    rootsDeferred.resolve([]);
+    expect(await run4).toBeNull();
     expect(logger4.getEntries()).toEqual([]);
+
+    // 5. DB 取得失敗直後に false -> warn ログ出力を抑止
+    const failDeferred = createDeferred<readonly DriveSyncRootRecord[]>();
+    let markRootsStarted5!: () => void;
+    const rootsStarted5 = new Promise<void>((resolve) => {
+      markRootsStarted5 = resolve;
+    });
+    const logger5 = createDiagnosticLogger(10);
+    let active5 = true;
+    const run5 = reportStoragePersistenceAndSummary({
+      driveSyncRootsRepo: {
+        listActive: () => {
+          markRootsStarted5();
+          return failDeferred.promise;
+        },
+      },
+      seriesRepo: { listActive: async () => [] },
+      logger: logger5,
+      isStillActive: () => active5,
+    });
+    await rootsStarted5;
+    active5 = false;
+    failDeferred.reject(new Error("aborted after unmount"));
+    expect(await run5).toBeNull();
+    expect(logger5.getEntries()).toEqual([]);
   });
 });
