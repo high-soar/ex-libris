@@ -73,6 +73,7 @@ import type {
   BookmarkRecord,
   CollectionRecord,
   DriveSyncRootRecord,
+  ReadingProgressRecord,
   SeriesCollectionRecord,
   SeriesRecord,
   VolumeRecord,
@@ -9231,5 +9232,123 @@ describe("BookshelfPage", () => {
     expect(screen.getByTestId("mock-drive-setup-banner")).toBeInTheDocument();
     expect(driveEmptySpy).toHaveBeenCalled();
     unmountRecover();
+  });
+
+  it("loadShelfData()のlistVisibleByEnabledRoots完了後・listByVolumeIds解決前に発火したsubscribeVolumeUpdatedの表紙更新が破棄されずマージ反映され、未更新巻はそのまま維持されること (AC-BS-12, SCN-06)", async () => {
+    const root1: DriveSyncRootRecord = {
+      folderId: "root-race",
+      folderName: "RaceComics",
+      displayName: null,
+      iconPreset: "manga",
+      themePreset: "amber",
+      enabled: 1,
+      metadataFetchEnabled: 1,
+      isSecret: 0,
+      addedAt: 1,
+      updatedAt: 1,
+      deletedAt: null,
+    };
+    const series1 = createSampleSeriesRecord({
+      id: "series-race-1",
+      title: "レース作品A",
+      addedAt: 200,
+    });
+    const series2 = createSampleSeriesRecord({
+      id: "series-race-2",
+      title: "レース作品B",
+      addedAt: 100,
+    });
+    const vol1 = createSampleVolumeRecord({
+      id: "vol-race-1",
+      seriesId: "series-race-1",
+      rootFolderId: "root-race",
+      coverStatus: "pending",
+      coverBlob: null,
+      coverUpdatedAt: null,
+    });
+    const vol2 = createSampleVolumeRecord({
+      id: "vol-race-2",
+      seriesId: "series-race-2",
+      rootFolderId: "root-race",
+      coverStatus: "pending",
+      coverBlob: null,
+      coverUpdatedAt: null,
+    });
+
+    const progressDeferred =
+      createDeferred<ReadonlyMap<string, ReadingProgressRecord>>();
+    let markProgressStarted!: () => void;
+    const progressStarted = new Promise<void>((resolve) => {
+      markProgressStarted = resolve;
+    });
+    const scheduler = createMockCoverExtractionScheduler();
+
+    useBookshelfUiStateStore.setState({
+      viewMode: { kind: "all-filtered", returnToEntranceOnClear: false },
+    });
+
+    const { unmount } = render(
+      <TestServiceProvider
+        driveSyncRootsRepo={createMockDriveSyncRootsRepo({
+          listActive: vi.fn(async () => [root1]),
+        })}
+        seriesRepo={createMockSeriesRepo({
+          listActive: vi.fn(async () => [series1, series2]),
+        })}
+        volumesRepo={createMockVolumesRepo({
+          listVisibleByEnabledRoots: vi.fn(async () => [vol1, vol2]),
+        })}
+        readingProgressRepo={createMockReadingProgressRepo({
+          listByVolumeIds: vi.fn(() => {
+            markProgressStarted();
+            return progressDeferred.promise;
+          }),
+        })}
+        coverExtractionScheduler={scheduler}
+      >
+        <RouterProvider initialPath="/">
+          <BookshelfPage
+            initialDriveSetupState={{ kind: "ready" }}
+            initialRecentHistory={[]}
+          />
+        </RouterProvider>
+      </TestServiceProvider>,
+    );
+
+    await progressStarted;
+
+    // listVisibleByEnabledRoots 完了後・listByVolumeIds 解決前に vol-race-1 の抽出完了イベントが到着
+    const extractedBlob = new Blob(["extracted-webp"], { type: "image/webp" });
+    act(() => {
+      scheduler.emitVolumeUpdated({
+        volumeId: "vol-race-1",
+        seriesId: "series-race-1",
+        coverStatus: "ready",
+        coverBlob: extractedBlob,
+        coverUpdatedAt: 12_345,
+      });
+    });
+
+    await act(async () => {
+      progressDeferred.resolve(new Map());
+      await flushMicrotasks();
+      await flushMicrotasks();
+    });
+
+    const gridItems = getLatestSeriesGridProps().items;
+    const item1 = gridItems.find((item) => item.seriesId === "series-race-1");
+    const item2 = gridItems.find((item) => item.seriesId === "series-race-2");
+    expect(item1?.representativeVolume.coverStatus).toBe("ready");
+    expect(item1?.representativeVolume.coverBlob).toBe(extractedBlob);
+    expect(item1?.representativeVolume.coverUpdatedAt).toBe(12_345);
+    expect(item2?.representativeVolume.coverStatus).toBe("pending");
+    expect(item2?.representativeVolume.coverBlob).toBeNull();
+    expect(viewportObserverSpy).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        pendingVolumeIds: ["vol-race-2"],
+      }),
+    );
+
+    unmount();
   });
 });
