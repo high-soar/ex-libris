@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createDiagnosticLogger } from "../../diagnostics/diagnosticLogger";
 import { db, resetTestDb } from "../db";
 import type { SeriesRecord } from "../types";
 import {
@@ -1394,5 +1395,76 @@ describe("DexieSeriesRepository", () => {
       },
     });
     expect("input" in parsedSavedPreset).toBe(false);
+  });
+
+  it("破損シリーズ削除およびreaderPresetJson破損の非破壊検出時にstorageスコープへ非機密の警告ログを記録すること", async () => {
+    const logger = createDiagnosticLogger(20);
+    const repo = new DexieSeriesRepository(db, { logger });
+
+    const validWithBrokenPreset = createValidSeries({
+      id: "series-broken-preset",
+      title: "極秘プリセット破損漫画",
+      readerPresetJson: "{broken-preset-json",
+    });
+    const corruptForGet = createValidSeries({
+      id: "series-corrupt-get",
+      title: "",
+    });
+    const corruptForList = createValidSeries({
+      id: "series-corrupt-list",
+      title: "",
+    });
+
+    await db.series.bulkPut([
+      validWithBrokenPreset,
+      corruptForGet,
+      corruptForList,
+    ]);
+
+    // getById: 構造破損行は削除＋deleted 警告
+    expect(await repo.getById("series-corrupt-get")).toBeNull();
+    expect(await db.series.get("series-corrupt-get")).toBeUndefined();
+
+    // getById: readerPresetJson 破損行は本体を削除せず保持したまま invalid-json / skipped 警告
+    const fetchedBrokenPreset = await repo.getById("series-broken-preset");
+    expect(fetchedBrokenPreset?.id).toBe("series-broken-preset");
+    expect(await db.series.get("series-broken-preset")).toBeDefined();
+
+    // listActive: 残存構造破損行を削除＋deleted 警告、readerPresetJson 破損行は保持＋skipped 警告
+    const active = await repo.listActive();
+    expect(active.map((s) => s.id)).toEqual(["series-broken-preset"]);
+    expect(await db.series.get("series-corrupt-list")).toBeUndefined();
+    expect(await db.series.get("series-broken-preset")).toBeDefined();
+
+    expect(logger.getEntries()).toEqual([
+      expect.objectContaining({
+        level: "warn",
+        scope: "storage",
+        message:
+          "Storage corruption detected (table=series, count=1, reason=invalid-record, action=deleted)",
+      }),
+      expect.objectContaining({
+        level: "warn",
+        scope: "storage",
+        message:
+          "Storage corruption detected (table=series, count=1, reason=invalid-json, action=skipped)",
+      }),
+      expect.objectContaining({
+        level: "warn",
+        scope: "storage",
+        message:
+          "Storage corruption detected (table=series, count=1, reason=invalid-record, action=deleted)",
+      }),
+      expect.objectContaining({
+        level: "warn",
+        scope: "storage",
+        message:
+          "Storage corruption detected (table=series, count=1, reason=invalid-json, action=skipped)",
+      }),
+    ]);
+    const report = logger.formatReport();
+    expect(report).not.toContain("極秘プリセット破損漫画");
+    expect(report).not.toContain("series-broken-preset");
+    expect(report).not.toContain("series-corrupt");
   });
 });

@@ -1,9 +1,12 @@
+import { diagnosticLogger } from "../../diagnostics/diagnosticLogger";
+import type { DiagnosticLogger } from "../../diagnostics/types";
 import type { BookshelfFilterCriteria } from "../../shared/bookshelf/bookshelfSearchEngine";
 import {
   serializeSmartFilterJson,
   validateCollectionName,
 } from "../../shared/bookshelf/collectionFilterCodec";
 import { ExLibrisDatabase, db } from "../db";
+import { logStorageCorruption } from "../storageDiagnostics";
 import type { CollectionRecord, SeriesCollectionRecord } from "../types";
 
 export type CollectionMoveDirection = "up" | "down";
@@ -36,6 +39,7 @@ export interface CollectionsRepository {
 export interface DexieCollectionsRepositoryOptions {
   readonly now?: () => number;
   readonly idGenerator?: () => string;
+  readonly logger?: DiagnosticLogger;
 }
 
 function isNonEmptyString(value: unknown): value is string {
@@ -109,6 +113,7 @@ export class DexieCollectionsRepository implements CollectionsRepository {
   private readonly database: ExLibrisDatabase;
   private readonly now: () => number;
   private readonly idGenerator: () => string;
+  private readonly logger: DiagnosticLogger;
   private queue: Promise<void> = Promise.resolve();
 
   constructor(
@@ -118,6 +123,7 @@ export class DexieCollectionsRepository implements CollectionsRepository {
     this.database = database;
     this.now = options.now ?? Date.now;
     this.idGenerator = options.idGenerator ?? (() => crypto.randomUUID());
+    this.logger = options.logger ?? diagnosticLogger;
   }
 
   private enqueue<T>(operation: () => Promise<T>): Promise<T> {
@@ -144,6 +150,13 @@ export class DexieCollectionsRepository implements CollectionsRepository {
     }
     if (corruptKeys.length > 0) {
       await this.database.collections.bulkDelete(corruptKeys);
+      logStorageCorruption({
+        logger: this.logger,
+        table: "collections",
+        count: corruptKeys.length,
+        reason: "invalid-record",
+        action: "deleted",
+      });
     }
     return active.sort(compareCollectionsAsc);
   }
@@ -162,6 +175,13 @@ export class DexieCollectionsRepository implements CollectionsRepository {
     }
     if (corruptKeys.length > 0) {
       await this.database.seriesCollections.bulkDelete(corruptKeys);
+      logStorageCorruption({
+        logger: this.logger,
+        table: "seriesCollections",
+        count: corruptKeys.length,
+        reason: "invalid-record",
+        action: "deleted",
+      });
     }
     return valid;
   }
@@ -410,6 +430,13 @@ export class DexieCollectionsRepository implements CollectionsRepository {
           }
           if (!isValidCollectionRecord(existing)) {
             await this.database.collections.delete(normalizedId);
+            logStorageCorruption({
+              logger: this.logger,
+              table: "collections",
+              count: 1,
+              reason: "invalid-record",
+              action: "deleted",
+            });
             return false;
           }
           if (existing.deletedAt !== null) {

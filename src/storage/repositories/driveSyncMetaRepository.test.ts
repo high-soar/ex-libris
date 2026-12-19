@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createDiagnosticLogger } from "../../diagnostics/diagnosticLogger";
 import { db, resetTestDb } from "../db";
 import {
   DRIVE_START_PAGE_TOKEN_META_KEY,
@@ -348,5 +349,35 @@ describe("DexieDriveSyncMetaRepository", () => {
       syncedRootFolderIds: ["r2"],
       syncedFolderIds: ["s2"],
     });
+  });
+
+  it("破損した同期メタ削除時にstorageスコープへ非機密の警告ログを記録すること", async () => {
+    const logger = createDiagnosticLogger(20);
+    const repo = new DexieDriveSyncMetaRepository(db, { logger });
+
+    await db.syncMeta.bulkPut([
+      { key: DRIVE_START_PAGE_TOKEN_META_KEY, value: "   " },
+      { key: LAST_DRIVE_SYNC_AT_META_KEY, value: "secret-token-invalid" },
+      { key: SYNCED_ROOT_FOLDER_IDS_META_KEY, value: "{broken-secret-folder" },
+    ]);
+
+    expect(await repo.getSyncState()).toEqual({
+      startPageToken: null,
+      lastDriveSyncAt: null,
+      syncedRootFolderIds: [],
+      syncedFolderIds: null,
+    });
+
+    expect(logger.getEntries()).toEqual([
+      expect.objectContaining({
+        level: "warn",
+        scope: "storage",
+        message:
+          "Storage corruption detected (table=syncMeta, count=3, reason=invalid-sync-meta, action=deleted)",
+      }),
+    ]);
+    const report = logger.formatReport();
+    expect(report).not.toContain("secret-token");
+    expect(report).not.toContain("broken-secret-folder");
   });
 });

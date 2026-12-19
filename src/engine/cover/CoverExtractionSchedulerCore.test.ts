@@ -2728,4 +2728,108 @@ describe("CoverExtractionSchedulerCore", () => {
 
     scheduler.dispose();
   });
+
+  it("pause('storage-maintenance')で進行中抽出を中断し停止維持中のsyncQueueで件数のみ最新化・resumeで安全再開すること (AC-COV-11)", async () => {
+    await seedEnabledRoot("root-1");
+    const zipBytes = makeZipBytes();
+    await db.series.put(makeSeries({ id: "series-1" }));
+    await db.volumes.bulkPut([
+      makeVolume(zipBytes.byteLength, {
+        id: "vol-maint-1",
+        driveFileId: "df-maint-1",
+        coverStatus: "pending",
+      }),
+      makeVolume(zipBytes.byteLength, {
+        id: "vol-maint-2",
+        driveFileId: "df-maint-2",
+        coverStatus: "ready",
+        coverBlob: new Blob(["existing"], { type: "image/webp" }),
+        coverUpdatedAt: 2_000,
+      }),
+    ]);
+
+    const firstReadGate = createDeferred<void>();
+    let firstReadSignal: AbortSignal | undefined;
+    let readCalls = 0;
+
+    const scheduler = new CoverExtractionSchedulerCore(
+      createBaseDeps(zipBytes, {
+        createRangeReader: () => ({
+          sourceId: "maint-reader",
+          totalSize: zipBytes.byteLength,
+          readRange: async (offset, length, signal) => {
+            readCalls += 1;
+            if (readCalls === 1) {
+              firstReadSignal = signal;
+              await new Promise<void>((resolve, reject) => {
+                const onAbort = () =>
+                  reject(new DOMException("Aborted", "AbortError"));
+                if (signal?.aborted) {
+                  onAbort();
+                  return;
+                }
+                signal?.addEventListener("abort", onAbort, { once: true });
+                void firstReadGate.promise.then(() => {
+                  signal?.removeEventListener("abort", onAbort);
+                  resolve();
+                });
+              });
+            }
+            return zipBytes.slice(offset, offset + length);
+          },
+        }),
+      }),
+    );
+
+    await scheduler.syncQueue();
+    await vi.waitFor(() => {
+      expect(readCalls).toBe(1);
+    });
+
+    // storage-maintenance 一時停止 -> 進行中 Range 通信が同期 abort される
+    scheduler.pause("storage-maintenance");
+    expect(firstReadSignal?.aborted).toBe(true);
+    expect(scheduler.getSnapshot().pauseReasons).toContain(
+      "storage-maintenance",
+    );
+    expect(scheduler.getSnapshot().phase).toBe("paused");
+
+    // 停止維持のまま coverBlob を解放して syncQueue() -> 件数のみ最新化されワーカーは起動しない
+    const volumesRepo = new DexieVolumesRepository(db);
+    await db.volumes.update("vol-maint-2", {
+      coverBlob: null,
+      coverStatus: "pending",
+      coverUpdatedAt: null,
+    });
+    await scheduler.syncQueue();
+    expect(scheduler.getSnapshot()).toMatchObject({
+      phase: "paused",
+      totalCount: 2,
+      readyCount: 0,
+      pendingCount: 2,
+      errorCount: 0,
+      pauseReasons: ["storage-maintenance"],
+    });
+    expect(readCalls).toBe(1);
+
+    // resume("storage-maintenance") で 2 冊とも自動再開・抽出完了する
+    scheduler.resume("storage-maintenance");
+    await vi.waitFor(() => {
+      expect(scheduler.getSnapshot()).toMatchObject({
+        phase: "idle",
+        totalCount: 2,
+        readyCount: 2,
+        pendingCount: 0,
+        errorCount: 0,
+        pauseReasons: [],
+      });
+    });
+    expect((await volumesRepo.getById("vol-maint-1"))?.coverStatus).toBe(
+      "ready",
+    );
+    expect((await volumesRepo.getById("vol-maint-2"))?.coverStatus).toBe(
+      "ready",
+    );
+    scheduler.dispose();
+  });
 });

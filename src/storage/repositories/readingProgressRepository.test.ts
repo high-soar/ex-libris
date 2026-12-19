@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createDiagnosticLogger } from "../../diagnostics/diagnosticLogger";
 import { ExLibrisDatabase, db, resetTestDb } from "../db";
 import type { ReadStatus, ReadingProgressRecord } from "../types";
 import {
@@ -572,5 +573,83 @@ describe("DexieReadingProgressRepository", () => {
     const mapAfterPut = await listPromise;
     expect(order).toEqual(["put", "listByVolumeIds"]);
     expect(mapAfterPut.get("v3")?.currentPageIndex).toBe(5);
+  });
+
+  it("get/listByVolumeIdsの破損削除およびlistRecentLocalの破損スキップ時にstorageスコープへ非機密の警告ログを記録すること", async () => {
+    const logger = createDiagnosticLogger(20);
+    const repo = new DexieReadingProgressRepository(db, { logger });
+
+    await db.readingProgress.bulkPut([
+      {
+        targetKey: "vol:secret-vol-get",
+        volumeId: "mismatch",
+        currentPageIndex: 0,
+        totalPageCount: 10,
+        readStatus: "reading",
+        spreadPageOffset: 0,
+        lastReadAt: 100,
+        updatedAt: 100,
+      },
+      {
+        targetKey: "vol:secret-vol-bulk",
+        volumeId: "secret-vol-bulk",
+        currentPageIndex: 99,
+        totalPageCount: 10,
+        readStatus: "reading",
+        spreadPageOffset: 0,
+        lastReadAt: 100,
+        updatedAt: 100,
+      },
+      {
+        targetKey: "local:secret-comic.cbz:bad",
+        volumeId: null,
+        currentPageIndex: 0,
+        totalPageCount: 10,
+        readStatus: "reading",
+        spreadPageOffset: 0,
+        lastReadAt: 100,
+        updatedAt: 100,
+      },
+      {
+        targetKey: "local:secret-comic-2.cbz:200",
+        volumeId: "wrong",
+        currentPageIndex: 0,
+        totalPageCount: 10,
+        readStatus: "reading",
+        spreadPageOffset: 0,
+        lastReadAt: 100,
+        updatedAt: 100,
+      },
+    ]);
+
+    expect(await repo.get("vol:secret-vol-get")).toBeNull();
+    expect(
+      (await repo.listByVolumeIds(new Set(["secret-vol-bulk"]))).size,
+    ).toBe(0);
+    expect(await repo.listRecentLocal(10)).toEqual([]);
+
+    expect(logger.getEntries()).toEqual([
+      expect.objectContaining({
+        level: "warn",
+        scope: "storage",
+        message:
+          "Storage corruption detected (table=readingProgress, count=1, reason=invalid-record, action=deleted)",
+      }),
+      expect.objectContaining({
+        level: "warn",
+        scope: "storage",
+        message:
+          "Storage corruption detected (table=readingProgress, count=1, reason=invalid-record, action=deleted)",
+      }),
+      expect.objectContaining({
+        level: "warn",
+        scope: "storage",
+        message:
+          "Storage corruption detected (table=readingProgress, count=2, reason=invalid-record, action=skipped)",
+      }),
+    ]);
+    const report = logger.formatReport();
+    expect(report).not.toContain("secret-vol");
+    expect(report).not.toContain("secret-comic");
   });
 });

@@ -2,7 +2,7 @@ import { Capacitor } from "@capacitor/core";
 import { composeStories } from "@storybook/react";
 import { act, render, screen } from "@testing-library/react";
 import * as Comlink from "comlink";
-import { StrictMode } from "react";
+import { StrictMode, useEffect } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CapacitorAppBridge } from "../bridges/app/capacitorAppBridge";
 import { MockAppBridge } from "../bridges/app/mockAppBridge";
@@ -70,6 +70,13 @@ import {
   useMetadataEnrichmentStateStore,
 } from "../shared/sync/metadataEnrichmentStateStore";
 import { db, resetTestDb } from "../storage/db";
+import * as dbLifecycle from "../storage/dbLifecycle";
+import {
+  INITIAL_STORAGE_HEALTH_SNAPSHOT,
+  getStorageHealthSnapshot,
+  resetStorageHealthState,
+  useStorageHealthStore,
+} from "../storage/storageHealthStore";
 import {
   DexieBookmarksRepository,
   type BookmarksRepository,
@@ -139,6 +146,7 @@ describe("ServiceProvider", () => {
     resetCoverExtractionState();
     resetMetadataEnrichmentState();
     resetDriveSyncState();
+    resetStorageHealthState();
     window.sessionStorage.clear();
     resetGlobalServices();
     await resetTestDb();
@@ -150,6 +158,7 @@ describe("ServiceProvider", () => {
     resetCoverExtractionState();
     resetMetadataEnrichmentState();
     resetDriveSyncState();
+    resetStorageHealthState();
     window.sessionStorage.clear();
     resetGlobalServices();
     await resetTestDb();
@@ -465,11 +474,13 @@ describe("ServiceProvider", () => {
       get: vi.fn(async () => null),
       put: vi.fn(async () => {}),
       delete: vi.fn(async () => {}),
+      clearAll: vi.fn(async () => 0),
     };
     const customRepo2: ZipIndexCacheRepository = {
       get: vi.fn(async () => null),
       put: vi.fn(async () => {}),
       delete: vi.fn(async () => {}),
+      clearAll: vi.fn(async () => 0),
     };
     const customProgressRepo1: ReadingProgressRepository = {
       get: vi.fn(async () => null),
@@ -646,6 +657,8 @@ describe("ServiceProvider", () => {
       resetErrorCoversToPending: vi.fn(async () => []),
       updateCoverSettings: vi.fn(async () => []),
       resetSeriesCoversToPending: vi.fn(async () => []),
+      clearCoverBlobsByRootFolderId: vi.fn(async () => 0),
+      clearAllCoverBlobs: vi.fn(async () => 0),
     };
     const customVolumesRepo2: VolumesRepository = {
       ...customVolumesRepo1,
@@ -2433,5 +2446,49 @@ describe("ServiceProvider", () => {
           .visibilityState;
       }
     }
+  });
+
+  it("attachDatabaseLifecycleGuards(db)を子useEffectより先行する同期タイミングで実行し、resetTestDb内でresetStorageHealthState()を同時実行すること", async () => {
+    const order: string[] = [];
+    const guardSpy = vi
+      .spyOn(dbLifecycle, "attachDatabaseLifecycleGuards")
+      .mockImplementation((options) => {
+        order.push(
+          `guard:${options?.database === db ? "default-db" : "other"}`,
+        );
+      });
+
+    function ChildEffectProbe() {
+      useEffect(() => {
+        order.push("child-effect");
+      }, []);
+      return <div data-testid="child-effect-probe">child</div>;
+    }
+
+    render(
+      <ServiceProvider>
+        <ChildEffectProbe />
+      </ServiceProvider>,
+    );
+
+    expect(guardSpy).toHaveBeenCalledWith({ database: db });
+    expect(order[0]).toBe("guard:default-db");
+    expect(order).toContain("child-effect");
+    expect(order.indexOf("guard:default-db")).toBeLessThan(
+      order.indexOf("child-effect"),
+    );
+
+    // resetTestDb() が storageHealthStore も完全初期化すること
+    useStorageHealthStore.getState().recordDatabaseError({
+      healthKind: "migration-error",
+      errorCode: "VersionError",
+      dbVersion: 5,
+      checkedAt: 12_345,
+    });
+    expect(getStorageHealthSnapshot().phase).toBe("error");
+
+    await window.__exLibrisServices!.resetTestDb!();
+
+    expect(getStorageHealthSnapshot()).toEqual(INITIAL_STORAGE_HEALTH_SNAPSHOT);
   });
 });

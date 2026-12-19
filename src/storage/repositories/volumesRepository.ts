@@ -1,4 +1,7 @@
+import { diagnosticLogger } from "../../diagnostics/diagnosticLogger";
+import type { DiagnosticLogger } from "../../diagnostics/types";
 import { ExLibrisDatabase, db } from "../db";
+import { logStorageCorruption } from "../storageDiagnostics";
 import type { CoverCropMode, VolumeRecord } from "../types";
 
 export interface UpsertVolumeFromDriveSyncInput {
@@ -83,11 +86,14 @@ export interface VolumesRepository {
   resetSeriesCoversToPending(
     input: ResetSeriesCoversToPendingInput,
   ): Promise<readonly VolumeRecord[]>;
+  clearCoverBlobsByRootFolderId(rootFolderId: string): Promise<number>;
+  clearAllCoverBlobs(): Promise<number>;
 }
 
 export interface DexieVolumesRepositoryOptions {
   readonly now?: () => number;
   readonly idGenerator?: () => string;
+  readonly logger?: DiagnosticLogger;
 }
 
 function isNonEmptyString(value: unknown): value is string {
@@ -202,6 +208,7 @@ export class DexieVolumesRepository implements VolumesRepository {
   private readonly database: ExLibrisDatabase;
   private readonly now: () => number;
   private readonly idGenerator: () => string;
+  private readonly logger: DiagnosticLogger;
   private queue: Promise<void> = Promise.resolve();
 
   constructor(
@@ -211,6 +218,7 @@ export class DexieVolumesRepository implements VolumesRepository {
     this.database = database;
     this.now = options.now ?? Date.now;
     this.idGenerator = options.idGenerator ?? (() => crypto.randomUUID());
+    this.logger = options.logger ?? diagnosticLogger;
   }
 
   private enqueue<T>(operation: () => Promise<T>): Promise<T> {
@@ -220,6 +228,16 @@ export class DexieVolumesRepository implements VolumesRepository {
       () => undefined,
     );
     return run;
+  }
+
+  private logCorruptDeleted(count: number): void {
+    logStorageCorruption({
+      logger: this.logger,
+      table: "volumes",
+      count,
+      reason: "invalid-record",
+      action: "deleted",
+    });
   }
 
   private async filterAndPurgeCorrupt(
@@ -236,6 +254,7 @@ export class DexieVolumesRepository implements VolumesRepository {
     }
     if (corruptKeys.length > 0) {
       await this.database.volumes.bulkDelete(corruptKeys);
+      this.logCorruptDeleted(corruptKeys.length);
     }
     return valid;
   }
@@ -252,6 +271,7 @@ export class DexieVolumesRepository implements VolumesRepository {
       }
       if (!isValidVolumeRecord(existing)) {
         await this.database.volumes.delete(normalizedId);
+        this.logCorruptDeleted(1);
         return null;
       }
       return existing;
@@ -273,6 +293,7 @@ export class DexieVolumesRepository implements VolumesRepository {
       }
       if (!isValidVolumeRecord(existing)) {
         await this.database.volumes.delete(existing.id);
+        this.logCorruptDeleted(1);
         return null;
       }
       return existing;
@@ -380,6 +401,7 @@ export class DexieVolumesRepository implements VolumesRepository {
               existing = existingRaw;
             } else {
               await this.database.volumes.delete(existingRaw.id);
+              this.logCorruptDeleted(1);
             }
           }
 
@@ -467,6 +489,7 @@ export class DexieVolumesRepository implements VolumesRepository {
         this.database.volumes,
         async () => {
           let updatedCount = 0;
+          let corruptCount = 0;
           for (const driveFileId of uniqueIds) {
             const existing = await this.database.volumes
               .where("driveFileId")
@@ -477,16 +500,20 @@ export class DexieVolumesRepository implements VolumesRepository {
             }
             if (!isValidVolumeRecord(existing)) {
               await this.database.volumes.delete(existing.id);
+              corruptCount += 1;
               continue;
             }
             if (existing.isTrashed === 1) {
               continue;
             }
             await this.database.volumes.put({
-              ...existing,
+              ...resetVolumeCoverToPending(existing),
               isTrashed: 1,
             });
             updatedCount += 1;
+          }
+          if (corruptCount > 0) {
+            this.logCorruptDeleted(corruptCount);
           }
           return updatedCount;
         },
@@ -522,6 +549,7 @@ export class DexieVolumesRepository implements VolumesRepository {
           }
           if (!isValidVolumeRecord(existing)) {
             await this.database.volumes.delete(normalizedId);
+            this.logCorruptDeleted(1);
             return null;
           }
           if (
@@ -651,6 +679,7 @@ export class DexieVolumesRepository implements VolumesRepository {
           }
           if (!isValidVolumeRecord(baseRecord)) {
             await this.database.volumes.delete(normalizedId);
+            this.logCorruptDeleted(1);
             return [];
           }
           if (baseRecord.isTrashed !== 0) {
@@ -737,5 +766,60 @@ export class DexieVolumesRepository implements VolumesRepository {
         },
       );
     });
+  }
+
+  private async releaseCoversWithCursor(
+    forEachRecord: (callback: (record: VolumeRecord) => void) => Promise<void>,
+  ): Promise<number> {
+    const corruptKeys: string[] = [];
+    const targetIds: string[] = [];
+    await forEachRecord((record) => {
+      if (!isValidVolumeRecord(record)) {
+        corruptKeys.push(record.id);
+        return;
+      }
+      if (record.coverBlob !== null || record.coverStatus === "ready") {
+        targetIds.push(record.id);
+      }
+    });
+    if (corruptKeys.length > 0) {
+      await this.database.volumes.bulkDelete(corruptKeys);
+      this.logCorruptDeleted(corruptKeys.length);
+    }
+    for (const id of targetIds) {
+      await this.database.volumes.update(id, {
+        coverBlob: null,
+        coverStatus: "pending",
+        coverUpdatedAt: null,
+      });
+    }
+    return targetIds.length;
+  }
+
+  clearCoverBlobsByRootFolderId(rootFolderId: string): Promise<number> {
+    return this.enqueue(async () => {
+      const normalizedRootId = rootFolderId.trim();
+      if (normalizedRootId.length === 0) {
+        return 0;
+      }
+      return this.database.transaction("rw", this.database.volumes, async () =>
+        this.releaseCoversWithCursor((callback) =>
+          this.database.volumes
+            .where("rootFolderId")
+            .equals(normalizedRootId)
+            .each(callback),
+        ),
+      );
+    });
+  }
+
+  clearAllCoverBlobs(): Promise<number> {
+    return this.enqueue(async () =>
+      this.database.transaction("rw", this.database.volumes, async () =>
+        this.releaseCoversWithCursor((callback) =>
+          this.database.volumes.each(callback),
+        ),
+      ),
+    );
   }
 }

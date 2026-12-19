@@ -1,4 +1,7 @@
+import { diagnosticLogger } from "../../diagnostics/diagnosticLogger";
+import type { DiagnosticLogger } from "../../diagnostics/types";
 import { ExLibrisDatabase, db } from "../db";
+import { logStorageCorruption } from "../storageDiagnostics";
 import type { BookmarkRecord } from "../types";
 
 export const BOOKMARK_NOTE_MAX_LENGTH = 100;
@@ -19,6 +22,7 @@ export interface BookmarksRepository {
 export interface DexieBookmarksRepositoryOptions {
   readonly now?: () => number;
   readonly idGenerator?: () => string;
+  readonly logger?: DiagnosticLogger;
 }
 
 const NEWLINE_TAB_RUN_PATTERN = /[\r\n\t]+/g;
@@ -101,6 +105,7 @@ export class DexieBookmarksRepository implements BookmarksRepository {
   private readonly database: ExLibrisDatabase;
   private readonly now: () => number;
   private readonly idGenerator: () => string;
+  private readonly logger: DiagnosticLogger;
   private queue: Promise<void> = Promise.resolve();
 
   constructor(
@@ -110,6 +115,7 @@ export class DexieBookmarksRepository implements BookmarksRepository {
     this.database = database;
     this.now = options.now ?? Date.now;
     this.idGenerator = options.idGenerator ?? (() => crypto.randomUUID());
+    this.logger = options.logger ?? diagnosticLogger;
   }
 
   private enqueue<T>(operation: () => Promise<T>): Promise<T> {
@@ -135,6 +141,13 @@ export class DexieBookmarksRepository implements BookmarksRepository {
     }
     if (corruptKeys.length > 0) {
       await this.database.bookmarks.bulkDelete(corruptKeys);
+      logStorageCorruption({
+        logger: this.logger,
+        table: "bookmarks",
+        count: corruptKeys.length,
+        reason: "invalid-record",
+        action: "deleted",
+      });
     }
     return valid;
   }
@@ -260,6 +273,13 @@ export class DexieBookmarksRepository implements BookmarksRepository {
           }
           if (!isValidBookmarkRecord(existing)) {
             await this.database.bookmarks.delete(normalizedId);
+            logStorageCorruption({
+              logger: this.logger,
+              table: "bookmarks",
+              count: 1,
+              reason: "invalid-record",
+              action: "deleted",
+            });
             return false;
           }
           if (existing.deletedAt !== null) {

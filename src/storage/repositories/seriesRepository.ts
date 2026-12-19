@@ -1,11 +1,17 @@
+import { diagnosticLogger } from "../../diagnostics/diagnosticLogger";
+import type { DiagnosticLogger } from "../../diagnostics/types";
 import {
   generateInitialTitleReading,
   normalizeSeriesTitleKey,
 } from "../../providers/filename/textNormalization";
 import type { MergedMetadataCandidate } from "../../providers/metadata/types";
-import { serializeReaderSettingsV2 } from "../../shared/reader/readerSettings";
+import {
+  parseReaderPresetJson,
+  serializeReaderSettingsV2,
+} from "../../shared/reader/readerSettings";
 import type { ReaderSettings } from "../../webgl/types";
 import { ExLibrisDatabase, db } from "../db";
+import { logStorageCorruption } from "../storageDiagnostics";
 import type {
   PublicationStatus,
   SeriesExternalIds,
@@ -92,6 +98,7 @@ export interface SeriesRepository {
 export interface DexieSeriesRepositoryOptions {
   readonly now?: () => number;
   readonly idGenerator?: () => string;
+  readonly logger?: DiagnosticLogger;
 }
 
 function isNonEmptyString(value: unknown): value is string {
@@ -145,7 +152,9 @@ export function isValidSeriesRecord(record: SeriesRecord): boolean {
   );
 }
 
-function normalizeSeriesRecordOnRead(record: SeriesRecord): SeriesRecord {
+export function normalizeSeriesRecordOnRead(
+  record: SeriesRecord,
+): SeriesRecord {
   const raw = record as SeriesRecord & {
     metadataStatus?: unknown;
     sourceTitleKeys?: unknown;
@@ -270,6 +279,7 @@ export class DexieSeriesRepository implements SeriesRepository {
   private readonly database: ExLibrisDatabase;
   private readonly now: () => number;
   private readonly idGenerator: () => string;
+  private readonly logger: DiagnosticLogger;
   private queue: Promise<void> = Promise.resolve();
 
   constructor(
@@ -279,6 +289,7 @@ export class DexieSeriesRepository implements SeriesRepository {
     this.database = database;
     this.now = options.now ?? Date.now;
     this.idGenerator = options.idGenerator ?? (() => crypto.randomUUID());
+    this.logger = options.logger ?? diagnosticLogger;
   }
 
   private enqueue<T>(operation: () => Promise<T>): Promise<T> {
@@ -294,16 +305,39 @@ export class DexieSeriesRepository implements SeriesRepository {
     const records = await this.database.series.toArray();
     const corruptKeys: string[] = [];
     const valid: SeriesRecord[] = [];
+    let invalidPresetCount = 0;
     for (const record of records) {
       const normalized = normalizeSeriesRecordOnRead(record);
       if (!isValidSeriesRecord(normalized)) {
         corruptKeys.push(record.id);
         continue;
       }
+      if (
+        normalized.readerPresetJson !== null &&
+        parseReaderPresetJson(normalized.readerPresetJson) === null
+      ) {
+        invalidPresetCount += 1;
+      }
       valid.push(normalized);
     }
     if (corruptKeys.length > 0) {
       await this.database.series.bulkDelete(corruptKeys);
+      logStorageCorruption({
+        logger: this.logger,
+        table: "series",
+        count: corruptKeys.length,
+        reason: "invalid-record",
+        action: "deleted",
+      });
+    }
+    if (invalidPresetCount > 0) {
+      logStorageCorruption({
+        logger: this.logger,
+        table: "series",
+        count: invalidPresetCount,
+        reason: "invalid-json",
+        action: "skipped",
+      });
     }
     return valid;
   }
@@ -318,7 +352,26 @@ export class DexieSeriesRepository implements SeriesRepository {
     const normalized = normalizeSeriesRecordOnRead(existing);
     if (!isValidSeriesRecord(normalized)) {
       await this.database.series.delete(normalizedId);
+      logStorageCorruption({
+        logger: this.logger,
+        table: "series",
+        count: 1,
+        reason: "invalid-record",
+        action: "deleted",
+      });
       return null;
+    }
+    if (
+      normalized.readerPresetJson !== null &&
+      parseReaderPresetJson(normalized.readerPresetJson) === null
+    ) {
+      logStorageCorruption({
+        logger: this.logger,
+        table: "series",
+        count: 1,
+        reason: "invalid-json",
+        action: "skipped",
+      });
     }
     return normalized;
   }

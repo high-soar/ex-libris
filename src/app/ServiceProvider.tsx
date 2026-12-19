@@ -66,6 +66,8 @@ import {
   useMetadataEnrichmentStateStore,
 } from "../shared/sync/metadataEnrichmentStateStore";
 import { db, resetTestDb } from "../storage/db";
+import { attachDatabaseLifecycleGuards } from "../storage/dbLifecycle";
+import { resetStorageHealthState } from "../storage/storageHealthStore";
 import {
   DexieBookmarksRepository,
   type BookmarksRepository,
@@ -321,6 +323,7 @@ function buildGlobalServicesState(
       resetDriveSyncState();
       resetSecretModeState();
       resetReaderNavigationIntent();
+      resetStorageHealthState();
       params.mockVolumeKeyBridge?.reset();
       params.mockGoogleAuthAdapter?.reset();
       params.mockDriveFolderClient?.reset();
@@ -673,6 +676,8 @@ export function ServiceProvider({
   googleBooksMetadataClient,
   metadataEnrichmentScheduler,
 }: ServiceProviderProps) {
+  attachDatabaseLifecycleGuards({ database: db });
+
   const resolvedAppBridge = useStableService(appBridge, createDefaultAppBridge);
   const resolvedVolumeKeyBridge = useStableService(
     volumeKeyBridge,

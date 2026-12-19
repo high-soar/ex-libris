@@ -1360,7 +1360,7 @@ describe("App", () => {
               level: "info",
               scope: "storage",
               message:
-                "Storage initialized (db=v5, persisted=true, roots=1, series=2)",
+                "Storage initialized (db=v5, persisted=true, usage=unavailable, quota=unavailable, roots=1, series=2, volumes=0, covers=0, zipCache=0)",
             }),
           ]),
         );

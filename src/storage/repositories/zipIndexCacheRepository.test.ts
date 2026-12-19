@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createDiagnosticLogger } from "../../diagnostics/diagnosticLogger";
 import type { ZipPageEntry } from "../../engine/types";
 import { ExLibrisDatabase, db, resetTestDb } from "../db";
 import type { ZipIndexCacheRecord } from "../types";
@@ -192,5 +193,50 @@ describe("DexieZipIndexCacheRepository", () => {
       expect(await db.zipIndexCache.get(record.cacheKey)).toBeUndefined();
     }
     expect(await db.zipIndexCache.count()).toBe(0);
+  });
+
+  it("破損ZIP目次キャッシュ削除時にstorageスコープへ非機密の警告ログを記録すること", async () => {
+    const logger = createDiagnosticLogger(20);
+    const repo = new DexieZipIndexCacheRepository(db, { logger });
+
+    await db.zipIndexCache.put({
+      cacheKey: "local:極秘ファイル名.cbz:999",
+      pageCount: 0,
+      entries: [],
+      cachedAt: 100,
+    });
+
+    expect(await repo.get("local:極秘ファイル名.cbz:999")).toBeNull();
+    expect(logger.getEntries()).toEqual([
+      expect.objectContaining({
+        level: "warn",
+        scope: "storage",
+        message:
+          "Storage corruption detected (table=zipIndexCache, count=1, reason=corrupt-entry, action=deleted)",
+      }),
+    ]);
+    const report = logger.formatReport();
+    expect(report).not.toContain("極秘ファイル名");
+  });
+
+  it("clearAllが全ZIP目次キャッシュを削除して削除件数を返し他テーブルへ一切影響しないこと", async () => {
+    const repo = new DexieZipIndexCacheRepository(db);
+
+    // 0件時は 0 を返す
+    expect(await repo.clearAll()).toBe(0);
+
+    await db.syncMeta.put({ key: "keep-meta", value: "v1" });
+    await repo.put("gdrive:file-1:md5-1", createSampleEntries("v1", 2));
+    await repo.put("local:temp.cbz:2048", createSampleEntries("v2", 1));
+    expect(await db.zipIndexCache.count()).toBe(2);
+
+    const clearedCount = await repo.clearAll();
+    expect(clearedCount).toBe(2);
+    expect(await db.zipIndexCache.count()).toBe(0);
+    // 他テーブルは保持される
+    expect(await db.syncMeta.get("keep-meta")).toEqual({
+      key: "keep-meta",
+      value: "v1",
+    });
   });
 });

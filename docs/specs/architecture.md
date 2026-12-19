@@ -129,6 +129,9 @@ related_tests:
   - src/shared/ui/useModalFocusTrap.test.ts
   - src/shared/ui/useViewportVolumeObserver.test.ts
   - src/storage/db.test.ts
+  - src/storage/dbLifecycle.test.ts
+  - src/storage/storageDiagnostics.test.ts
+  - src/storage/storageHealthStore.test.ts
   - src/storage/storagePersistence.test.ts
   - src/storage/repositories/bookmarksRepository.test.ts
   - src/storage/repositories/collectionsRepository.test.ts

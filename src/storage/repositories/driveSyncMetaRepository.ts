@@ -1,4 +1,7 @@
+import { diagnosticLogger } from "../../diagnostics/diagnosticLogger";
+import type { DiagnosticLogger } from "../../diagnostics/types";
 import { ExLibrisDatabase, db } from "../db";
+import { logStorageCorruption } from "../storageDiagnostics";
 
 export const DRIVE_START_PAGE_TOKEN_META_KEY = "driveStartPageToken";
 export const LAST_DRIVE_SYNC_AT_META_KEY = "lastDriveSyncAt";
@@ -23,6 +26,10 @@ export interface DriveSyncMetaRepository {
   getSyncState(): Promise<DriveSyncMetaState>;
   saveSyncState(state: DriveSyncMetaState): Promise<DriveSyncMetaState>;
   clearSyncState(): Promise<void>;
+}
+
+export interface DexieDriveSyncMetaRepositoryOptions {
+  readonly logger?: DiagnosticLogger;
 }
 
 function normalizeFolderIds(ids: readonly string[]): string[] {
@@ -106,10 +113,15 @@ function parseFolderIdList(
 
 export class DexieDriveSyncMetaRepository implements DriveSyncMetaRepository {
   private readonly database: ExLibrisDatabase;
+  private readonly logger: DiagnosticLogger;
   private queue: Promise<void> = Promise.resolve();
 
-  constructor(database: ExLibrisDatabase = db) {
+  constructor(
+    database: ExLibrisDatabase = db,
+    options: DexieDriveSyncMetaRepositoryOptions = {},
+  ) {
     this.database = database;
+    this.logger = options.logger ?? diagnosticLogger;
   }
 
   private enqueue<T>(operation: () => Promise<T>): Promise<T> {
@@ -150,6 +162,13 @@ export class DexieDriveSyncMetaRepository implements DriveSyncMetaRepository {
 
       if (corruptKeys.length > 0) {
         await this.database.syncMeta.bulkDelete(corruptKeys);
+        logStorageCorruption({
+          logger: this.logger,
+          table: "syncMeta",
+          count: corruptKeys.length,
+          reason: "invalid-sync-meta",
+          action: "deleted",
+        });
       }
 
       return {

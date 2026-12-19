@@ -14,6 +14,7 @@ import type {
 import { normalizeShaderCorrectionParams } from "../../webgl/shaderParams";
 import type { ReaderSettings, ShaderCorrectionParams } from "../../webgl/types";
 import { ExLibrisDatabase, db } from "../db";
+import { logStorageCorruption } from "../storageDiagnostics";
 
 export const DEFAULT_READER_SETTINGS_META_KEY = "defaultReaderSettingsJson";
 
@@ -60,11 +61,13 @@ export class DexieReaderSettingsRepository implements ReaderSettingsRepository {
 
   private async deleteCorruptedAndFallback(): Promise<ReaderDefaultSettingsBundle> {
     await this.database.syncMeta.delete(DEFAULT_READER_SETTINGS_META_KEY);
-    this.logger.warn(
-      "storage",
-      "破損したリーダー既定設定レコードを削除して初期値へフォールバックしました",
-      `key=${DEFAULT_READER_SETTINGS_META_KEY}`,
-    );
+    logStorageCorruption({
+      logger: this.logger,
+      table: "syncMeta",
+      count: 1,
+      reason: "invalid-json",
+      action: "deleted",
+    });
     return normalizeDefaultReaderSettingsBundle(undefined);
   }
 

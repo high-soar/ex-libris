@@ -34,6 +34,9 @@ related_specs:
 related_tests:
   - src/app/ServiceProvider.test.tsx
   - src/storage/db.test.ts
+  - src/storage/dbLifecycle.test.ts
+  - src/storage/storageDiagnostics.test.ts
+  - src/storage/storageHealthStore.test.ts
   - src/storage/storagePersistence.test.ts
   - src/storage/repositories/zipIndexCacheRepository.test.ts
   - src/storage/repositories/readingProgressRepository.test.ts

@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createDiagnosticLogger } from "../../diagnostics/diagnosticLogger";
 import { db, resetTestDb } from "../db";
 import type { DriveSyncRootRecord } from "../types";
 import {
@@ -1007,5 +1008,69 @@ describe("DexieDriveSyncRootsRepository", () => {
     await db.driveSyncRoots.put(corruptRecord);
     expect(await repo.setSecret("bad-secret", true)).toBeNull();
     expect(await db.driveSyncRoots.get("bad-secret")).toBeUndefined();
+  });
+
+  it("破損ルートフォルダの削除・スキップ時にstorageスコープへ非機密の警告ログを記録すること", async () => {
+    const logger = createDiagnosticLogger(20);
+    const repo = new DexieDriveSyncRootsRepository(db, { logger });
+
+    const corruptForList: DriveSyncRootRecord = {
+      folderId: "secret-folder-id-1",
+      folderName: "極秘フォルダ名A",
+      displayName: "極秘館名A",
+      iconPreset: "manga",
+      themePreset: "amber",
+      enabled: 9 as 0 | 1,
+      metadataFetchEnabled: 1,
+      isSecret: 1,
+      addedAt: 100,
+      updatedAt: 100,
+      deletedAt: null,
+    };
+    const corruptForFind: DriveSyncRootRecord = {
+      ...corruptForList,
+      folderId: "secret-folder-id-2",
+      folderName: "極秘フォルダ名B",
+    };
+    const corruptForUpsert: DriveSyncRootRecord = {
+      ...corruptForList,
+      folderId: "secret-folder-id-3",
+      folderName: "極秘フォルダ名C",
+    };
+
+    await db.driveSyncRoots.bulkPut([corruptForList, corruptForFind]);
+    expect(await repo.setEnabled("secret-folder-id-2", false)).toBeNull();
+    expect(await repo.listActive()).toEqual([]);
+
+    await db.driveSyncRoots.put(corruptForUpsert);
+    await repo.upsertRoot({
+      folderId: "secret-folder-id-3",
+      folderName: "再登録フォルダ",
+    });
+
+    expect(logger.getEntries()).toEqual([
+      expect.objectContaining({
+        level: "warn",
+        scope: "storage",
+        message:
+          "Storage corruption detected (table=driveSyncRoots, count=1, reason=invalid-record, action=deleted)",
+      }),
+      expect.objectContaining({
+        level: "warn",
+        scope: "storage",
+        message:
+          "Storage corruption detected (table=driveSyncRoots, count=1, reason=invalid-record, action=deleted)",
+      }),
+      expect.objectContaining({
+        level: "warn",
+        scope: "storage",
+        message:
+          "Storage corruption detected (table=driveSyncRoots, count=1, reason=invalid-record, action=skipped)",
+      }),
+    ]);
+    const report = logger.formatReport();
+    expect(report).not.toContain("secret-folder-id");
+    expect(report).not.toContain("極秘フォルダ名");
+    expect(report).not.toContain("極秘館名");
   });
 });
