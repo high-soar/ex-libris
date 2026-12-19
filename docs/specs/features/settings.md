@@ -86,6 +86,7 @@ related_tests:
   - test/it/reader-layout-autocrop-preset.spec.ts
   - test/it/reader-tap-volume-key.spec.ts
   - test/it/reader-tr06-bookmarks-undo.spec.ts
+  - test/it/storage-protection-diagnostics.spec.ts
 ---
 
 # ストレージ連携・設定画面仕様書（`SCR-04`: Settings）

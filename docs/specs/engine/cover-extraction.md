@@ -52,6 +52,7 @@ related_tests:
   - test/it/cover-extraction.spec.ts
   - test/it/library-kinetic-bookcase.spec.ts
   - test/it/library-virtual-shelf-warp.spec.ts
+  - test/it/storage-protection-diagnostics.spec.ts
 ---
 
 # 2段優先度・表紙 WebP 自動抽出スケジューラ ＆ 閲覧優先プリエンプション仕様書
