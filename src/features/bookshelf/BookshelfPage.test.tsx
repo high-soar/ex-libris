@@ -54,6 +54,10 @@ import {
 } from "../../shared/sync/driveSyncStateStore";
 import * as ViewportObserverModule from "../../shared/ui/useViewportVolumeObserver";
 import { resetTestDb } from "../../storage/db";
+import {
+  resetStorageHealthState,
+  useStorageHealthStore,
+} from "../../storage/storageHealthStore";
 import type { BookmarksRepository } from "../../storage/repositories/bookmarksRepository";
 import type { CollectionsRepository } from "../../storage/repositories/collectionsRepository";
 import type { DriveSyncMetaRepository } from "../../storage/repositories/driveSyncMetaRepository";
@@ -144,6 +148,8 @@ const {
   WithBookPulloutPreview,
   WithWarpHighlight,
   EntranceWithSecretModeOn,
+  StorageDatabaseError,
+  StorageMigrationError,
 } = composeStories(stories);
 
 interface Deferred<T> {
@@ -606,6 +612,7 @@ describe("BookshelfPage", () => {
     resetDriveSyncState();
     resetCoverExtractionState();
     resetSecretModeState();
+    resetStorageHealthState();
     window.history.replaceState(null, "", "/");
 
     headerSpy = vi
@@ -685,6 +692,7 @@ describe("BookshelfPage", () => {
     resetBookshelfUiState();
     resetDriveSyncState();
     resetCoverExtractionState();
+    resetStorageHealthState();
     window.history.replaceState(null, "", originalUrl || "/");
     if (originalClipboardDescriptor) {
       Object.defineProperty(
@@ -2325,7 +2333,7 @@ describe("BookshelfPage", () => {
     expect(screen.queryByTestId("bookshelf-sync-error")).toBeNull();
     unmountA();
 
-    // 4. IndexedDB 蔵書読込失敗時（Error / 非Error）は warn ログ記録してローディング解除、アンマウント後解決は無視
+    // 4. IndexedDB 蔵書読込失敗時は非機密 storage error ログを記録してエラーバナーを表示し、アンマウント後解決は無視
     diagnosticLogger.clear();
     const failRootsRepo = createMockDriveSyncRootsRepo({
       listActive: vi.fn(async () => {
@@ -2343,15 +2351,16 @@ describe("BookshelfPage", () => {
       </TestServiceProvider>,
     );
     expect(screen.queryByTestId("bookshelf-loading")).toBeNull();
+    expect(screen.getByTestId("bookshelf-storage-error")).toBeInTheDocument();
     expect(diagnosticLogger.getEntries()).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
-          level: "warn",
-          scope: "bookshelf",
-          detail: "shelf db fail",
+          level: "error",
+          scope: "storage",
         }),
       ]),
     );
+    expect(diagnosticLogger.formatReport()).not.toContain("shelf db fail");
     unmountFail();
 
     diagnosticLogger.clear();
@@ -3755,13 +3764,18 @@ describe("BookshelfPage", () => {
     );
 
     expect(useBookshelfUiStateStore.getState().selectedCollectionId).toBeNull();
-    // 破損スマート棚の WARN が 1 回記録されること
+    // 破損スマート棚の WARN が非機密フォーマットで 1 回記録されること（ID・名称を露出しない）
     const brokenWarns = diagnosticLogger
       .getEntries()
       .filter((entry) =>
         entry.message.includes("破損したスマートコレクション"),
       );
     expect(brokenWarns).toHaveLength(1);
+    expect(brokenWarns[0].detail).toBe(
+      "count=1, reason=invalid-smart-filter-json",
+    );
+    expect(brokenWarns[0].detail).not.toContain(brokenSmartCol.id);
+    expect(brokenWarns[0].detail).not.toContain(brokenSmartCol.name);
 
     // 同一 updatedAt で再同期（completedSyncCount 増加）しても重複 WARN が出ないこと
     await act(async () => {
@@ -9012,5 +9026,207 @@ describe("BookshelfPage", () => {
     });
     expect(window.location.pathname).toBe("/");
     unmountDetailGuard();
+  });
+
+  it("ストレージ障害ストーリー（db-error・migration-error）で最上部にエラーバナーとLibraryLocalArchiveCardのみ表示し、DriveSetupBanner・空状態を抑止してTR-03設定遷移できること (AC-BS-42)", async () => {
+    // 1. StorageDatabaseError ストーリー
+    driveBannerSpy.mockClear();
+    driveEmptySpy.mockClear();
+    emptyStateSpy.mockClear();
+    recentHistorySpy.mockClear();
+    localArchiveCardSpy.mockClear();
+
+    const { unmount: unmountDbStory } = await renderAndFlush(
+      <StorageDatabaseError />,
+    );
+    const dbBanner = screen.getByTestId("bookshelf-storage-error");
+    expect(dbBanner).toHaveAttribute("role", "alert");
+    expect(dbBanner).toHaveTextContent("読み込みエラー");
+    expect(dbBanner).toHaveTextContent("自動削除されていません");
+    expect(
+      screen.getByTestId("bookshelf-storage-error-code"),
+    ).toHaveTextContent("OpenFailedError");
+    expect(driveBannerSpy).not.toHaveBeenCalled();
+    expect(driveEmptySpy).not.toHaveBeenCalled();
+    expect(emptyStateSpy).not.toHaveBeenCalled();
+    expect(recentHistorySpy).not.toHaveBeenCalled();
+    expect(localArchiveCardSpy).toHaveBeenCalled();
+
+    // 設定遷移ボタン（TR-03）でスクロール位置を保存し /settings へ遷移すること
+    Object.defineProperty(window, "scrollY", {
+      configurable: true,
+      value: 240,
+    });
+    fireEvent.click(
+      screen.getByTestId("bookshelf-storage-error-settings-button"),
+    );
+    expect(useBookshelfUiStateStore.getState().scrollY).toBe(240);
+    expect(window.location.pathname).toBe("/settings");
+    unmountDbStory();
+
+    // 2. StorageMigrationError ストーリー
+    window.history.replaceState(null, "", "/");
+    driveBannerSpy.mockClear();
+    driveEmptySpy.mockClear();
+    emptyStateSpy.mockClear();
+    localArchiveCardSpy.mockClear();
+
+    const { unmount: unmountMigStory } = await renderAndFlush(
+      <StorageMigrationError />,
+    );
+    const migBanner = screen.getByTestId("bookshelf-storage-error");
+    expect(migBanner).toHaveAttribute("role", "alert");
+    expect(migBanner).toHaveTextContent("移行エラー");
+    expect(migBanner).toHaveTextContent("自動削除されていません");
+    expect(
+      screen.getByTestId("bookshelf-storage-error-code"),
+    ).toHaveTextContent("VersionError");
+    expect(driveBannerSpy).not.toHaveBeenCalled();
+    expect(driveEmptySpy).not.toHaveBeenCalled();
+    expect(emptyStateSpy).not.toHaveBeenCalled();
+    expect(localArchiveCardSpy).toHaveBeenCalled();
+    unmountMigStory();
+  });
+
+  it("storageHealthStoreのdb-error/migration-error/empty-while-linkedとloadShelfData例外・再読込復帰・既存蔵書保持がAC-BS-42通りに動作すること (AC-BS-42)", async () => {
+    // 1. storageHealthStore が empty-while-linked のとき SCR-01 にエラーバナーを出さない（#301 で接続）
+    useStorageHealthStore.setState({
+      phase: "ready",
+      healthKind: "empty-while-linked",
+      errorCode: null,
+    });
+    const { unmount: unmountEmptyLinked } = await renderAndFlush(
+      <TestServiceProvider>
+        <RouterProvider initialPath="/">
+          <BookshelfPage
+            initialDriveSetupState={{
+              kind: "no-roots",
+              email: "reader@example.com",
+            }}
+            initialRecentHistory={[]}
+          />
+        </RouterProvider>
+      </TestServiceProvider>,
+    );
+    expect(screen.queryByTestId("bookshelf-storage-error")).toBeNull();
+    expect(driveBannerSpy).toHaveBeenCalled();
+    expect(emptyStateSpy).toHaveBeenCalled();
+    unmountEmptyLinked();
+
+    // 2. storageHealthStore が db-error（errorCode=null）かつ既存蔵書ありのとき、最上部にバナーを出しつつ既存本棚を維持する
+    resetStorageHealthState();
+    const volA = createSampleVolumeRecord({
+      id: "vol-err-1",
+      seriesId: "series-err-1",
+    });
+    const seriesA = createSampleSeriesRecord({
+      id: "series-err-1",
+      title: "既存蔵書A",
+    });
+    const rootA: DriveSyncRootRecord = {
+      folderId: "root-1",
+      folderName: "Comics",
+      displayName: null,
+      iconPreset: "manga",
+      themePreset: "amber",
+      enabled: 1,
+      metadataFetchEnabled: 1,
+      isSecret: 0,
+      addedAt: 1_000,
+      updatedAt: 1_000,
+      deletedAt: null,
+    };
+    useStorageHealthStore.setState({
+      phase: "error",
+      healthKind: "db-error",
+      errorCode: null,
+    });
+    driveBannerSpy.mockClear();
+    wingGateListSpy.mockClear();
+    const { unmount: unmountWithSeries } = await renderAndFlush(
+      <TestServiceProvider
+        driveSyncRootsRepo={createMockDriveSyncRootsRepo({
+          listActive: vi.fn(async () => [rootA]),
+        })}
+        seriesRepo={createMockSeriesRepo({
+          listActive: vi.fn(async () => [seriesA]),
+        })}
+        volumesRepo={createMockVolumesRepo({
+          listVisibleByEnabledRoots: vi.fn(async () => [volA]),
+        })}
+      >
+        <RouterProvider initialPath="/">
+          <BookshelfPage
+            initialDriveSetupState={{ kind: "ready" }}
+            initialRecentHistory={[]}
+          />
+        </RouterProvider>
+      </TestServiceProvider>,
+    );
+    expect(screen.getByTestId("bookshelf-storage-error")).toBeInTheDocument();
+    expect(screen.queryByTestId("bookshelf-storage-error-code")).toBeNull();
+    expect(driveBannerSpy).not.toHaveBeenCalled();
+    expect(wingGateListSpy).toHaveBeenCalled();
+    unmountWithSeries();
+
+    // 3. loadShelfData() で VersionError 例外捕捉 -> migration-error バナー表示・空状態抑止 -> 再読込成功で自動クリア
+    resetStorageHealthState();
+    diagnosticLogger.clear();
+    const versionErr = new Error("schema mismatch secret-detail");
+    versionErr.name = "VersionError";
+    const listActiveMock = vi
+      .fn<DriveSyncRootsRepository["listActive"]>()
+      .mockRejectedValueOnce(versionErr)
+      .mockResolvedValueOnce([]);
+
+    driveBannerSpy.mockClear();
+    driveEmptySpy.mockClear();
+    emptyStateSpy.mockClear();
+    localArchiveCardSpy.mockClear();
+
+    const { unmount: unmountRecover } = await renderAndFlush(
+      <TestServiceProvider
+        driveSyncRootsRepo={createMockDriveSyncRootsRepo({
+          listActive: listActiveMock,
+        })}
+      >
+        <RouterProvider initialPath="/">
+          <BookshelfPage
+            initialDriveSetupState={{ kind: "ready" }}
+            initialRecentHistory={[]}
+          />
+        </RouterProvider>
+      </TestServiceProvider>,
+    );
+    const loadErrorBanner = screen.getByTestId("bookshelf-storage-error");
+    expect(loadErrorBanner).toHaveTextContent("移行エラー");
+    expect(
+      screen.getByTestId("bookshelf-storage-error-code"),
+    ).toHaveTextContent("VersionError");
+    expect(driveBannerSpy).not.toHaveBeenCalled();
+    expect(driveEmptySpy).not.toHaveBeenCalled();
+    expect(emptyStateSpy).not.toHaveBeenCalled();
+    expect(localArchiveCardSpy).toHaveBeenCalled();
+    expect(diagnosticLogger.getEntries()).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          level: "error",
+          scope: "storage",
+        }),
+      ]),
+    );
+    expect(diagnosticLogger.formatReport()).not.toContain("secret-detail");
+
+    // 同期完了契機の再読込が成功すると shelfLoadError がクリアされ通常分岐へ復帰すること
+    await act(async () => {
+      useDriveSyncStateStore.setState((prev) => ({
+        ...prev,
+        completedSyncCount: prev.completedSyncCount + 1,
+      }));
+      await flushMicrotasks();
+    });
+    expect(screen.queryByTestId("bookshelf-storage-error")).toBeNull();
+    expect(driveEmptySpy).toHaveBeenCalled();
+    unmountRecover();
   });
 });

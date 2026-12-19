@@ -67,6 +67,7 @@ import {
   useDriveSyncStateStore,
 } from "../../shared/sync/driveSyncStateStore";
 import { useViewportVolumeObserver } from "../../shared/ui/useViewportVolumeObserver";
+import type { StorageHealthKind } from "../../storage/storageHealthStore";
 import {
   type LocalReadingHistoryItem,
   RECENT_LOCAL_HISTORY_DEFAULT_LIMIT,
@@ -130,6 +131,11 @@ import {
   resolveEntranceQuickResume,
 } from "./bookshelfViewModel";
 
+export interface BookshelfStorageHealthSnapshotState {
+  readonly healthKind: StorageHealthKind;
+  readonly errorCode: string | null;
+}
+
 export interface BookshelfPageInitialSnapshot {
   readonly driveSetupState: DriveSetupBannerState;
   readonly initialViewMode?: BookshelfViewMode;
@@ -156,6 +162,7 @@ export interface BookshelfPageInitialSnapshot {
   readonly lastSyncResult?: DriveSyncResult | null;
   readonly syncErrorMessage?: string | null;
   readonly coverExtractionState?: CoverExtractionProgressSnapshot;
+  readonly storageHealthState?: BookshelfStorageHealthSnapshotState;
   readonly recentHistory?: readonly LocalReadingHistoryItem[];
   readonly errorMessage?: string | null;
   readonly isDragActive?: boolean;
