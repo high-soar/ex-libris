@@ -53,6 +53,8 @@ related_tests:
   - src/features/settings/ReaderDefaultSettingsSection.test.tsx
   - src/features/settings/SettingsHeader.test.tsx
   - src/features/settings/SettingsPage.test.tsx
+  - src/features/settings/StorageCacheClearModal.test.tsx
+  - src/features/settings/StorageDiagnosticsSection.test.tsx
   - src/providers/gdrive/driveSyncEngine.test.ts
   - src/shared/bookshelf/secretIsolation.test.ts
   - src/shared/bookshelf/secretModeStore.test.ts

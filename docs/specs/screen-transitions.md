@@ -96,6 +96,8 @@ related_tests:
   - src/features/settings/MetadataProviderSection.test.tsx
   - src/features/settings/SettingsHeader.test.tsx
   - src/features/settings/SettingsPage.test.tsx
+  - src/features/settings/StorageCacheClearModal.test.tsx
+  - src/features/settings/StorageDiagnosticsSection.test.tsx
   - src/shared/bookshelf/libraryStackModel.test.ts
   - src/shared/bookshelf/searchWarpResolver.test.ts
   - src/shared/router/RouterProvider.test.tsx
