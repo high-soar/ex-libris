@@ -1,7 +1,9 @@
 import Dexie, { type Table } from "dexie";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { createDiagnosticLogger } from "../diagnostics/diagnosticLogger";
 import type { ZipPageEntry } from "../engine/types";
 import { ExLibrisDatabase, db, resetTestDb } from "./db";
+import { openDatabaseSafely } from "./dbLifecycle";
 import type {
   BookmarkRecord,
   CollectionRecord,
@@ -624,6 +626,229 @@ describe("ExLibrisDatabase", () => {
       expect(await multiDb.extraNotes.count()).toBe(0);
     } finally {
       await multiDb.delete();
+    }
+  });
+
+  it("実データ投入済みのv1→v5およびv4→v5マイグレーションで全テーブル既存レコードが消失せずopenDatabaseSafelyが成功すること", async () => {
+    // 1. v1 -> v5
+    const dbNameV1ToV5 = "ExLibrisMigrationV1ToV5ProtectionDB";
+    const legacyV1 = new Dexie(dbNameV1ToV5);
+    legacyV1.version(1).stores({ syncMeta: "key" });
+    await legacyV1.table("syncMeta").bulkPut([
+      { key: "driveStartPageToken", value: "tok-v1" },
+      { key: "lastDriveSyncAt", value: "1700000000000" },
+    ]);
+    legacyV1.close();
+
+    const upgradedV1 = new ExLibrisDatabase(dbNameV1ToV5);
+    try {
+      const openRes = await openDatabaseSafely({ database: upgradedV1 });
+      expect(openRes).toEqual({ ok: true, dbVersion: 5 });
+      expect(await upgradedV1.syncMeta.get("driveStartPageToken")).toEqual({
+        key: "driveStartPageToken",
+        value: "tok-v1",
+      });
+      expect(await upgradedV1.syncMeta.get("lastDriveSyncAt")).toEqual({
+        key: "lastDriveSyncAt",
+        value: "1700000000000",
+      });
+      expect(upgradedV1.tables.map((t) => t.name).sort()).toEqual([
+        "bookmarks",
+        "collections",
+        "driveSyncRoots",
+        "readingProgress",
+        "series",
+        "seriesCollections",
+        "syncMeta",
+        "volumes",
+        "zipIndexCache",
+      ]);
+    } finally {
+      await upgradedV1.delete();
+    }
+
+    // 2. v4 -> v5（全8テーブル実データ保持確認）
+    const dbNameV4ToV5 = "ExLibrisMigrationV4ToV5ProtectionDB";
+    const legacyV4 = new Dexie(dbNameV4ToV5);
+    legacyV4.version(1).stores({ syncMeta: "key" });
+    legacyV4.version(2).stores({
+      syncMeta: "key",
+      zipIndexCache: "cacheKey, cachedAt",
+      readingProgress: "targetKey, volumeId, readStatus, lastReadAt, updatedAt",
+    });
+    legacyV4.version(3).stores({
+      syncMeta: "key",
+      zipIndexCache: "cacheKey, cachedAt",
+      readingProgress: "targetKey, volumeId, readStatus, lastReadAt, updatedAt",
+      driveSyncRoots: "folderId, enabled, updatedAt, deletedAt",
+      series:
+        "id, title, titleReading, *authors, publisher, label, *tags, publicationStatus, lastReadAt, addedAt, updatedAt, deletedAt",
+      volumes:
+        "id, seriesId, [seriesId+volumeNumber], &driveFileId, rootFolderId, md5Checksum, coverStatus, isTrashed, addedAt, updatedAt",
+    });
+    legacyV4.version(4).stores({
+      syncMeta: "key",
+      zipIndexCache: "cacheKey, cachedAt",
+      readingProgress: "targetKey, volumeId, readStatus, lastReadAt, updatedAt",
+      driveSyncRoots:
+        "folderId, enabled, metadataFetchEnabled, updatedAt, deletedAt",
+      series:
+        "id, title, titleReading, *authors, publisher, label, *tags, publicationStatus, lastReadAt, addedAt, updatedAt, deletedAt",
+      volumes:
+        "id, seriesId, [seriesId+volumeNumber], &driveFileId, rootFolderId, md5Checksum, coverStatus, isTrashed, addedAt, updatedAt",
+      collections: "id, kind, sortOrder, updatedAt, deletedAt",
+      seriesCollections: "id, collectionId, seriesId, updatedAt, deletedAt",
+    });
+
+    const sampleRoot: DriveSyncRootRecord = {
+      ...createSampleRoot("r-v4-secret"),
+      isSecret: 1,
+      metadataFetchEnabled: 0,
+    };
+    const sampleSeries = createSampleSeries("s-v4-full");
+    const sampleVolume: VolumeRecord = {
+      ...createSampleVolume("v-v4-full", "s-v4-full", "df-v4-full"),
+      rootFolderId: "r-v4-secret",
+      coverBlob: new Blob(["webp-cover-bytes"], { type: "image/webp" }),
+      coverStatus: "ready",
+      coverUpdatedAt: 2_000,
+    };
+    const sampleCollection = createSampleCollection("c-v4-full");
+    const sampleMembership = createSampleSeriesCollection(
+      "c-v4-full",
+      "s-v4-full",
+    );
+
+    await legacyV4
+      .table("syncMeta")
+      .put({ key: "driveStartPageToken", value: "tok-v4" });
+    await legacyV4.table("zipIndexCache").put({
+      cacheKey: "gdrive:df-v4-full:abc123",
+      pageCount: 1,
+      entries: [createSampleEntry(0)],
+      cachedAt: 1_500,
+    });
+    await legacyV4.table("readingProgress").put({
+      targetKey: "vol:v-v4-full",
+      volumeId: "v-v4-full",
+      currentPageIndex: 4,
+      totalPageCount: 20,
+      readStatus: "reading",
+      spreadPageOffset: 1,
+      lastReadAt: 3_000,
+      updatedAt: 3_000,
+    });
+    await legacyV4.table("driveSyncRoots").put(sampleRoot);
+    await legacyV4.table("series").put(sampleSeries);
+    await legacyV4.table("volumes").put(sampleVolume);
+    await legacyV4.table("collections").put(sampleCollection);
+    await legacyV4.table("seriesCollections").put(sampleMembership);
+    legacyV4.close();
+
+    const upgradedV4 = new ExLibrisDatabase(dbNameV4ToV5);
+    try {
+      const openRes = await openDatabaseSafely({ database: upgradedV4 });
+      expect(openRes).toEqual({ ok: true, dbVersion: 5 });
+      expect(await upgradedV4.syncMeta.get("driveStartPageToken")).toEqual({
+        key: "driveStartPageToken",
+        value: "tok-v4",
+      });
+      expect(
+        await upgradedV4.zipIndexCache.get("gdrive:df-v4-full:abc123"),
+      ).toMatchObject({ pageCount: 1 });
+      expect(
+        await upgradedV4.readingProgress.get("vol:v-v4-full"),
+      ).toMatchObject({
+        currentPageIndex: 4,
+        readStatus: "reading",
+      });
+      expect(await upgradedV4.driveSyncRoots.get("r-v4-secret")).toEqual(
+        sampleRoot,
+      );
+      expect(await upgradedV4.series.get("s-v4-full")).toEqual(sampleSeries);
+      const preservedVol = await upgradedV4.volumes.get("v-v4-full");
+      expect(preservedVol).toMatchObject({
+        id: "v-v4-full",
+        coverStatus: "ready",
+        coverUpdatedAt: 2_000,
+      });
+      expect(preservedVol?.coverBlob).not.toBeNull();
+      expect(await upgradedV4.collections.get("c-v4-full")).toEqual(
+        sampleCollection,
+      );
+      expect(
+        await upgradedV4.seriesCollections.get("c-v4-full:s-v4-full"),
+      ).toEqual(sampleMembership);
+    } finally {
+      await upgradedV4.delete();
+    }
+  });
+
+  it("マイグレーション・オープン失敗時にDBが自動削除されず既存データが完全保持されること", async () => {
+    const dbNameFail = "ExLibrisMigrationFailurePreserveDB";
+    const initialDb = new Dexie(dbNameFail);
+    initialDb.version(1).stores({ syncMeta: "key" });
+    await initialDb.table("syncMeta").put({
+      key: "driveStartPageToken",
+      value: "preserved-before-failed-upgrade",
+    });
+    initialDb.close();
+
+    class FailingMigrationDatabase extends ExLibrisDatabase {
+      constructor(name: string) {
+        super(name);
+        this.version(6)
+          .stores({
+            syncMeta: "key",
+            zipIndexCache: "cacheKey, cachedAt",
+            readingProgress:
+              "targetKey, volumeId, readStatus, lastReadAt, updatedAt",
+            driveSyncRoots:
+              "folderId, enabled, metadataFetchEnabled, updatedAt, deletedAt",
+            series:
+              "id, title, titleReading, *authors, publisher, label, *tags, publicationStatus, lastReadAt, addedAt, updatedAt, deletedAt",
+            volumes:
+              "id, seriesId, [seriesId+volumeNumber], &driveFileId, rootFolderId, md5Checksum, coverStatus, isTrashed, addedAt, updatedAt",
+            collections: "id, kind, sortOrder, updatedAt, deletedAt",
+            seriesCollections:
+              "id, collectionId, seriesId, updatedAt, deletedAt",
+            bookmarks:
+              "id, volumeId, [volumeId+pageIndex], updatedAt, deletedAt",
+          })
+          .upgrade(() => {
+            const err = new Error("Simulated upgrade failure");
+            err.name = "UpgradeError";
+            throw err;
+          });
+      }
+    }
+
+    const failingDb = new FailingMigrationDatabase(dbNameFail);
+    const deleteSpy = vi.spyOn(failingDb, "delete");
+    const logger = createDiagnosticLogger(10);
+
+    try {
+      const result = await openDatabaseSafely({ database: failingDb, logger });
+      expect(result).toEqual({
+        ok: false,
+        dbVersion: 6,
+        healthKind: "migration-error",
+        errorCode: "UpgradeError",
+      });
+      expect(deleteSpy).not.toHaveBeenCalled();
+
+      // 正常な ExLibrisDatabase(v5) で開き直すと v1 データが自動削除されず保持されていること
+      const recoveryDb = new ExLibrisDatabase(dbNameFail);
+      try {
+        expect(await recoveryDb.syncMeta.get("driveStartPageToken")).toEqual({
+          key: "driveStartPageToken",
+          value: "preserved-before-failed-upgrade",
+        });
+      } finally {
+        await recoveryDb.delete();
+      }
+    } finally {
+      failingDb.close();
     }
   });
 });
