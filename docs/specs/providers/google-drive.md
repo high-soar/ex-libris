@@ -3,7 +3,7 @@ type: spec-provider
 title: "Google OAuth（Single-Flight）・Google Drive フォルダ参照 ＆ 差分同期プロバイダ仕様書"
 description: "Android ネイティブ GoogleAuthPlugin・Web モック自動フォールバック、Single-Flight トークン管理、機密マスク、Drive ルートフォルダ参照、および指定ルート配下フルスキャン＆changes.list 増分差分同期エンジンの正本"
 status: "Approved (#151)"
-updated: "2026-12-05"
+updated: "2026-12-19"
 tags:
   [
     provider,
@@ -92,7 +92,7 @@ related_tests:
    - Android OAuth クライアント認証は Google Cloud Console 上のパッケージ名 `com.highsoar.exlibris` ＋ 固定署名キーストア `SHA-1`（[architecture.md §6](../architecture.md#6-android-ビルド署名バージョン管理リリース自動化契約ac-apk-0105)）のみで検証されるため、リポジトリや APK 内に Client Secret を一切保持しない。
 2. **要求スコープの最小権限・段階導入**:
    - **`v0.2` 要求スコープ**: `https://www.googleapis.com/auth/drive.readonly` の **1 スコープ単独** を要求する。
-   - **`v1.0` 追加予定スコープ**: 複数端末バックアップ・LWW 同期導入時に `https://www.googleapis.com/auth/drive.appdata` を増分追加する。
+   - **`v0.7` 追加予定スコープ（`v1.0` LWW 同期拡張）**: `appDataFolder` バックアップ・復元導入時（`v0.7`）に `https://www.googleapis.com/auth/drive.appdata` を増分追加し、`v1.0` で複数端末自動 LWW マージ同期へ拡張する。
 
 ### 2.2 Android ネイティブ `GoogleAuthPlugin.java` 契約
 
