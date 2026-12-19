@@ -3,7 +3,7 @@ type: spec-db-schema
 title: "Dexie.js（IndexedDB）ローカルDBスキーマ・インデックス定義"
 description: "仮想本棚、指定ルートフォルダ同期、ZIP目次キャッシュ、ローカル一時ZIP共用レジューム、および appDataFolder LWW 端末間同期を支える全9テーブル定義の正本"
 status: "Approved"
-updated: "2026-12-13"
+updated: "2026-12-19"
 tags:
   [
     database,
@@ -14,6 +14,7 @@ tags:
     lww-sync,
     reading-progress,
     bookmarks,
+    storage-protection,
   ]
 related_specs:
   - docs/index.md
@@ -33,6 +34,7 @@ related_specs:
 related_tests:
   - src/app/ServiceProvider.test.tsx
   - src/storage/db.test.ts
+  - src/storage/storagePersistence.test.ts
   - src/storage/repositories/zipIndexCacheRepository.test.ts
   - src/storage/repositories/readingProgressRepository.test.ts
   - src/storage/repositories/readerSettingsRepository.test.ts
@@ -157,7 +159,7 @@ erDiagram
 | `cachedAt`  | `number`         |   Yes   | キャッシュ保存・最終参照日時（UNIX ms、古いエントリの整理用）                                                        |
 
 - **LRU 容量上限・整理ポリシー**: 最大保持件数は **500 件**（`ZIP_INDEX_CACHE_MAX_ENTRIES = 500`）。キャッシュヒット時（有効レコード検証後）に `cachedAt = Date.now()` を更新し、`put` 保存時に 500 件を超過した場合は `cachedAt` 昇順で最古の超過分を削除する。
-- **破損／不整合キャッシュの自動修復**: 取得時に空配列・`pageCount !== entries.length`・必須フィールド欠落・非有限数値・`localHeaderOffset >= physicalEnd` 等の不整合を検出した場合は、該当レコードを即時削除して `null` を返し、`parseZipDirectory` へ透過フォールバックする。
+- **破損／不整合キャッシュの自動修復 ＆ 手動一括クリア（`clearAll` / `#283`）**: 取得時に空配列・`pageCount !== entries.length`・必須フィールド欠落・非有限数値・`localHeaderOffset >= physicalEnd` 等の不整合を検出した場合は、該当レコードを即時削除して `diagnosticLogger.warn("storage", ...)`（テーブル名・件数・理由のみ、§5.1 準拠）を記録の上 `null` を返し、`parseZipDirectory` へ透過フォールバックする。また `clearAll(): Promise<number>` は `SCR-04` の手動キャッシュクリア（§5.5）用に `zipIndexCache` 全件を削除して削除件数を返す（蔵書・進捗・設定テーブルには一切影響しない）。
 - **ローカルキー維持とページ復号時 1 回限り自己修復フォールバック（`R1-06`）**: 端末ローカル一時 ZIP のキャッシュ識別キーは `local:${rawFileName}:${fileSize}` を維持し、同一セッション内で `fromIndexCache: true` オープン後のページ読込・デコード（`ReaderPage.fetchAndStorePages`）において `CORRUPT_ZIP` または `DECODE_FAILED` を検知した場合は、`ReaderPage` 側で同一セッション 1 回限り `zipIndexCacheRepo.delete(cacheKey)` → `cachedEntries = null` での `parseZipDirectory` 再解析と新 `entries` 保存（自己修復フォールバック）を実行する。
 
 ### 3.3 `readingProgress`（読書進捗・レジューム位置・既読状態 / `v0.1`〜）
@@ -274,10 +276,13 @@ erDiagram
 | `addedAt`           | `number`                                          |       Yes        | 初回同期取り込み日時（UNIX ms）                                          |
 | `updatedAt`         | `number`                                          |       Yes        | ユーザーの巻番号・所属シリーズ・表紙設定変更日時（UNIX ms、LWW 同期用）  |
 
-- **`VolumesRepository` 契約（`src/storage/repositories/volumesRepository.ts` / `v0.2 [2/4]`〜`v0.5 [3/4]`）**:
-  - **FIFO 直列化 ＆ 有効ルートクエリフィルタ**: 内部 Promise キューで全メソッド（`getById`, `getByDriveFileId`, `listBySeriesId`, `listVisibleByEnabledRoots`, `listByRootFolderIds`, `upsertFromDriveSync`, `markTrashedByDriveFileIds`, `saveCoverReady`, `saveCoverError`, `resetErrorCoversToPending`, `updateCoverSettings`, `resetSeriesCoversToPending`）を FIFO 直列実行する。
+- **`VolumesRepository` 契約（`src/storage/repositories/volumesRepository.ts` / `v0.2 [2/4]`〜`v0.7 [1/3]`）**:
+  - **FIFO 直列化 ＆ 有効ルートクエリフィルタ**: 内部 Promise キューで全メソッド（`getById`, `getByDriveFileId`, `listBySeriesId`, `listVisibleByEnabledRoots`, `listByRootFolderIds`, `upsertFromDriveSync`, `markTrashedByDriveFileIds`, `saveCoverReady`, `saveCoverError`, `resetErrorCoversToPending`, `updateCoverSettings`, `resetSeriesCoversToPending`, `clearCoverBlobsByRootFolderId`, `clearAllCoverBlobs`）を FIFO 直列実行する。
   - **巻表示ソート順（決定論的）**: `listBySeriesId` / `listVisibleByEnabledRoots` では `volumeNumber` 昇順（`null` は末尾）→ 同一 `volumeNumber` 時は単巻優先（`volumeLabel.includes("合本")` を合本とみなし `false < true` で単巻を先）→ `volumeLabel` 昇順 → `rawFileName` 昇順 → `id` 昇順の決定論ソートで返却する（`VolumeRecord` スキーマ維持）。
-  - **有効ルート所属フィルタと既存データ保護**: `SCR-04` でルートフォルダが一時無効化（`enabled: 0`）または論理削除（`deletedAt !== null`）された場合も、既存 `volumes` レコードや `coverBlob` は破壊せず保持し、`listVisibleByEnabledRoots(enabledRootIds)` 側で **`enabledRootIds.has(volume.rootFolderId) && volume.isTrashed === 0`** を満たす巻のみを本棚表示対象として返す。
+  - **有効ルート所属フィルタと一時無効化 vs 論理削除・ゴミ箱化時の `coverBlob` 解放（`#283`）**:
+    - `SCR-04` でルートフォルダが **一時無効化（`enabled: 0`）** された場合は、再有効化時の再抽出コストを避けるため既存 `volumes` レコードと `coverBlob` を保持し、`listVisibleByEnabledRoots(enabledRootIds)` 側で **`enabledRootIds.has(volume.rootFolderId) && volume.isTrashed === 0`** を満たす巻のみを本棚表示対象として返す。
+    - 一方、**`markTrashedByDriveFileIds(driveFileIds)`**（Drive 側ゴミ箱化・ルート外移動による `isTrashed: 1` 更新）および **`clearCoverBlobsByRootFolderId(rootFolderId)`**（`SCR-04` でのルート登録解除 `removeRoot` 連動）では、ストレージ肥大化（Android WebView `persisted=false` 環境での Eviction リスク）を抑えるため、`volumes` メタ行と LWW `updatedAt` を一切変更・削除せずに **`coverBlob: null, coverStatus: "pending", coverUpdatedAt: null`** を自動解放する（後日ファイル復活・同一ルート再登録された場合は `coverStatus === "pending"` により表紙が自動再抽出される）。
+    - **`clearAllCoverBlobs(): Promise<number>`**（`SCR-04` 手動キャッシュクリア用、§5.5）: 単一 `rw` トランザクション内で `coverBlob !== null || coverStatus !== "pending"` を満たす全有効巻を `{ ...record, coverBlob: null, coverStatus: "pending", coverUpdatedAt: null }` へ一括リセットし（**`updatedAt` 非変更**、蔵書メタ・進捗・しおり等は一切変更しない）、解放した巻件数を返す。
   - **同期反映時の LWW `updatedAt` 保護 ＆ MD5 変化リセット**: `upsertFromDriveSync` で既存 `driveFileId` を更新する際は **`updatedAt` を一切変更せず維持** する。また `prev.md5Checksum !== next.md5Checksum || prev.fileSize !== next.fileSize` を検知した場合は戻り値に `invalidatedCacheKey: "gdrive:${driveFileId}:${prev.md5Checksum ?? prev.fileSize}"` を含めるとともに `coverBlob = null`, `coverStatus = "pending"`, `coverUpdatedAt = null` へリセットする。新規作成時のみ `addedAt = updatedAt = now`, `coverBlob = null`, `coverStatus = "pending"`, `coverCropMode = "auto"`, `coverPageIndex = 0`, `coverUpdatedAt = null`, `isTrashed = 0` で初期化する。
   - **表紙抽出結果保存・エラー再試行リセット時の LWW `updatedAt` 保護 ＆ 整合ガード（`v0.2 [4/4]`〜`v0.5 [3/4]`）**:
     - `saveCoverReady({ volumeId, expectedMd5Checksum, expectedFileSize, expectedCoverCropMode?, expectedCoverPageIndex?, coverBlob, coverUpdatedAt? })`: 対象レコードが有効かつ `isTrashed === 0` かつ `md5Checksum === expectedMd5Checksum && fileSize === expectedFileSize`、さらに指定時は `coverCropMode === expectedCoverCropMode && coverPageIndex === expectedCoverPageIndex` を満たす場合のみ、`{ ...existing, coverBlob, coverStatus: "ready", coverUpdatedAt: coverUpdatedAt ?? now }` を保存して更新後レコードを返す（条件不一致・未存在時は上書きせず `null` を返す。**`existing.updatedAt` は一切更新しない**）。
@@ -294,7 +299,7 @@ erDiagram
 - **`seriesCollections`（手動コレクションとシリーズの多対多中間テーブル / `v0.3 [4/4]`〜）**:
   - `id` (PK: `${collectionId}:${seriesId}`), `collectionId` (`string`, Indexed), `seriesId` (`string`, Indexed), `addedAt` (`number`), `updatedAt` (`number`, Indexed: LWW 同期用), `deletedAt` (`number | null`, Indexed: Tombstone)
 - **`CollectionsRepository` 契約（`src/storage/repositories/collectionsRepository.ts` / `v0.3 [4/4]`〜）**:
-  - **FIFO 直列化 ＆ 破損レコード保護**: 内部 Promise キューで全メソッド（`listActiveCollections`, `createManualCollection`, `createSmartCollection`, `renameCollection`, `updateSmartCollectionFilter`, `moveCollectionOrder`, `softDeleteCollection`, `listActiveMemberships`, `listCollectionIdsBySeriesId`, `setSeriesCollections`）を FIFO 直列実行し、`now` / `idGenerator` を DI 可能とする。必須構造欠損行のみ除外・削除するが、`kind === 'smart'` の `smartFilterJson` 内容破損自体は DB から物理削除せず保持し、上位の `parseSmartFilterJson`（プロトタイプ汚染耐性・`hasOwnProperty` ホワイトリスト）にて診断 WARN 記録＋「条件破損（0 件扱い）」へ安全フォールバックする。
+  - **FIFO 直列化 ＆ 破損レコード保護**: 内部 Promise キューで全メソッド（`listActiveCollections`, `createManualCollection`, `createSmartCollection`, `renameCollection`, `updateSmartCollectionFilter`, `moveCollectionOrder`, `softDeleteCollection`, `listActiveMemberships`, `listCollectionIdsBySeriesId`, `setSeriesCollections`）を FIFO 直列実行し、`now` / `idGenerator` を DI 可能とする。必須構造欠損行のみ除外・削除（§5.1 準拠の `diagnosticLogger.warn("storage", ...)` 記録必須）するが、`kind === 'smart'` の `smartFilterJson` 内容破損自体は DB から物理削除せず保持し、上位の `parseSmartFilterJson`（プロトタイプ汚染耐性・`hasOwnProperty` ホワイトリスト）にて診断 WARN 記録＋「条件破損（0 件扱い）」へ安全フォールバックする。
   - **名称バリデーション・条件更新・並び替え・未存在/種別不一致契約**:
     - 作成・リネーム時は前後トリム・1〜40 文字・アクティブ棚間の同名重複不可（NFKC・連続空白圧縮・小文字化一致判定）を検証し、不正名称・同名重複は例外を送出する。
     - `renameCollection(id, name)`: 未存在または論理削除済み ID の場合は `null` を返す（アクティブ行のみ更新して更新後レコードを返す）。
@@ -314,7 +319,7 @@ erDiagram
   - **`BookmarksRepository` 契約（`src/storage/repositories/bookmarksRepository.ts` / `v0.6`〜）**:
     - **FIFO 直列化 ＆ DI**: 内部 Promise キューで全メソッド（`listByVolumeId`, `listActive`, `upsertBookmark`, `softDeleteBookmark`）を FIFO 直列実行し、`now` / `idGenerator` を DI 可能とする。
     - **一言メモ正規化（`normalizeBookmarkNote`）**: `\r` / `\n` / `\t` を半角スペース `" "` へ置換し、残余 C0/C1 制御文字（`<= 0x1f`, `0x7f..0x9f`）を除去した上で前後空白をトリムし、**空文字 `""`（メモなし 1 タップ登録）〜最大 `100` 文字（`BOOKMARK_NOTE_MAX_LENGTH = 100`）** を許容する（100 文字超過時は例外を送出して登録・更新を拒否する）。
-    - **読み取り時破損レコード保護**: `id`・`volumeId` が非空文字列、`pageIndex` が `0` 以上の安全整数、`typeof note === "string"` かつ `note.length <= 100`、`createdAt` / `updatedAt` が有限数、`deletedAt === null || Number.isFinite(deletedAt)` を検証し、不正レコードを検出した場合は読み取り結果から除外した上で DB から自動削除する。
+    - **読み取り時破損レコード保護**: `id`・`volumeId` が非空文字列、`pageIndex` が `0` 以上の安全整数、`typeof note === "string"` かつ `note.length <= 100`、`createdAt` / `updatedAt` が有限数、`deletedAt === null || Number.isFinite(deletedAt)` を検証し、不正レコードを検出した場合は読み取り結果から除外した上で DB から自動削除し、§5.1 準拠の `diagnosticLogger.warn("storage", ...)` を記録する。
     - **1 巻 × 同一ページ最大 1 件 Upsert ＆ Tombstone 復活（`upsertBookmark({ volumeId, pageIndex, note })`）**: 入力検証（`volumeId` 非空、`pageIndex` 非負安全整数、`normalizeBookmarkNote(note)`）の後、単一 `rw` トランザクション内で `[volumeId+pageIndex]` を走査する。アクティブ行（`deletedAt === null`）が存在する場合は代表行（`updatedAt` 最大・同値時は `id` 昇順）の `id` および `createdAt` を維持したまま `{ note, updatedAt: now, deletedAt: null }` へ更新する（万が一重複アクティブ行が存在する場合は非代表行を `deletedAt = now, updatedAt = now` で整合整理する）。アクティブ行がなく Tombstone 行（`deletedAt !== null`）のみ存在する場合は、最新 Tombstone の `id` と `createdAt` を維持して `{ note, updatedAt: now, deletedAt: null }` へ復活させる。いずれも存在しない場合のみ UUID v4 で新規レコード（`createdAt = updatedAt = now, deletedAt = null`）を作成する。
     - **論理削除（`softDeleteBookmark(id)`）**: 単一 `rw` トランザクションで実行し、戻り値 `Promise<boolean>` を返す。未存在または既に `deletedAt !== null` の場合は `updatedAt` 非変更の no-op で `false` を返し、アクティブ行の場合は `{ deletedAt: now, updatedAt: now }` を設定して `true` を返す。
     - **一覧取得（`listByVolumeId(volumeId)` / `listActive()`）**: `listByVolumeId(volumeId)` は対象巻のアクティブ行を **`pageIndex` 昇順 → `updatedAt` 降順 → `id` 昇順** で返す。`listActive()` は全巻のアクティブ行を単一クエリで取得（N+1 回避）し、**`updatedAt` 降順 → `id` 昇順** で返す（`SCR-01` 本棚先頭「しおり」枠で可視巻・シリーズと結合して利用する）。
@@ -328,6 +333,84 @@ erDiagram
    - `v0.1` で `version(2)`（`zipIndexCache`, `readingProgress`）を先行定義し、`#19` で `ZipIndexCacheRepository` による `zipIndexCache` 読み書き・LRU 整理を有効化し、`#22` で `readingProgress` の Repository / UI 利用を有効化する。
    - `v0.2` では第 1 弾の `#23` で `version(3)`（`driveSyncRoots`, `series`, `volumes`）の 3 テーブル定義を先行確定させて `DriveSyncRootsRepository`（および `SCR-04` ルートフォルダ管理 UI）を有効化し、続く `#24` で `series` / `volumes` の Repository および Drive スキャン・差分同期を有効化する。
    - `v0.3` では第 1 弾の `#123` で `version(4)`（`driveSyncRoots` への `metadataFetchEnabled` インデックス拡張および `collections`, `seriesCollections` の 2 テーブル先行定義）を加算定義し、`.upgrade()` で既存 `version(3)` の `driveSyncRoots` 行へ `metadataFetchEnabled: 1` を `updatedAt` 非汚染で補完する（`collections` / `seriesCollections` の `CollectionsRepository` および UI は `#126` で有効化）。`v0.4`（`#127`）では `version(4)` を維持したまま `driveSyncRoots` へ館表示メタ 3 属性（`displayName`, `iconPreset`, `themePreset`）を非インデックス後方互換拡張として追加し（読み取り時透過正規化）、`v0.6`（`#269`）で **`version(5)`（`bookmarks: "id, volumeId, [volumeId+pageIndex], updatedAt, deletedAt"`）** を加算的に定義する（新規テーブル追加のみのため `.upgrade()` は不要）。
+   - `v0.7`（`#283`）では大量 `coverBlob` を伴う不要な移行リスクを回避するため **現行 `version(5)` をそのまま維持** し、`src/storage/db.test.ts` にて実データ投入済みの `v1 → v5` および `v4 → v5` マイグレーション保護テスト（全テーブル既存レコード非消失）および移行・オープン失敗時の自動削除非実行テストを常設検証する。
 2. **`resetTestDb()` の不変契約**:
    - `resetTestDb(targetDb = db)` は、その時点で `ExLibrisDatabase` に定義されている **`targetDb.tables` 全件に対して `table.clear()` をトランザクションまたは並列で実行** し、テスト間の状態汚染を完全にゼロにする。
-   - `ServiceProvider` による `window.__exLibrisServices` テスト用フック（`resetTestDb`・`collectionsRepo`・`bookmarksRepo`・`coverExtractionScheduler`・`setTestCoverExtractionAutoRun`・`metadataEnrichmentScheduler`・`setTestMetadataEnrichmentAutoRun`・`mockMetadataHttpClient`・`metadataRequestController` 等）の公開は `!Capacitor.isNativePlatform() && (import.meta.env.DEV || import.meta.env.MODE === "test" || navigator.webdriver === true)`（`shouldExposeResetTestDb`）を満たす開発・テスト・E2E（WebDriver）環境のみに限定し（`resetTestDb` ではモックアダプタ［`mockGoogleAuthAdapter` / `mockDriveFolderClient` / `mockDriveSyncClient` / `mockMetadataHttpClient`］・`sessionStorage` テストフラグ初期化に加えて `await coverExtractionScheduler.resetForTest()`・`await metadataEnrichmentScheduler.resetForTest()`［WebDriver 環境では既定の `pause("test-harness")` も再適用］・`metadataRequestController.resetForTest()`・`resetCoverExtractionState()`・`resetMetadataEnrichmentState()`・`resetBookshelfUiState()`・`resetDriveSyncState()`・`resetSecretModeState()`・`resetReaderNavigationIntent()` を同時実行して進行中バックグラウンドジョブとオンメモリ UI/同期/表紙/書誌/シークレット表示/リーダー遷移意図状態を完全初期化する）、Android ネイティブ実機および通常の本番ブラウザ環境ではプロパティを省略（`undefined`）して誤削除・テスト制御経路を公開しない。
+   - `ServiceProvider` による `window.__exLibrisServices` テスト用フック（`resetTestDb`・`collectionsRepo`・`bookmarksRepo`・`coverExtractionScheduler`・`setTestCoverExtractionAutoRun`・`metadataEnrichmentScheduler`・`setTestMetadataEnrichmentAutoRun`・`mockMetadataHttpClient`・`metadataRequestController` 等）の公開は `!Capacitor.isNativePlatform() && (import.meta.env.DEV || import.meta.env.MODE === "test" || navigator.webdriver === true)`（`shouldExposeResetTestDb`）を満たす開発・テスト・E2E（WebDriver）環境のみに限定し（`resetTestDb` ではモックアダプタ［`mockGoogleAuthAdapter` / `mockDriveFolderClient` / `mockDriveSyncClient` / `mockMetadataHttpClient`］・`sessionStorage` テストフラグ初期化に加えて `await coverExtractionScheduler.resetForTest()`・`await metadataEnrichmentScheduler.resetForTest()`［WebDriver 環境では既定の `pause("test-harness")` も再適用］・`metadataRequestController.resetForTest()`・`resetCoverExtractionState()`・`resetMetadataEnrichmentState()`・`resetBookshelfUiState()`・`resetDriveSyncState()`・`resetSecretModeState()`・`resetReaderNavigationIntent()`・`resetStorageHealthState()` を同時実行して進行中バックグラウンドジョブとオンメモリ UI/同期/表紙/書誌/シークレット表示/リーダー遷移意図/ストレージ健全性状態を完全初期化する）、Android ネイティブ実機および通常の本番ブラウザ環境ではプロパティを省略（`undefined`）して誤削除・テスト制御経路を公開しない。
+
+---
+
+## 5. ストレージ保護・破損可視化・DB 初期化安全ガード・空/異常 DB 検知契約（`v0.7 [1/3]` `#283`）
+
+### 5.1 全 10 Repository 共通破損可視化契約（無言削除廃止 / `src/storage/storageDiagnostics.ts`）
+
+1. **共通ロギングヘルパー契約（`logStorageCorruption`）**:
+   - `src/storage/storageDiagnostics.ts` に `logStorageCorruption({ logger, table, count, reason, action })` を定義し、全 10 Repository（`bookmarks`, `collections`［`collections`・`seriesCollections`］, `driveSyncMeta`, `driveSyncRoots`, `metadataSettings`, `readerSettings`, `readingProgress`, `series`, `volumes`, `zipIndexCache`）へ DI 可能（既定は `diagnosticLogger`）な共通インターフェースとして組み込む。
+   - **破損検出時の振る舞い**: 既存の自動フォールバック削除（`action: "deleted"`）または安全スキップ（`action: "skipped"`：`readingProgressRepository.listRecentLocal` 等）の動作自体は維持しつつ、**無言削除・無言スキップを全面廃止** し、必ず `logger.warn("storage", ...)` を 1 行記録する（`metadataSettingsRepository` の既存 `"metadata"` スコープも `"storage"` スコープへ統一する）。
+   - **機密・プライバシー非出力原則**: ログ出力に含めてよい情報は **テーブル名（`table`）・件数（`count`）・固定理由コード（`reason`：例 `invalid-record`, `invalid-json`, `invalid-schema`, `corrupt-entry`, `invalid-sync-meta`）・対処区分（`action`: `"deleted" | "skipped"`）のみ** とし、レコード ID・フォルダ ID・作品タイトル・ファイル名・しおりメモ・API キー・トークン等の機密／プライバシー情報は一切含めない。
+   - `series.readerPresetJson` および `collections.smartFilterJson` は従来どおり DB 行本体を削除せず上位パーサーで安全フォールバックしつつ、`warn` ログで破損を観測可能に保つ。
+
+### 5.2 明示的 DB 初期化 ＆ スキーマ移行安全ガード（`src/storage/dbLifecycle.ts`）
+
+1. **Single-Flight 安全オープン（`openDatabaseSafely`）**:
+   - `openDatabaseSafely({ database, logger })` はアプリ起動時に `database.open()` を単一 Single-Flight で実行する（テスト時やクローズ後の再初期化にも安全に再実行可能）。
+   - **ライフサイクルイベント監視**:
+     - `database.on("blocked")`: 他コンテキストによるアップグレード待機を検知した際、`logger.warn("storage", "IndexedDB upgrade blocked by another connection", "db=v5")` を記録する。
+     - `database.on("versionchange")`: 他コンテキストからのスキーマ変更要求を検知した際、`logger.warn("storage", "IndexedDB versionchange detected; closing connection safely", ...)` を記録した上で安全に `database.close()` を実行する。
+2. **自動全消去（`db.delete()`）の絶対禁止とエラー分類**:
+   - `database.open()` または Dexie スキーマ移行で例外が発生した場合、**`database.delete()` やテーブル全消去を自動で実行してはならない**。
+   - 例外名に基づき非機密の障害種別へ分類する：
+     - `VersionError` / `UpgradeError` / `SchemaError`（および `inner` が上記に該当する場合）→ **`healthKind: "migration-error"`**
+     - その他の DB オープン・ストレージ例外（`QuotaExceededError`, `InvalidStateError`, `UnknownError`, `OpenFailedError` 等）→ **`healthKind: "db-error"`**
+   - 失敗時は `logger.error("storage", ...)` へエラー名・想定 DB バージョンのみを記録し、上位へ構造化結果 `{ ok: false, healthKind, errorCode }` を返却する（未捕捉例外でアプリをクラッシュさせない）。
+
+### 5.3 ストレージ診断スナップショット（`src/storage/storagePersistence.ts`）
+
+1. **`collectStorageDiagnosticsSnapshot` 契約**:
+   - 既存の `resolveStoragePersistence()`（`navigator.storage.persist?.()` → 未対応時 `persisted?.()` → `"granted" | "denied" | "unavailable"` へ正規化）に加え、`resolveStorageEstimate()`（`navigator.storage.estimate?.()` から有限非負整数の `usageBytes: number | null` / `quotaBytes: number | null` を安全抽出、未対応・例外時は `{ usageBytes: null, quotaBytes: null }`）および DB 生件数スナップショット（`counts`: `activeRootCount`, `activeSeriesCount`, `activeVolumeCount`, `cachedCoverCount`, `zipIndexCacheCount` — いずれもシークレット館を含むアクティブ全件、`isTrashed === 0` の巻数、`coverStatus === "ready" && coverBlob !== null` の表紙キャッシュ件数）を収集する。
+   - `reportStoragePersistenceAndSummary` は起動時の明示的 `openDatabaseSafely()` 成功後に上記スナップショットを収集し、`[storage]` 1 行要約ログ（例: `Storage initialized (db=v5, persisted=false, usage=123456, quota=987654321, roots=2, series=2139, volumes=5000, covers=4900, zipCache=120)`）を `info` 記録する（`usage`/`quota` 取得不可時は `unavailable` 表記）。
+
+### 5.4 ストレージ健全性ストア ＆ 空/異常 DB 検知契約（`src/storage/storageHealthStore.ts`）
+
+1. **状態モデル（Zustand ストア）**:
+   ```ts
+   export type StoragePersistenceState = "granted" | "denied" | "unavailable";
+
+   export type StorageHealthKind =
+     "healthy" | "empty-while-linked" | "db-error" | "migration-error";
+
+   export interface StorageTableCounts {
+     readonly activeRootCount: number;
+     readonly activeSeriesCount: number;
+     readonly activeVolumeCount: number;
+     readonly cachedCoverCount: number;
+     readonly zipIndexCacheCount: number;
+   }
+
+   export interface StorageHealthSnapshot {
+     readonly phase: "initializing" | "ready" | "error";
+     readonly healthKind: StorageHealthKind;
+     readonly dbVersion: number;
+     readonly persistence: StoragePersistenceState;
+     readonly usageBytes: number | null;
+     readonly quotaBytes: number | null;
+     readonly counts: StorageTableCounts;
+     readonly errorCode: string | null;
+     readonly lastCheckedAt: number | null;
+   }
+   ```
+2. **`empty-while-linked` 検知と誤検知防止・シークレット館隔離（`AC-BS-38` 整合）**:
+   - DB が正常オープン済み（`phase === "ready"` かつ `db-error` / `migration-error` でない）であり、かつ **起動時の既存 Google 認証復元（`restoreSession` / 初回 `getSession()` が非 `null` セッションを返したケース）で連携済み** であるにもかかわらず、DB 生件数が **`counts.activeRootCount === 0 && counts.activeSeriesCount === 0`** である場合に `healthKind = "empty-while-linked"` へ遷移させ、`diagnosticLogger.warn("storage", ...)` をセッション内 1 回のみ記録する（重複ログ抑止）。
+   - **誤検知防止**:
+     - シークレット館のみ登録されており `isSecretVisible === false` の場合でも、`counts.activeRootCount >= 1`（DB 生件数判定）となるため `"empty-while-linked"` と誤検知せず `"healthy"` を維持する。またシークレット館の存在を UI や診断ログへ一切漏洩しない。
+     - 同一セッション中にユーザーが未連携から新規 `signIn()` した直後の初回セットアップは、起動時既存連携復元とは区別し不要な異常検知を行わない。
+     - ルート登録や同期完了後の再計測で `activeRootCount > 0 || activeSeriesCount > 0` となった場合は自動で `healthKind = "healthy"` へ復帰する。
+   - **後続 `#301` との接続契約**: `#283` では `storageHealthStore` の `healthKind === "empty-while-linked"` シグナルと `[storage]` `warn` ログおよび `SCR-04` ストレージ保護・診断セクションの状態表示までを整備し、`SCR-01` 上の `appDataFolder` バックアップ復元誘導バナー UI は `#301`（`[v0.7][3/3]`）で本ストアを購読して接続する。
+
+### 5.5 再生成可能キャッシュ一括解放調停（`SCR-04` 手動キャッシュクリア）
+
+1. **実行順序と排他保護**:
+   - `CoverExtractionScheduler.pause("storage-maintenance")` を同期呼び出しして進行中の表紙抽出ジョブ・DB 書込レースを遮断する。
+   - `try` ブロック内で `volumesRepo.clearAllCoverBlobs()` および `zipIndexCacheRepo.clearAll()` を実行し、解放件数を取得する（`series` / `volumes` 行本体・`driveSyncRoots`・`readingProgress`・`collections`・`seriesCollections`・`bookmarks`・`syncMeta` は一切削除・変更せず、`volumes.updatedAt` も汚染しない）。
+   - `diagnosticLogger.info("storage", ...)` に解放件数（`covers`, `zipCache` のみ、非機密）を記録する。
+   - `finally` ブロックで必ず `coverExtractionScheduler.resume("storage-maintenance")` を呼び出し、`void coverExtractionScheduler.syncQueue()` およびストレージ診断スナップショット再取得を実行する。
