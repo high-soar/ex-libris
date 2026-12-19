@@ -13,7 +13,10 @@ import {
 import { useServices } from "../../app/serviceContext";
 import type { GoogleAuthSession } from "../../bridges/oauth/types";
 import { diagnosticLogger } from "../../diagnostics/diagnosticLogger";
-import type { CoverExtractionProgressSnapshot } from "../../engine/cover/types";
+import type {
+  CoverExtractionProgressSnapshot,
+  CoverExtractionVolumeUpdateEvent,
+} from "../../engine/cover/types";
 import type { DriveSyncResult } from "../../providers/gdrive/types";
 import {
   EMPTY_BOOKSHELF_FILTER_CRITERIA,
@@ -237,6 +240,27 @@ function updateVolumeCoverInList(
     };
   });
   return changed ? next : volumes;
+}
+
+function mergeBufferedCoverUpdates(
+  loadedVolumes: readonly VolumeRecord[],
+  bufferedUpdates: ReadonlyMap<string, CoverExtractionVolumeUpdateEvent>,
+): readonly VolumeRecord[] {
+  if (bufferedUpdates.size === 0) {
+    return loadedVolumes;
+  }
+  return loadedVolumes.map((volume) => {
+    const update = bufferedUpdates.get(volume.id);
+    if (update === undefined) {
+      return volume;
+    }
+    return {
+      ...volume,
+      coverStatus: update.coverStatus,
+      coverBlob: update.coverBlob,
+      coverUpdatedAt: update.coverUpdatedAt,
+    };
+  });
 }
 
 // eslint-disable-next-line react-refresh/only-export-components
@@ -755,6 +779,9 @@ export function BookshelfPage({
   const rawVisibleVolumesRef =
     useRef<readonly VolumeRecord[]>(rawVisibleVolumes);
   rawVisibleVolumesRef.current = rawVisibleVolumes;
+  const activeLoadCoverBuffersRef = useRef<
+    Set<Map<string, CoverExtractionVolumeUpdateEvent>>
+  >(new Set());
   const prevEntranceBookmarkByIdRef = useRef<
     ReadonlyMap<string, EntranceBookmarkItem>
   >(new Map());
@@ -1331,6 +1358,9 @@ export function BookshelfPage({
       return;
     }
     return coverExtractionScheduler.subscribeVolumeUpdated((event) => {
+      for (const buffer of activeLoadCoverBuffersRef.current) {
+        buffer.set(event.volumeId, event);
+      }
       setVisibleVolumeCoverStatusMap((prev) => {
         const current = prev.get(event.volumeId);
         if (current === undefined || current === event.coverStatus) {
@@ -1531,6 +1561,10 @@ export function BookshelfPage({
     let cancelled = false;
 
     const loadShelfData = async (): Promise<void> => {
+      const bufferedCoverUpdates = new Map<
+        string,
+        CoverExtractionVolumeUpdateEvent
+      >();
       try {
         const activeRootRecords = await driveSyncRootsRepo.listActive();
         const nextHasEnabledSecret = hasEnabledSecretRoot(activeRootRecords);
@@ -1565,6 +1599,7 @@ export function BookshelfPage({
         const extraSecretRootIds = isSecretVisible
           ? disabledSecretRootIds
           : secretRootIds;
+        activeLoadCoverBuffersRef.current.add(bufferedCoverUpdates);
         const [
           loadedVisibleVolumes,
           extraSecretVolumes,
@@ -1600,12 +1635,16 @@ export function BookshelfPage({
         if (cancelled) {
           return;
         }
+        const mergedVisibleVolumes = mergeBufferedCoverUpdates(
+          loadedVisibleVolumes,
+          bufferedCoverUpdates,
+        );
         const visibleSeriesIds = new Set(
-          loadedVisibleVolumes.map((volume) => volume.seriesId),
+          mergedVisibleVolumes.map((volume) => volume.seriesId),
         );
         const loadedSecretVolumes = isSecretVisible
           ? [
-              ...loadedVisibleVolumes.filter((volume) =>
+              ...mergedVisibleVolumes.filter((volume) =>
                 secretRootIds.has(volume.rootFolderId),
               ),
               ...extraSecretVolumes,
@@ -1636,7 +1675,7 @@ export function BookshelfPage({
         );
         const stabilizedVisibleVolumes = reuseUnchangedCoverBlobs(
           rawVisibleVolumesRef.current,
-          loadedVisibleVolumes,
+          mergedVisibleVolumes,
         );
         rawVisibleVolumesRef.current = stabilizedVisibleVolumes;
         setHasEnabledSecret(nextHasEnabledSecret);
@@ -1715,6 +1754,8 @@ export function BookshelfPage({
         );
         setShelfLoadError(classified);
         setIsShelfDataSettled(true);
+      } finally {
+        activeLoadCoverBuffersRef.current.delete(bufferedCoverUpdates);
       }
     };
 
