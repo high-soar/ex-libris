@@ -240,6 +240,23 @@ export const ConnectedWithRoots: Story = {
         hasGoogleBooksApiKey: true,
         feedbackMessage: "Google Books API キーを端末ローカルに保存しました。",
       },
+      storageDiagnosticsState: {
+        phase: "ready",
+        healthKind: "healthy",
+        dbVersion: 5,
+        persistence: "granted",
+        usageBytes: 134_217_728,
+        quotaBytes: 2_147_483_648,
+        counts: {
+          activeRootCount: 2,
+          activeSeriesCount: 12,
+          activeVolumeCount: 48,
+          cachedCoverCount: 40,
+          zipIndexCacheCount: 12,
+        },
+        errorCode: null,
+        lastCheckedAt: Date.UTC(2026, 10, 25, 12, 30, 0),
+      },
       diagnosticEntries: FIXED_DIAGNOSTIC_ENTRIES,
       copyStatus: "copied",
     },
@@ -405,6 +422,75 @@ export const ReaderDefaultSettingsConfigured: Story = {
         isSaving: false,
         feedbackMessage: "リーダー既定設定を保存しました。",
         errorMessage: null,
+      },
+      diagnosticEntries: FIXED_DIAGNOSTIC_ENTRIES,
+      copyStatus: "idle",
+    },
+  },
+};
+
+/** 再生成可能キャッシュ一括クリア確認モーダルを展開している状態 */
+export const StorageCacheClearModalOpen: Story = {
+  name: "キャッシュクリア確認モーダル展開",
+  args: {
+    logger: createDeterministicStoryLogger(FIXED_DIAGNOSTIC_ENTRIES),
+    initialSnapshot: {
+      authState: {
+        status: "connected",
+        email: "reader@example.com",
+      },
+      syncRoots: SAMPLE_SYNC_ROOTS,
+      storageDiagnosticsState: {
+        phase: "ready",
+        healthKind: "healthy",
+        dbVersion: 5,
+        persistence: "denied",
+        usageBytes: 67_108_864,
+        quotaBytes: 1_073_741_824,
+        counts: {
+          activeRootCount: 2,
+          activeSeriesCount: 12,
+          activeVolumeCount: 48,
+          cachedCoverCount: 40,
+          zipIndexCacheCount: 12,
+        },
+        errorCode: null,
+        lastCheckedAt: Date.UTC(2026, 10, 25, 12, 30, 0),
+        isCacheClearModalOpen: true,
+      },
+      diagnosticEntries: FIXED_DIAGNOSTIC_ENTRIES,
+      copyStatus: "idle",
+    },
+  },
+};
+
+/** ストレージ障害（スキーマ移行エラー）診断表示状態 */
+export const StorageDatabaseError: Story = {
+  name: "ストレージ障害（移行エラー診断）",
+  args: {
+    logger: createDeterministicStoryLogger(FIXED_DIAGNOSTIC_ENTRIES),
+    initialSnapshot: {
+      authState: {
+        status: "connected",
+        email: "reader@example.com",
+      },
+      syncRoots: [],
+      storageDiagnosticsState: {
+        phase: "error",
+        healthKind: "migration-error",
+        dbVersion: 5,
+        persistence: "denied",
+        usageBytes: null,
+        quotaBytes: null,
+        counts: {
+          activeRootCount: 0,
+          activeSeriesCount: 0,
+          activeVolumeCount: 0,
+          cachedCoverCount: 0,
+          zipIndexCacheCount: 0,
+        },
+        errorCode: "VersionError",
+        lastCheckedAt: Date.UTC(2026, 10, 25, 12, 30, 0),
       },
       diagnosticEntries: FIXED_DIAGNOSTIC_ENTRIES,
       copyStatus: "idle",

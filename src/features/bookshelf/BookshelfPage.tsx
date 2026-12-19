@@ -13,7 +13,10 @@ import {
 import { useServices } from "../../app/serviceContext";
 import type { GoogleAuthSession } from "../../bridges/oauth/types";
 import { diagnosticLogger } from "../../diagnostics/diagnosticLogger";
-import type { CoverExtractionProgressSnapshot } from "../../engine/cover/types";
+import type {
+  CoverExtractionProgressSnapshot,
+  CoverExtractionVolumeUpdateEvent,
+} from "../../engine/cover/types";
 import type { DriveSyncResult } from "../../providers/gdrive/types";
 import {
   EMPTY_BOOKSHELF_FILTER_CRITERIA,
@@ -67,6 +70,14 @@ import {
   useDriveSyncStateStore,
 } from "../../shared/sync/driveSyncStateStore";
 import { useViewportVolumeObserver } from "../../shared/ui/useViewportVolumeObserver";
+import {
+  type DatabaseOpenFailureHealthKind,
+  classifyDatabaseOpenError,
+} from "../../storage/dbLifecycle";
+import {
+  type StorageHealthKind,
+  useStorageHealthStore,
+} from "../../storage/storageHealthStore";
 import {
   type LocalReadingHistoryItem,
   RECENT_LOCAL_HISTORY_DEFAULT_LIMIT,
@@ -130,6 +141,11 @@ import {
   resolveEntranceQuickResume,
 } from "./bookshelfViewModel";
 
+export interface BookshelfStorageHealthSnapshotState {
+  readonly healthKind: StorageHealthKind;
+  readonly errorCode: string | null;
+}
+
 export interface BookshelfPageInitialSnapshot {
   readonly driveSetupState: DriveSetupBannerState;
   readonly initialViewMode?: BookshelfViewMode;
@@ -156,6 +172,7 @@ export interface BookshelfPageInitialSnapshot {
   readonly lastSyncResult?: DriveSyncResult | null;
   readonly syncErrorMessage?: string | null;
   readonly coverExtractionState?: CoverExtractionProgressSnapshot;
+  readonly storageHealthState?: BookshelfStorageHealthSnapshotState;
   readonly recentHistory?: readonly LocalReadingHistoryItem[];
   readonly errorMessage?: string | null;
   readonly isDragActive?: boolean;
@@ -223,6 +240,27 @@ function updateVolumeCoverInList(
     };
   });
   return changed ? next : volumes;
+}
+
+function mergeBufferedCoverUpdates(
+  loadedVolumes: readonly VolumeRecord[],
+  bufferedUpdates: ReadonlyMap<string, CoverExtractionVolumeUpdateEvent>,
+): readonly VolumeRecord[] {
+  if (bufferedUpdates.size === 0) {
+    return loadedVolumes;
+  }
+  return loadedVolumes.map((volume) => {
+    const update = bufferedUpdates.get(volume.id);
+    if (update === undefined) {
+      return volume;
+    }
+    return {
+      ...volume,
+      coverStatus: update.coverStatus,
+      coverBlob: update.coverBlob,
+      coverUpdatedAt: update.coverUpdatedAt,
+    };
+  });
 }
 
 // eslint-disable-next-line react-refresh/only-export-components
@@ -400,7 +438,7 @@ function logBrokenSmartCollections(
         diagnosticLogger.warn(
           "bookshelf",
           "破損したスマートコレクションを検出しました（0件として安全表示します）",
-          `${collection.id} (${collection.name})`,
+          "count=1, reason=invalid-smart-filter-json",
         );
       }
     }
@@ -589,6 +627,12 @@ export function BookshelfPage({
     (state) => state.toggleSecretVisible,
   );
   const hideSecretMode = useSecretModeStore((state) => state.hideSecretMode);
+  const storeStorageHealthKind = useStorageHealthStore(
+    (state) => state.healthKind,
+  );
+  const storeStorageErrorCode = useStorageHealthStore(
+    (state) => state.errorCode,
+  );
 
   const hasSnapshot = initialSnapshot !== undefined;
   const resolvedInitialDriveSetup =
@@ -602,6 +646,10 @@ export function BookshelfPage({
   const [errorMessage, setErrorMessage] = useState<string | null>(
     initialSnapshot?.errorMessage ?? initialErrorMessage,
   );
+  const [shelfLoadError, setShelfLoadError] = useState<{
+    readonly healthKind: DatabaseOpenFailureHealthKind;
+    readonly errorCode: string;
+  } | null>(null);
   const [isDragActive, setIsDragActive] = useState<boolean>(
     initialSnapshot?.isDragActive ?? initialDragActive,
   );
@@ -731,6 +779,9 @@ export function BookshelfPage({
   const rawVisibleVolumesRef =
     useRef<readonly VolumeRecord[]>(rawVisibleVolumes);
   rawVisibleVolumesRef.current = rawVisibleVolumes;
+  const activeLoadCoverBuffersRef = useRef<
+    Set<Map<string, CoverExtractionVolumeUpdateEvent>>
+  >(new Set());
   const prevEntranceBookmarkByIdRef = useRef<
     ReadonlyMap<string, EntranceBookmarkItem>
   >(new Map());
@@ -891,6 +942,25 @@ export function BookshelfPage({
     ]);
   const isSyncing = effectiveSyncPhase === "syncing";
 
+  const effectiveStorageHealthKind: StorageHealthKind = hasSnapshot
+    ? (initialSnapshot.storageHealthState?.healthKind ?? "healthy")
+    : storeStorageHealthKind;
+  const effectiveStorageErrorCode: string | null = hasSnapshot
+    ? (initialSnapshot.storageHealthState?.errorCode ?? null)
+    : storeStorageErrorCode;
+  const activeStorageError: {
+    readonly healthKind: DatabaseOpenFailureHealthKind;
+    readonly errorCode: string | null;
+  } | null =
+    effectiveStorageHealthKind === "db-error" ||
+    effectiveStorageHealthKind === "migration-error"
+      ? {
+          healthKind: effectiveStorageHealthKind,
+          errorCode: effectiveStorageErrorCode,
+        }
+      : shelfLoadError;
+  const hasStorageError = activeStorageError !== null;
+
   const isInitialLoading =
     !isShelfDataSettled || driveSetupState.kind === "loading";
   const hasVisibleSeries = seriesItems.length > 0;
@@ -899,11 +969,13 @@ export function BookshelfPage({
   const isBranchA = !isInitialLoading && hasVisibleSeries;
   const isBranchB =
     !isInitialLoading &&
+    !hasStorageError &&
     !hasVisibleSeries &&
     driveSetupState.kind === "ready" &&
     !isHiddenSecretOnlyEmpty;
   const isBranchC =
     !isInitialLoading &&
+    !hasStorageError &&
     !hasVisibleSeries &&
     (driveSetupState.kind !== "ready" || isHiddenSecretOnlyEmpty);
   const hasSyncError =
@@ -1286,6 +1358,9 @@ export function BookshelfPage({
       return;
     }
     return coverExtractionScheduler.subscribeVolumeUpdated((event) => {
+      for (const buffer of activeLoadCoverBuffersRef.current) {
+        buffer.set(event.volumeId, event);
+      }
       setVisibleVolumeCoverStatusMap((prev) => {
         const current = prev.get(event.volumeId);
         if (current === undefined || current === event.coverStatus) {
@@ -1486,6 +1561,10 @@ export function BookshelfPage({
     let cancelled = false;
 
     const loadShelfData = async (): Promise<void> => {
+      const bufferedCoverUpdates = new Map<
+        string,
+        CoverExtractionVolumeUpdateEvent
+      >();
       try {
         const activeRootRecords = await driveSyncRootsRepo.listActive();
         const nextHasEnabledSecret = hasEnabledSecretRoot(activeRootRecords);
@@ -1520,6 +1599,7 @@ export function BookshelfPage({
         const extraSecretRootIds = isSecretVisible
           ? disabledSecretRootIds
           : secretRootIds;
+        activeLoadCoverBuffersRef.current.add(bufferedCoverUpdates);
         const [
           loadedVisibleVolumes,
           extraSecretVolumes,
@@ -1555,12 +1635,16 @@ export function BookshelfPage({
         if (cancelled) {
           return;
         }
+        const mergedVisibleVolumes = mergeBufferedCoverUpdates(
+          loadedVisibleVolumes,
+          bufferedCoverUpdates,
+        );
         const visibleSeriesIds = new Set(
-          loadedVisibleVolumes.map((volume) => volume.seriesId),
+          mergedVisibleVolumes.map((volume) => volume.seriesId),
         );
         const loadedSecretVolumes = isSecretVisible
           ? [
-              ...loadedVisibleVolumes.filter((volume) =>
+              ...mergedVisibleVolumes.filter((volume) =>
                 secretRootIds.has(volume.rootFolderId),
               ),
               ...extraSecretVolumes,
@@ -1591,7 +1675,7 @@ export function BookshelfPage({
         );
         const stabilizedVisibleVolumes = reuseUnchangedCoverBlobs(
           rawVisibleVolumesRef.current,
-          loadedVisibleVolumes,
+          mergedVisibleVolumes,
         );
         rawVisibleVolumesRef.current = stabilizedVisibleVolumes;
         setHasEnabledSecret(nextHasEnabledSecret);
@@ -1657,17 +1741,21 @@ export function BookshelfPage({
               : secretSeriesIds,
           }),
         );
+        setShelfLoadError(null);
         setIsShelfDataSettled(true);
       } catch (error: unknown) {
         if (cancelled) {
           return;
         }
-        diagnosticLogger.warn(
-          "bookshelf",
-          "仮想本棚データの読み込みに失敗しました",
-          formatErrorMessage(error),
+        const classified = classifyDatabaseOpenError(error);
+        diagnosticLogger.error(
+          "storage",
+          `仮想本棚データの読み込みに失敗しました (kind=${classified.healthKind}, code=${classified.errorCode})`,
         );
+        setShelfLoadError(classified);
         setIsShelfDataSettled(true);
+      } finally {
+        activeLoadCoverBuffersRef.current.delete(bufferedCoverUpdates);
       }
     };
 
@@ -2802,7 +2890,7 @@ export function BookshelfPage({
             isWingKineticView
               ? "min-w-0 min-h-0 overflow-hidden"
               : `items-center gap-6 p-4 sm:p-6 ${
-                  isBranchA && !isEmptyWingView
+                  (isBranchA && !isEmptyWingView) || hasStorageError
                     ? "justify-start"
                     : "justify-center"
                 }`
@@ -2815,10 +2903,50 @@ export function BookshelfPage({
           onDragLeave={handleDragLeave}
           onDrop={handleDrop}
         >
-          <DriveSetupBanner
-            state={driveSetupState}
-            onOpenSettings={handleOpenSettings}
-          />
+          {hasStorageError && (
+            <section
+              role="alert"
+              data-testid="bookshelf-storage-error"
+              aria-label="ストレージ障害のお知らせ"
+              className="w-full max-w-6xl shrink-0 self-center rounded-2xl border border-rose-500/40 bg-rose-950/60 p-4 text-left shadow-lg sm:p-5"
+            >
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <div className="min-w-0 flex-1 space-y-1">
+                  <h2 className="text-sm font-bold text-rose-200 sm:text-base">
+                    {activeStorageError.healthKind === "migration-error"
+                      ? "ローカルデータベースの移行エラーが発生しました"
+                      : "ローカルデータベースの読み込みエラーが発生しました"}
+                  </h2>
+                  <p className="text-xs leading-relaxed text-rose-100/90 sm:text-sm">
+                    既存データは自動削除されていません。アプリの再起動をお試しいただくか、設定画面からストレージ診断・診断ログをご確認ください。
+                    {Boolean(activeStorageError.errorCode) && (
+                      <span
+                        data-testid="bookshelf-storage-error-code"
+                        className="ml-1.5 inline-block rounded bg-rose-900/70 px-1.5 py-0.5 font-mono text-[11px] text-rose-200"
+                      >
+                        {activeStorageError.errorCode}
+                      </span>
+                    )}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  data-testid="bookshelf-storage-error-settings-button"
+                  onClick={handleOpenSettings}
+                  className="shrink-0 touch-manipulation rounded-lg border border-rose-400/50 bg-rose-500/25 px-3.5 py-2 text-xs font-semibold text-rose-100 transition-colors hover:bg-rose-500/35 sm:text-sm"
+                >
+                  設定で診断ログを確認
+                </button>
+              </div>
+            </section>
+          )}
+
+          {!hasStorageError && (
+            <DriveSetupBanner
+              state={driveSetupState}
+              onOpenSettings={handleOpenSettings}
+            />
+          )}
 
           {errorMessage !== null && !isBranchC && (
             <p
@@ -3073,6 +3201,15 @@ export function BookshelfPage({
             </div>
           )}
 
+          {!isInitialLoading && hasStorageError && !hasVisibleSeries && (
+            <div className="w-full max-w-6xl">
+              <LibraryLocalArchiveCard
+                isDragActive={isDragActive}
+                onOpenLocalZip={handleOpenLocalZip}
+              />
+            </div>
+          )}
+
           {isBranchB && (
             <DriveSyncEmptyState
               isSyncing={isSyncing}
@@ -3090,7 +3227,7 @@ export function BookshelfPage({
             />
           )}
 
-          {!isBranchA && (
+          {!isBranchA && !hasStorageError && (
             <RecentLocalHistorySection
               items={recentHistory}
               onReopenLocalFile={handleOpenLocalZip}

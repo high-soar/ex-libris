@@ -153,6 +153,8 @@ related_tests:
   - src/features/settings/MetadataProviderSection.test.tsx
   - src/features/settings/ReaderDefaultSettingsSection.test.tsx
   - src/features/settings/SettingsPage.test.tsx
+  - src/features/settings/StorageCacheClearModal.test.tsx
+  - src/features/settings/StorageDiagnosticsSection.test.tsx
   - src/webgl/ReaderCanvas.test.tsx
   - src/webgl/WebGLRendererCore.test.ts
   - src/webgl/cameraTransform.test.ts

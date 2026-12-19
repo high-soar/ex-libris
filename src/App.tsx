@@ -3,6 +3,10 @@ import { ServiceProvider } from "./app/ServiceProvider";
 import type { CoordinatorSessionHandle } from "./app/coordinatorClient";
 import { useServices } from "./app/serviceContext";
 import type { AppBridge } from "./bridges/app/types";
+import type {
+  GoogleAuthBridge,
+  GoogleAuthSession,
+} from "./bridges/oauth/types";
 import { diagnosticLogger } from "./diagnostics/diagnosticLogger";
 import type { DiagnosticLogger } from "./diagnostics/types";
 import type { CoverExtractionScheduler } from "./engine/cover/types";
@@ -22,11 +26,18 @@ import type { SettingsPageInitialSnapshot } from "./features/settings/types";
 import { useSecretModeStore } from "./shared/bookshelf/secretModeStore";
 import { RouterProvider } from "./shared/router/RouterProvider";
 import { useRouter } from "./shared/router/routerContext";
-import { reportStoragePersistenceAndSummary } from "./storage/storagePersistence";
+import { useDriveSyncStateStore } from "./shared/sync/driveSyncStateStore";
+import { openDatabaseSafely } from "./storage/dbLifecycle";
+import { useStorageHealthStore } from "./storage/storageHealthStore";
+import {
+  refreshStorageDiagnostics,
+  reportStoragePersistenceAndSummary,
+} from "./storage/storagePersistence";
 
 export interface AppProps {
   readonly initialPath?: string;
   readonly appBridge?: AppBridge;
+  readonly googleAuthBridge?: GoogleAuthBridge;
   readonly createCoordinatorSession?: () => CoordinatorSessionHandle;
   readonly coverExtractionScheduler?: CoverExtractionScheduler;
   readonly metadataRequestController?: MetadataRequestController;
@@ -55,6 +66,7 @@ function AppShell({
 }: AppShellProps) {
   const {
     appBridge,
+    googleAuthBridge,
     coverExtractionScheduler,
     metadataRequestController,
     metadataEnrichmentScheduler,
@@ -76,6 +88,10 @@ function AppShell({
   const isAppForegroundRef = useRef(document.visibilityState !== "hidden");
 
   useLayoutEffect(() => {
+    void openDatabaseSafely();
+  }, []);
+
+  useLayoutEffect(() => {
     if (route.name === "reader-local" || route.name === "reader-volume") {
       coverExtractionScheduler.pause("reader");
       metadataRequestController.pause("reader");
@@ -95,13 +111,63 @@ function AppShell({
   useEffect(() => {
     diagnosticLogger.info("app", "ExLibris shell initialized");
     let isActive = true;
-    void reportStoragePersistenceAndSummary({
-      driveSyncRootsRepo,
-      seriesRepo,
-      isStillActive: () => isActive,
+    let hasSignedOutSinceMount = false;
+    const unsubscribeSession = googleAuthBridge.subscribeSession((session) => {
+      if (session === null) {
+        hasSignedOutSinceMount = true;
+        useStorageHealthStore.getState().handleSessionSignedOut();
+      }
+    });
+    void (async () => {
+      let session: GoogleAuthSession | null = null;
+      try {
+        session = await googleAuthBridge.getSession();
+      } catch {
+        session = null;
+      }
+      if (!isActive) {
+        return;
+      }
+      await reportStoragePersistenceAndSummary({
+        driveSyncRootsRepo,
+        seriesRepo,
+        isStartupEvaluation: true,
+        isGoogleLinked: !hasSignedOutSinceMount && session !== null,
+        isStillActive: () => isActive,
+      });
+      if (hasSignedOutSinceMount) {
+        useStorageHealthStore.getState().handleSessionSignedOut();
+      }
+    })();
+    return () => {
+      isActive = false;
+      unsubscribeSession();
+    };
+  }, [driveSyncRootsRepo, googleAuthBridge, seriesRepo]);
+
+  useEffect(() => {
+    let isActive = true;
+    let prevCompletedSyncCount =
+      useDriveSyncStateStore.getState().completedSyncCount;
+    const unsubscribe = useDriveSyncStateStore.subscribe((state) => {
+      const nextCount = state.completedSyncCount;
+      if (nextCount <= prevCompletedSyncCount) {
+        prevCompletedSyncCount = nextCount;
+        return;
+      }
+      prevCompletedSyncCount = nextCount;
+      if (routeNameRef.current === "settings") {
+        return;
+      }
+      void refreshStorageDiagnostics({
+        driveSyncRootsRepo,
+        seriesRepo,
+        isStillActive: () => isActive,
+      });
     });
     return () => {
       isActive = false;
+      unsubscribe();
     };
   }, [driveSyncRootsRepo, seriesRepo]);
 
@@ -304,6 +370,7 @@ function AppShell({
 export function App({
   initialPath,
   appBridge,
+  googleAuthBridge,
   createCoordinatorSession,
   coverExtractionScheduler,
   metadataRequestController,
@@ -317,6 +384,7 @@ export function App({
   return (
     <ServiceProvider
       appBridge={appBridge}
+      googleAuthBridge={googleAuthBridge}
       createCoordinatorSession={createCoordinatorSession}
       coverExtractionScheduler={coverExtractionScheduler}
       metadataRequestController={metadataRequestController}

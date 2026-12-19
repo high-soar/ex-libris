@@ -2,6 +2,7 @@ import {
   type ReactNode,
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
@@ -48,6 +49,13 @@ import {
   useMetadataEnrichmentStateStore,
 } from "../../shared/sync/metadataEnrichmentStateStore";
 import { useDriveSyncStateStore } from "../../shared/sync/driveSyncStateStore";
+import { classifyDatabaseOpenError } from "../../storage/dbLifecycle";
+import {
+  INITIAL_STORAGE_TABLE_COUNTS,
+  type StorageHealthSnapshot,
+  useStorageHealthStore,
+} from "../../storage/storageHealthStore";
+import { refreshStorageDiagnostics } from "../../storage/storagePersistence";
 import type {
   DriveSyncRootRecord,
   UpdateWingSettingsInput,
@@ -64,6 +72,8 @@ import { GoogleAccountSection } from "./GoogleAccountSection";
 import { MetadataProviderSection } from "./MetadataProviderSection";
 import { ReaderDefaultSettingsSection } from "./ReaderDefaultSettingsSection";
 import { SettingsHeader } from "./SettingsHeader";
+import { StorageCacheClearModal } from "./StorageCacheClearModal";
+import { StorageDiagnosticsSection } from "./StorageDiagnosticsSection";
 import type {
   DiagnosticsCopyStatus,
   DriveFolderBreadcrumbItem,
@@ -80,6 +90,18 @@ export interface SettingsPageProps {
 const ROOT_BREADCRUMB: DriveFolderBreadcrumbItem = {
   id: "root",
   name: "マイドライブ",
+};
+
+const DEFAULT_SNAPSHOT_STORAGE_HEALTH: StorageHealthSnapshot = {
+  phase: "ready",
+  healthKind: "healthy",
+  dbVersion: 5,
+  persistence: "denied",
+  usageBytes: null,
+  quotaBytes: null,
+  counts: { ...INITIAL_STORAGE_TABLE_COUNTS },
+  errorCode: null,
+  lastCheckedAt: null,
 };
 
 const DRIVE_ERROR_MESSAGES: Record<DriveApiErrorCode, string> = {
@@ -145,6 +167,9 @@ export function SettingsPage({
     metadataEnrichmentScheduler,
     metadataSettingsRepo,
     readerSettingsRepo,
+    seriesRepo,
+    volumesRepo,
+    zipIndexCacheRepo,
   } = useServices();
   const { back, setBackBlocked } = useRouter();
 
@@ -160,6 +185,9 @@ export function SettingsPage({
   );
   const storeSyncErrorMessage = useDriveSyncStateStore(
     (state) => state.errorMessage,
+  );
+  const storeCompletedSyncCount = useDriveSyncStateStore(
+    (state) => state.completedSyncCount,
   );
   const hydrateLastSyncedAt = useDriveSyncStateStore(
     (state) => state.hydrateLastSyncedAt,
@@ -209,6 +237,30 @@ export function SettingsPage({
   );
   const storeEnrichmentPauseReasons = useMetadataEnrichmentStateStore(
     (state) => state.pauseReasons,
+  );
+
+  const storeStoragePhase = useStorageHealthStore((state) => state.phase);
+  const storeStorageHealthKind = useStorageHealthStore(
+    (state) => state.healthKind,
+  );
+  const storeStorageDbVersion = useStorageHealthStore(
+    (state) => state.dbVersion,
+  );
+  const storeStoragePersistence = useStorageHealthStore(
+    (state) => state.persistence,
+  );
+  const storeStorageUsageBytes = useStorageHealthStore(
+    (state) => state.usageBytes,
+  );
+  const storeStorageQuotaBytes = useStorageHealthStore(
+    (state) => state.quotaBytes,
+  );
+  const storeStorageCounts = useStorageHealthStore((state) => state.counts);
+  const storeStorageErrorCode = useStorageHealthStore(
+    (state) => state.errorCode,
+  );
+  const storeStorageLastCheckedAt = useStorageHealthStore(
+    (state) => state.lastCheckedAt,
   );
 
   const storeIsSecretVisible = useSecretModeStore(
@@ -337,6 +389,26 @@ export function SettingsPage({
   const [readerSettingsErrorMessage, setReaderSettingsErrorMessage] = useState<
     string | null
   >(initialSnapshot?.readerDefaultSettingsState?.errorMessage ?? null);
+  const [isLoadingStorageDiagnostics, setIsLoadingStorageDiagnostics] =
+    useState<boolean>(
+      initialSnapshot?.storageDiagnosticsState?.isLoading ?? false,
+    );
+  const [isClearingStorageCache, setIsClearingStorageCache] = useState<boolean>(
+    initialSnapshot?.storageDiagnosticsState?.isClearing ?? false,
+  );
+  const [isCacheClearModalOpen, setIsCacheClearModalOpen] = useState<boolean>(
+    initialSnapshot?.storageDiagnosticsState?.isCacheClearModalOpen ?? false,
+  );
+  const [
+    storageDiagnosticsFeedbackMessage,
+    setStorageDiagnosticsFeedbackMessage,
+  ] = useState<string | null>(
+    initialSnapshot?.storageDiagnosticsState?.feedbackMessage ?? null,
+  );
+  const [storageDiagnosticsErrorMessage, setStorageDiagnosticsErrorMessage] =
+    useState<string | null>(
+      initialSnapshot?.storageDiagnosticsState?.errorMessage ?? null,
+    );
 
   const hasSnapshot = initialSnapshot !== undefined;
   const effectiveIsSecretVisible = hasSnapshot
@@ -384,6 +456,20 @@ export function SettingsPage({
           activeSeriesId: storeEnrichmentActiveSeriesId,
           pauseReasons: storeEnrichmentPauseReasons,
         };
+  const effectiveStorageDiagnosticsSnapshot: StorageHealthSnapshot = hasSnapshot
+    ? (initialSnapshot.storageDiagnosticsState ??
+      DEFAULT_SNAPSHOT_STORAGE_HEALTH)
+    : {
+        phase: storeStoragePhase,
+        healthKind: storeStorageHealthKind,
+        dbVersion: storeStorageDbVersion,
+        persistence: storeStoragePersistence,
+        usageBytes: storeStorageUsageBytes,
+        quotaBytes: storeStorageQuotaBytes,
+        counts: storeStorageCounts,
+        errorCode: storeStorageErrorCode,
+        lastCheckedAt: storeStorageLastCheckedAt,
+      };
   const isSyncing = effectiveSyncPhase === "syncing";
   const enabledRootCount = syncRoots.filter(
     (root) => root.enabled === 1,
@@ -400,16 +486,27 @@ export function SettingsPage({
     isAuthBusy ||
     isSavingSyncRoot ||
     isSavingMetadataSettings ||
-    isSavingReaderSettings;
+    isSavingReaderSettings ||
+    isClearingStorageCache;
 
   const isMountedRef = useRef<boolean>(true);
   const authFlowEpochRef = useRef<number>(0);
   const rootsMutationSeqRef = useRef<number>(0);
   const metadataSettingsMutationSeqRef = useRef<number>(0);
+  const storageRefreshSeqRef = useRef<number>(0);
+  const prevCompletedSyncCountRef = useRef<number>(storeCompletedSyncCount);
   const pickerEpochRef = useRef<number>(0);
   const addInputAbortRef = useRef<AbortController | null>(null);
   const pickerAbortRef = useRef<AbortController | null>(null);
   const openFolderPickerButtonRef = useRef<HTMLButtonElement | null>(null);
+  const refreshStorageDiagnosticsButtonRef = useRef<HTMLButtonElement | null>(
+    null,
+  );
+  const clearStorageCacheButtonRef = useRef<HTMLButtonElement | null>(null);
+  const storageCacheClearFallbackFocusRefs = useMemo(
+    () => [clearStorageCacheButtonRef, refreshStorageDiagnosticsButtonRef],
+    [],
+  );
 
   const isAuthBusyRef = useRef<boolean>(isAuthBusy);
   isAuthBusyRef.current = isAuthBusy;
@@ -423,6 +520,14 @@ export function SettingsPage({
   isLoadingReaderSettingsRef.current = isLoadingReaderSettings;
   const isSavingReaderSettingsRef = useRef<boolean>(isSavingReaderSettings);
   isSavingReaderSettingsRef.current = isSavingReaderSettings;
+  const isLoadingStorageDiagnosticsRef = useRef<boolean>(
+    isLoadingStorageDiagnostics,
+  );
+  isLoadingStorageDiagnosticsRef.current = isLoadingStorageDiagnostics;
+  const isClearingStorageCacheRef = useRef<boolean>(isClearingStorageCache);
+  isClearingStorageCacheRef.current = isClearingStorageCache;
+  const isBackBlockedRef = useRef<boolean>(isBackBlocked);
+  isBackBlockedRef.current = isBackBlocked;
 
   const authStatusRef = useRef<GoogleAccountAuthStatus>(authStatus);
   authStatusRef.current = authStatus;
@@ -448,6 +553,150 @@ export function SettingsPage({
   const syncDiagnosticsFromLogger = useCallback(() => {
     setDiagnosticEntries(logger.getEntries());
   }, [logger]);
+
+  const runStorageDiagnosticsRefresh = useCallback(
+    async (options: { readonly clearNotices?: boolean } = {}) => {
+      storageRefreshSeqRef.current += 1;
+      const requestSeq = storageRefreshSeqRef.current;
+      if (options.clearNotices === true) {
+        setStorageDiagnosticsFeedbackMessage(null);
+        setStorageDiagnosticsErrorMessage(null);
+      }
+      isLoadingStorageDiagnosticsRef.current = true;
+      setIsLoadingStorageDiagnostics(true);
+
+      try {
+        await refreshStorageDiagnostics({
+          driveSyncRootsRepo,
+          seriesRepo,
+          logger,
+          isStillActive: () => isMountedRef.current,
+        });
+      } finally {
+        if (
+          isMountedRef.current &&
+          storageRefreshSeqRef.current === requestSeq
+        ) {
+          isLoadingStorageDiagnosticsRef.current = false;
+          setIsLoadingStorageDiagnostics(false);
+          syncDiagnosticsFromLogger();
+        }
+      }
+    },
+    [driveSyncRootsRepo, logger, seriesRepo, syncDiagnosticsFromLogger],
+  );
+
+  const isStorageActionBlocked = useCallback(
+    () =>
+      isLoadingStorageDiagnosticsRef.current ||
+      isClearingStorageCacheRef.current ||
+      isSyncingRef.current ||
+      isBackBlockedRef.current,
+    [],
+  );
+
+  const handleRefreshStorageDiagnostics = useCallback(() => {
+    if (isStorageActionBlocked()) {
+      return;
+    }
+    void runStorageDiagnosticsRefresh({ clearNotices: true });
+  }, [isStorageActionBlocked, runStorageDiagnosticsRefresh]);
+
+  const handleOpenStorageCacheClearModal = useCallback(() => {
+    if (isStorageActionBlocked()) {
+      return;
+    }
+    setStorageDiagnosticsFeedbackMessage(null);
+    setStorageDiagnosticsErrorMessage(null);
+    setIsCacheClearModalOpen(true);
+  }, [isStorageActionBlocked]);
+
+  const handleCloseStorageCacheClearModal = useCallback(() => {
+    if (isClearingStorageCacheRef.current) {
+      return;
+    }
+    setIsCacheClearModalOpen(false);
+  }, []);
+
+  const handleConfirmClearStorageCache = useCallback(async () => {
+    if (isClearingStorageCacheRef.current) {
+      return;
+    }
+    isClearingStorageCacheRef.current = true;
+    isBackBlockedRef.current = true;
+    setIsClearingStorageCache(true);
+    setStorageDiagnosticsFeedbackMessage(null);
+    setStorageDiagnosticsErrorMessage(null);
+
+    coverExtractionScheduler.pause("storage-maintenance");
+    let clearResult: {
+      readonly clearedCoverCount: number;
+      readonly clearedZipCount: number;
+    } | null = null;
+    try {
+      try {
+        const clearedCoverCount = await volumesRepo.clearAllCoverBlobs();
+        const clearedZipCount = await zipIndexCacheRepo.clearAll();
+        logger.info(
+          "storage",
+          `Storage cache cleared (covers=${clearedCoverCount}, zipCache=${clearedZipCount})`,
+        );
+        clearResult = { clearedCoverCount, clearedZipCount };
+      } catch (error: unknown) {
+        logger.warn(
+          "storage",
+          "ストレージキャッシュのクリアに失敗しました",
+          classifyDatabaseOpenError(error).errorCode,
+        );
+      }
+
+      try {
+        await coverExtractionScheduler.syncQueue();
+      } catch (syncError: unknown) {
+        logger.warn(
+          "storage",
+          "キャッシュクリア後の表紙抽出キュー同期に失敗しました",
+          classifyDatabaseOpenError(syncError).errorCode,
+        );
+      }
+
+      await refreshStorageDiagnostics({
+        driveSyncRootsRepo,
+        seriesRepo,
+        logger,
+        isStillActive: () => isMountedRef.current,
+      });
+
+      if (!isMountedRef.current) {
+        return;
+      }
+      setIsCacheClearModalOpen(false);
+      if (clearResult !== null) {
+        setStorageDiagnosticsFeedbackMessage(
+          `キャッシュをクリアしました（表紙 ${clearResult.clearedCoverCount} 冊 / ZIP 目次 ${clearResult.clearedZipCount} 件）。`,
+        );
+      } else {
+        setStorageDiagnosticsErrorMessage(
+          "キャッシュのクリアに失敗しました。しばらく時間をおいて再試行してください。",
+        );
+      }
+    } finally {
+      coverExtractionScheduler.resume("storage-maintenance");
+      if (isMountedRef.current) {
+        isClearingStorageCacheRef.current = false;
+        setIsClearingStorageCache(false);
+        syncDiagnosticsFromLogger();
+      }
+    }
+  }, [
+    coverExtractionScheduler,
+    driveSyncRootsRepo,
+    logger,
+    seriesRepo,
+    syncDiagnosticsFromLogger,
+    volumesRepo,
+    zipIndexCacheRepo,
+  ]);
 
   useEffect(() => {
     window.scrollTo(0, 0);
@@ -608,6 +857,8 @@ export function SettingsPage({
         finishReaderSettingsLoading();
       });
 
+    void runStorageDiagnosticsRefresh();
+
     return () => {
       isActive = false;
       unsubscribe();
@@ -621,8 +872,18 @@ export function SettingsPage({
     logger,
     metadataSettingsRepo,
     readerSettingsRepo,
+    runStorageDiagnosticsRefresh,
     syncDiagnosticsFromLogger,
   ]);
+
+  useEffect(() => {
+    const previousCount = prevCompletedSyncCountRef.current;
+    prevCompletedSyncCountRef.current = storeCompletedSyncCount;
+    if (hasSnapshot || storeCompletedSyncCount <= previousCount) {
+      return;
+    }
+    void runStorageDiagnosticsRefresh();
+  }, [hasSnapshot, runStorageDiagnosticsRefresh, storeCompletedSyncCount]);
 
   const handleCloseFolderPicker = useCallback(() => {
     if (isSavingSyncRootRef.current) {
@@ -637,33 +898,39 @@ export function SettingsPage({
     setPickerErrorMessage(null);
   }, []);
 
+  const activeModalCloseHandler = isPickerOpen
+    ? handleCloseFolderPicker
+    : isCacheClearModalOpen
+      ? handleCloseStorageCacheClearModal
+      : null;
+
   useEffect(() => {
-    if (!isPickerOpen) {
+    if (activeModalCloseHandler === null) {
       onRegisterModalBack?.(null);
       return;
     }
-    onRegisterModalBack?.(handleCloseFolderPicker);
+    onRegisterModalBack?.(activeModalCloseHandler);
     return () => {
       onRegisterModalBack?.(null);
     };
-  }, [handleCloseFolderPicker, isPickerOpen, onRegisterModalBack]);
+  }, [activeModalCloseHandler, onRegisterModalBack]);
 
   useEffect(() => {
-    if (!isPickerOpen) {
+    if (activeModalCloseHandler === null) {
       return;
     }
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || isSavingSyncRootRef.current) {
+      if (event.key !== "Escape" || isBackBlockedRef.current) {
         return;
       }
       event.preventDefault();
-      handleCloseFolderPicker();
+      activeModalCloseHandler();
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => {
       window.removeEventListener("keydown", handleKeyDown);
     };
-  }, [handleCloseFolderPicker, isPickerOpen]);
+  }, [activeModalCloseHandler]);
 
   const handleSignIn = useCallback(async () => {
     if (isAuthBusyRef.current) {
@@ -770,12 +1037,16 @@ export function SettingsPage({
     void metadataEnrichmentScheduler.syncQueue();
   }, [coverExtractionScheduler, metadataEnrichmentScheduler]);
 
-  const handleAddFolderByInput = useCallback(async () => {
-    if (
-      isSavingSyncRootRef.current ||
+  const isRootMutationBlocked = useCallback(
+    () =>
       isSyncingRef.current ||
-      authStatusRef.current !== "connected"
-    ) {
+      isSavingSyncRootRef.current ||
+      isClearingStorageCacheRef.current,
+    [],
+  );
+
+  const handleAddFolderByInput = useCallback(async () => {
+    if (isRootMutationBlocked() || authStatusRef.current !== "connected") {
       return;
     }
 
@@ -822,6 +1093,7 @@ export function SettingsPage({
       setSyncRoots(nextRoots);
       setFolderInput("");
       syncBackgroundQueues();
+      void runStorageDiagnosticsRefresh();
     } catch (error: unknown) {
       if (!isMountedRef.current || isAbortError(error)) {
         return;
@@ -845,14 +1117,16 @@ export function SettingsPage({
   }, [
     driveFolderClient,
     driveSyncRootsRepo,
+    isRootMutationBlocked,
     logger,
+    runStorageDiagnosticsRefresh,
     syncBackgroundQueues,
     syncDiagnosticsFromLogger,
   ]);
 
   const handleToggleRootEnabled = useCallback(
     async (folderId: string, nextEnabled: boolean) => {
-      if (isSyncingRef.current || isSavingSyncRootRef.current) {
+      if (isRootMutationBlocked()) {
         return;
       }
       isSavingSyncRootRef.current = true;
@@ -903,6 +1177,7 @@ export function SettingsPage({
     },
     [
       driveSyncRootsRepo,
+      isRootMutationBlocked,
       logger,
       syncBackgroundQueues,
       syncDiagnosticsFromLogger,
@@ -911,7 +1186,7 @@ export function SettingsPage({
 
   const handleToggleRootMetadataFetch = useCallback(
     async (folderId: string, nextEnabled: boolean) => {
-      if (isSyncingRef.current || isSavingSyncRootRef.current) {
+      if (isRootMutationBlocked()) {
         return;
       }
       isSavingSyncRootRef.current = true;
@@ -962,6 +1237,7 @@ export function SettingsPage({
     },
     [
       driveSyncRootsRepo,
+      isRootMutationBlocked,
       logger,
       metadataEnrichmentScheduler,
       syncDiagnosticsFromLogger,
@@ -970,7 +1246,7 @@ export function SettingsPage({
 
   const handleToggleRootSecret = useCallback(
     async (folderId: string, nextSecret: boolean) => {
-      if (isSyncingRef.current || isSavingSyncRootRef.current) {
+      if (isRootMutationBlocked()) {
         return;
       }
       isSavingSyncRootRef.current = true;
@@ -1044,23 +1320,27 @@ export function SettingsPage({
     [
       driveSyncRootsRepo,
       hideSecretMode,
+      isRootMutationBlocked,
       logger,
       metadataEnrichmentScheduler,
       syncDiagnosticsFromLogger,
     ],
   );
 
-  const handleToggleWingEditor = useCallback((folderId: string | null) => {
-    if (isSyncingRef.current || isSavingSyncRootRef.current) {
-      return;
-    }
-    setSyncRootsErrorMessage(null);
-    setEditingWingFolderId(folderId);
-  }, []);
+  const handleToggleWingEditor = useCallback(
+    (folderId: string | null) => {
+      if (isRootMutationBlocked()) {
+        return;
+      }
+      setSyncRootsErrorMessage(null);
+      setEditingWingFolderId(folderId);
+    },
+    [isRootMutationBlocked],
+  );
 
   const handleUpdateWingSettings = useCallback(
     async (folderId: string, input: UpdateWingSettingsInput) => {
-      if (isSyncingRef.current || isSavingSyncRootRef.current) {
+      if (isRootMutationBlocked()) {
         return;
       }
       isSavingSyncRootRef.current = true;
@@ -1127,12 +1407,17 @@ export function SettingsPage({
         }
       }
     },
-    [driveSyncRootsRepo, logger, syncDiagnosticsFromLogger],
+    [
+      driveSyncRootsRepo,
+      isRootMutationBlocked,
+      logger,
+      syncDiagnosticsFromLogger,
+    ],
   );
 
   const handleRemoveRoot = useCallback(
     async (folderId: string) => {
-      if (isSyncingRef.current || isSavingSyncRootRef.current) {
+      if (isRootMutationBlocked()) {
         return;
       }
       isSavingSyncRootRef.current = true;
@@ -1145,6 +1430,28 @@ export function SettingsPage({
 
       try {
         await driveSyncRootsRepo.removeRoot(folderId);
+        coverExtractionScheduler.pause("storage-maintenance");
+        try {
+          try {
+            await volumesRepo.clearCoverBlobsByRootFolderId(folderId);
+          } catch (clearError: unknown) {
+            logger.warn(
+              "storage",
+              "ルート解除時の表紙キャッシュ解放に失敗しました",
+              classifyDatabaseOpenError(clearError).errorCode,
+            );
+          }
+          await coverExtractionScheduler.syncQueue();
+          void metadataEnrichmentScheduler.syncQueue();
+          await refreshStorageDiagnostics({
+            driveSyncRootsRepo,
+            seriesRepo,
+            logger,
+            isStillActive: () => isMountedRef.current,
+          });
+        } finally {
+          coverExtractionScheduler.resume("storage-maintenance");
+        }
         if (!isMountedRef.current) {
           return;
         }
@@ -1154,7 +1461,6 @@ export function SettingsPage({
         }
         setSyncRoots(nextRoots);
         setEditingWingFolderId((prev) => (prev === folderId ? null : prev));
-        syncBackgroundQueues();
         if (!hasAnySecretRoot(nextRoots)) {
           hideSecretMode();
         }
@@ -1178,11 +1484,15 @@ export function SettingsPage({
       }
     },
     [
+      coverExtractionScheduler,
       driveSyncRootsRepo,
       hideSecretMode,
+      isRootMutationBlocked,
       logger,
-      syncBackgroundQueues,
+      metadataEnrichmentScheduler,
+      seriesRepo,
       syncDiagnosticsFromLogger,
+      volumesRepo,
     ],
   );
 
@@ -1251,17 +1561,13 @@ export function SettingsPage({
   );
 
   const handleOpenFolderPicker = useCallback(() => {
-    if (
-      authStatusRef.current !== "connected" ||
-      isSavingSyncRootRef.current ||
-      isSyncingRef.current
-    ) {
+    if (isRootMutationBlocked() || authStatusRef.current !== "connected") {
       return;
     }
     setIsPickerOpen(true);
     setPickerBreadcrumbs([ROOT_BREADCRUMB]);
     void loadFolderPage(ROOT_BREADCRUMB.id);
-  }, [loadFolderPage]);
+  }, [isRootMutationBlocked, loadFolderPage]);
 
   const handleNavigateBreadcrumb = useCallback(
     (index: number) => {
@@ -1334,6 +1640,7 @@ export function SettingsPage({
         }
         setSyncRoots(nextRoots);
         syncBackgroundQueues();
+        void runStorageDiagnosticsRefresh();
         pickerEpochRef.current += 1;
         pickerAbortRef.current?.abort();
         pickerAbortRef.current = null;
@@ -1362,6 +1669,7 @@ export function SettingsPage({
     [
       driveSyncRootsRepo,
       logger,
+      runStorageDiagnosticsRefresh,
       syncBackgroundQueues,
       syncDiagnosticsFromLogger,
     ],
@@ -1621,7 +1929,7 @@ export function SettingsPage({
     >
       <div
         data-testid="settings-main-content"
-        inert={isPickerOpen}
+        inert={isPickerOpen || isCacheClearModalOpen}
         className="flex flex-1 flex-col"
       >
         <SettingsHeader isBackBlocked={isBackBlocked} onBack={back} />
@@ -1646,6 +1954,7 @@ export function SettingsPage({
             isSubmitting={isSubmittingRoot}
             isSyncing={isSyncing}
             isSavingSyncRoot={isSavingSyncRoot}
+            isClearingStorageCache={isClearingStorageCache}
             isSecretVisible={effectiveIsSecretVisible}
             editingWingFolderId={editingWingFolderId}
             errorMessage={syncRootsErrorMessage}
@@ -1709,6 +2018,19 @@ export function SettingsPage({
               void handleSaveReaderDefaultSettings();
             }}
           />
+          <StorageDiagnosticsSection
+            snapshot={effectiveStorageDiagnosticsSnapshot}
+            isLoading={isLoadingStorageDiagnostics}
+            isClearing={isClearingStorageCache}
+            isSyncing={isSyncing}
+            isBackBlocked={isBackBlocked}
+            feedbackMessage={storageDiagnosticsFeedbackMessage}
+            errorMessage={storageDiagnosticsErrorMessage}
+            refreshButtonRef={refreshStorageDiagnosticsButtonRef}
+            clearCacheButtonRef={clearStorageCacheButtonRef}
+            onRefresh={handleRefreshStorageDiagnostics}
+            onOpenClearCacheModal={handleOpenStorageCacheClearModal}
+          />
           <DiagnosticsSection
             entries={diagnosticEntries}
             copyStatus={copyStatus}
@@ -1735,6 +2057,22 @@ export function SettingsPage({
         onConfirmCurrentFolder={handleConfirmCurrentFolder}
         onLoadMore={handleLoadMore}
         onClose={handleCloseFolderPicker}
+      />
+
+      <StorageCacheClearModal
+        isOpen={isCacheClearModalOpen}
+        cachedCoverCount={
+          effectiveStorageDiagnosticsSnapshot.counts.cachedCoverCount
+        }
+        zipIndexCacheCount={
+          effectiveStorageDiagnosticsSnapshot.counts.zipIndexCacheCount
+        }
+        isClearing={isClearingStorageCache}
+        fallbackFocusRefs={storageCacheClearFallbackFocusRefs}
+        onConfirm={() => {
+          void handleConfirmClearStorageCache();
+        }}
+        onClose={handleCloseStorageCacheClearModal}
       />
     </div>
   );

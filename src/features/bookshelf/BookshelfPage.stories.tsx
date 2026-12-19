@@ -783,3 +783,35 @@ export const EntranceWithSecretModeOn: Story = {
     },
   },
 };
+
+/** ローカル DB オープン・読み込み障害時のストレージエラーバナー表示状態（他空状態・セットアップバナー抑止） */
+export const StorageDatabaseError: Story = {
+  name: "ストレージ障害（DB読み込みエラー）",
+  args: {
+    initialSnapshot: {
+      driveSetupState: { kind: "no-roots", email: "reader@example.com" },
+      seriesItems: [],
+      recentHistory: [],
+      storageHealthState: {
+        healthKind: "db-error",
+        errorCode: "OpenFailedError",
+      },
+    },
+  },
+};
+
+/** ローカル DB スキーマ移行エラー時のストレージエラーバナー表示状態 */
+export const StorageMigrationError: Story = {
+  name: "ストレージ障害（スキーマ移行エラー）",
+  args: {
+    initialSnapshot: {
+      driveSetupState: { kind: "ready" },
+      seriesItems: [],
+      recentHistory: [],
+      storageHealthState: {
+        healthKind: "migration-error",
+        errorCode: "VersionError",
+      },
+    },
+  },
+};
