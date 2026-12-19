@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { diagnosticLogger } from "../diagnostics/diagnosticLogger";
 import type { DiagnosticLogger } from "../diagnostics/types";
 
 export type StoragePersistenceState = "granted" | "denied" | "unavailable";
@@ -78,17 +79,72 @@ export interface StorageHealthState extends StorageHealthSnapshot {
   readonly handleSessionSignedOut: () => void;
 }
 
-export const useStorageHealthStore = create<StorageHealthState>(() => ({
+let hasCompletedStartupEvaluation = false;
+
+export const useStorageHealthStore = create<StorageHealthState>((set) => ({
   ...INITIAL_STORAGE_HEALTH_SNAPSHOT,
   counts: { ...INITIAL_STORAGE_TABLE_COUNTS },
-  applyDiagnosticsSnapshot: () => {
-    // TDD Red stub
+  applyDiagnosticsSnapshot: (input) => {
+    set((state) => {
+      const isEmpty =
+        input.counts.activeRootCount === 0 &&
+        input.counts.activeSeriesCount === 0;
+      const isFirstStartup =
+        input.isStartupEvaluation === true && !hasCompletedStartupEvaluation;
+
+      let nextHealthKind: StorageHealthKind;
+      if (isFirstStartup) {
+        hasCompletedStartupEvaluation = true;
+        if (input.isGoogleLinked === true && isEmpty) {
+          nextHealthKind = "empty-while-linked";
+          const logger = input.logger ?? diagnosticLogger;
+          logger.warn(
+            "storage",
+            "Storage appears empty while Google account is linked (roots=0, series=0)",
+          );
+        } else {
+          nextHealthKind = "healthy";
+        }
+      } else if (state.healthKind === "empty-while-linked") {
+        nextHealthKind = isEmpty ? "empty-while-linked" : "healthy";
+      } else {
+        nextHealthKind = "healthy";
+      }
+
+      return {
+        phase: "ready",
+        healthKind: nextHealthKind,
+        dbVersion: input.dbVersion,
+        persistence: input.persistence,
+        usageBytes: input.usageBytes,
+        quotaBytes: input.quotaBytes,
+        counts: { ...input.counts },
+        errorCode: null,
+        lastCheckedAt: input.checkedAt,
+      };
+    });
   },
-  recordDatabaseError: () => {
-    // TDD Red stub
+  recordDatabaseError: (input) => {
+    set((state) => ({
+      phase: "error",
+      healthKind: input.healthKind,
+      dbVersion: input.dbVersion,
+      errorCode: input.errorCode,
+      lastCheckedAt: input.checkedAt,
+      persistence:
+        input.persistence !== undefined ? input.persistence : state.persistence,
+      usageBytes:
+        input.usageBytes !== undefined ? input.usageBytes : state.usageBytes,
+      quotaBytes:
+        input.quotaBytes !== undefined ? input.quotaBytes : state.quotaBytes,
+    }));
   },
   handleSessionSignedOut: () => {
-    // TDD Red stub
+    set((state) =>
+      state.healthKind === "empty-while-linked"
+        ? { healthKind: "healthy" }
+        : state,
+    );
   },
 }));
 
@@ -108,5 +164,9 @@ export function getStorageHealthSnapshot(): StorageHealthSnapshot {
 }
 
 export function resetStorageHealthState(): void {
-  // TDD Red stub
+  hasCompletedStartupEvaluation = false;
+  useStorageHealthStore.setState({
+    ...INITIAL_STORAGE_HEALTH_SNAPSHOT,
+    counts: { ...INITIAL_STORAGE_TABLE_COUNTS },
+  });
 }
