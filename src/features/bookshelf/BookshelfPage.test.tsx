@@ -9169,7 +9169,7 @@ describe("BookshelfPage", () => {
     expect(wingGateListSpy).toHaveBeenCalled();
     unmountWithSeries();
 
-    // 3. loadShelfData() で VersionError 例外捕捉 -> migration-error バナー表示・空状態抑止 -> 再読込成功で自動クリア
+    // 3. loadShelfData() で VersionError 例外捕捉 -> migration-error バナー表示・空状態＆DriveSetupBanner抑止 -> 再読込成功で自動クリア
     resetStorageHealthState();
     diagnosticLogger.clear();
     const versionErr = new Error("schema mismatch secret-detail");
@@ -9179,7 +9179,9 @@ describe("BookshelfPage", () => {
       .mockRejectedValueOnce(versionErr)
       .mockResolvedValueOnce([]);
 
-    driveBannerSpy.mockClear();
+    driveBannerSpy.mockImplementation(
+      () => (<div data-testid="mock-drive-setup-banner" />) as ReactElement,
+    );
     driveEmptySpy.mockClear();
     emptyStateSpy.mockClear();
     localArchiveCardSpy.mockClear();
@@ -9203,7 +9205,7 @@ describe("BookshelfPage", () => {
     expect(
       screen.getByTestId("bookshelf-storage-error-code"),
     ).toHaveTextContent("VersionError");
-    expect(driveBannerSpy).not.toHaveBeenCalled();
+    expect(screen.queryByTestId("mock-drive-setup-banner")).toBeNull();
     expect(driveEmptySpy).not.toHaveBeenCalled();
     expect(emptyStateSpy).not.toHaveBeenCalled();
     expect(localArchiveCardSpy).toHaveBeenCalled();
@@ -9226,6 +9228,7 @@ describe("BookshelfPage", () => {
       await flushMicrotasks();
     });
     expect(screen.queryByTestId("bookshelf-storage-error")).toBeNull();
+    expect(screen.getByTestId("mock-drive-setup-banner")).toBeInTheDocument();
     expect(driveEmptySpy).toHaveBeenCalled();
     unmountRecover();
   });
