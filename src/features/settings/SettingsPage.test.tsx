@@ -70,6 +70,7 @@ import type { SeriesRepository } from "../../storage/repositories/seriesReposito
 import type { VolumesRepository } from "../../storage/repositories/volumesRepository";
 import type { ZipIndexCacheRepository } from "../../storage/repositories/zipIndexCacheRepository";
 import {
+  getStorageHealthSnapshot,
   resetStorageHealthState,
   useStorageHealthStore,
 } from "../../storage/storageHealthStore";
@@ -431,6 +432,9 @@ describe("SettingsPage", () => {
     typeof DiagnosticsSectionModule.DiagnosticsSection
   >;
   let appInfoSpy: MockInstance<typeof AppInfoSectionModule.AppInfoSection>;
+  let refreshStorageDiagnosticsSpy: MockInstance<
+    typeof storagePersistenceModule.refreshStorageDiagnostics
+  >;
 
   beforeEach(async () => {
     await resetTestDb();
@@ -441,6 +445,14 @@ describe("SettingsPage", () => {
     resetSecretModeState();
     resetStorageHealthState();
     window.history.replaceState(null, "", "/settings");
+    refreshStorageDiagnosticsSpy = vi
+      .spyOn(storagePersistenceModule, "refreshStorageDiagnostics")
+      .mockImplementation(async (options) => {
+        if (options?.isStillActive && !options.isStillActive()) {
+          return null;
+        }
+        return getStorageHealthSnapshot();
+      });
     headerSpy = vi
       .spyOn(SettingsHeaderModule, "SettingsHeader")
       .mockImplementation(() => null);
@@ -4221,10 +4233,7 @@ describe("SettingsPage", () => {
         nextPageToken: null,
       })),
     });
-    const refreshSpy = vi.spyOn(
-      storagePersistenceModule,
-      "refreshStorageDiagnostics",
-    );
+    const refreshSpy = refreshStorageDiagnosticsSpy;
 
     const { unmount } = await renderSettings({
       authBridge,
@@ -4300,28 +4309,114 @@ describe("SettingsPage", () => {
     expect(refreshSpy).toHaveBeenCalledTimes(1);
     refreshSpy.mockClear();
 
-    // 5. 「状態を更新」ボタン押下時（二重押下ガード＋読込中アンマウント耐性含む）
+    // 5. useStorageHealthStore の更新が StorageDiagnosticsSection / StorageCacheClearModal へ反映されること
+    act(() => {
+      useStorageHealthStore.getState().applyDiagnosticsSnapshot({
+        dbVersion: 5,
+        persistence: "granted",
+        usageBytes: 65_536,
+        quotaBytes: 1_048_576,
+        counts: {
+          activeRootCount: 1,
+          activeSeriesCount: 4,
+          activeVolumeCount: 12,
+          cachedCoverCount: 9,
+          zipIndexCacheCount: 5,
+        },
+        checkedAt: 1_730_000_000_000,
+      });
+    });
+    expect(getStorageDiagnosticsProps().snapshot.counts).toMatchObject({
+      cachedCoverCount: 9,
+      zipIndexCacheCount: 5,
+    });
+    expect(getStorageCacheClearModalProps()).toMatchObject({
+      cachedCoverCount: 9,
+      zipIndexCacheCount: 5,
+    });
+
+    // 6. 同期中(isSyncing)および他処理ブロック中(isBackBlocked)は onRefresh / onOpenClearCacheModal を抑止すること
+    act(() => {
+      useDriveSyncStateStore.setState({ phase: "syncing" });
+    });
+    act(() => {
+      getStorageDiagnosticsProps().onRefresh();
+      getStorageDiagnosticsProps().onOpenClearCacheModal();
+    });
+    expect(refreshSpy).not.toHaveBeenCalled();
+    expect(getStorageCacheClearModalProps().isOpen).toBe(false);
+    act(() => {
+      useDriveSyncStateStore.setState({ phase: "idle" });
+    });
+
+    // 7. 「状態を更新」ボタン押下時（二重押下ガード＋重複更新シーケンス保護＋読込中アンマウント耐性含む）
     const manualRefreshDeferred =
       createDeferred<
         Awaited<
           ReturnType<typeof storagePersistenceModule.refreshStorageDiagnostics>
         >
       >();
-    refreshSpy.mockImplementationOnce(() => manualRefreshDeferred.promise);
+    const overlappingSyncRefreshDeferred =
+      createDeferred<
+        Awaited<
+          ReturnType<typeof storagePersistenceModule.refreshStorageDiagnostics>
+        >
+      >();
+    refreshSpy
+      .mockImplementationOnce(() => manualRefreshDeferred.promise)
+      .mockImplementationOnce(() => overlappingSyncRefreshDeferred.promise);
     act(() => {
       getStorageDiagnosticsProps().onRefresh();
     });
     expect(getStorageDiagnosticsProps().isLoading).toBe(true);
-    // 読込中の二重押下は無視される
+    // 読込中の二重押下・モーダルオープンは無視される
     act(() => {
       getStorageDiagnosticsProps().onRefresh();
+      getStorageDiagnosticsProps().onOpenClearCacheModal();
     });
     expect(refreshSpy).toHaveBeenCalledTimes(1);
+    expect(getStorageCacheClearModalProps().isOpen).toBe(false);
+
+    // 先行更新の実行中に同期完了による後続更新が重なった場合、先行完了では isLoading が解除されず後続完了で解除される
+    act(() => {
+      useDriveSyncStateStore.setState((prev) => ({
+        ...prev,
+        completedSyncCount: prev.completedSyncCount + 1,
+      }));
+    });
+    expect(refreshSpy).toHaveBeenCalledTimes(2);
     await act(async () => {
       manualRefreshDeferred.resolve(useStorageHealthStore.getState());
       await flushMicrotasks();
     });
+    expect(getStorageDiagnosticsProps().isLoading).toBe(true);
+    await act(async () => {
+      overlappingSyncRefreshDeferred.resolve(useStorageHealthStore.getState());
+      await flushMicrotasks();
+    });
     expect(getStorageDiagnosticsProps().isLoading).toBe(false);
+
+    // 他クリティカル処理中（OAuth ログアウト実行中 = isBackBlocked=true, isClearing=false）も抑止される
+    refreshSpy.mockClear();
+    const signOutDeferred = createDeferred<void>();
+    vi.mocked(authBridge.signOut).mockImplementationOnce(
+      () => signOutDeferred.promise,
+    );
+    act(() => {
+      void getAccountProps().onSignOut();
+    });
+    expect(getStorageDiagnosticsProps().isBackBlocked).toBe(true);
+    act(() => {
+      getStorageDiagnosticsProps().onRefresh();
+      getStorageDiagnosticsProps().onOpenClearCacheModal();
+    });
+    expect(refreshSpy).not.toHaveBeenCalled();
+    expect(getStorageCacheClearModalProps().isOpen).toBe(false);
+    await act(async () => {
+      signOutDeferred.resolve(undefined);
+      await flushMicrotasks();
+    });
+    expect(getStorageDiagnosticsProps().isBackBlocked).toBe(false);
 
     // 読込中アンマウントでも安全
     const unmountRefreshDeferred =
@@ -4375,13 +4470,12 @@ describe("SettingsPage", () => {
         events.push("meta:syncQueue");
       }),
     });
-    const originalRefresh = storagePersistenceModule.refreshStorageDiagnostics;
-    vi.spyOn(
-      storagePersistenceModule,
-      "refreshStorageDiagnostics",
-    ).mockImplementation(async (options) => {
+    refreshStorageDiagnosticsSpy.mockImplementation(async (options) => {
       events.push("refreshStorageDiagnostics");
-      return originalRefresh(options);
+      if (options?.isStillActive && !options.isStillActive()) {
+        return null;
+      }
+      return getStorageHealthSnapshot();
     });
 
     const logger1 = createDiagnosticLogger(20);
@@ -4515,13 +4609,12 @@ describe("SettingsPage", () => {
         events.push("cover:syncQueue");
       }),
     });
-    const originalRefresh = storagePersistenceModule.refreshStorageDiagnostics;
-    vi.spyOn(
-      storagePersistenceModule,
-      "refreshStorageDiagnostics",
-    ).mockImplementation(async (options) => {
+    refreshStorageDiagnosticsSpy.mockImplementation(async (options) => {
       events.push("refreshStorageDiagnostics");
-      return originalRefresh(options);
+      if (options?.isStillActive && !options.isStillActive()) {
+        return null;
+      }
+      return getStorageHealthSnapshot();
     });
 
     let latestBackBlocked = false;
