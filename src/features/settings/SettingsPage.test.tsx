@@ -66,6 +66,14 @@ import type { DriveSyncMetaRepository } from "../../storage/repositories/driveSy
 import type { DriveSyncRootsRepository } from "../../storage/repositories/driveSyncRootsRepository";
 import type { MetadataSettingsRepository } from "../../storage/repositories/metadataSettingsRepository";
 import type { ReaderSettingsRepository } from "../../storage/repositories/readerSettingsRepository";
+import type { SeriesRepository } from "../../storage/repositories/seriesRepository";
+import type { VolumesRepository } from "../../storage/repositories/volumesRepository";
+import type { ZipIndexCacheRepository } from "../../storage/repositories/zipIndexCacheRepository";
+import {
+  resetStorageHealthState,
+  useStorageHealthStore,
+} from "../../storage/storageHealthStore";
+import * as storagePersistenceModule from "../../storage/storagePersistence";
 import type { DriveSyncRootRecord } from "../../storage/types";
 import { DEFAULT_SHADER_CORRECTION_PARAMS } from "../../webgl/shaderParams";
 import type { ReaderSettings } from "../../webgl/types";
@@ -81,6 +89,8 @@ import * as ReaderDefaultSettingsSectionModule from "./ReaderDefaultSettingsSect
 import * as SettingsHeaderModule from "./SettingsHeader";
 import { SettingsPage, type SettingsPageProps } from "./SettingsPage";
 import * as stories from "./SettingsPage.stories";
+import * as StorageCacheClearModalModule from "./StorageCacheClearModal";
+import * as StorageDiagnosticsSectionModule from "./StorageDiagnosticsSection";
 
 const {
   Unlinked,
@@ -92,6 +102,8 @@ const {
   WingSettingsEditing,
   WithSecretWingVisible,
   ReaderDefaultSettingsConfigured,
+  StorageCacheClearModalOpen,
+  StorageDatabaseError,
 } = composeStories(stories);
 
 interface Deferred<T> {
@@ -322,6 +334,64 @@ function createMockReaderSettingsRepo(
   };
 }
 
+function createMockSeriesRepo(
+  overrides: Partial<SeriesRepository> = {},
+): SeriesRepository {
+  return {
+    getById: vi.fn(async () => null),
+    listActive: vi.fn(async () => []),
+    findOrCreateByParsedTitle: vi.fn(async () => {
+      throw new Error("not implemented");
+    }),
+    mergeAuthorsIfUnlocked: vi.fn(async () => null),
+    updateLastReadAt: vi.fn(async () => null),
+    applyAutoEnrichedMetadata: vi.fn(async () => null),
+    applyMetadataCandidate: vi.fn(async () => null),
+    updateManualMetadata: vi.fn(async () => null),
+    setMetadataLocked: vi.fn(async () => null),
+    setRepresentativeVolumeId: vi.fn(async () => null),
+    setReaderPreset: vi.fn(async () => null),
+    resetNotFoundMetadataToPending: vi.fn(async () => 0),
+    ...overrides,
+  };
+}
+
+function createMockVolumesRepo(
+  overrides: Partial<VolumesRepository> = {},
+): VolumesRepository {
+  return {
+    getById: vi.fn(async () => null),
+    getByDriveFileId: vi.fn(async () => null),
+    listBySeriesId: vi.fn(async () => []),
+    listVisibleByEnabledRoots: vi.fn(async () => []),
+    listByRootFolderIds: vi.fn(async () => []),
+    upsertFromDriveSync: vi.fn(async () => {
+      throw new Error("not implemented");
+    }),
+    markTrashedByDriveFileIds: vi.fn(async () => 0),
+    saveCoverReady: vi.fn(async () => null),
+    saveCoverError: vi.fn(async () => null),
+    resetErrorCoversToPending: vi.fn(async () => []),
+    updateCoverSettings: vi.fn(async () => []),
+    resetSeriesCoversToPending: vi.fn(async () => []),
+    clearCoverBlobsByRootFolderId: vi.fn(async () => 0),
+    clearAllCoverBlobs: vi.fn(async () => 0),
+    ...overrides,
+  };
+}
+
+function createMockZipIndexCacheRepo(
+  overrides: Partial<ZipIndexCacheRepository> = {},
+): ZipIndexCacheRepository {
+  return {
+    get: vi.fn(async () => null),
+    put: vi.fn(async () => undefined),
+    delete: vi.fn(async () => undefined),
+    clearAll: vi.fn(async () => 0),
+    ...overrides,
+  };
+}
+
 describe("SettingsPage", () => {
   const originalClipboardDescriptor = Object.getOwnPropertyDescriptor(
     navigator,
@@ -348,6 +418,12 @@ describe("SettingsPage", () => {
   let readerDefaultSettingsSpy: MockInstance<
     typeof ReaderDefaultSettingsSectionModule.ReaderDefaultSettingsSection
   >;
+  let storageDiagnosticsSpy: MockInstance<
+    typeof StorageDiagnosticsSectionModule.StorageDiagnosticsSection
+  >;
+  let storageCacheClearModalSpy: MockInstance<
+    typeof StorageCacheClearModalModule.StorageCacheClearModal
+  >;
   let pickerSpy: MockInstance<
     typeof DriveFolderPickerModalModule.DriveFolderPickerModal
   >;
@@ -363,6 +439,7 @@ describe("SettingsPage", () => {
     resetCoverExtractionState();
     resetMetadataEnrichmentState();
     resetSecretModeState();
+    resetStorageHealthState();
     window.history.replaceState(null, "", "/settings");
     headerSpy = vi
       .spyOn(SettingsHeaderModule, "SettingsHeader")
@@ -385,6 +462,12 @@ describe("SettingsPage", () => {
     readerDefaultSettingsSpy = vi
       .spyOn(ReaderDefaultSettingsSectionModule, "ReaderDefaultSettingsSection")
       .mockImplementation(() => null);
+    storageDiagnosticsSpy = vi
+      .spyOn(StorageDiagnosticsSectionModule, "StorageDiagnosticsSection")
+      .mockImplementation(() => null);
+    storageCacheClearModalSpy = vi
+      .spyOn(StorageCacheClearModalModule, "StorageCacheClearModal")
+      .mockImplementation(() => null);
     pickerSpy = vi
       .spyOn(DriveFolderPickerModalModule, "DriveFolderPickerModal")
       .mockImplementation(() => null);
@@ -403,6 +486,7 @@ describe("SettingsPage", () => {
     resetDriveSyncState();
     resetCoverExtractionState();
     resetMetadataEnrichmentState();
+    resetStorageHealthState();
     window.history.replaceState(null, "", originalUrl || "/");
     if (originalClipboardDescriptor) {
       Object.defineProperty(
@@ -463,6 +547,20 @@ describe("SettingsPage", () => {
       return call![0] as ReaderDefaultSettingsSectionModule.ReaderDefaultSettingsSectionProps;
     };
 
+  const getStorageDiagnosticsProps =
+    (): StorageDiagnosticsSectionModule.StorageDiagnosticsSectionProps => {
+      const call = storageDiagnosticsSpy.mock.calls.at(-1);
+      expect(call).toBeDefined();
+      return call![0] as StorageDiagnosticsSectionModule.StorageDiagnosticsSectionProps;
+    };
+
+  const getStorageCacheClearModalProps =
+    (): StorageCacheClearModalModule.StorageCacheClearModalProps => {
+      const call = storageCacheClearModalSpy.mock.calls.at(-1);
+      expect(call).toBeDefined();
+      return call![0] as StorageCacheClearModalModule.StorageCacheClearModalProps;
+    };
+
   const getPickerProps =
     (): DriveFolderPickerModalModule.DriveFolderPickerModalProps => {
       const call = pickerSpy.mock.calls.at(-1);
@@ -490,6 +588,9 @@ describe("SettingsPage", () => {
     deps: {
       readonly authBridge?: GoogleAuthBridge;
       readonly syncRootsRepo?: DriveSyncRootsRepository;
+      readonly seriesRepo?: SeriesRepository;
+      readonly volumesRepo?: VolumesRepository;
+      readonly zipIndexCacheRepo?: ZipIndexCacheRepository;
       readonly folderClient?: DriveFolderClient;
       readonly syncMetaRepo?: DriveSyncMetaRepository;
       readonly syncEngine?: DriveSyncEngine;
@@ -512,6 +613,11 @@ describe("SettingsPage", () => {
       <ServiceProvider
         googleAuthBridge={deps.authBridge ?? createMockGoogleAuthBridge()}
         driveSyncRootsRepo={deps.syncRootsRepo ?? createMockSyncRootsRepo()}
+        seriesRepo={deps.seriesRepo ?? createMockSeriesRepo()}
+        volumesRepo={deps.volumesRepo ?? createMockVolumesRepo()}
+        zipIndexCacheRepo={
+          deps.zipIndexCacheRepo ?? createMockZipIndexCacheRepo()
+        }
         driveFolderClient={deps.folderClient ?? createMockDriveFolderClient()}
         driveSyncMetaRepo={deps.syncMetaRepo ?? createMockDriveSyncMetaRepo()}
         driveSyncEngine={deps.syncEngine ?? createMockDriveSyncEngine()}
@@ -4041,5 +4147,586 @@ describe("SettingsPage", () => {
       unmountSaveRejDeferred.reject(new Error("unmount save fail"));
       await flushMicrotasks();
     });
+  });
+
+  it("ストレージ診断・キャッシュクリアモーダルのStorybookストーリーとfallbackFocusRefs・背面inert配線を検証すること (AC-ST-07, AC-ST-17, AC-ST-18)", async () => {
+    const { unmount: unmountModalStory } = await renderAndFlush(
+      <StorageCacheClearModalOpen />,
+    );
+    expect(screen.getByTestId("settings-main-content")).toHaveAttribute(
+      "inert",
+    );
+    const diagProps = getStorageDiagnosticsProps();
+    const modalProps = getStorageCacheClearModalProps();
+    expect(diagProps.snapshot.counts.cachedCoverCount).toBe(40);
+    expect(diagProps.snapshot.counts.zipIndexCacheCount).toBe(12);
+    expect(diagProps.refreshButtonRef).toBeDefined();
+    expect(diagProps.clearCacheButtonRef).toBeDefined();
+    expect(modalProps.isOpen).toBe(true);
+    expect(modalProps.cachedCoverCount).toBe(40);
+    expect(modalProps.zipIndexCacheCount).toBe(12);
+    expect(modalProps.fallbackFocusRefs).toEqual([
+      diagProps.clearCacheButtonRef,
+      diagProps.refreshButtonRef,
+    ]);
+    unmountModalStory();
+
+    const { unmount: unmountErrStory } = await renderAndFlush(
+      <StorageDatabaseError />,
+    );
+    expect(screen.getByTestId("settings-main-content")).not.toHaveAttribute(
+      "inert",
+    );
+    expect(getStorageDiagnosticsProps().snapshot).toMatchObject({
+      phase: "error",
+      healthKind: "migration-error",
+      errorCode: "VersionError",
+    });
+    expect(getStorageCacheClearModalProps().isOpen).toBe(false);
+    unmountErrStory();
+  });
+
+  it("ストレージ診断の6契機（マウント・URL追加・ピッカー選択/現在階層確定・ルート解除・Drive同期完了・状態更新ボタン）でrefreshStorageDiagnosticsが実行されること (AC-ST-17)", async () => {
+    const connectedSession: GoogleAuthSession = {
+      email: "reader@example.com",
+      accessToken: "ya29.ok",
+      expiresAt: Date.now() + 3_600_000,
+    };
+    const authBridge = createMockGoogleAuthBridge({
+      getCachedSession: vi.fn(() => connectedSession),
+      getSession: vi.fn(async () => connectedSession),
+    });
+    const activeRoots: DriveSyncRootRecord[] = [];
+    const syncRootsRepo = createMockSyncRootsRepo({
+      listActive: vi.fn(async () => [...activeRoots]),
+      upsertRoot: vi.fn(async (input) => {
+        const created = createSampleRoot({
+          folderId: input.folderId,
+          folderName: input.folderName,
+        });
+        activeRoots.push(created);
+        return created;
+      }),
+      removeRoot: vi.fn(async (folderId) => {
+        const index = activeRoots.findIndex((r) => r.folderId === folderId);
+        if (index >= 0) {
+          activeRoots.splice(index, 1);
+        }
+      }),
+    });
+    const folderClient = createMockDriveFolderClient({
+      resolveFolderById: vi.fn(async (id) => ({ id, name: `Folder-${id}` })),
+      listChildFolders: vi.fn(async () => ({
+        folders: [{ id: "folder-sub", name: "SubFolder" }],
+        nextPageToken: null,
+      })),
+    });
+    const refreshSpy = vi.spyOn(
+      storagePersistenceModule,
+      "refreshStorageDiagnostics",
+    );
+
+    const { unmount } = await renderSettings({
+      authBridge,
+      syncRootsRepo,
+      folderClient,
+    });
+
+    // 1. マウント時
+    expect(refreshSpy).toHaveBeenCalledTimes(1);
+    refreshSpy.mockClear();
+
+    // 2a. URL/ID 入力によるルート登録成功時
+    act(() => {
+      getSyncRootsProps().onChangeFolderInput("folder-input-1");
+    });
+    await act(async () => {
+      await getSyncRootsProps().onAddFolderByInput();
+      await flushMicrotasks();
+    });
+    expect(refreshSpy).toHaveBeenCalledTimes(1);
+    refreshSpy.mockClear();
+
+    // 2b. ピッカーのサブフォルダ直接選択によるルート登録成功時
+    await act(async () => {
+      getSyncRootsProps().onOpenFolderPicker();
+      await flushMicrotasks();
+    });
+    await act(async () => {
+      getPickerProps().onSelectFolder({ id: "folder-sub", name: "SubFolder" });
+      await flushMicrotasks();
+    });
+    expect(refreshSpy).toHaveBeenCalledTimes(1);
+    refreshSpy.mockClear();
+
+    // 2c. ピッカーの現在階層確定によるルート登録成功時
+    await act(async () => {
+      getSyncRootsProps().onOpenFolderPicker();
+      await flushMicrotasks();
+    });
+    await act(async () => {
+      getPickerProps().onOpenFolder({ id: "folder-cur", name: "CurrentDir" });
+      await flushMicrotasks();
+    });
+    await act(async () => {
+      getPickerProps().onConfirmCurrentFolder();
+      await flushMicrotasks();
+    });
+    expect(refreshSpy).toHaveBeenCalledTimes(1);
+    refreshSpy.mockClear();
+
+    // 3. ルート解除成功時
+    await act(async () => {
+      await getSyncRootsProps().onRemoveRoot("folder-input-1");
+      await flushMicrotasks();
+    });
+    expect(refreshSpy).toHaveBeenCalledTimes(1);
+    refreshSpy.mockClear();
+
+    // 4. Drive 同期完了時（completedSyncCount 増分のみ発火し、非増分では発火しない）
+    act(() => {
+      useDriveSyncStateStore.setState({ phase: "syncing" });
+    });
+    expect(refreshSpy).not.toHaveBeenCalled();
+
+    await act(async () => {
+      useDriveSyncStateStore.setState((prev) => ({
+        ...prev,
+        phase: "completed",
+        completedSyncCount: prev.completedSyncCount + 1,
+      }));
+      await flushMicrotasks();
+    });
+    expect(refreshSpy).toHaveBeenCalledTimes(1);
+    refreshSpy.mockClear();
+
+    // 5. 「状態を更新」ボタン押下時（二重押下ガード＋読込中アンマウント耐性含む）
+    const manualRefreshDeferred =
+      createDeferred<
+        Awaited<
+          ReturnType<typeof storagePersistenceModule.refreshStorageDiagnostics>
+        >
+      >();
+    refreshSpy.mockImplementationOnce(() => manualRefreshDeferred.promise);
+    act(() => {
+      getStorageDiagnosticsProps().onRefresh();
+    });
+    expect(getStorageDiagnosticsProps().isLoading).toBe(true);
+    // 読込中の二重押下は無視される
+    act(() => {
+      getStorageDiagnosticsProps().onRefresh();
+    });
+    expect(refreshSpy).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      manualRefreshDeferred.resolve(useStorageHealthStore.getState());
+      await flushMicrotasks();
+    });
+    expect(getStorageDiagnosticsProps().isLoading).toBe(false);
+
+    // 読込中アンマウントでも安全
+    const unmountRefreshDeferred =
+      createDeferred<
+        Awaited<
+          ReturnType<typeof storagePersistenceModule.refreshStorageDiagnostics>
+        >
+      >();
+    refreshSpy.mockImplementationOnce(() => unmountRefreshDeferred.promise);
+    act(() => {
+      getStorageDiagnosticsProps().onRefresh();
+    });
+    unmount();
+    await act(async () => {
+      unmountRefreshDeferred.resolve(null);
+      await flushMicrotasks();
+    });
+  });
+
+  it("removeRoot成功時にstorage-maintenance停止維持のままcoverBlob解放→syncQueue→診断再計測を実行し、解放失敗時もルート解除を維持、アンマウント時も無条件resumeすること (AC-ST-04, AC-ST-17)", async () => {
+    const events: string[] = [];
+    const rootA = createSampleRoot({ folderId: "folder-remove-a" });
+    const activeRoots: DriveSyncRootRecord[] = [rootA];
+
+    const syncRootsRepo = createMockSyncRootsRepo({
+      listActive: vi.fn(async () => [...activeRoots]),
+      removeRoot: vi.fn(async (folderId) => {
+        events.push(`removeRoot:${folderId}`);
+        activeRoots.length = 0;
+      }),
+    });
+    const volumesRepo = createMockVolumesRepo({
+      clearCoverBlobsByRootFolderId: vi.fn(async (folderId) => {
+        events.push(`clearCoverBlobs:${folderId}`);
+        return 5;
+      }),
+    });
+    const coverScheduler = createMockCoverExtractionScheduler({
+      pause: vi.fn((reason) => {
+        events.push(`pause:${reason}`);
+      }),
+      resume: vi.fn((reason) => {
+        events.push(`resume:${reason}`);
+      }),
+      syncQueue: vi.fn(async () => {
+        events.push("cover:syncQueue");
+      }),
+    });
+    const enrichmentScheduler = createMockMetadataEnrichmentScheduler({
+      syncQueue: vi.fn(async () => {
+        events.push("meta:syncQueue");
+      }),
+    });
+    const originalRefresh = storagePersistenceModule.refreshStorageDiagnostics;
+    vi.spyOn(
+      storagePersistenceModule,
+      "refreshStorageDiagnostics",
+    ).mockImplementation(async (options) => {
+      events.push("refreshStorageDiagnostics");
+      return originalRefresh(options);
+    });
+
+    const logger1 = createDiagnosticLogger(20);
+    const { unmount: u1 } = await renderSettings(
+      {
+        syncRootsRepo,
+        volumesRepo,
+        coverExtractionScheduler: coverScheduler,
+        metadataEnrichmentScheduler: enrichmentScheduler,
+      },
+      { logger: logger1 },
+    );
+    events.length = 0;
+
+    await act(async () => {
+      await getSyncRootsProps().onRemoveRoot("folder-remove-a");
+      await flushMicrotasks();
+    });
+
+    expect(events).toEqual([
+      "removeRoot:folder-remove-a",
+      "pause:storage-maintenance",
+      "clearCoverBlobs:folder-remove-a",
+      "cover:syncQueue",
+      "meta:syncQueue",
+      "refreshStorageDiagnostics",
+      "resume:storage-maintenance",
+    ]);
+    expect(getSyncRootsProps().roots).toEqual([]);
+    u1();
+
+    // 2. clearCoverBlobsByRootFolderId 失敗時は storage warn を記録しつつルート解除自体と resume を維持する
+    const rootB = createSampleRoot({ folderId: "folder-remove-b" });
+    const activeRootsB: DriveSyncRootRecord[] = [rootB];
+    const logger2 = createDiagnosticLogger(20);
+    const resumeSpy2 = vi.fn();
+    const { unmount: u2 } = await renderSettings(
+      {
+        syncRootsRepo: createMockSyncRootsRepo({
+          listActive: vi.fn(async () => [...activeRootsB]),
+          removeRoot: vi.fn(async () => {
+            activeRootsB.length = 0;
+          }),
+        }),
+        volumesRepo: createMockVolumesRepo({
+          clearCoverBlobsByRootFolderId: vi.fn(async () => {
+            const err = new Error("secret folder blob fail");
+            err.name = "QuotaExceededError";
+            throw err;
+          }),
+        }),
+        coverExtractionScheduler: createMockCoverExtractionScheduler({
+          resume: resumeSpy2,
+        }),
+      },
+      { logger: logger2 },
+    );
+
+    await act(async () => {
+      await getSyncRootsProps().onRemoveRoot("folder-remove-b");
+      await flushMicrotasks();
+    });
+    expect(getSyncRootsProps().roots).toEqual([]);
+    expect(getSyncRootsProps().errorMessage).toBeNull();
+    expect(resumeSpy2).toHaveBeenCalledWith("storage-maintenance");
+    expect(logger2.getEntries()).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          level: "warn",
+          scope: "storage",
+          detail: "QuotaExceededError",
+        }),
+      ]),
+    );
+    expect(logger2.formatReport()).not.toContain("secret folder blob fail");
+    u2();
+
+    // 3. clearCoverBlobsByRootFolderId 待機中にアンマウントされても finally で無条件 resume("storage-maintenance") が呼ばれること
+    const clearDeferred = createDeferred<number>();
+    const resumeSpy3 = vi.fn();
+    const { unmount: u3 } = await renderSettings({
+      syncRootsRepo: createMockSyncRootsRepo({
+        listActive: vi.fn(async () => [createSampleRoot({ folderId: "f-u" })]),
+        removeRoot: vi.fn(async () => undefined),
+      }),
+      volumesRepo: createMockVolumesRepo({
+        clearCoverBlobsByRootFolderId: vi.fn(() => clearDeferred.promise),
+      }),
+      coverExtractionScheduler: createMockCoverExtractionScheduler({
+        resume: resumeSpy3,
+      }),
+    });
+
+    act(() => {
+      void getSyncRootsProps().onRemoveRoot("f-u");
+    });
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    u3();
+    await act(async () => {
+      clearDeferred.resolve(0);
+      await flushMicrotasks();
+    });
+    expect(resumeSpy3).toHaveBeenCalledWith("storage-maintenance");
+  });
+
+  it("手動キャッシュクリアの確認モーダル開閉・優先度1/2戻る制御・pause/clear/syncQueue/refresh/無条件resume順序・失敗通知・アンマウント耐性を検証すること (AC-ST-06, AC-ST-18)", async () => {
+    const events: string[] = [];
+    const clearCoversDeferred = createDeferred<number>();
+    const volumesRepo = createMockVolumesRepo({
+      clearAllCoverBlobs: vi.fn(() => {
+        events.push("clearAllCoverBlobs");
+        return clearCoversDeferred.promise;
+      }),
+    });
+    const zipIndexCacheRepo = createMockZipIndexCacheRepo({
+      clearAll: vi.fn(async () => {
+        events.push("zipIndexCache.clearAll");
+        return 7;
+      }),
+    });
+    const coverScheduler = createMockCoverExtractionScheduler({
+      pause: vi.fn((reason) => {
+        events.push(`pause:${reason}`);
+      }),
+      resume: vi.fn((reason) => {
+        events.push(`resume:${reason}`);
+      }),
+      syncQueue: vi.fn(async () => {
+        events.push("cover:syncQueue");
+      }),
+    });
+    const originalRefresh = storagePersistenceModule.refreshStorageDiagnostics;
+    vi.spyOn(
+      storagePersistenceModule,
+      "refreshStorageDiagnostics",
+    ).mockImplementation(async (options) => {
+      events.push("refreshStorageDiagnostics");
+      return originalRefresh(options);
+    });
+
+    let latestBackBlocked = false;
+    const modalBackHandlers: Array<(() => void) | null> = [];
+    const logger1 = createDiagnosticLogger(30);
+    const { unmount: u1 } = await renderSettings(
+      {
+        volumesRepo,
+        zipIndexCacheRepo,
+        coverExtractionScheduler: coverScheduler,
+        routerProbe: (blocked) => {
+          latestBackBlocked = blocked;
+        },
+      },
+      {
+        logger: logger1,
+        onRegisterModalBack: (fn) => {
+          modalBackHandlers.push(fn);
+        },
+      },
+    );
+
+    // 1. モーダルを開く -> 背面 inert + 優先度 2 ハンドラ登録 -> Escape / onRegisterModalBack で閉鎖可能
+    act(() => {
+      getStorageDiagnosticsProps().onOpenClearCacheModal();
+    });
+    expect(getStorageCacheClearModalProps().isOpen).toBe(true);
+    expect(screen.getByTestId("settings-main-content")).toHaveAttribute(
+      "inert",
+    );
+    expect(modalBackHandlers.at(-1)).toBeTypeOf("function");
+
+    act(() => {
+      modalBackHandlers.at(-1)?.();
+    });
+    expect(getStorageCacheClearModalProps().isOpen).toBe(false);
+
+    // 再度開き Escape キーで閉じる
+    act(() => {
+      getStorageDiagnosticsProps().onOpenClearCacheModal();
+    });
+    expect(getStorageCacheClearModalProps().isOpen).toBe(true);
+    fireEvent.keyDown(window, { key: "Enter" });
+    expect(getStorageCacheClearModalProps().isOpen).toBe(true);
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(getStorageCacheClearModalProps().isOpen).toBe(false);
+
+    // 2. 再度開き確定 -> 実行中は isBackBlocked=true・isClearingStorageCache=true・閉鎖/再入/ルート操作抑止
+    events.length = 0;
+    act(() => {
+      getStorageDiagnosticsProps().onOpenClearCacheModal();
+    });
+    act(() => {
+      getStorageCacheClearModalProps().onConfirm();
+    });
+    expect(getStorageDiagnosticsProps().isClearing).toBe(true);
+    expect(getStorageCacheClearModalProps().isClearing).toBe(true);
+    expect(getSyncRootsProps().isClearingStorageCache).toBe(true);
+    expect(getHeaderProps().isBackBlocked).toBe(true);
+    expect(latestBackBlocked).toBe(true);
+
+    // 実行中のモーダル閉鎖・Escape・二重確定・再計測・ルート操作はすべて抑止される
+    act(() => {
+      getStorageCacheClearModalProps().onClose();
+      getStorageCacheClearModalProps().onConfirm();
+      getStorageDiagnosticsProps().onRefresh();
+      getStorageDiagnosticsProps().onOpenClearCacheModal();
+      void getSyncRootsProps().onAddFolderByInput();
+      void getSyncRootsProps().onToggleRootEnabled("f", false);
+      void getSyncRootsProps().onToggleRootMetadataFetch("f", false);
+      void getSyncRootsProps().onToggleRootSecret?.("f", true);
+      getSyncRootsProps().onToggleWingEditor?.("f");
+      void getSyncRootsProps().onSaveWingSettings?.("f", {
+        displayName: "x",
+        iconPreset: "manga",
+        themePreset: "amber",
+      });
+      void getSyncRootsProps().onRemoveRoot("f");
+      getSyncRootsProps().onOpenFolderPicker();
+    });
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(getStorageCacheClearModalProps().isOpen).toBe(true);
+    expect(volumesRepo.clearAllCoverBlobs).toHaveBeenCalledTimes(1);
+
+    // 確定完了 -> 順序検証・モーダル閉鎖・フィードバック表示・診断ログ反映
+    await act(async () => {
+      clearCoversDeferred.resolve(12);
+      await flushMicrotasks();
+      await flushMicrotasks();
+    });
+
+    expect(events).toEqual([
+      "pause:storage-maintenance",
+      "clearAllCoverBlobs",
+      "zipIndexCache.clearAll",
+      "cover:syncQueue",
+      "refreshStorageDiagnostics",
+      "resume:storage-maintenance",
+    ]);
+    expect(getStorageCacheClearModalProps().isOpen).toBe(false);
+    expect(getStorageDiagnosticsProps().isClearing).toBe(false);
+    expect(getHeaderProps().isBackBlocked).toBe(false);
+    expect(getStorageDiagnosticsProps().feedbackMessage).toBe(
+      "キャッシュをクリアしました（表紙 12 冊 / ZIP 目次 7 件）。",
+    );
+    expect(getDiagnosticsProps().entries).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          level: "info",
+          scope: "storage",
+          message: "Storage cache cleared (covers=12, zipCache=7)",
+        }),
+      ]),
+    );
+    u1();
+
+    // 3. クリア失敗時は role=alert エラー通知・モーダル閉鎖・storage warn 記録・無条件 resume
+    const logger2 = createDiagnosticLogger(30);
+    const resumeFailSpy = vi.fn();
+    const { unmount: u2 } = await renderSettings(
+      {
+        volumesRepo: createMockVolumesRepo({
+          clearAllCoverBlobs: vi.fn(async () => {
+            const err = new Error("clear boom");
+            err.name = "InvalidStateError";
+            throw err;
+          }),
+        }),
+        coverExtractionScheduler: createMockCoverExtractionScheduler({
+          resume: resumeFailSpy,
+        }),
+      },
+      { logger: logger2 },
+    );
+
+    act(() => {
+      getStorageDiagnosticsProps().onOpenClearCacheModal();
+    });
+    await act(async () => {
+      getStorageCacheClearModalProps().onConfirm();
+      await flushMicrotasks();
+    });
+    expect(getStorageCacheClearModalProps().isOpen).toBe(false);
+    expect(getStorageDiagnosticsProps().isClearing).toBe(false);
+    expect(getStorageDiagnosticsProps().errorMessage).toContain(
+      "キャッシュのクリアに失敗しました",
+    );
+    expect(resumeFailSpy).toHaveBeenCalledWith("storage-maintenance");
+    expect(logger2.getEntries()).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          level: "warn",
+          scope: "storage",
+          detail: "InvalidStateError",
+        }),
+      ]),
+    );
+    u2();
+
+    // 4. クリア実行中のアンマウント（成功・失敗とも）で無条件 resume("storage-maintenance") が呼ばれること
+    const unmountClearSuccess = createDeferred<number>();
+    const resumeUnmountSuccessSpy = vi.fn();
+    const { unmount: u3 } = await renderSettings({
+      volumesRepo: createMockVolumesRepo({
+        clearAllCoverBlobs: vi.fn(() => unmountClearSuccess.promise),
+      }),
+      coverExtractionScheduler: createMockCoverExtractionScheduler({
+        resume: resumeUnmountSuccessSpy,
+      }),
+    });
+    act(() => {
+      getStorageDiagnosticsProps().onOpenClearCacheModal();
+    });
+    act(() => {
+      getStorageCacheClearModalProps().onConfirm();
+    });
+    u3();
+    await act(async () => {
+      unmountClearSuccess.resolve(3);
+      await flushMicrotasks();
+      await flushMicrotasks();
+    });
+    expect(resumeUnmountSuccessSpy).toHaveBeenCalledWith("storage-maintenance");
+
+    const unmountClearFail = createDeferred<number>();
+    const resumeUnmountFailSpy = vi.fn();
+    const { unmount: u4 } = await renderSettings({
+      volumesRepo: createMockVolumesRepo({
+        clearAllCoverBlobs: vi.fn(() => unmountClearFail.promise),
+      }),
+      coverExtractionScheduler: createMockCoverExtractionScheduler({
+        resume: resumeUnmountFailSpy,
+      }),
+    });
+    act(() => {
+      getStorageDiagnosticsProps().onOpenClearCacheModal();
+    });
+    act(() => {
+      getStorageCacheClearModalProps().onConfirm();
+    });
+    u4();
+    await act(async () => {
+      unmountClearFail.reject(new Error("late clear failure"));
+      await flushMicrotasks();
+    });
+    expect(resumeUnmountFailSpy).toHaveBeenCalledWith("storage-maintenance");
   });
 });

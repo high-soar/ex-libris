@@ -30,6 +30,7 @@ export interface DriveSyncRootsSectionProps {
   readonly isSubmitting: boolean;
   readonly isSyncing?: boolean;
   readonly isSavingSyncRoot?: boolean;
+  readonly isClearingStorageCache?: boolean;
   readonly isSecretVisible?: boolean;
   readonly editingWingFolderId?: string | null;
   readonly errorMessage: string | null;

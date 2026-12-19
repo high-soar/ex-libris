@@ -8,6 +8,7 @@ import type {
   DriveSyncActiveMode,
   DriveSyncUiPhase,
 } from "../../shared/sync/driveSyncStateStore";
+import type { StorageHealthSnapshot } from "../../storage/storageHealthStore";
 import type { DriveSyncRootRecord } from "../../storage/types";
 import type { MetadataEnrichmentProgressSnapshot } from "../../providers/metadata/types";
 import type { ReaderInputSettings } from "../../shared/reader/types";
@@ -64,6 +65,14 @@ export interface SettingsReaderDefaultSnapshotState {
   readonly errorMessage?: string | null;
 }
 
+export interface SettingsStorageDiagnosticsSnapshotState extends StorageHealthSnapshot {
+  readonly isLoading?: boolean;
+  readonly isClearing?: boolean;
+  readonly isCacheClearModalOpen?: boolean;
+  readonly feedbackMessage?: string | null;
+  readonly errorMessage?: string | null;
+}
+
 export interface SettingsPageInitialSnapshot {
   readonly authState: SettingsAuthSnapshotState;
   readonly syncRoots: readonly DriveSyncRootRecord[];
@@ -72,6 +81,7 @@ export interface SettingsPageInitialSnapshot {
   readonly metadataEnrichmentState?: MetadataEnrichmentProgressSnapshot;
   readonly metadataSettingsState?: SettingsMetadataSnapshotState;
   readonly readerDefaultSettingsState?: SettingsReaderDefaultSnapshotState;
+  readonly storageDiagnosticsState?: SettingsStorageDiagnosticsSnapshotState;
   readonly diagnosticEntries?: readonly DiagnosticEntry[];
   readonly copyStatus?: DiagnosticsCopyStatus;
   readonly folderInput?: string;
