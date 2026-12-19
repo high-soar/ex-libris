@@ -115,6 +115,7 @@ describe("dbLifecycle", () => {
       await customDb.syncMeta.put({ key: "keep", value: "alive" });
 
       const closeSpy = vi.spyOn(customDb, "close");
+      vi.spyOn(console, "warn").mockImplementation(() => {});
 
       // 2回呼び出してもリスナー登録は1回限り（冪等）
       attachDatabaseLifecycleGuards({ database: customDb, logger });
