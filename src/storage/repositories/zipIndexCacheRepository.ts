@@ -100,6 +100,17 @@ export class DexieZipIndexCacheRepository implements ZipIndexCacheRepository {
   }
 
   async clearAll(): Promise<number> {
-    return 0;
+    return this.database.transaction(
+      "rw",
+      this.database.zipIndexCache,
+      async () => {
+        const count = await this.database.zipIndexCache.count();
+        if (count === 0) {
+          return 0;
+        }
+        await this.database.zipIndexCache.clear();
+        return count;
+      },
+    );
   }
 }

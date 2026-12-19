@@ -507,7 +507,7 @@ export class DexieVolumesRepository implements VolumesRepository {
               continue;
             }
             await this.database.volumes.put({
-              ...existing,
+              ...resetVolumeCoverToPending(existing),
               isTrashed: 1,
             });
             updatedCount += 1;
@@ -768,11 +768,58 @@ export class DexieVolumesRepository implements VolumesRepository {
     });
   }
 
-  clearCoverBlobsByRootFolderId(_rootFolderId: string): Promise<number> {
-    return Promise.resolve(0);
+  private async releaseCoversWithCursor(
+    forEachRecord: (callback: (record: VolumeRecord) => void) => Promise<void>,
+  ): Promise<number> {
+    const corruptKeys: string[] = [];
+    const targetIds: string[] = [];
+    await forEachRecord((record) => {
+      if (!isValidVolumeRecord(record)) {
+        corruptKeys.push(record.id);
+        return;
+      }
+      if (record.coverBlob !== null || record.coverStatus === "ready") {
+        targetIds.push(record.id);
+      }
+    });
+    if (corruptKeys.length > 0) {
+      await this.database.volumes.bulkDelete(corruptKeys);
+      this.logCorruptDeleted(corruptKeys.length);
+    }
+    for (const id of targetIds) {
+      await this.database.volumes.update(id, {
+        coverBlob: null,
+        coverStatus: "pending",
+        coverUpdatedAt: null,
+      });
+    }
+    return targetIds.length;
+  }
+
+  clearCoverBlobsByRootFolderId(rootFolderId: string): Promise<number> {
+    return this.enqueue(async () => {
+      const normalizedRootId = rootFolderId.trim();
+      if (normalizedRootId.length === 0) {
+        return 0;
+      }
+      return this.database.transaction("rw", this.database.volumes, async () =>
+        this.releaseCoversWithCursor((callback) =>
+          this.database.volumes
+            .where("rootFolderId")
+            .equals(normalizedRootId)
+            .each(callback),
+        ),
+      );
+    });
   }
 
   clearAllCoverBlobs(): Promise<number> {
-    return Promise.resolve(0);
+    return this.enqueue(async () =>
+      this.database.transaction("rw", this.database.volumes, async () =>
+        this.releaseCoversWithCursor((callback) =>
+          this.database.volumes.each(callback),
+        ),
+      ),
+    );
   }
 }
