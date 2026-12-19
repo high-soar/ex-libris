@@ -1479,4 +1479,242 @@ describe("DexieVolumesRepository", () => {
     expect(report).not.toContain("v-corrupt");
     expect(report).not.toContain("df-c-");
   });
+
+  it("markTrashedByDriveFileIdsはisTrashed=1更新時にcoverBlobをupdatedAt非汚染で自動解放すること (AC-COV-11)", async () => {
+    const repo = new DexieVolumesRepository(db, { now: () => 99_999 });
+    await db.volumes.put(
+      createValidVolume({
+        id: "v-trash-cover",
+        driveFileId: "df-trash-cover",
+        coverBlob: new Blob(["webp-bytes"], { type: "image/webp" }),
+        coverStatus: "ready",
+        coverUpdatedAt: 2_000,
+        isTrashed: 0,
+        updatedAt: 1_500,
+      }),
+    );
+
+    expect(await repo.markTrashedByDriveFileIds(["df-trash-cover"])).toBe(1);
+
+    const trashed = await db.volumes.get("v-trash-cover");
+    expect(trashed).toMatchObject({
+      id: "v-trash-cover",
+      isTrashed: 1,
+      coverBlob: null,
+      coverStatus: "pending",
+      coverUpdatedAt: null,
+      updatedAt: 1_500,
+    });
+  });
+
+  it("clearCoverBlobsByRootFolderIdは対象ルート所属巻のcoverBlobのみを単一rwトランザクションでupdatedAt非汚染・メタ保持のまま解放すること (AC-COV-11)", async () => {
+    const logger = createDiagnosticLogger(20);
+    const repo = new DexieVolumesRepository(db, { now: () => 88_888, logger });
+
+    await db.volumes.bulkPut([
+      createValidVolume({
+        id: "v-r1-ready",
+        driveFileId: "df-r1-ready",
+        rootFolderId: "root-target",
+        coverBlob: new Blob(["r1-ready"], { type: "image/webp" }),
+        coverStatus: "ready",
+        coverUpdatedAt: 2_000,
+        updatedAt: 1_100,
+      }),
+      createValidVolume({
+        id: "v-r1-trashed-legacy",
+        driveFileId: "df-r1-trashed",
+        rootFolderId: "root-target",
+        isTrashed: 1,
+        coverBlob: new Blob(["r1-trashed"], { type: "image/webp" }),
+        coverStatus: "pending",
+        coverUpdatedAt: 2_000,
+        updatedAt: 1_200,
+      }),
+      createValidVolume({
+        id: "v-r1-error",
+        driveFileId: "df-r1-error",
+        rootFolderId: "root-target",
+        coverBlob: null,
+        coverStatus: "error",
+        coverUpdatedAt: 2_500,
+        updatedAt: 1_300,
+      }),
+      createValidVolume({
+        id: "v-r1-pending",
+        driveFileId: "df-r1-pending",
+        rootFolderId: "root-target",
+        coverBlob: null,
+        coverStatus: "pending",
+        coverUpdatedAt: null,
+        updatedAt: 1_400,
+      }),
+      createValidVolume({
+        id: "v-r1-corrupt",
+        driveFileId: "df-r1-corrupt",
+        rootFolderId: "root-target",
+        fileSize: -1,
+      }),
+      createValidVolume({
+        id: "v-r2-keep",
+        driveFileId: "df-r2-keep",
+        rootFolderId: "root-other",
+        coverBlob: new Blob(["r2-keep"], { type: "image/webp" }),
+        coverStatus: "ready",
+        coverUpdatedAt: 3_000,
+        updatedAt: 1_500,
+      }),
+    ]);
+
+    expect(await repo.clearCoverBlobsByRootFolderId("   ")).toBe(0);
+    expect(await repo.clearCoverBlobsByRootFolderId("missing-root")).toBe(0);
+
+    const releasedCount =
+      await repo.clearCoverBlobsByRootFolderId(" root-target ");
+    expect(releasedCount).toBe(2);
+
+    expect(await db.volumes.get("v-r1-ready")).toMatchObject({
+      coverBlob: null,
+      coverStatus: "pending",
+      coverUpdatedAt: null,
+      updatedAt: 1_100,
+    });
+    expect(await db.volumes.get("v-r1-trashed-legacy")).toMatchObject({
+      isTrashed: 1,
+      coverBlob: null,
+      coverStatus: "pending",
+      coverUpdatedAt: null,
+      updatedAt: 1_200,
+    });
+    // error 巻（coverBlob=null）は AC-COV-02 準拠で保持
+    expect(await db.volumes.get("v-r1-error")).toMatchObject({
+      coverBlob: null,
+      coverStatus: "error",
+      coverUpdatedAt: 2_500,
+      updatedAt: 1_300,
+    });
+    expect(await db.volumes.get("v-r1-pending")).toMatchObject({
+      coverStatus: "pending",
+      updatedAt: 1_400,
+    });
+    // 破損行は削除＋警告記録
+    expect(await db.volumes.get("v-r1-corrupt")).toBeUndefined();
+    expect(logger.getEntries()).toHaveLength(1);
+    // 他ルートは一切非変更
+    const otherRootVol = await db.volumes.get("v-r2-keep");
+    expect(otherRootVol?.coverStatus).toBe("ready");
+    expect(otherRootVol?.coverBlob).not.toBeNull();
+    expect(otherRootVol?.updatedAt).toBe(1_500);
+  });
+
+  it("clearAllCoverBlobsはtoArrayを使わずカーソル走査で全非破損巻(旧ゴミ箱/削除ルート含む)のcoverBlob/readyのみ解放しerror巻とupdatedAtを保持すること (AC-COV-02, AC-COV-11)", async () => {
+    const logger = createDiagnosticLogger(20);
+    const repo = new DexieVolumesRepository(db, { now: () => 77_777, logger });
+
+    // 空時は 0
+    expect(await repo.clearAllCoverBlobs()).toBe(0);
+
+    await db.volumes.bulkPut([
+      createValidVolume({
+        id: "v-all-ready",
+        driveFileId: "df-all-1",
+        rootFolderId: "root-active",
+        coverBlob: new Blob(["a"], { type: "image/webp" }),
+        coverStatus: "ready",
+        coverUpdatedAt: 2_000,
+        updatedAt: 1_000,
+      }),
+      createValidVolume({
+        id: "v-all-ready-nullblob",
+        driveFileId: "df-all-2",
+        rootFolderId: "root-removed",
+        coverBlob: null,
+        coverStatus: "ready",
+        coverUpdatedAt: 2_100,
+        updatedAt: 1_100,
+      }),
+      createValidVolume({
+        id: "v-all-trashed-blob",
+        driveFileId: "df-all-3",
+        rootFolderId: "root-removed",
+        isTrashed: 1,
+        coverBlob: new Blob(["old-trash"], { type: "image/webp" }),
+        coverStatus: "pending",
+        coverUpdatedAt: 2_200,
+        updatedAt: 1_200,
+      }),
+      createValidVolume({
+        id: "v-all-error-keep",
+        driveFileId: "df-all-4",
+        rootFolderId: "root-active",
+        coverBlob: null,
+        coverStatus: "error",
+        coverUpdatedAt: 2_300,
+        updatedAt: 1_300,
+      }),
+      createValidVolume({
+        id: "v-all-pending-noop",
+        driveFileId: "df-all-5",
+        rootFolderId: "root-active",
+        coverBlob: null,
+        coverStatus: "pending",
+        coverUpdatedAt: null,
+        updatedAt: 1_400,
+      }),
+      createValidVolume({
+        id: "v-all-corrupt",
+        driveFileId: "df-all-6",
+        rootFolderId: "root-active",
+        fileSize: -1,
+      }),
+    ]);
+
+    const toArraySpy = vi.spyOn(db.volumes, "toArray");
+    const eachSpy = vi.spyOn(db.volumes, "each");
+
+    const cleared = await repo.clearAllCoverBlobs();
+    expect(cleared).toBe(3);
+    expect(toArraySpy).not.toHaveBeenCalled();
+    expect(eachSpy).toHaveBeenCalledTimes(1);
+
+    expect(await db.volumes.get("v-all-ready")).toMatchObject({
+      coverBlob: null,
+      coverStatus: "pending",
+      coverUpdatedAt: null,
+      updatedAt: 1_000,
+    });
+    expect(await db.volumes.get("v-all-ready-nullblob")).toMatchObject({
+      coverBlob: null,
+      coverStatus: "pending",
+      coverUpdatedAt: null,
+      updatedAt: 1_100,
+    });
+    expect(await db.volumes.get("v-all-trashed-blob")).toMatchObject({
+      isTrashed: 1,
+      coverBlob: null,
+      coverStatus: "pending",
+      coverUpdatedAt: null,
+      updatedAt: 1_200,
+    });
+    // AC-COV-02: coverStatus === "error" かつ coverBlob === null は保持
+    expect(await db.volumes.get("v-all-error-keep")).toMatchObject({
+      coverBlob: null,
+      coverStatus: "error",
+      coverUpdatedAt: 2_300,
+      updatedAt: 1_300,
+    });
+    expect(await db.volumes.get("v-all-pending-noop")).toMatchObject({
+      coverStatus: "pending",
+      updatedAt: 1_400,
+    });
+    expect(await db.volumes.get("v-all-corrupt")).toBeUndefined();
+    expect(logger.getEntries()).toEqual([
+      expect.objectContaining({
+        level: "warn",
+        scope: "storage",
+        message:
+          "Storage corruption detected (table=volumes, count=1, reason=invalid-record, action=deleted)",
+      }),
+    ]);
+  });
 });

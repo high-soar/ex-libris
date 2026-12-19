@@ -304,6 +304,12 @@ function createMockVolumesRepository(
     resetSeriesCoversToPending: vi
       .fn<VolumesRepository["resetSeriesCoversToPending"]>()
       .mockResolvedValue([]),
+    clearCoverBlobsByRootFolderId: vi
+      .fn<VolumesRepository["clearCoverBlobsByRootFolderId"]>()
+      .mockResolvedValue(0),
+    clearAllCoverBlobs: vi
+      .fn<VolumesRepository["clearAllCoverBlobs"]>()
+      .mockResolvedValue(0),
     ...overrides,
   };
 }
@@ -377,6 +383,9 @@ function createMockServices(
       delete: vi
         .fn<ZipIndexCacheRepository["delete"]>()
         .mockResolvedValue(undefined),
+      clearAll: vi
+        .fn<ZipIndexCacheRepository["clearAll"]>()
+        .mockResolvedValue(0),
     },
     coverExtractionScheduler: createMockCoverExtractionScheduler(),
     metadataRequestController: new MetadataRequestController({
@@ -2662,6 +2671,7 @@ describe("SeriesDetailPage", () => {
         get: zipIndexCacheGet,
         put: vi.fn().mockResolvedValue(undefined),
         delete: vi.fn().mockResolvedValue(undefined),
+        clearAll: vi.fn().mockResolvedValue(0),
       },
     });
     const router = createMockRouter();

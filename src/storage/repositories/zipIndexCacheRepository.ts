@@ -12,6 +12,7 @@ export interface ZipIndexCacheRepository {
   get(cacheKey: string): Promise<readonly ZipPageEntry[] | null>;
   put(cacheKey: string, entries: readonly ZipPageEntry[]): Promise<void>;
   delete(cacheKey: string): Promise<void>;
+  clearAll(): Promise<number>;
 }
 
 export interface DexieZipIndexCacheRepositoryOptions {
@@ -96,5 +97,9 @@ export class DexieZipIndexCacheRepository implements ZipIndexCacheRepository {
 
   async delete(cacheKey: string): Promise<void> {
     await this.database.zipIndexCache.delete(cacheKey);
+  }
+
+  async clearAll(): Promise<number> {
+    return 0;
   }
 }

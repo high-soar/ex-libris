@@ -89,6 +89,8 @@ describe("serviceContext", () => {
       resetErrorCoversToPending: vi.fn(async () => []),
       updateCoverSettings: vi.fn(async () => []),
       resetSeriesCoversToPending: vi.fn(async () => []),
+      clearCoverBlobsByRootFolderId: vi.fn(async () => 0),
+      clearAllCoverBlobs: vi.fn(async () => 0),
     };
     const bookmarksRepo: BookmarksRepository = {
       listByVolumeId: vi.fn(async () => []),
@@ -175,6 +177,7 @@ describe("serviceContext", () => {
         get: vi.fn(async () => null),
         put: vi.fn(async () => {}),
         delete: vi.fn(async () => {}),
+        clearAll: vi.fn(async () => 0),
       },
       readingProgressRepo: {
         get: vi.fn(async () => null),

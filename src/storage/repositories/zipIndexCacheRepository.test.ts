@@ -218,4 +218,25 @@ describe("DexieZipIndexCacheRepository", () => {
     const report = logger.formatReport();
     expect(report).not.toContain("極秘ファイル名");
   });
+
+  it("clearAllが全ZIP目次キャッシュを削除して削除件数を返し他テーブルへ一切影響しないこと", async () => {
+    const repo = new DexieZipIndexCacheRepository(db);
+
+    // 0件時は 0 を返す
+    expect(await repo.clearAll()).toBe(0);
+
+    await db.syncMeta.put({ key: "keep-meta", value: "v1" });
+    await repo.put("gdrive:file-1:md5-1", createSampleEntries("v1", 2));
+    await repo.put("local:temp.cbz:2048", createSampleEntries("v2", 1));
+    expect(await db.zipIndexCache.count()).toBe(2);
+
+    const clearedCount = await repo.clearAll();
+    expect(clearedCount).toBe(2);
+    expect(await db.zipIndexCache.count()).toBe(0);
+    // 他テーブルは保持される
+    expect(await db.syncMeta.get("keep-meta")).toEqual({
+      key: "keep-meta",
+      value: "v1",
+    });
+  });
 });

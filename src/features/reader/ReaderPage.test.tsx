@@ -239,6 +239,7 @@ function createMockZipIndexCacheRepo(
     get: vi.fn(async () => null),
     put: vi.fn(async () => {}),
     delete: vi.fn(async () => {}),
+    clearAll: vi.fn(async () => 0),
     ...overrides,
   };
 }

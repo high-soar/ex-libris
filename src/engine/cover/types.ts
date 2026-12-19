@@ -29,7 +29,11 @@ export interface CoverWorkerClientHandle {
 }
 
 export type CoverExtractionPauseReason =
-  "reader" | "drive-sync" | "unauthenticated" | "test-harness";
+  | "reader"
+  | "drive-sync"
+  | "unauthenticated"
+  | "storage-maintenance"
+  | "test-harness";
 
 export type CoverViewportScreenKey = "bookshelf" | "series-detail";
 

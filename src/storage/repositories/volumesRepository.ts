@@ -86,6 +86,8 @@ export interface VolumesRepository {
   resetSeriesCoversToPending(
     input: ResetSeriesCoversToPendingInput,
   ): Promise<readonly VolumeRecord[]>;
+  clearCoverBlobsByRootFolderId(rootFolderId: string): Promise<number>;
+  clearAllCoverBlobs(): Promise<number>;
 }
 
 export interface DexieVolumesRepositoryOptions {
@@ -764,5 +766,13 @@ export class DexieVolumesRepository implements VolumesRepository {
         },
       );
     });
+  }
+
+  clearCoverBlobsByRootFolderId(_rootFolderId: string): Promise<number> {
+    return Promise.resolve(0);
+  }
+
+  clearAllCoverBlobs(): Promise<number> {
+    return Promise.resolve(0);
   }
 }
