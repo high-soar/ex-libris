@@ -3,6 +3,7 @@ import { ServiceProvider } from "./app/ServiceProvider";
 import type { CoordinatorSessionHandle } from "./app/coordinatorClient";
 import { useServices } from "./app/serviceContext";
 import type { AppBridge } from "./bridges/app/types";
+import type { GoogleAuthBridge } from "./bridges/oauth/types";
 import { diagnosticLogger } from "./diagnostics/diagnosticLogger";
 import type { DiagnosticLogger } from "./diagnostics/types";
 import type { CoverExtractionScheduler } from "./engine/cover/types";
@@ -27,6 +28,7 @@ import { reportStoragePersistenceAndSummary } from "./storage/storagePersistence
 export interface AppProps {
   readonly initialPath?: string;
   readonly appBridge?: AppBridge;
+  readonly googleAuthBridge?: GoogleAuthBridge;
   readonly createCoordinatorSession?: () => CoordinatorSessionHandle;
   readonly coverExtractionScheduler?: CoverExtractionScheduler;
   readonly metadataRequestController?: MetadataRequestController;
@@ -304,6 +306,7 @@ function AppShell({
 export function App({
   initialPath,
   appBridge,
+  googleAuthBridge,
   createCoordinatorSession,
   coverExtractionScheduler,
   metadataRequestController,
@@ -317,6 +320,7 @@ export function App({
   return (
     <ServiceProvider
       appBridge={appBridge}
+      googleAuthBridge={googleAuthBridge}
       createCoordinatorSession={createCoordinatorSession}
       coverExtractionScheduler={coverExtractionScheduler}
       metadataRequestController={metadataRequestController}

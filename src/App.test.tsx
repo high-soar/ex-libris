@@ -16,6 +16,11 @@ import { useServices } from "./app/serviceContext";
 import type { CoordinatorSessionHandle } from "./app/coordinatorClient";
 import { MockAppBridge } from "./bridges/app/mockAppBridge";
 import { MockMetadataHttpClient } from "./bridges/http/mockMetadataHttpClient";
+import type {
+  AuthSessionListener,
+  GoogleAuthBridge,
+  GoogleAuthSession,
+} from "./bridges/oauth/types";
 import {
   createDiagnosticLogger,
   diagnosticLogger,
@@ -38,8 +43,18 @@ import {
   useSecretModeStore,
 } from "./shared/bookshelf/secretModeStore";
 import { useRouter } from "./shared/router/routerContext";
+import {
+  resetDriveSyncState,
+  useDriveSyncStateStore,
+} from "./shared/sync/driveSyncStateStore";
 import { db, resetTestDb } from "./storage/db";
+import * as dbLifecycleModule from "./storage/dbLifecycle";
 import { DexieDriveSyncRootsRepository } from "./storage/repositories/driveSyncRootsRepository";
+import {
+  resetStorageHealthState,
+  useStorageHealthStore,
+} from "./storage/storageHealthStore";
+import * as storagePersistenceModule from "./storage/storagePersistence";
 import type { DriveSyncRootRecord } from "./storage/types";
 
 const { Default, SettingsRoute, ReaderLocalFallback, SeriesDetailRoute } =
@@ -61,6 +76,37 @@ function flushMicrotasks(): Promise<void> {
   });
 }
 
+function createMockGoogleAuthBridge(
+  overrides: Partial<GoogleAuthBridge> = {},
+): GoogleAuthBridge & {
+  emitSession: (session: GoogleAuthSession | null) => void;
+} {
+  const listeners = new Set<AuthSessionListener>();
+  return {
+    getCachedSession: vi.fn(() => null),
+    getSession: vi.fn(async () => null),
+    signIn: vi.fn(async () => ({
+      email: "reader@example.com",
+      accessToken: "ya29.signed-in",
+      expiresAt: Date.now() + 3_600_000,
+    })),
+    signOut: vi.fn(async () => undefined),
+    getValidAccessToken: vi.fn(async () => "ya29.valid"),
+    subscribeSession: vi.fn((listener: AuthSessionListener) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    }),
+    emitSession: (session: GoogleAuthSession | null) => {
+      for (const listener of [...listeners]) {
+        listener(session);
+      }
+    },
+    ...overrides,
+  };
+}
+
 describe("App", () => {
   const originalUrl = `${window.location.pathname}${window.location.search}${window.location.hash}`;
 
@@ -76,6 +122,8 @@ describe("App", () => {
     diagnosticLogger.clear();
     resetSecretModeState();
     resetBookshelfUiState();
+    resetDriveSyncState();
+    resetStorageHealthState();
     delete window.__exLibrisServices;
     window.history.replaceState(null, "", "/");
 
@@ -98,6 +146,8 @@ describe("App", () => {
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
     await resetTestDb();
+    resetDriveSyncState();
+    resetStorageHealthState();
     window.history.replaceState(null, "", originalUrl || "/");
     delete window.__exLibrisServices;
   });
@@ -1419,5 +1469,238 @@ describe("App", () => {
         Reflect.deleteProperty(navigator, "storage");
       }
     }
+  });
+
+  it("AppShellのuseLayoutEffectで子画面のuseEffectより先にopenDatabaseSafely()を開始すること (AC-BS-42)", () => {
+    const events: string[] = [];
+    const originalOpen = dbLifecycleModule.openDatabaseSafely;
+    vi.spyOn(dbLifecycleModule, "openDatabaseSafely").mockImplementation(
+      (options) => {
+        events.push("open-database-safely");
+        return originalOpen(options);
+      },
+    );
+    bookshelfSpy.mockImplementation(() => {
+      useEffect(() => {
+        events.push("bookshelf-effect");
+      }, []);
+      return null as unknown as ReactElement;
+    });
+
+    const { unmount } = render(<App initialPath="/" />);
+    expect(events.indexOf("open-database-safely")).toBeGreaterThanOrEqual(0);
+    expect(events.indexOf("bookshelf-effect")).toBeGreaterThan(
+      events.indexOf("open-database-safely"),
+    );
+    unmount();
+  });
+
+  it("起動時初回評価で連携済み空DBのときempty-while-linkedを検知し、シークレット館のみ存在・未連携・getSession例外・アンマウント時は誤検知せず、signOutで即時解除すること (AC-BS-38, AC-BS-42)", async () => {
+    const linkedSession: GoogleAuthSession = {
+      email: "reader@example.com",
+      accessToken: "ya29.linked",
+      expiresAt: Date.now() + 3_600_000,
+    };
+
+    // 1. 連携済み＋DB 空（roots=0, series=0） -> empty-while-linked + [storage] warn 1 回
+    const linkedAuth = createMockGoogleAuthBridge({
+      getSession: vi.fn(async () => linkedSession),
+    });
+    const { unmount: unmountEmpty } = render(
+      <App initialPath="/" googleAuthBridge={linkedAuth} />,
+    );
+
+    await vi.waitFor(() => {
+      expect(useStorageHealthStore.getState().phase).toBe("ready");
+    });
+    expect(useStorageHealthStore.getState().healthKind).toBe(
+      "empty-while-linked",
+    );
+    const emptyWarns = diagnosticLogger
+      .getEntries()
+      .filter((entry) => entry.scope === "storage" && entry.level === "warn");
+    expect(emptyWarns).toHaveLength(1);
+
+    // 2. 非 null セッション通知では解除されず、signOut (null) 通知で即座に healthy へ解除
+    act(() => {
+      linkedAuth.emitSession(linkedSession);
+    });
+    expect(useStorageHealthStore.getState().healthKind).toBe(
+      "empty-while-linked",
+    );
+    act(() => {
+      linkedAuth.emitSession(null);
+    });
+    expect(useStorageHealthStore.getState().healthKind).toBe("healthy");
+    unmountEmpty();
+
+    // 3. シークレット館のみ登録・表示 OFF 状態では DB 生件数 roots=1 により誤検知しない (AC-BS-38)
+    resetStorageHealthState();
+    diagnosticLogger.clear();
+    await db.driveSyncRoots.put({
+      folderId: "root-secret-only",
+      folderName: "秘密の館フォルダ",
+      displayName: "秘匿書庫",
+      iconPreset: "archive",
+      themePreset: "violet",
+      enabled: 1,
+      metadataFetchEnabled: 0,
+      isSecret: 1,
+      addedAt: 1_000,
+      updatedAt: 1_000,
+      deletedAt: null,
+    });
+    const secretLinkedAuth = createMockGoogleAuthBridge({
+      getSession: vi.fn(async () => linkedSession),
+    });
+    const { unmount: unmountSecret } = render(
+      <App initialPath="/" googleAuthBridge={secretLinkedAuth} />,
+    );
+    await vi.waitFor(() => {
+      expect(useStorageHealthStore.getState().phase).toBe("ready");
+    });
+    expect(useStorageHealthStore.getState().healthKind).toBe("healthy");
+    expect(useStorageHealthStore.getState().counts.activeRootCount).toBe(1);
+    expect(
+      diagnosticLogger
+        .getEntries()
+        .filter((entry) => entry.scope === "storage" && entry.level === "warn"),
+    ).toHaveLength(0);
+    expect(diagnosticLogger.formatReport()).not.toContain("秘密の館フォルダ");
+    expect(diagnosticLogger.formatReport()).not.toContain("秘匿書庫");
+    unmountSecret();
+
+    // 4. getSession() が例外を投げた場合は null フォールバックで healthy のまま完了
+    await resetTestDb();
+    resetStorageHealthState();
+    diagnosticLogger.clear();
+    const failingAuth = createMockGoogleAuthBridge({
+      getSession: vi.fn(async () => {
+        throw new Error("auth restore boom");
+      }),
+    });
+    const { unmount: unmountFailingAuth } = render(
+      <App initialPath="/" googleAuthBridge={failingAuth} />,
+    );
+    await vi.waitFor(() => {
+      expect(useStorageHealthStore.getState().phase).toBe("ready");
+    });
+    expect(useStorageHealthStore.getState().healthKind).toBe("healthy");
+    unmountFailingAuth();
+
+    // 5. getSession() 解決前にアンマウントされた場合は初回評価を実行しない
+    resetStorageHealthState();
+    const sessionDeferred = createDeferred<GoogleAuthSession | null>();
+    const reportSpy = vi.spyOn(
+      storagePersistenceModule,
+      "reportStoragePersistenceAndSummary",
+    );
+    const pendingAuth = createMockGoogleAuthBridge({
+      getSession: vi.fn(() => sessionDeferred.promise),
+    });
+    const { unmount: unmountPending } = render(
+      <App initialPath="/" googleAuthBridge={pendingAuth} />,
+    );
+    unmountPending();
+    await act(async () => {
+      sessionDeferred.resolve(linkedSession);
+      await flushMicrotasks();
+    });
+    expect(reportSpy).not.toHaveBeenCalled();
+    expect(useStorageHealthStore.getState().phase).toBe("initializing");
+  });
+
+  it("completedSyncCount増分時にrefreshStorageDiagnosticsを実行してempty-while-linkedからhealthyへ復帰・件数更新し、非増分やアンマウント後は実行しないこと (AC-ST-17)", async () => {
+    const linkedSession: GoogleAuthSession = {
+      email: "reader@example.com",
+      accessToken: "ya29.linked",
+      expiresAt: Date.now() + 3_600_000,
+    };
+    const linkedAuth = createMockGoogleAuthBridge({
+      getSession: vi.fn(async () => linkedSession),
+    });
+    const refreshSpy = vi.spyOn(
+      storagePersistenceModule,
+      "refreshStorageDiagnostics",
+    );
+
+    const { unmount } = render(
+      <App initialPath="/" googleAuthBridge={linkedAuth} />,
+    );
+    await vi.waitFor(() => {
+      expect(useStorageHealthStore.getState().healthKind).toBe(
+        "empty-while-linked",
+      );
+    });
+    refreshSpy.mockClear();
+
+    // completedSyncCount が増えていないストア更新（syncing 等）では再計測しない
+    act(() => {
+      useDriveSyncStateStore.setState({ phase: "syncing" });
+    });
+    expect(refreshSpy).not.toHaveBeenCalled();
+
+    // 同期完了により DB にルートと作品が入り completedSyncCount が増分 -> healthy 復帰・件数最新化
+    await db.driveSyncRoots.put({
+      folderId: "root-synced",
+      folderName: "Comics",
+      displayName: null,
+      iconPreset: "manga",
+      themePreset: "amber",
+      enabled: 1,
+      metadataFetchEnabled: 1,
+      isSecret: 0,
+      addedAt: 1_000,
+      updatedAt: 1_000,
+      deletedAt: null,
+    });
+    await db.series.put({
+      id: "series-synced",
+      title: "テスト作品",
+      titleReading: "てすとさくひん",
+      authors: [],
+      publisher: "",
+      label: "",
+      tags: [],
+      synopsis: "",
+      publicationStatus: "unknown",
+      knownTotalVolumes: null,
+      externalIds: {},
+      metadataStatus: "pending",
+      sourceTitleKeys: ["テスト作品"],
+      metadataLocked: false,
+      representativeVolumeId: null,
+      readerPresetJson: null,
+      lastReadAt: null,
+      addedAt: 1_000,
+      updatedAt: 1_000,
+      deletedAt: null,
+    });
+
+    act(() => {
+      useDriveSyncStateStore.setState((prev) => ({
+        ...prev,
+        phase: "completed",
+        completedSyncCount: prev.completedSyncCount + 1,
+      }));
+    });
+
+    await vi.waitFor(() => {
+      expect(useStorageHealthStore.getState().healthKind).toBe("healthy");
+      expect(useStorageHealthStore.getState().counts.activeRootCount).toBe(1);
+      expect(useStorageHealthStore.getState().counts.activeSeriesCount).toBe(1);
+    });
+    expect(refreshSpy).toHaveBeenCalledTimes(1);
+
+    // アンマウント後の completedSyncCount 更新では再計測されない
+    refreshSpy.mockClear();
+    unmount();
+    act(() => {
+      useDriveSyncStateStore.setState((prev) => ({
+        ...prev,
+        completedSyncCount: prev.completedSyncCount + 1,
+      }));
+    });
+    expect(refreshSpy).not.toHaveBeenCalled();
   });
 });
