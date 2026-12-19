@@ -800,4 +800,89 @@ describe("Android build, Capacitor & Remote Agent governance invariants", () => 
     expect(itConfig).toMatch(/screenshot:\s*"only-on-failure"/);
     expect(itConfig).not.toMatch(/screenshot:\s*"on"/);
   });
+
+  it("AndroidManifest.xml が Auto Backup / D2D 転送遮断属性を設定し 2 権限のみを維持すること", () => {
+    const manifestPath = path.resolve(
+      repoRoot,
+      "android/app/src/main/AndroidManifest.xml",
+    );
+    const manifest = fs.readFileSync(manifestPath, "utf8");
+
+    expect(manifest).toContain(
+      'xmlns:tools="http://schemas.android.com/tools"',
+    );
+    expect(manifest).toContain('android:allowBackup="false"');
+    expect(manifest).not.toContain('android:allowBackup="true"');
+    expect(manifest).toContain(
+      'android:dataExtractionRules="@xml/data_extraction_rules"',
+    );
+    expect(manifest).toContain('tools:targetApi="31"');
+    expect(manifest).toContain('android:fullBackupContent="@xml/backup_rules"');
+    expect(manifest).toContain("android.permission.INTERNET");
+    expect(manifest).toContain("android.permission.ACCESS_NETWORK_STATE");
+    expect(manifest.match(/<uses-permission\b/g)?.length ?? 0).toBe(2);
+  });
+
+  it("data_extraction_rules.xml および backup_rules.xml が全 5 ドメインを除外していること", () => {
+    const requiredDomains = [
+      "root",
+      "file",
+      "database",
+      "sharedpref",
+      "external",
+    ];
+
+    const dataExtractionPath = path.resolve(
+      repoRoot,
+      "android/app/src/main/res/xml/data_extraction_rules.xml",
+    );
+    expect(fs.existsSync(dataExtractionPath)).toBe(true);
+    const dataExtractionXml = fs.readFileSync(dataExtractionPath, "utf8");
+    expect(dataExtractionXml).toContain("<data-extraction-rules>");
+
+    const cloudBackupMatch = dataExtractionXml.match(
+      /<cloud-backup\b[^>]*>([\s\S]*?)<\/cloud-backup>/,
+    );
+    expect(cloudBackupMatch).not.toBeNull();
+    const deviceTransferMatch = dataExtractionXml.match(
+      /<device-transfer\b[^>]*>([\s\S]*?)<\/device-transfer>/,
+    );
+    expect(deviceTransferMatch).not.toBeNull();
+
+    for (const domain of requiredDomains) {
+      const pattern = new RegExp(
+        `<exclude\\s+domain="${domain}"\\s+path="\\."\\s*/>`,
+      );
+      expect(cloudBackupMatch![1]).toMatch(pattern);
+      expect(deviceTransferMatch![1]).toMatch(pattern);
+    }
+
+    const backupRulesPath = path.resolve(
+      repoRoot,
+      "android/app/src/main/res/xml/backup_rules.xml",
+    );
+    expect(fs.existsSync(backupRulesPath)).toBe(true);
+    const backupRulesXml = fs.readFileSync(backupRulesPath, "utf8");
+    const fullBackupMatch = backupRulesXml.match(
+      /<full-backup-content\b[^>]*>([\s\S]*?)<\/full-backup-content>/,
+    );
+    expect(fullBackupMatch).not.toBeNull();
+
+    for (const domain of requiredDomains) {
+      const pattern = new RegExp(
+        `<exclude\\s+domain="${domain}"\\s+path="\\."\\s*/>`,
+      );
+      expect(fullBackupMatch![1]).toMatch(pattern);
+    }
+  });
+
+  it("capacitor.config.ts が server 設定を追加せず現行 WebView Origin (https://localhost) を固定維持していること", () => {
+    expect(capacitorConfig.server).toBeUndefined();
+    const configSource = fs.readFileSync(
+      path.resolve(repoRoot, "capacitor.config.ts"),
+      "utf8",
+    );
+    expect(configSource).not.toMatch(/\bhostname\s*:/);
+    expect(configSource).not.toMatch(/\bandroidScheme\s*:/);
+  });
 });
