@@ -282,7 +282,7 @@ erDiagram
   - **有効ルート所属フィルタと一時無効化 vs 論理削除・ゴミ箱化時の `coverBlob` 解放（`#283`）**:
     - `SCR-04` でルートフォルダが **一時無効化（`enabled: 0`）** された場合は、再有効化時の再抽出コストを避けるため既存 `volumes` レコードと `coverBlob` を保持し、`listVisibleByEnabledRoots(enabledRootIds)` 側で **`enabledRootIds.has(volume.rootFolderId) && volume.isTrashed === 0`** を満たす巻のみを本棚表示対象として返す。
     - 一方、**`markTrashedByDriveFileIds(driveFileIds)`**（Drive 側ゴミ箱化・ルート外移動による `isTrashed: 1` 更新）および **`clearCoverBlobsByRootFolderId(rootFolderId)`**（`SCR-04` でのルート登録解除 `removeRoot` 連動）では、ストレージ肥大化（Android WebView `persisted=false` 環境での Eviction リスク）を抑えるため、`volumes` メタ行と LWW `updatedAt` を一切変更・削除せずに **`coverBlob: null, coverStatus: "pending", coverUpdatedAt: null`** を自動解放する（後日ファイル復活・同一ルート再登録された場合は `coverStatus === "pending"` により表紙が自動再抽出される）。
-    - **`clearAllCoverBlobs(): Promise<number>`**（`SCR-04` 手動キャッシュクリア用、§5.5）: 単一 `rw` トランザクション内で `coverBlob !== null || coverStatus !== "pending"` を満たす全有効巻を `{ ...record, coverBlob: null, coverStatus: "pending", coverUpdatedAt: null }` へ一括リセットし（**`updatedAt` 非変更**、蔵書メタ・進捗・しおり等は一切変更しない）、解放した巻件数を返す。
+    - **`clearAllCoverBlobs(): Promise<number>`**（`SCR-04` 手動キャッシュクリア用、§5.5）: 5,000 巻規模での一括ヒープ展開を避けるため単一 `rw` トランザクション内で Dexie カーソル走査（`.each()`）を用い、破損レコードを除く全 `volumes` 行（`v0.6` 以前の既存ゴミ箱巻 `isTrashed === 1`・削除済みルート所属巻に残存する孤立 `coverBlob` を含む）のうち **`record.coverBlob !== null || record.coverStatus === "ready"`** を満たす行のみを `{ ...record, coverBlob: null, coverStatus: "pending", coverUpdatedAt: null }` へ解放し（**`updatedAt` 非変更**、**`coverStatus === "error"` かつ `coverBlob === null` の恒久エラー巻は `AC-COV-02` 準拠で保持**、蔵書メタ・進捗・しおり等は一切変更しない）、解放した巻件数を返す。
   - **同期反映時の LWW `updatedAt` 保護 ＆ MD5 変化リセット**: `upsertFromDriveSync` で既存 `driveFileId` を更新する際は **`updatedAt` を一切変更せず維持** する。また `prev.md5Checksum !== next.md5Checksum || prev.fileSize !== next.fileSize` を検知した場合は戻り値に `invalidatedCacheKey: "gdrive:${driveFileId}:${prev.md5Checksum ?? prev.fileSize}"` を含めるとともに `coverBlob = null`, `coverStatus = "pending"`, `coverUpdatedAt = null` へリセットする。新規作成時のみ `addedAt = updatedAt = now`, `coverBlob = null`, `coverStatus = "pending"`, `coverCropMode = "auto"`, `coverPageIndex = 0`, `coverUpdatedAt = null`, `isTrashed = 0` で初期化する。
   - **表紙抽出結果保存・エラー再試行リセット時の LWW `updatedAt` 保護 ＆ 整合ガード（`v0.2 [4/4]`〜`v0.5 [3/4]`）**:
     - `saveCoverReady({ volumeId, expectedMd5Checksum, expectedFileSize, expectedCoverCropMode?, expectedCoverPageIndex?, coverBlob, coverUpdatedAt? })`: 対象レコードが有効かつ `isTrashed === 0` かつ `md5Checksum === expectedMd5Checksum && fileSize === expectedFileSize`、さらに指定時は `coverCropMode === expectedCoverCropMode && coverPageIndex === expectedCoverPageIndex` を満たす場合のみ、`{ ...existing, coverBlob, coverStatus: "ready", coverUpdatedAt: coverUpdatedAt ?? now }` を保存して更新後レコードを返す（条件不一致・未存在時は上書きせず `null` を返す。**`existing.updatedAt` は一切更新しない**）。
@@ -347,16 +347,19 @@ erDiagram
 1. **共通ロギングヘルパー契約（`logStorageCorruption`）**:
    - `src/storage/storageDiagnostics.ts` に `logStorageCorruption({ logger, table, count, reason, action })` を定義し、全 10 Repository（`bookmarks`, `collections`［`collections`・`seriesCollections`］, `driveSyncMeta`, `driveSyncRoots`, `metadataSettings`, `readerSettings`, `readingProgress`, `series`, `volumes`, `zipIndexCache`）へ DI 可能（既定は `diagnosticLogger`）な共通インターフェースとして組み込む。
    - **破損検出時の振る舞い**: 既存の自動フォールバック削除（`action: "deleted"`）または安全スキップ（`action: "skipped"`：`readingProgressRepository.listRecentLocal` 等）の動作自体は維持しつつ、**無言削除・無言スキップを全面廃止** し、必ず `logger.warn("storage", ...)` を 1 行記録する（`metadataSettingsRepository` の既存 `"metadata"` スコープも `"storage"` スコープへ統一する）。
-   - **機密・プライバシー非出力原則**: ログ出力に含めてよい情報は **テーブル名（`table`）・件数（`count`）・固定理由コード（`reason`：例 `invalid-record`, `invalid-json`, `invalid-schema`, `corrupt-entry`, `invalid-sync-meta`）・対処区分（`action`: `"deleted" | "skipped"`）のみ** とし、レコード ID・フォルダ ID・作品タイトル・ファイル名・しおりメモ・API キー・トークン等の機密／プライバシー情報は一切含めない。
-   - `series.readerPresetJson` および `collections.smartFilterJson` は従来どおり DB 行本体を削除せず上位パーサーで安全フォールバックしつつ、`warn` ログで破損を観測可能に保つ。
+   - **機密・プライバシー非出力原則**: ログ出力に含めてよい情報は **テーブル名（`table`）・件数（`count`）・固定理由コード（`reason`：例 `invalid-record`, `invalid-json`, `invalid-schema`, `corrupt-entry`, `invalid-sync-meta`）・対処区分（`action`: `"deleted" | "skipped"`）のみ** とし、レコード ID・フォルダ ID・作品タイトル・コレクション名・ファイル名・しおりメモ・API キー・トークン等の機密／プライバシー情報は一切含めない。
+   - **JSON 埋め込みカラム（`series.readerPresetJson`・`collections.smartFilterJson`）の非破壊可視化契約**:
+     - `series.readerPresetJson`: `SeriesRepository` 読取時（`loadValidRecords` / `loadValidSeriesById`）に `readerPresetJson !== null && parseReaderPresetJson(readerPresetJson) === null` を検出した場合は、`series` 行本体を削除せず保持したまま `logStorageCorruption({ table: "series", count, reason: "invalid-json", action: "skipped" })` を `"storage"` スコープへ非機密記録する（上位 `parseReaderPresetJson` は従来どおり `null` へ安全フォールバック）。
+     - `collections.smartFilterJson`: 従来どおり `collections` 行本体を削除せず保持し、上位 `BookshelfPage` の `logBrokenSmartCollections`（`"bookshelf"` スコープ）による `warn` 通知においても `collection.name` 等のプライバシー情報を出力しない非機密 `detail`（例: `count=1, reason=invalid-smart-filter-json`）へ整理して診断ログ全体の非機密原則と統一する。
 
 ### 5.2 明示的 DB 初期化 ＆ スキーマ移行安全ガード（`src/storage/dbLifecycle.ts`）
 
-1. **Single-Flight 安全オープン（`openDatabaseSafely`）**:
-   - `openDatabaseSafely({ database, logger })` はアプリ起動時に `database.open()` を単一 Single-Flight で実行する（テスト時やクローズ後の再初期化にも安全に再実行可能）。
-   - **ライフサイクルイベント監視**:
+1. **インスタンス単位冪等ガード登録 ＆ 子 `useEffect` 先行の Single-Flight 安全オープン（`attachDatabaseLifecycleGuards` / `openDatabaseSafely`）**:
+   - `attachDatabaseLifecycleGuards({ database, logger })` は `WeakSet<Dexie>` 等を用いて `ExLibrisDatabase` インスタンス単位で **冪等に 1 回のみ** 以下イベントを登録する：
      - `database.on("blocked")`: 他コンテキストによるアップグレード待機を検知した際、`logger.warn("storage", "IndexedDB upgrade blocked by another connection", "db=v5")` を記録する。
-     - `database.on("versionchange")`: 他コンテキストからのスキーマ変更要求を検知した際、`logger.warn("storage", "IndexedDB versionchange detected; closing connection safely", ...)` を記録した上で安全に `database.close()` を実行する。
+     - `database.on("versionchange")`: 他コンテキストからのスキーマ変更要求を検知した際、`logger.warn("storage", "IndexedDB versionchange detected; closing connection safely", ...)` を記録した上で、Dexie 4 の既定 `{ disableAutoOpen: true }` による恒久 `DatabaseClosedError` 化と標準リスナーの二重発火を防ぐため、必ず **`database.close({ disableAutoOpen: false })` を実行して `return false`** する。
+   - **React 19 子先行 `useEffect` に対する起動順序保証**: React 19 では子コンポーネントの `useEffect` が親コンポーネントの `useEffect` より先に発火するため、`attachDatabaseLifecycleGuards(db)` は `ExLibrisDatabase` 初期化または `ServiceProvider` 生成時（子画面 `useEffect` より確実に先行する同期タイミング）に実行し、起動時の初回 `openDatabaseSafely()` も `ServiceProvider` 同期初期化または親の `useLayoutEffect` 内で子画面の初回 DB クエリより先に開始させる。
+   - `openDatabaseSafely({ database, logger })` は `database.open()` を単一 Single-Flight Promise で共有し、**`.finally()` で in-flight 参照を必ず解放** する（クローズ後・`resetTestDb()` 後・障害からの「状態を更新」再試行時に安全に再オープンできること）。
 2. **自動全消去（`db.delete()`）の絶対禁止とエラー分類**:
    - `database.open()` または Dexie スキーマ移行で例外が発生した場合、**`database.delete()` やテーブル全消去を自動で実行してはならない**。
    - 例外名に基づき非機密の障害種別へ分類する：
@@ -364,10 +367,17 @@ erDiagram
      - その他の DB オープン・ストレージ例外（`QuotaExceededError`, `InvalidStateError`, `UnknownError`, `OpenFailedError` 等）→ **`healthKind: "db-error"`**
    - 失敗時は `logger.error("storage", ...)` へエラー名・想定 DB バージョンのみを記録し、上位へ構造化結果 `{ ok: false, healthKind, errorCode }` を返却する（未捕捉例外でアプリをクラッシュさせない）。
 
-### 5.3 ストレージ診断スナップショット（`src/storage/storagePersistence.ts`）
+### 5.3 ストレージ診断スナップショット ＆ 再計測契約（`src/storage/storagePersistence.ts`）
 
-1. **`collectStorageDiagnosticsSnapshot` 契約**:
-   - 既存の `resolveStoragePersistence()`（`navigator.storage.persist?.()` → 未対応時 `persisted?.()` → `"granted" | "denied" | "unavailable"` へ正規化）に加え、`resolveStorageEstimate()`（`navigator.storage.estimate?.()` から有限非負整数の `usageBytes: number | null` / `quotaBytes: number | null` を安全抽出、未対応・例外時は `{ usageBytes: null, quotaBytes: null }`）および DB 生件数スナップショット（`counts`: `activeRootCount`, `activeSeriesCount`, `activeVolumeCount`, `cachedCoverCount`, `zipIndexCacheCount` — いずれもシークレット館を含むアクティブ全件、`isTrashed === 0` の巻数、`coverStatus === "ready" && coverBlob !== null` の表紙キャッシュ件数）を収集する。
+1. **`collectStorageDiagnosticsSnapshot` ＆ `refreshStorageDiagnostics` 契約**:
+   - すべての初回計測・自動再計測・手動「状態を更新」（`refreshStorageDiagnostics`）は **先頭で必ず `openDatabaseSafely()` を経由** する。オープン失敗時は `phase: "error"`・`healthKind: "migration-error" | "db-error"`・`errorCode` を維持（または更新）し、回復成功時は `phase: "ready"` へ復帰した上でスナップショットを反映する。
+   - 既存の `resolveStoragePersistence()`（`navigator.storage.persist?.()` → 未対応時 `persisted?.()` → `"granted" | "denied" | "unavailable"` へ正規化）に加え、`resolveStorageEstimate()`（`navigator.storage.estimate?.()` から有限非負整数の `usageBytes: number | null` / `quotaBytes: number | null` を安全抽出、未対応・例外時は `{ usageBytes: null, quotaBytes: null }`）および DB 生件数スナップショット（`counts`）を収集する：
+     - `activeRootCount`: `driveSyncRoots` のアクティブ行（`deletedAt === null`、シークレット館含む）件数
+     - `activeSeriesCount`: `series` のアクティブ行（`deletedAt === null`、シークレット館含む）件数
+     - `activeVolumeCount`: `volumes` の非ゴミ箱行（`isTrashed === 0`、破損行除く）件数
+     - `cachedCoverCount`: 破損行を除く全 `volumes` 行（`v0.6` 以前の既存ゴミ箱巻・削除済みルート残留含む）のうち **`record.coverBlob !== null || record.coverStatus === "ready"`** を満たす件数（`clearAllCoverBlobs()` の解放対象と 1 対 1 一致、`coverStatus === "error"` かつ `coverBlob === null` は含めない）
+     - `zipIndexCacheCount`: `zipIndexCache` の総件数（`zipIndexCache.count()`）
+   - **5,000 巻規模でのメモリスパイク防止**: `volumes` 件数・`cachedCoverCount` 集計では全 `coverBlob` を一括ヒープ展開する `toArray()` を避け、Dexie カーソル走査（`.each()`）またはインデックス `count()` を用いる。
    - `reportStoragePersistenceAndSummary` は起動時の明示的 `openDatabaseSafely()` 成功後に上記スナップショットを収集し、`[storage]` 1 行要約ログ（例: `Storage initialized (db=v5, persisted=false, usage=123456, quota=987654321, roots=2, series=2139, volumes=5000, covers=4900, zipCache=120)`）を `info` 記録する（`usage`/`quota` 取得不可時は `unavailable` 表記）。
 
 ### 5.4 ストレージ健全性ストア ＆ 空/異常 DB 検知契約（`src/storage/storageHealthStore.ts`）
@@ -399,18 +409,21 @@ erDiagram
      readonly lastCheckedAt: number | null;
    }
    ```
-2. **`empty-while-linked` 検知と誤検知防止・シークレット館隔離（`AC-BS-38` 整合）**:
-   - DB が正常オープン済み（`phase === "ready"` かつ `db-error` / `migration-error` でない）であり、かつ **起動時の既存 Google 認証復元（`restoreSession` / 初回 `getSession()` が非 `null` セッションを返したケース）で連携済み** であるにもかかわらず、DB 生件数が **`counts.activeRootCount === 0 && counts.activeSeriesCount === 0`** である場合に `healthKind = "empty-while-linked"` へ遷移させ、`diagnosticLogger.warn("storage", ...)` をセッション内 1 回のみ記録する（重複ログ抑止）。
-   - **誤検知防止**:
-     - シークレット館のみ登録されており `isSecretVisible === false` の場合でも、`counts.activeRootCount >= 1`（DB 生件数判定）となるため `"empty-while-linked"` と誤検知せず `"healthy"` を維持する。またシークレット館の存在を UI や診断ログへ一切漏洩しない。
-     - 同一セッション中にユーザーが未連携から新規 `signIn()` した直後の初回セットアップは、起動時既存連携復元とは区別し不要な異常検知を行わない。
-     - ルート登録や同期完了後の再計測で `activeRootCount > 0 || activeSeriesCount > 0` となった場合は自動で `healthKind = "healthy"` へ復帰する。
+2. **再計測トリガー一覧**:
+   - ストレージ診断スナップショットは以下 6 契機で `refreshStorageDiagnostics()` を経由して最新化する：①アプリ起動時初回評価、②`SettingsPage`（`SCR-04`）マウント時（`initialSnapshot === undefined`）、③ルート登録成功時（`upsertRoot`）・ルート登録解除成功時（`removeRoot`）、④Drive 同期完了時（`driveSyncStateStore.completedSyncCount` 更新時）、⑤手動キャッシュクリア完了時、⑥`SCR-04`「状態を更新」ボタン押下時。
+3. **`empty-while-linked` の厳格状態遷移ルールと誤検知防止・シークレット館隔離（`AC-BS-38` 整合）**:
+   - **突入条件（起動時初回評価のみ）**: 起動時初期化フローにおいて、`openDatabaseSafely()` と並行（または先行）開始した既存認証セッション復元（ユーザーが明示的に新規 `signIn()` を発火していない状態での初回 `getSession()` が非 `null` セッションを返した場合）で Google 連携済みと確定し、かつ DB 正常オープン済み（`phase === "ready"`）、かつ DB 生件数が **`counts.activeRootCount === 0 && counts.activeSeriesCount === 0`** のときのみ `healthKind = "empty-while-linked"` へ突入させ、`diagnosticLogger.warn("storage", ...)` をセッション内 1 回のみ記録する（重複ログ抑止）。
+   - **セッション中再計測からの新規突入禁止（復帰専用）**: 起動時初回評価が完了した後のセッション中再計測（例: ルートを 1 件登録していたユーザーが `SCR-04` で意図的に `removeRoot` して `0/0` にした操作や、起動後未連携状態からの新規 `signIn()`）からは **`"empty-while-linked"` へ新規突入させない**。セッション中再計測で `activeRootCount > 0 || activeSeriesCount > 0` となった場合は、現在の `"empty-while-linked"` を **`"healthy"` へ自動復帰** させる。
+   - **ログアウト（セッション `null` 遷移）時の解除**: `GoogleAuthBridge.subscribeSession` 等でセッションが `null`（`signOut`）へ変化した際、現在の `healthKind === "empty-while-linked"` であれば即座に **`"healthy"` へ戻し**、未連携状態での異常残留や `#301` 復元誘導の誤作動を防止する。
+   - **シークレット館隔離（`AC-BS-38`）**: シークレット館のみ登録されており `isSecretVisible === false` の場合でも、`counts.activeRootCount >= 1`（DB 生件数判定）となるため `"empty-while-linked"` と誤検知せず `"healthy"` を維持する。またシークレット館の存在を UI や診断ログへ一切漏洩しない。
    - **後続 `#301` との接続契約**: `#283` では `storageHealthStore` の `healthKind === "empty-while-linked"` シグナルと `[storage]` `warn` ログおよび `SCR-04` ストレージ保護・診断セクションの状態表示までを整備し、`SCR-01` 上の `appDataFolder` バックアップ復元誘導バナー UI は `#301`（`[v0.7][3/3]`）で本ストアを購読して接続する。
 
 ### 5.5 再生成可能キャッシュ一括解放調停（`SCR-04` 手動キャッシュクリア）
 
-1. **実行順序と排他保護**:
+1. **実行順序と排他保護（再開前同期＆無条件 `resume` 保証）**:
    - `CoverExtractionScheduler.pause("storage-maintenance")` を同期呼び出しして進行中の表紙抽出ジョブ・DB 書込レースを遮断する。
-   - `try` ブロック内で `volumesRepo.clearAllCoverBlobs()` および `zipIndexCacheRepo.clearAll()` を実行し、解放件数を取得する（`series` / `volumes` 行本体・`driveSyncRoots`・`readingProgress`・`collections`・`seriesCollections`・`bookmarks`・`syncMeta` は一切削除・変更せず、`volumes.updatedAt` も汚染しない）。
-   - `diagnosticLogger.info("storage", ...)` に解放件数（`covers`, `zipCache` のみ、非機密）を記録する。
-   - `finally` ブロックで必ず `coverExtractionScheduler.resume("storage-maintenance")` を呼び出し、`void coverExtractionScheduler.syncQueue()` およびストレージ診断スナップショット再取得を実行する。
+   - `try` ブロック内で以下を **`"storage-maintenance"` 一時停止を維持したまま** 順番に実行する：
+     1. `volumesRepo.clearAllCoverBlobs()`（`coverBlob !== null || coverStatus === "ready"` のみ解放、`error` 巻・`updatedAt`・蔵書メタ/進捗/しおりは非変更）および `zipIndexCacheRepo.clearAll()` を実行し、解放件数を取得する。
+     2. `diagnosticLogger.info("storage", ...)` に解放件数（`covers`, `zipCache` のみ、非機密）を記録する。
+     3. 停止維持のまま **`await coverExtractionScheduler.syncQueue()`**（`pauseReasons.size > 0` の間はワーカーを起動せずキューと件数のみ最新化）および **ストレージ診断スナップショット再取得（`refreshStorageDiagnostics()`）** を完了させ、再開直後の表紙抽出書込によるスナップショット汚染レースを遮断する。
+   - `finally` ブロックでは **`isMountedRef.current` 等の UI マウント状態に依存せず、無条件に `coverExtractionScheduler.resume("storage-maintenance")` を呼び出す**（画面離脱・アンマウント競合時でも `"storage-maintenance"` が残留して表紙抽出が永久停止しないことを保証）。

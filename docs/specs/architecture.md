@@ -722,9 +722,9 @@ export interface ReaderRenderScene {
 ### 4.5 Android Auto Backup 遮断・WebView Origin 固定・ネイティブミラー非採用契約（`#283`）
 
 - **Android Auto Backup / D2D 転送の明示遮断（`AndroidManifest.xml` ＆ `res/xml/`）**:
-  - `targetSdkVersion = 35` 環境で Android OS 自動バックアップまたは端末間転送（D2D）が `SharedPreferences`（`exlibris_google_auth`）のみを復元し、WebView 側 IndexedDB（`ExLibrisDB`）との不整合（連携済み状態＋空 DB）を引き起こすリスクを遮断するため、`android/app/src/main/AndroidManifest.xml` の `<application>` に以下を明示設定する：
+  - `targetSdkVersion = 35`（`minSdkVersion = 23`）環境で Android OS 自動バックアップまたは端末間転送（D2D）が `SharedPreferences`（`exlibris_google_auth`）のみを復元し、WebView 側 IndexedDB（`ExLibrisDB`）との不整合（連携済み状態＋空 DB）を引き起こすリスクを遮断するため、`android/app/src/main/AndroidManifest.xml` の `<manifest>` へ `xmlns:tools="http://schemas.android.com/tools"` を付与し、`<application>` に以下を明示設定する：
     - `android:allowBackup="false"`
-    - `android:dataExtractionRules="@xml/data_extraction_rules"`（API 31+ 向け：`android/app/src/main/res/xml/data_extraction_rules.xml` にて `<cloud-backup>` および `<device-transfer>` 双方で `<exclude domain="root" path="." />`・`<exclude domain="file" path="." />`・`<exclude domain="database" path="." />`・`<exclude domain="sharedpref" path="." />`・`<exclude domain="external" path="." />` を明示指定）
+    - `android:dataExtractionRules="@xml/data_extraction_rules"` ＋ `tools:targetApi="31"`（Android Lint `UnusedAttribute` 予防。API 31+ 向け：`android/app/src/main/res/xml/data_extraction_rules.xml` にて `<cloud-backup>` および `<device-transfer>` 双方で `<exclude domain="root" path="." />`・`<exclude domain="file" path="." />`・`<exclude domain="database" path="." />`・`<exclude domain="sharedpref" path="." />`・`<exclude domain="external" path="." />` を明示指定）
     - `android:fullBackupContent="@xml/backup_rules"`（API 23〜30 向け：`android/app/src/main/res/xml/backup_rules.xml` にて同一 5 ドメインの `<exclude ... path="." />` を明示指定）
 - **ネイティブ `SharedPreferences` ミラー非採用（`appDataFolder` 一元化）**:
   - `driveSyncRoots`・蔵書・リーダー設定等のユーザーデータを別途ネイティブ `SharedPreferences` へミラーする新規 Java プラグインは追加しない（三重管理・削除不整合・シークレット設定平文残存を回避し、永続バックアップ＆復元は `v0.7` `#300`/`#301` の Google Drive `appDataFolder` へ一本化する）。
