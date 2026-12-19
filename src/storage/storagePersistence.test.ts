@@ -523,6 +523,13 @@ describe("storagePersistence", () => {
     } finally {
       await customDb.delete();
     }
+
+    // 引数省略時（既定 db / diagnosticLogger / Date.now）でも安全に再計測・ストア更新できること
+    await db.driveSyncRoots.put(createSampleRoot("r-default", "既定館"));
+    const defaultSnap = await refreshStorageDiagnostics();
+    expect(defaultSnap?.phase).toBe("ready");
+    expect(defaultSnap?.counts.activeRootCount).toBe(1);
+    expect(getStorageHealthSnapshot()).toEqual(defaultSnap);
   });
 
   it("reportStoragePersistenceAndSummaryがusage/quota/volumes/covers/zipCacheを含む非機密1行要約ログを記録しopen失敗時はinfoログを抑止すること", async () => {
