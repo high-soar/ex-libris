@@ -649,10 +649,15 @@ describe("storagePersistence", () => {
     const customDb2 = new ExLibrisDatabase("ExLibrisInactiveDuringOpenDB");
     try {
       const openGate = createDeferred<typeof customDb2>();
+      let markOpenStarted!: () => void;
+      const openStarted = new Promise<void>((resolve) => {
+        markOpenStarted = resolve;
+      });
       const originalOpen = customDb2.open.bind(customDb2);
-      vi.spyOn(customDb2, "open").mockImplementationOnce(
-        (() => openGate.promise) as unknown as typeof customDb2.open,
-      );
+      vi.spyOn(customDb2, "open").mockImplementationOnce((() => {
+        markOpenStarted();
+        return openGate.promise;
+      }) as unknown as typeof customDb2.open);
       let active2 = true;
       const persistSpy2 = vi.fn(async () => true);
       vi.stubGlobal("navigator", { storage: { persist: persistSpy2 } });
@@ -662,6 +667,7 @@ describe("storagePersistence", () => {
         logger: logger2,
         isStillActive: () => active2,
       });
+      await openStarted;
       active2 = false;
       await originalOpen();
       openGate.resolve(customDb2);
