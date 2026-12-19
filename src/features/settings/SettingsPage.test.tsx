@@ -4801,14 +4801,20 @@ describe("SettingsPage", () => {
 
     const unmountClearFail = createDeferred<number>();
     const resumeUnmountFailSpy = vi.fn();
-    const { unmount: u4 } = await renderSettings({
-      volumesRepo: createMockVolumesRepo({
-        clearAllCoverBlobs: vi.fn(() => unmountClearFail.promise),
-      }),
-      coverExtractionScheduler: createMockCoverExtractionScheduler({
-        resume: resumeUnmountFailSpy,
-      }),
-    });
+    const syncQueueUnmountFailSpy = vi.fn(async () => undefined);
+    const loggerUnmountFail = createDiagnosticLogger(20);
+    const { unmount: u4 } = await renderSettings(
+      {
+        volumesRepo: createMockVolumesRepo({
+          clearAllCoverBlobs: vi.fn(() => unmountClearFail.promise),
+        }),
+        coverExtractionScheduler: createMockCoverExtractionScheduler({
+          syncQueue: syncQueueUnmountFailSpy,
+          resume: resumeUnmountFailSpy,
+        }),
+      },
+      { logger: loggerUnmountFail },
+    );
     act(() => {
       getStorageDiagnosticsProps().onOpenClearCacheModal();
     });
@@ -4817,9 +4823,169 @@ describe("SettingsPage", () => {
     });
     u4();
     await act(async () => {
-      unmountClearFail.reject(new Error("late clear failure"));
+      const lateErr = new Error("late clear failure");
+      lateErr.name = "AbortError";
+      unmountClearFail.reject(lateErr);
+      await flushMicrotasks();
       await flushMicrotasks();
     });
+    expect(syncQueueUnmountFailSpy).toHaveBeenCalledTimes(1);
     expect(resumeUnmountFailSpy).toHaveBeenCalledWith("storage-maintenance");
+    expect(loggerUnmountFail.getEntries()).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          level: "warn",
+          scope: "storage",
+          message: "ストレージキャッシュのクリアに失敗しました",
+          detail: "AbortError",
+        }),
+      ]),
+    );
+  });
+
+  it("手動キャッシュクリアの部分失敗（表紙解放成功・ZIP目次解放失敗）時もstorage-maintenance停止維持のままwarn記録→syncQueue→診断再計測→無条件resumeを実行し、syncQueue例外時も回復すること (AC-ST-18)", async () => {
+    const partialEvents: string[] = [];
+    const loggerPartial = createDiagnosticLogger(30);
+    refreshStorageDiagnosticsSpy.mockImplementation(async (options) => {
+      partialEvents.push("refreshStorageDiagnostics");
+      if (options?.isStillActive && !options.isStillActive()) {
+        return null;
+      }
+      return getStorageHealthSnapshot();
+    });
+
+    const { unmount: uPartial } = await renderSettings(
+      {
+        volumesRepo: createMockVolumesRepo({
+          clearAllCoverBlobs: vi.fn(async () => {
+            partialEvents.push("clearAllCoverBlobs");
+            return 9;
+          }),
+        }),
+        zipIndexCacheRepo: createMockZipIndexCacheRepo({
+          clearAll: vi.fn(async () => {
+            partialEvents.push("zipIndexCache.clearAll:fail");
+            const err = new Error("zip clear failed");
+            err.name = "QuotaExceededError";
+            throw err;
+          }),
+        }),
+        coverExtractionScheduler: createMockCoverExtractionScheduler({
+          pause: vi.fn((reason) => {
+            partialEvents.push(`pause:${reason}`);
+          }),
+          syncQueue: vi.fn(async () => {
+            partialEvents.push("cover:syncQueue");
+          }),
+          resume: vi.fn((reason) => {
+            partialEvents.push(`resume:${reason}`);
+          }),
+        }),
+      },
+      { logger: loggerPartial },
+    );
+    partialEvents.length = 0;
+
+    act(() => {
+      getStorageDiagnosticsProps().onOpenClearCacheModal();
+    });
+    await act(async () => {
+      getStorageCacheClearModalProps().onConfirm();
+      await flushMicrotasks();
+      await flushMicrotasks();
+    });
+
+    expect(partialEvents).toEqual([
+      "pause:storage-maintenance",
+      "clearAllCoverBlobs",
+      "zipIndexCache.clearAll:fail",
+      "cover:syncQueue",
+      "refreshStorageDiagnostics",
+      "resume:storage-maintenance",
+    ]);
+    expect(getStorageCacheClearModalProps().isOpen).toBe(false);
+    expect(getStorageDiagnosticsProps().isClearing).toBe(false);
+    expect(getStorageDiagnosticsProps().errorMessage).toContain(
+      "キャッシュのクリアに失敗しました",
+    );
+    expect(loggerPartial.getEntries()).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          level: "warn",
+          scope: "storage",
+          message: "ストレージキャッシュのクリアに失敗しました",
+          detail: "QuotaExceededError",
+        }),
+      ]),
+    );
+    uPartial();
+
+    // syncQueue が万一例外を送出しても refreshStorageDiagnostics と無条件 resume が実行されること
+    const syncFailEvents: string[] = [];
+    const loggerSyncFail = createDiagnosticLogger(30);
+    refreshStorageDiagnosticsSpy.mockImplementation(async (options) => {
+      syncFailEvents.push("refreshStorageDiagnostics");
+      if (options?.isStillActive && !options.isStillActive()) {
+        return null;
+      }
+      return getStorageHealthSnapshot();
+    });
+
+    const { unmount: uSyncFail } = await renderSettings(
+      {
+        volumesRepo: createMockVolumesRepo({
+          clearAllCoverBlobs: vi.fn(async () => 4),
+        }),
+        zipIndexCacheRepo: createMockZipIndexCacheRepo({
+          clearAll: vi.fn(async () => {
+            const err = new Error("zip fail");
+            err.name = "UnknownError";
+            throw err;
+          }),
+        }),
+        coverExtractionScheduler: createMockCoverExtractionScheduler({
+          pause: vi.fn((reason) => {
+            syncFailEvents.push(`pause:${reason}`);
+          }),
+          syncQueue: vi.fn(async () => {
+            syncFailEvents.push("cover:syncQueue:fail");
+            const err = new Error("sync queue fail");
+            err.name = "InvalidStateError";
+            throw err;
+          }),
+          resume: vi.fn((reason) => {
+            syncFailEvents.push(`resume:${reason}`);
+          }),
+        }),
+      },
+      { logger: loggerSyncFail },
+    );
+    syncFailEvents.length = 0;
+
+    act(() => {
+      getStorageDiagnosticsProps().onOpenClearCacheModal();
+    });
+    await act(async () => {
+      getStorageCacheClearModalProps().onConfirm();
+      await flushMicrotasks();
+      await flushMicrotasks();
+    });
+
+    expect(syncFailEvents).toEqual([
+      "pause:storage-maintenance",
+      "cover:syncQueue:fail",
+      "refreshStorageDiagnostics",
+      "resume:storage-maintenance",
+    ]);
+    expect(loggerSyncFail.getEntries()).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          level: "warn",
+          scope: "storage",
+          detail: "InvalidStateError",
+        }),
+      ]),
+    );
+    uSyncFail();
   });
 });

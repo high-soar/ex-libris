@@ -42,6 +42,11 @@ describe("StorageCacheClearModal", () => {
     const dialog = screen.getByTestId("storage-cache-clear-modal");
     expect(dialog).toHaveAttribute("role", "dialog");
     expect(dialog).toHaveAttribute("aria-modal", "true");
+    expect(dialog).toHaveClass(
+      "max-h-[90dvh]",
+      "overflow-y-auto",
+      "overscroll-contain",
+    );
     expect(dialog).toHaveTextContent("表紙サムネイルキャッシュ");
     expect(dialog).toHaveTextContent("840 冊");
     expect(dialog).toHaveTextContent("ZIP 目次キャッシュ");

@@ -1702,5 +1702,114 @@ describe("App", () => {
       }));
     });
     expect(refreshSpy).not.toHaveBeenCalled();
+
+    // /settings 滞在中の completedSyncCount 増分は SettingsPage 側へ委譲し AppShell 側では重複実行しない
+    resetStorageHealthState();
+    const { unmount: unmountSettings } = render(
+      <App initialPath="/settings" googleAuthBridge={linkedAuth} />,
+    );
+    await vi.waitFor(() => {
+      expect(useStorageHealthStore.getState().phase).toBe("ready");
+    });
+    refreshSpy.mockClear();
+
+    act(() => {
+      useDriveSyncStateStore.setState((prev) => ({
+        ...prev,
+        phase: "completed",
+        completedSyncCount: prev.completedSyncCount + 1,
+      }));
+    });
+    expect(refreshSpy).not.toHaveBeenCalled();
+    unmountSettings();
+  });
+
+  it("起動時初回評価のgetSession待機中またはreportStoragePersistenceAndSummary進行中にログアウトが発生しても未連携状態へempty-while-linkedが残留しないこと (AC-BS-42)", async () => {
+    const linkedSession: GoogleAuthSession = {
+      email: "reader@example.com",
+      accessToken: "ya29.linked",
+      expiresAt: Date.now() + 3_600_000,
+    };
+
+    // 1. getSession() 待機中にログアウト通知 -> isGoogleLinked=false で評価され healthy のまま（warn なし）
+    const sessionDeferred = createDeferred<GoogleAuthSession | null>();
+    const authDuringGetSession = createMockGoogleAuthBridge({
+      getSession: vi.fn(() => sessionDeferred.promise),
+    });
+    const { unmount: unmountGetSessionRace } = render(
+      <App initialPath="/" googleAuthBridge={authDuringGetSession} />,
+    );
+
+    act(() => {
+      authDuringGetSession.emitSession(null);
+    });
+    await act(async () => {
+      sessionDeferred.resolve(linkedSession);
+      await flushMicrotasks();
+    });
+
+    await vi.waitFor(() => {
+      expect(useStorageHealthStore.getState().phase).toBe("ready");
+    });
+    expect(useStorageHealthStore.getState().healthKind).toBe("healthy");
+    expect(
+      diagnosticLogger
+        .getEntries()
+        .filter((entry) => entry.scope === "storage" && entry.level === "warn"),
+    ).toHaveLength(0);
+    unmountGetSessionRace();
+
+    // 2. reportStoragePersistenceAndSummary() 進行中にログアウト通知 -> 完了直後に handleSessionSignedOut で healthy 復帰
+    resetStorageHealthState();
+    diagnosticLogger.clear();
+    const persistDeferred = createDeferred<boolean>();
+    let markPersistStarted!: () => void;
+    const persistStarted = new Promise<void>((resolve) => {
+      markPersistStarted = resolve;
+    });
+    const originalStorageDescriptor = Object.getOwnPropertyDescriptor(
+      navigator,
+      "storage",
+    );
+    Object.defineProperty(navigator, "storage", {
+      configurable: true,
+      value: {
+        persist: vi.fn(() => {
+          markPersistStarted();
+          return persistDeferred.promise;
+        }),
+        estimate: vi.fn(async () => ({ usage: 0, quota: 1_000_000 })),
+      },
+    });
+
+    try {
+      const authDuringSummary = createMockGoogleAuthBridge({
+        getSession: vi.fn(async () => linkedSession),
+      });
+      const { unmount: unmountSummaryRace } = render(
+        <App initialPath="/" googleAuthBridge={authDuringSummary} />,
+      );
+
+      await persistStarted;
+      act(() => {
+        authDuringSummary.emitSession(null);
+      });
+      await act(async () => {
+        persistDeferred.resolve(true);
+        await flushMicrotasks();
+      });
+
+      await vi.waitFor(() => {
+        expect(useStorageHealthStore.getState().phase).toBe("ready");
+        expect(useStorageHealthStore.getState().healthKind).toBe("healthy");
+      });
+      unmountSummaryRace();
+    } finally {
+      if (originalStorageDescriptor) {
+        Object.defineProperty(navigator, "storage", originalStorageDescriptor);
+      } else {
+        Reflect.deleteProperty(navigator, "storage");
+      }
+    }
   });
 });
