@@ -178,6 +178,7 @@ related_tests:
   - test/it/reader-slide-zoom.spec.ts
   - test/it/reader-tap-volume-key.spec.ts
   - test/it/reader-tr06-bookmarks-undo.spec.ts
+  - test/it/storage-protection-diagnostics.spec.ts
 ---
 
 # ExLibris 4層＋マルチスレッドアーキテクチャと共通インターフェース契約

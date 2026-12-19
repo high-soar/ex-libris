@@ -115,6 +115,7 @@ related_tests:
   - test/it/library-virtual-shelf-warp.spec.ts
   - test/it/secret-wing-isolation.spec.ts
   - test/it/reader-tr06-bookmarks-undo.spec.ts
+  - test/it/storage-protection-diagnostics.spec.ts
 ---
 
 # 仮想本棚ホーム画面仕様書（`SCR-01`: Bookshelf）

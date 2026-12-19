@@ -111,6 +111,7 @@ related_tests:
   - test/it/reader-slide-zoom.spec.ts
   - test/it/reader-tap-volume-key.spec.ts
   - test/it/reader-tr06-bookmarks-undo.spec.ts
+  - test/it/storage-protection-diagnostics.spec.ts
 ---
 
 # ExLibris 全体要件定義・機能一覧・ミニMilestoneロードマップ
