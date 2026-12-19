@@ -1,3 +1,4 @@
+import type { DiagnosticLogger } from "../../diagnostics/types";
 import {
   generateInitialTitleReading,
   normalizeSeriesTitleKey,
@@ -92,6 +93,7 @@ export interface SeriesRepository {
 export interface DexieSeriesRepositoryOptions {
   readonly now?: () => number;
   readonly idGenerator?: () => string;
+  readonly logger?: DiagnosticLogger;
 }
 
 function isNonEmptyString(value: unknown): value is string {

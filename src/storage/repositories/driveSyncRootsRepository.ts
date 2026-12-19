@@ -1,3 +1,4 @@
+import type { DiagnosticLogger } from "../../diagnostics/types";
 import {
   DEFAULT_WING_ICON_PRESET,
   DEFAULT_WING_THEME_PRESET,
@@ -43,6 +44,7 @@ export interface DriveSyncRootsRepository {
 
 export interface DexieDriveSyncRootsRepositoryOptions {
   readonly now?: () => number;
+  readonly logger?: DiagnosticLogger;
 }
 
 function isValidDisplayName(value: unknown): value is string | null {

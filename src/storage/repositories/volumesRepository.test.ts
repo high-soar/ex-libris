@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createDiagnosticLogger } from "../../diagnostics/diagnosticLogger";
 import { db, resetTestDb } from "../db";
 import type { VolumeRecord } from "../types";
 import {
@@ -1409,5 +1410,73 @@ describe("DexieVolumesRepository", () => {
     expect((await db.volumes.get("v-4-disabled"))?.coverStatus).toBe("ready");
     expect((await db.volumes.get("v-5-trashed"))?.coverStatus).toBe("ready");
     expect((await db.volumes.get("v-other-series"))?.coverStatus).toBe("ready");
+  });
+
+  it("破損巻レコード削除時にstorageスコープへ非機密の警告ログを記録すること", async () => {
+    const logger = createDiagnosticLogger(20);
+    const repo = new DexieVolumesRepository(db, { logger });
+
+    const makeCorrupt = (id: string, driveFileId: string): VolumeRecord =>
+      createValidVolume({
+        id,
+        driveFileId,
+        rawFileName: "極秘タイトル第01巻.cbz",
+        fileSize: -1,
+      });
+
+    await db.volumes.bulkPut([
+      makeCorrupt("v-corrupt-list", "df-c-1"),
+      makeCorrupt("v-corrupt-get", "df-c-2"),
+      makeCorrupt("v-corrupt-df", "df-c-3"),
+      makeCorrupt("v-corrupt-trash", "df-c-4"),
+      makeCorrupt("v-corrupt-cover", "df-c-5"),
+      makeCorrupt("v-corrupt-settings", "df-c-6"),
+      makeCorrupt("v-corrupt-upsert", "df-c-7"),
+    ]);
+
+    expect(await repo.getById("v-corrupt-get")).toBeNull();
+    expect(await repo.getByDriveFileId("df-c-3")).toBeNull();
+    expect(await repo.markTrashedByDriveFileIds(["df-c-4"])).toBe(0);
+    expect(
+      await repo.saveCoverError({
+        volumeId: "v-corrupt-cover",
+        expectedMd5Checksum: "md5-1",
+        expectedFileSize: 1000,
+      }),
+    ).toBeNull();
+    expect(
+      await repo.updateCoverSettings({
+        volumeId: "v-corrupt-settings",
+        coverCropMode: "full",
+        coverPageIndex: 0,
+      }),
+    ).toEqual([]);
+    await repo.upsertFromDriveSync({
+      seriesId: "s-1",
+      volumeNumber: 1,
+      volumeLabel: "第01巻",
+      rawFileName: "正常化.cbz",
+      driveFileId: "df-c-7",
+      parentFolderId: "folder-1",
+      rootFolderId: "root-1",
+      fileSize: 1024,
+      md5Checksum: "md5-ok",
+      driveModifiedTime: 1000,
+    });
+    expect(await repo.listBySeriesId("s-1")).toHaveLength(1);
+
+    expect(logger.getEntries()).toHaveLength(7);
+    for (const entry of logger.getEntries()) {
+      expect(entry).toMatchObject({
+        level: "warn",
+        scope: "storage",
+        message:
+          "Storage corruption detected (table=volumes, count=1, reason=invalid-record, action=deleted)",
+      });
+    }
+    const report = logger.formatReport();
+    expect(report).not.toContain("極秘タイトル");
+    expect(report).not.toContain("v-corrupt");
+    expect(report).not.toContain("df-c-");
   });
 });

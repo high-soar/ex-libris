@@ -100,6 +100,21 @@ describe("DexieMetadataSettingsRepository", () => {
     }
 
     expect(logger.warn).toHaveBeenCalledTimes(invalidPayloads.length);
+    expect(logger.warn).toHaveBeenNthCalledWith(
+      1,
+      "storage",
+      "Storage corruption detected (table=syncMeta, count=1, reason=invalid-json, action=deleted)",
+    );
+    expect(logger.warn).toHaveBeenNthCalledWith(
+      2,
+      "storage",
+      "Storage corruption detected (table=syncMeta, count=1, reason=invalid-schema, action=deleted)",
+    );
+    for (const call of vi.mocked(logger.warn).mock.calls) {
+      expect(call[0]).toBe("storage");
+      expect(String(call[1])).not.toContain("just-a-string");
+      expect(String(call[1])).not.toContain("12345");
+    }
 
     // 空白のみの文字列が保存されていた場合は null へ正規化して返すこと
     await db.syncMeta.put({

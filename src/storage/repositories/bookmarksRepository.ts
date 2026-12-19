@@ -1,3 +1,4 @@
+import type { DiagnosticLogger } from "../../diagnostics/types";
 import { ExLibrisDatabase, db } from "../db";
 import type { BookmarkRecord } from "../types";
 
@@ -19,6 +20,7 @@ export interface BookmarksRepository {
 export interface DexieBookmarksRepositoryOptions {
   readonly now?: () => number;
   readonly idGenerator?: () => string;
+  readonly logger?: DiagnosticLogger;
 }
 
 const NEWLINE_TAB_RUN_PATTERN = /[\r\n\t]+/g;

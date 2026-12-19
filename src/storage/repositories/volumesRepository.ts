@@ -1,3 +1,4 @@
+import type { DiagnosticLogger } from "../../diagnostics/types";
 import { ExLibrisDatabase, db } from "../db";
 import type { CoverCropMode, VolumeRecord } from "../types";
 
@@ -88,6 +89,7 @@ export interface VolumesRepository {
 export interface DexieVolumesRepositoryOptions {
   readonly now?: () => number;
   readonly idGenerator?: () => string;
+  readonly logger?: DiagnosticLogger;
 }
 
 function isNonEmptyString(value: unknown): value is string {

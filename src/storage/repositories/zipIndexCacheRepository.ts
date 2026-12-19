@@ -1,3 +1,4 @@
+import type { DiagnosticLogger } from "../../diagnostics/types";
 import type { ZipPageEntry } from "../../engine/types";
 import { validateZipIndexEntries } from "../../engine/zip/zipIndexValidation";
 import { ExLibrisDatabase, db } from "../db";
@@ -14,6 +15,7 @@ export interface ZipIndexCacheRepository {
 export interface DexieZipIndexCacheRepositoryOptions {
   readonly maxEntries?: number;
   readonly now?: () => number;
+  readonly logger?: DiagnosticLogger;
 }
 
 export class DexieZipIndexCacheRepository implements ZipIndexCacheRepository {

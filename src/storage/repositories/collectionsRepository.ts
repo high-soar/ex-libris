@@ -1,3 +1,4 @@
+import type { DiagnosticLogger } from "../../diagnostics/types";
 import type { BookshelfFilterCriteria } from "../../shared/bookshelf/bookshelfSearchEngine";
 import {
   serializeSmartFilterJson,
@@ -36,6 +37,7 @@ export interface CollectionsRepository {
 export interface DexieCollectionsRepositoryOptions {
   readonly now?: () => number;
   readonly idGenerator?: () => string;
+  readonly logger?: DiagnosticLogger;
 }
 
 function isNonEmptyString(value: unknown): value is string {

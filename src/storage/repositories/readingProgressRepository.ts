@@ -1,3 +1,4 @@
+import type { DiagnosticLogger } from "../../diagnostics/types";
 import { ExLibrisDatabase, db } from "../db";
 import type { ReadStatus, ReadingProgressRecord } from "../types";
 
@@ -43,6 +44,7 @@ export interface ReadingProgressRepository {
 export interface DexieReadingProgressRepositoryOptions {
   readonly maxLocalEntries?: number;
   readonly now?: () => number;
+  readonly logger?: DiagnosticLogger;
 }
 
 export function parseLocalProgressTargetKey(

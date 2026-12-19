@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { createDiagnosticLogger } from "../../diagnostics/diagnosticLogger";
 import { db, resetTestDb } from "../db";
 import type { BookmarkRecord } from "../types";
 import {
@@ -500,5 +501,53 @@ describe("bookmarksRepository", () => {
     expect(isValidBookmarkRecord({ ...base, updatedAt: Number.NaN })).toBe(
       false,
     );
+  });
+
+  it("破損しおり削除時にstorageスコープへ非機密の警告ログを記録すること", async () => {
+    const logger = createDiagnosticLogger(20);
+    const repo = new DexieBookmarksRepository(db, { logger });
+
+    await db.bookmarks.bulkPut([
+      {
+        id: "bm-secret-id-1",
+        volumeId: "vol-secret-1",
+        pageIndex: -1,
+        note: "極秘しおりメモA",
+        createdAt: 10,
+        updatedAt: 100,
+        deletedAt: null,
+      },
+      {
+        id: "bm-secret-id-2",
+        volumeId: "vol-secret-2",
+        pageIndex: 0,
+        note: "極秘しおりメモB",
+        createdAt: Number.NaN,
+        updatedAt: 100,
+        deletedAt: null,
+      },
+    ]);
+
+    expect(await repo.listByVolumeId("vol-secret-1")).toEqual([]);
+    expect(await repo.softDeleteBookmark("bm-secret-id-2")).toBe(false);
+
+    expect(logger.getEntries()).toEqual([
+      expect.objectContaining({
+        level: "warn",
+        scope: "storage",
+        message:
+          "Storage corruption detected (table=bookmarks, count=1, reason=invalid-record, action=deleted)",
+      }),
+      expect.objectContaining({
+        level: "warn",
+        scope: "storage",
+        message:
+          "Storage corruption detected (table=bookmarks, count=1, reason=invalid-record, action=deleted)",
+      }),
+    ]);
+    const report = logger.formatReport();
+    expect(report).not.toContain("bm-secret-id");
+    expect(report).not.toContain("vol-secret");
+    expect(report).not.toContain("極秘しおりメモ");
   });
 });

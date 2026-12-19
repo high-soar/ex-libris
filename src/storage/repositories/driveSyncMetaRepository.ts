@@ -1,3 +1,4 @@
+import type { DiagnosticLogger } from "../../diagnostics/types";
 import { ExLibrisDatabase, db } from "../db";
 
 export const DRIVE_START_PAGE_TOKEN_META_KEY = "driveStartPageToken";
@@ -23,6 +24,10 @@ export interface DriveSyncMetaRepository {
   getSyncState(): Promise<DriveSyncMetaState>;
   saveSyncState(state: DriveSyncMetaState): Promise<DriveSyncMetaState>;
   clearSyncState(): Promise<void>;
+}
+
+export interface DexieDriveSyncMetaRepositoryOptions {
+  readonly logger?: DiagnosticLogger;
 }
 
 function normalizeFolderIds(ids: readonly string[]): string[] {
@@ -108,7 +113,10 @@ export class DexieDriveSyncMetaRepository implements DriveSyncMetaRepository {
   private readonly database: ExLibrisDatabase;
   private queue: Promise<void> = Promise.resolve();
 
-  constructor(database: ExLibrisDatabase = db) {
+  constructor(
+    database: ExLibrisDatabase = db,
+    _options: DexieDriveSyncMetaRepositoryOptions = {},
+  ) {
     this.database = database;
   }
 

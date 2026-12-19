@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { createDiagnosticLogger } from "../../diagnostics/diagnosticLogger";
 import {
   EMPTY_BOOKSHELF_FILTER_CRITERIA,
   type BookshelfFilterCriteria,
@@ -519,5 +520,70 @@ describe("collectionsRepository", () => {
       `${r1.id}:s-b`,
       `${r3.id}:s-c`,
     ]);
+  });
+
+  it("collectionsおよびseriesCollectionsの破損レコード削除時にstorageスコープへ非機密の警告ログを記録すること", async () => {
+    const logger = createDiagnosticLogger(20);
+    const repo = new DexieCollectionsRepository(db, { logger });
+
+    await db.collections.bulkPut([
+      {
+        id: "col-secret-1",
+        name: "極秘コレクション名",
+        kind: "invalid" as unknown as "manual",
+        smartFilterJson: null,
+        sortOrder: 0,
+        createdAt: 100,
+        updatedAt: 100,
+        deletedAt: null,
+      },
+      {
+        id: "col-secret-2",
+        name: "極秘コレクション2",
+        kind: "manual",
+        smartFilterJson: null,
+        sortOrder: Number.NaN,
+        createdAt: 100,
+        updatedAt: 100,
+        deletedAt: null,
+      },
+    ]);
+    await db.seriesCollections.put({
+      id: "wrong-secret-membership",
+      collectionId: "col-secret-1",
+      seriesId: "series-secret-9",
+      addedAt: 100,
+      updatedAt: 100,
+      deletedAt: null,
+    });
+
+    expect(await repo.softDeleteCollection("col-secret-1")).toBe(false);
+    expect(await repo.listActiveCollections()).toEqual([]);
+    expect(await repo.listActiveMemberships()).toEqual([]);
+
+    expect(logger.getEntries()).toEqual([
+      expect.objectContaining({
+        level: "warn",
+        scope: "storage",
+        message:
+          "Storage corruption detected (table=collections, count=1, reason=invalid-record, action=deleted)",
+      }),
+      expect.objectContaining({
+        level: "warn",
+        scope: "storage",
+        message:
+          "Storage corruption detected (table=collections, count=1, reason=invalid-record, action=deleted)",
+      }),
+      expect.objectContaining({
+        level: "warn",
+        scope: "storage",
+        message:
+          "Storage corruption detected (table=seriesCollections, count=1, reason=invalid-record, action=deleted)",
+      }),
+    ]);
+    const report = logger.formatReport();
+    expect(report).not.toContain("極秘コレクション");
+    expect(report).not.toContain("col-secret");
+    expect(report).not.toContain("series-secret");
   });
 });

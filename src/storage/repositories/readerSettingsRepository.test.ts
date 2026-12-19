@@ -370,8 +370,7 @@ describe("DexieReaderSettingsRepository", () => {
     expect(logger.warn).toHaveBeenCalledTimes(corruptedPayloads.length * 2);
     expect(logger.warn).toHaveBeenCalledWith(
       "storage",
-      "破損したリーダー既定設定レコードを削除して初期値へフォールバックしました",
-      expect.stringContaining(DEFAULT_READER_SETTINGS_META_KEY),
+      "Storage corruption detected (table=syncMeta, count=1, reason=invalid-json, action=deleted)",
     );
 
     // logger 省略時は既定の diagnosticLogger へ記録されること
@@ -389,7 +388,7 @@ describe("DexieReaderSettingsRepository", () => {
         level: "warn",
         scope: "storage",
         message:
-          "破損したリーダー既定設定レコードを削除して初期値へフォールバックしました",
+          "Storage corruption detected (table=syncMeta, count=1, reason=invalid-json, action=deleted)",
       }),
     ]);
   });

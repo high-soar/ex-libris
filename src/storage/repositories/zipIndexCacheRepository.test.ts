@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createDiagnosticLogger } from "../../diagnostics/diagnosticLogger";
 import type { ZipPageEntry } from "../../engine/types";
 import { ExLibrisDatabase, db, resetTestDb } from "../db";
 import type { ZipIndexCacheRecord } from "../types";
@@ -192,5 +193,29 @@ describe("DexieZipIndexCacheRepository", () => {
       expect(await db.zipIndexCache.get(record.cacheKey)).toBeUndefined();
     }
     expect(await db.zipIndexCache.count()).toBe(0);
+  });
+
+  it("破損ZIP目次キャッシュ削除時にstorageスコープへ非機密の警告ログを記録すること", async () => {
+    const logger = createDiagnosticLogger(20);
+    const repo = new DexieZipIndexCacheRepository(db, { logger });
+
+    await db.zipIndexCache.put({
+      cacheKey: "local:極秘ファイル名.cbz:999",
+      pageCount: 0,
+      entries: [],
+      cachedAt: 100,
+    });
+
+    expect(await repo.get("local:極秘ファイル名.cbz:999")).toBeNull();
+    expect(logger.getEntries()).toEqual([
+      expect.objectContaining({
+        level: "warn",
+        scope: "storage",
+        message:
+          "Storage corruption detected (table=zipIndexCache, count=1, reason=corrupt-entry, action=deleted)",
+      }),
+    ]);
+    const report = logger.formatReport();
+    expect(report).not.toContain("極秘ファイル名");
   });
 });
