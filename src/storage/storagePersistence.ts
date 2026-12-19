@@ -1,3 +1,4 @@
+import type Dexie from "dexie";
 import { diagnosticLogger } from "../diagnostics/diagnosticLogger";
 import type { DiagnosticLogger } from "../diagnostics/types";
 import { ExLibrisDatabase, db } from "./db";
@@ -257,17 +258,19 @@ export async function collectStorageDiagnosticsSnapshot(
   };
 }
 
-export async function refreshStorageDiagnostics(
-  options: RefreshStorageDiagnosticsOptions = {},
-): Promise<StorageHealthSnapshot | null> {
-  const database = options.database ?? db;
-  const logger = options.logger ?? diagnosticLogger;
-  const now = options.now ?? Date.now;
-  const isStillActive = options.isStillActive ?? (() => true);
+const refreshQueueByDatabase = new WeakMap<Dexie, Promise<void>>();
 
+async function executeRefreshStorageDiagnostics(
+  database: ExLibrisDatabase,
+  options: RefreshStorageDiagnosticsOptions,
+  isStillActive: () => boolean,
+): Promise<StorageHealthSnapshot | null> {
   if (!isStillActive()) {
     return null;
   }
+
+  const logger = options.logger ?? diagnosticLogger;
+  const now = options.now ?? Date.now;
 
   const openResult = await openDatabaseSafely({ database, logger });
   if (!isStillActive()) {
@@ -338,6 +341,37 @@ export async function refreshStorageDiagnostics(
       quotaBytes: estimate.quotaBytes,
     });
     return getStorageHealthSnapshot();
+  }
+}
+
+export async function refreshStorageDiagnostics(
+  options: RefreshStorageDiagnosticsOptions = {},
+): Promise<StorageHealthSnapshot | null> {
+  const isStillActive = options.isStillActive ?? (() => true);
+  if (!isStillActive()) {
+    return null;
+  }
+
+  const database = options.database ?? db;
+  const previous = refreshQueueByDatabase.get(database) ?? Promise.resolve();
+  let releaseCurrent!: () => void;
+  const currentDone = new Promise<void>((resolve) => {
+    releaseCurrent = resolve;
+  });
+  refreshQueueByDatabase.set(database, currentDone);
+
+  try {
+    await previous;
+    return await executeRefreshStorageDiagnostics(
+      database,
+      options,
+      isStillActive,
+    );
+  } finally {
+    if (refreshQueueByDatabase.get(database) === currentDone) {
+      refreshQueueByDatabase.delete(database);
+    }
+    releaseCurrent();
   }
 }
 
