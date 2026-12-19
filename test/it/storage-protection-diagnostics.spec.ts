@@ -1,4 +1,5 @@
 import { expect, test, type BrowserContext, type Page } from "@playwright/test";
+import type { MockAppBridge } from "../../src/bridges/app/mockAppBridge";
 import type {
   BookmarkRecord,
   CollectionRecord,
@@ -682,6 +683,29 @@ test.describe("SCN-18: ストレージ保護・破損可視化・DB障害バナ�
     );
     await expect(clearButton).toBeFocused();
 
+    // 優先度 2（Android ハードウェア戻るボタン: AppShell ↔ SettingsPage onRegisterModalBack 結線）でも
+    // /settings 離脱せずモーダルのみ閉じて起動ボタンへフォーカス復帰すること
+    await clearButton.click();
+    await expect(clearModal).toBeVisible();
+    await expect(page.getByTestId("settings-main-content")).toHaveAttribute(
+      "inert",
+      "",
+    );
+    await page.evaluate(async () => {
+      const bridge = window.__exLibrisServices?.appBridge as
+        MockAppBridge | undefined;
+      if (!bridge || typeof bridge.triggerBackButton !== "function") {
+        throw new Error("MockAppBridge.triggerBackButton is not available");
+      }
+      await bridge.triggerBackButton(true);
+    });
+    await expect(clearModal).toHaveCount(0);
+    await expect(page).toHaveURL(/\/settings$/);
+    await expect(page.getByTestId("settings-main-content")).not.toHaveAttribute(
+      "inert",
+    );
+    await expect(clearButton).toBeFocused();
+
     // 再オープンして確定 → フィードバック・キャッシュ 0 件・disabled 化・fallbackFocusRefs で更新ボタンへフォーカス復帰
     await clearButton.click();
     await expect(clearModal).toBeVisible();
@@ -706,6 +730,15 @@ test.describe("SCN-18: ストレージ保護・破損可視化・DB障害バナ�
       () => document.activeElement?.tagName ?? null,
     );
     expect(activeTagAfterClear).not.toBe("BODY");
+
+    // 診断ログに非機密のキャッシュ解放完了ログが記録されていること
+    const cacheClearedReport = await copyDiagnosticsReportOnSettings(page);
+    expect(cacheClearedReport).toContain(
+      "[INFO] [storage] Storage cache cleared (covers=1, zipCache=1)",
+    );
+    expect(cacheClearedReport).not.toContain("保護検証サーガ");
+    expect(cacheClearedReport).not.toContain("保護検証手動棚");
+    expect(cacheClearedReport).not.toContain("クリア後も保持されるしおりメモ");
 
     // IndexedDB 直接検証：キャッシュのみ解放・その他全データ＆updatedAt＆error巻を 100% 保持
     const postClearSnapshot = await readExLibrisDbSnapshot(page);
@@ -1198,10 +1231,6 @@ test.describe("SCN-18: ストレージ保護・破損可視化・DB障害バナ�
     await page.goto("/");
     await waitForServicesReady(page);
 
-    // SCR-01 では #301 接続前のため bookshelf-storage-error を出さない
-    await expect(page.getByTestId("bookshelf-storage-error")).toHaveCount(0);
-    await expect(page.getByTestId("drive-setup-banner")).toBeVisible();
-
     await page.getByTestId("header-settings-button").click();
     await expect(page).toHaveURL(/\/settings$/);
     await expect(page.getByTestId("settings-storage-health-badge")).toHaveText(
@@ -1220,8 +1249,84 @@ test.describe("SCN-18: ストレージ保護・破損可視化・DB障害バナ�
       "ZIP 目次キャッシュ 0 件",
     ]);
 
-    // 再取得しても警告はセッション内 1 回のみ記録されること
-    await page.getByTestId("settings-storage-refresh-button").click();
+    // empty-while-linked 確定状態で TR-09 により SCR-01 へ戻り、#301 接続前のため
+    // bookshelf-storage-error が表示されず drive-setup-banner が表示されることを確実に検証する
+    await page.getByTestId("settings-back-button").click();
+    await expect(page).toHaveURL(/\/$/);
+    await expect(page.getByTestId("bookshelf-storage-error")).toHaveCount(0);
+    await expect(page.getByTestId("drive-setup-banner")).toBeVisible();
+
+    // 再度 TR-03 で SCR-04 へ戻り、手動「状態を更新」が実際に 1 回完走しても
+    // 警告がセッション内 1 回のみ（重複記録なし）であることを決定論的に検証する
+    await page.getByTestId("header-settings-button").click();
+    await expect(page).toHaveURL(/\/settings$/);
+    const refreshButton = page.getByTestId("settings-storage-refresh-button");
+    await expect(refreshButton).toBeEnabled();
+    await expect(refreshButton).toHaveText("状態を更新");
+    await expect(page.getByTestId("settings-storage-health-badge")).toHaveText(
+      "要確認（DB空）",
+    );
+
+    await page.evaluate(() => {
+      const storage = navigator.storage;
+      const originalEstimate = storage.estimate.bind(storage);
+      let callCount = 0;
+      let releaseGate: (() => void) | null = null;
+      const gatePromise = new Promise<void>((resolve) => {
+        releaseGate = resolve;
+      });
+      const host = window as unknown as {
+        __testStorageEstimateCalls?: () => number;
+        __releaseTestStorageEstimate?: () => void;
+      };
+      const restore = () => {
+        Object.defineProperty(storage, "estimate", {
+          configurable: true,
+          writable: true,
+          value: originalEstimate,
+        });
+      };
+      Object.defineProperty(storage, "estimate", {
+        configurable: true,
+        writable: true,
+        value: async () => {
+          callCount += 1;
+          await gatePromise;
+          return originalEstimate();
+        },
+      });
+      host.__testStorageEstimateCalls = () => callCount;
+      host.__releaseTestStorageEstimate = () => {
+        restore();
+        releaseGate?.();
+      };
+    });
+
+    try {
+      await refreshButton.click();
+      await expect
+        .poll(() =>
+          page.evaluate(() => {
+            const host = window as unknown as {
+              __testStorageEstimateCalls?: () => number;
+            };
+            return host.__testStorageEstimateCalls?.() ?? 0;
+          }),
+        )
+        .toBeGreaterThanOrEqual(1);
+      await expect(refreshButton).toBeDisabled();
+      await expect(refreshButton).toHaveText("更新中...");
+    } finally {
+      await page.evaluate(() => {
+        const host = window as unknown as {
+          __releaseTestStorageEstimate?: () => void;
+        };
+        host.__releaseTestStorageEstimate?.();
+      });
+    }
+
+    await expect(refreshButton).toBeEnabled();
+    await expect(refreshButton).toHaveText("状態を更新");
     await expect(page.getByTestId("settings-storage-health-badge")).toHaveText(
       "要確認（DB空）",
     );
@@ -1312,15 +1417,26 @@ test.describe("SCN-18: ストレージ保護・破損可視化・DB障害バナ�
     const pageErrors = trackPageErrors(page);
     await context.grantPermissions(["clipboard-read", "clipboard-write"]);
 
-    await page.goto("/");
-    await waitForServicesReady(page);
-    await resetTestDatabase(page);
+    const bootstrapPath = "/__it-db-bootstrap__";
+    const bootstrapRoutePattern = "**/__it-db-bootstrap__";
+    const fulfillBootstrapHtml = async (
+      route: Parameters<Parameters<Page["route"]>[1]>[0],
+    ) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "text/html; charset=utf-8",
+        body: "<!doctype html><html><body></body></html>",
+      });
+    };
 
     try {
-      // 実ブラウザの ExLibrisDB を削除後、主キー非互換な v1（native version 10）DB と保全データ入りストアを作成する
+      // Dexie 未接続の同一オリジン軽量ページ上で非互換な v1（native version 10）DB と保全データ入りストアを事前構築する
       // （Dexie 4 は上位バージョンへの VersionError を無バージョン再オープンで透過回避する設計のため、
-      //   実ブラウザで Dexie の真の移行エラー UpgradeError を発生させる主キー非互換ストアを投入する。
-      //   なお deleteDatabase 時は Dexie の versionchange ガードが接続を安全クローズするためブロックしない）
+      //   実ブラウザで Dexie の真の移行エラー UpgradeError を発生させる主キー非互換ストアを投入し、
+      //   起動時 Dexie 非同期処理との競合をゼロにする）
+      await page.route(bootstrapRoutePattern, fulfillBootstrapHtml);
+      await page.goto(bootstrapPath);
+
       await page.evaluate(async () => {
         await new Promise<void>((resolve, reject) => {
           const delReq = indexedDB.deleteDatabase("ExLibrisDB");
@@ -1366,8 +1482,10 @@ test.describe("SCN-18: ストレージ保護・破損可視化・DB障害バナ�
         });
       });
 
-      // リロードして実ブラウザ Dexie v1→v5 スキーマ移行障害（UpgradeError → migration-error）を発生させる
-      await page.reload();
+      await page.unroute(bootstrapRoutePattern, fulfillBootstrapHtml);
+
+      // 非互換 v10 DB 事前構築後にアプリ本体を起動し、実ブラウザ Dexie v1→v5 移行障害（UpgradeError → migration-error）を発生させる
+      await page.goto("/");
       await waitForServicesReady(page);
 
       // SCR-01 <main> 最上部にストレージ障害エラーバナー表示、空状態・セットアップバナー抑止、ローカル書庫カードのみ表示
@@ -1418,8 +1536,30 @@ test.describe("SCN-18: ストレージ保護・破損可視化・DB障害バナ�
         page.getByTestId("settings-storage-clear-cache-button"),
       ).toBeDisabled();
 
-      // 「状態を更新」再試行しても openDatabaseSafely() 経由で障害分類が維持され、自動削除されないこと
-      await page.getByTestId("settings-storage-refresh-button").click();
+      // DiagnosticsSection 初期表示および「状態を更新」ボタン完了確認
+      const refreshButton = page.getByTestId("settings-storage-refresh-button");
+      await expect(refreshButton).toBeEnabled();
+      await expect(refreshButton).toHaveText("状態を更新");
+      await expect(page.getByTestId("diagnostics-log-list")).toBeVisible();
+
+      const targetErrorMessage =
+        "IndexedDB open failed (kind=migration-error, code=UpgradeError, db=v5)";
+      const countUpgradeErrorLogs = async (): Promise<number> => {
+        const text =
+          (await page.getByTestId("diagnostics-log-list").textContent()) ?? "";
+        return text.split(targetErrorMessage).length - 1;
+      };
+      const beforeErrorCount = await countUpgradeErrorLogs();
+      expect(beforeErrorCount).toBeGreaterThanOrEqual(1);
+
+      // 「状態を更新」再試行で openDatabaseSafely() が再実行されエラーログ件数が増加した上で
+      // 障害分類・キャッシュクリア無効化が維持され、自動削除されないことを検証
+      await refreshButton.click();
+      await expect
+        .poll(() => countUpgradeErrorLogs())
+        .toBeGreaterThanOrEqual(beforeErrorCount + 1);
+      await expect(refreshButton).toBeEnabled();
+      await expect(refreshButton).toHaveText("状態を更新");
       await expect(
         page.getByTestId("settings-storage-health-badge"),
       ).toHaveText("移行エラー");
@@ -1430,12 +1570,8 @@ test.describe("SCN-18: ストレージ保護・破損可視化・DB障害バナ�
         page.getByTestId("settings-storage-clear-cache-button"),
       ).toBeDisabled();
 
-      // DiagnosticsSection に [storage] ERROR ログが記録されていること
-      await expect(page.getByTestId("diagnostics-log-list")).toBeVisible();
       const errorReport = await copyDiagnosticsReportOnSettings(page);
-      expect(errorReport).toContain(
-        "[ERROR] [storage] IndexedDB open failed (kind=migration-error, code=UpgradeError, db=v5)",
-      );
+      expect(errorReport).toContain(`[ERROR] [storage] ${targetErrorMessage}`);
 
       // 自動 db.delete() が実行されず、version 10 と事前保全データが完全に保護されていること
       const preservedCheck = await page.evaluate(async () => {
@@ -1511,18 +1647,29 @@ test.describe("SCN-18: ストレージ保護・破損可視化・DB障害バナ�
 
       expect(pageErrors).toEqual([]);
     } finally {
-      // テスト隔離：元の正常状態（v5 再オープン可能）へ確実にクリーンアップする
-      await page.evaluate(async () => {
-        await new Promise<void>((resolve, reject) => {
-          const deleteReq = indexedDB.deleteDatabase("ExLibrisDB");
-          deleteReq.onerror = () =>
-            reject(
-              deleteReq.error ?? new Error("Failed to delete v10 ExLibrisDB"),
-            );
-          deleteReq.onsuccess = () => resolve();
-          deleteReq.onblocked = () => resolve();
-        });
-      });
+      // テスト隔離：ページ未閉鎖時のみ Dexie 非接続ページへ退避して ExLibrisDB を安全削除し、
+      // 異常終了時に元のテストエラーをマスクしないようにする
+      if (!page.isClosed()) {
+        try {
+          await page.route(bootstrapRoutePattern, fulfillBootstrapHtml);
+          await page.goto(bootstrapPath);
+          await page.evaluate(async () => {
+            await new Promise<void>((resolve, reject) => {
+              const deleteReq = indexedDB.deleteDatabase("ExLibrisDB");
+              deleteReq.onerror = () =>
+                reject(
+                  deleteReq.error ??
+                    new Error("Failed to delete v10 ExLibrisDB"),
+                );
+              deleteReq.onsuccess = () => resolve();
+              deleteReq.onblocked = () => resolve();
+            });
+          });
+          await page.unroute(bootstrapRoutePattern, fulfillBootstrapHtml);
+        } catch {
+          // クリーンアップ失敗で元のテストエラーをマスクしない
+        }
+      }
     }
   });
 });
