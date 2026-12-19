@@ -3,7 +3,7 @@ type: guideline
 title: "テスト・実装規律の正本（SSOT）"
 description: "ExLibrisの4層テスト体系（Streaming Engine / Metadata Provider / Dexie Storage / WebGL2 Viewer & Bridge）、TDDコミット規約、1対1 Story/UT、親子分離、C0/C1 100%、VRT、およびKaizen再発防止ルールの正本。"
 status: "Approved"
-updated: "2026-12-08"
+updated: "2026-12-19"
 tags:
   [
     testing,
@@ -121,6 +121,9 @@ flowchart TB
   - `appDataFolder` 端末間バックアップ・同期の競合調停用 `updatedAt` は、ユーザーの明示的な書誌編集・コレクション変更時のみ更新し、表紙 WebP 抽出や `ZipIndexCache` 保存などの定常バックグラウンド処理で更新してはならない。
 - **エンティティ再名寄せ・ID 付け替え時の従属状態引き継ぎ規律**:
   - ファイル名再パースやリネーム等で巻の所属 `seriesId` が移動する処理では、`lastReadAt`・手動コレクション所属等の従属状態引き継ぎ（`updatedAt` 非汚染）を UT/IT で検証し、ビューモデルの `lastReadAt` は現在可視な巻の進捗から決定論的に算出する（`v0.5` Step 2 Kaizen）。
+- **Android WebView 永続化前提の禁止 ＆ 初回水和前ロック・破損 warn 記録規律**:
+  - Android WebView 実機では `navigator.storage.persist()` API が存在しても `persisted=false` が返る実測（`v0.6` Step 2 測定）を踏まえ、ローカル IndexedDB 単独での永続性を前提とせず外部バックアップ（`appDataFolder` 等）および起動時 `[storage]` 診断要約（非機密）で観測・保護する（`#283`, `v0.6` Step 2 実機知見）。
+  - 設定編集・保存処理は `getDefaultSettingsBundle()` 等の初回非同期水和完了（resolve / reject）まで入力・リセット・保存を抑止し（ただし `isBackBlocked` には含めない）、破損 JSON 削除フォールバック時は `diagnosticLogger.warn("storage", ...)` を記録する（`v0.6` Step 2 Kaizen）。
 
 ### 2.4 WebGL2 Viewer, UI & Bridge Layer（生WebGL2描画・L1キャッシュ・UI・Bridge層）
 
@@ -139,6 +142,9 @@ flowchart TB
   - 履歴遷移（`pushState` / `popstate`）を伴う画面終了契約（`TR-08` 等）は、UI ボタン/`Escape` だけでなく Playwright IT で `page.goBack()` → `page.goForward()` を検証し、`StrictMode` 再マウントと React 19 `popstate` 親先行アンマウント双方で正しく解放されることを UT/IT で保証する。
 - **シークレット／プライバシー表示切替の 3 層検証規律**:
   - 非同期再読込を伴う秘匿切替（ON→OFF）では「pending 中の同期レンダーマスク」「再読込 reject 時の残留防止」「ページ非マウント時のストア一元安全化」を UT で必須検証し、Android OS タスクスイッチャーのサムネイル保護は JS マスクだけでなくネイティブ `FLAG_SECURE`（バックグラウンド中維持・フォアグラウンド復帰後解除）で担保する（`v0.5` Step 2 Kaizen）。
+- **OffscreenCanvas 同期 ReadPixels・遅延 `ImageBitmap` 解放・WebView 再読込・`isBackBlocked` 遷移抑止規律（`v0.6` Kaizen）**:
+  - Worker 内 `OffscreenCanvas.getContext("2d")` で `getImageData()` を行う際は `{ willReadFrequently: true }` を必須指定し（SwiftShader 同期ストール防止）、`DecodeWorkerPool` で `dispose()` / Worker 異常終了後に遅延解決した `ImageBitmap` は必ず `close()` する。ページ確定・シーク時のカメラリセットは旧 `slots` で 1 フレーム描かせず次シーンと原子的に更新する（`v0.6` No. 4, No. 5, `v0.6 R1-02`）。
+  - 入力捕捉型ネイティブ Plugin（`VolumeKeyPlugin` 等）は `WebViewListener.onPageStarted` で捕捉状態をリセットし `hasListeners()` 確認＋`synchronized` リスナー管理を行う（`v0.6 R1-03`）。優先度 1 保存中（`isBackBlocked`）は戻るボタンだけでなく隣接のリーダー起動 CTA・各巻ボタン・同一ティック同期 Ref ガードでも遷移を抑止し、`popstate` リスナーは親 `RouterProvider` より先行発火し得る前提で保存中フラグ判定の早期 return を設ける（`v0.6` No. 11, `v0.6 R1-05`）。
 - **PCレス実機検証用アプリ内診断ログ（`src/diagnostics/`）の機密マスク検証義務**:
   - `adb logcat` を使わない Remote Agent 運用に備え、OAuth・Drive API・WebGL2 `MAX_TEXTURE_SIZE`・Worker 例外を記録するオンメモリリングバッファとクリップボード1タップコピーを提供する。`Bearer` トークンや API キー等の機密文字列が必ずマスク（`[REDACTED]`）されること、上限件数超過時に古いエントリが破棄されることを単体テストで 100% 検証する。
 
@@ -164,6 +170,7 @@ flowchart TB
    - 条件分岐（`if (await el.isVisible())`）による暗黙スキップや `page.waitForTimeout`、固定カレンダー日付（Time-bomb）は禁止し、`expect.poll` および `window.Date` `Proxy` 仮想時計（または `Date.now()` 相対オフセット）に統一する。また SwiftShader 3D アニメーションや非同期 DB 永続化・`IntersectionObserver` 昇格を連続検証するシナリオでは `test.setTimeout(60_000)`・ネイティブ `anim.finished` 待機・状態フック `expect.poll` を用いて実行レースを排除し、タッチジェスチャー合成時は `detail: 1` 等のブラウザイベント互換プロパティを忠実に付与する（`v0.4` Step 2 Kaizen）。
    - 主要画面の結合テスト（`SCN-xx`）では、`TR-02a`/`TR-02b`/`popstate` 往復による状態復元・プリエンプション、優先度 1 保存中（`isBackBlocked`）の `popstate` 抑止、背面 `inert` モーダル閉鎖時のトリガー要素フォーカス復帰（`toBeFocused()`）、および件数バッジ・ベンチマーク結果件数の完全一致アサート（部分一致 `toContainText` や緩い正規表現に留めない）を検証する（`R1-10`, `R1-15`, `R1-22`, `R1-23`）。
    - `.github/workflows/release.yml` 等を変更する際は `scripts/android-build-config.test.ts` で CI `quality-gate` 成功検証・SemVer 後退防止・品質レポート検出正規表現（`v<major>.<minor>.md`）の契約テストを追加維持する（`R1-16`, `R1-20`）。
+   - IndexedDB 再取得時は未変更 `ready` カバーの `coverBlob` 参照を再利用して `revokeObjectURL` 競合（`net::ERR_FILE_NOT_FOUND`）を防ぎ、`useViewportVolumeObserver` へ渡す未抽出 ID・`scanKey` は折りたたみ時の実描画スライスと同期させる。IT で UUID 主キーの `getAll()` 配列を比較する際は必ず決定論的ソート後にアサートする（`v0.6` No. 12, No. 13, `v0.6 R1-04`）。
 4. **モーダル A11y・モバイル UX・SPA スクロール制御・3D 書架／仮想棚・UT 警告ゼロ化規律**:
    - 非同期保存失敗時は直前の state へロールバックして `role="alert"` で通知する。長い設定一覧内やソフトウェアキーボード展開中に発火し得る入力バリデーションエラーはリスト上端バナーへ逃がさず **入力欄直下にインライン表示**（`role="alert"`・`aria-invalid`・`aria-describedby`）し、保存エラー押下時に対象入力欄へ `scrollIntoView`（JSDOM 非関数環境考慮の型確認付き）＋ `focus({ preventScroll: true })` で誘導する（`v0.4` 実機 Kaizen）。
    - 確認・選択モーダル／ボトムシートは処理中の Escape/背景タップ閉鎖を抑止し、背面 `inert` 化（`useLayoutEffect` で `inert` 適用前に `document.activeElement` を捕捉し、`document.body`/`document.documentElement` を復帰対象外としてクローズ時点評価の優先順付き `fallbackFocusRefs` へ安全復帰）、循環フォーカストラップ、および参照カウント付き背面スクロールロック（`useModalFocusTrap` による `html`/`body` の `overflow: hidden`・`overscrollBehavior: none` 適用および全クローズ時の元インラインスタイル復元）を行う（`R1-23`, `HO-17`, `v0.4 R1-01`）。

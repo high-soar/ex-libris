@@ -3,7 +3,7 @@ type: spec-architecture
 title: "4層＋マルチスレッドアーキテクチャと共通インターフェース契約"
 description: "Streaming & Provider・Engine Worker・Storage・Viewer & Bridge の4層責務境界、Zero-Copy 転送、メモリ予算定数、および TypeScript コア契約の正本"
 status: "Approved"
-updated: "2026-12-15"
+updated: "2026-12-19"
 tags:
   [
     architecture,
@@ -659,7 +659,7 @@ export interface ReaderRenderScene {
 
 - **要求スコープ（段階的最小権限要求）**:
   1. **`v0.2` 要求スコープ**: `https://www.googleapis.com/auth/drive.readonly` 単独（指定ルートフォルダ配下のスキャン・`changes.list` 差分検知・フォルダ階層参照・ZIP Range 読み取り専用）
-  2. **`v1.0` 追加予定スコープ**: `https://www.googleapis.com/auth/drive.appdata`（アプリ専用隠し領域 `appDataFolder` バックアップ・端末間 LWW 同期用）
+  2. **`v0.7` 追加予定スコープ（`v1.0` LWW 同期拡張）**: `https://www.googleapis.com/auth/drive.appdata`（アプリ専用隠し領域 `appDataFolder` バックアップ・復元［`v0.7`］および複数端末自動 LWW 同期［`v1.0`］用）
 - **Single-Flight トークン透過リフレッシュ・セッション購読契約（詳細は [google-drive.md](providers/google-drive.md)）**:
   ```ts
   export interface GoogleAuthSession {
