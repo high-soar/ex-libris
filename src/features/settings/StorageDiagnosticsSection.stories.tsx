@@ -9,8 +9,17 @@ const meta: Meta<typeof StorageDiagnosticsSection> = {
   title: "Settings/StorageDiagnosticsSection",
   component: StorageDiagnosticsSection,
   parameters: {
-    layout: "padded",
+    layout: "fullscreen",
   },
+  decorators: [
+    (Story) => (
+      <div className="min-h-screen bg-slate-950 p-6 text-slate-100">
+        <div className="mx-auto max-w-3xl">
+          <Story />
+        </div>
+      </div>
+    ),
+  ],
   args: {
     isLoading: false,
     isClearing: false,
