@@ -757,4 +757,187 @@ describe("storagePersistence", () => {
     expect(await run5).toBeNull();
     expect(logger5.getEntries()).toEqual([]);
   });
+
+  it("refreshStorageDiagnosticsがdatabase単位のFIFOキューで直列化され、先行計測の滞留中にDB更新と後発計測が重複しても古いスナップショットで巻き戻らないこと", async () => {
+    const customDb = new ExLibrisDatabase("ExLibrisRefreshFifoOrderTestDB");
+    const logger = createDiagnosticLogger(20);
+    vi.stubGlobal("navigator", {
+      storage: {
+        persist: vi.fn(async () => true),
+        estimate: vi.fn(async () => ({ usage: 8_192, quota: 81_920 })),
+      },
+    });
+
+    try {
+      await customDb.driveSyncRoots.put(createSampleRoot("r-1", "旧館"));
+      await customDb.volumes.bulkPut([
+        createSampleVolume("v-1", {
+          coverStatus: "ready",
+          coverBlob: new Blob(["c1"], { type: "image/webp" }),
+          coverUpdatedAt: 1_000,
+        }),
+        createSampleVolume("v-2", {
+          coverStatus: "ready",
+          coverBlob: new Blob(["c2"], { type: "image/webp" }),
+          coverUpdatedAt: 1_000,
+        }),
+      ]);
+
+      const firstRootsDeferred =
+        createDeferred<readonly DriveSyncRootRecord[]>();
+      let markFirstRootsStarted!: () => void;
+      const firstRootsStarted = new Promise<void>((resolve) => {
+        markFirstRootsStarted = resolve;
+      });
+      let markFirstVolumesDone!: () => void;
+      const firstVolumesDone = new Promise<void>((resolve) => {
+        markFirstVolumesDone = resolve;
+      });
+
+      const originalEach = customDb.volumes.each.bind(customDb.volumes);
+      vi.spyOn(customDb.volumes, "each").mockImplementationOnce((callback) =>
+        originalEach(callback).then(() => {
+          markFirstVolumesDone();
+        }),
+      );
+
+      const completionOrder: string[] = [];
+      const firstRun = refreshStorageDiagnostics({
+        database: customDb,
+        driveSyncRootsRepo: {
+          listActive: () => {
+            markFirstRootsStarted();
+            return firstRootsDeferred.promise;
+          },
+        },
+        seriesRepo: { listActive: async () => [] },
+        logger,
+        now: () => 1_000,
+      }).then((snap) => {
+        completionOrder.push("first");
+        return snap;
+      });
+
+      await Promise.all([firstRootsStarted, firstVolumesDone]);
+
+      // 先行計測の滞留中にルート解除・表紙キャッシュクリアが発生した状態を再現
+      await customDb.driveSyncRoots.clear();
+      await customDb.volumes.toCollection().modify({
+        coverBlob: null,
+        coverStatus: "pending",
+        coverUpdatedAt: null,
+      });
+
+      let secondCompleted = false;
+      const secondRun = refreshStorageDiagnostics({
+        database: customDb,
+        logger,
+        now: () => 2_000,
+      }).then((snap) => {
+        secondCompleted = true;
+        completionOrder.push("second");
+        return snap;
+      });
+
+      // 先行計測が完了するまで後発計測は待機すること
+      await new Promise((resolve) => setTimeout(resolve, 15));
+      expect(secondCompleted).toBe(false);
+
+      firstRootsDeferred.resolve([createSampleRoot("r-1", "旧館")]);
+      const [firstSnap, secondSnap] = await Promise.all([firstRun, secondRun]);
+
+      expect(completionOrder).toEqual(["first", "second"]);
+      expect(firstSnap?.counts).toMatchObject({
+        activeRootCount: 1,
+        cachedCoverCount: 2,
+      });
+      expect(firstSnap?.lastCheckedAt).toBe(1_000);
+      expect(secondSnap?.counts).toMatchObject({
+        activeRootCount: 0,
+        cachedCoverCount: 0,
+      });
+      expect(secondSnap?.lastCheckedAt).toBe(2_000);
+      expect(getStorageHealthSnapshot()).toEqual(secondSnap);
+    } finally {
+      await customDb.delete();
+    }
+  });
+
+  it("refreshStorageDiagnosticsのキュー待機中に後発呼び出しのisStillActive()がfalseになった場合、順番取得後に即nullを返してI/Oとストア更新を行わないこと", async () => {
+    const customDb = new ExLibrisDatabase("ExLibrisRefreshFifoInactiveTestDB");
+    const logger = createDiagnosticLogger(20);
+    const persistSpy = vi.fn(async () => true);
+    const estimateSpy = vi.fn(async () => ({ usage: 1_024, quota: 10_240 }));
+    vi.stubGlobal("navigator", {
+      storage: {
+        persist: persistSpy,
+        estimate: estimateSpy,
+      },
+    });
+
+    try {
+      await customDb.driveSyncRoots.put(createSampleRoot("r-1", "維持館"));
+      const openSpy = vi.spyOn(customDb, "open");
+
+      const firstRootsDeferred =
+        createDeferred<readonly DriveSyncRootRecord[]>();
+      let markFirstRootsStarted!: () => void;
+      const firstRootsStarted = new Promise<void>((resolve) => {
+        markFirstRootsStarted = resolve;
+      });
+
+      const firstRun = refreshStorageDiagnostics({
+        database: customDb,
+        driveSyncRootsRepo: {
+          listActive: () => {
+            markFirstRootsStarted();
+            return firstRootsDeferred.promise;
+          },
+        },
+        seriesRepo: { listActive: async () => [] },
+        logger,
+        now: () => 1_000,
+      });
+
+      await firstRootsStarted;
+
+      let secondActive = true;
+      const secondListRoots = vi.fn(async () => []);
+      const secondRun = refreshStorageDiagnostics({
+        database: customDb,
+        driveSyncRootsRepo: { listActive: secondListRoots },
+        seriesRepo: { listActive: async () => [] },
+        logger,
+        now: () => 2_000,
+        isStillActive: () => secondActive,
+      });
+
+      // キュー待機中に非アクティブ化
+      secondActive = false;
+
+      firstRootsDeferred.resolve([createSampleRoot("r-1", "維持館")]);
+      const [firstSnap, secondSnap] = await Promise.all([firstRun, secondRun]);
+
+      expect(firstSnap?.phase).toBe("ready");
+      expect(firstSnap?.counts.activeRootCount).toBe(1);
+      expect(firstSnap?.lastCheckedAt).toBe(1_000);
+      expect(secondSnap).toBeNull();
+      expect(openSpy).toHaveBeenCalledTimes(1);
+      expect(persistSpy).toHaveBeenCalledTimes(1);
+      expect(estimateSpy).toHaveBeenCalledTimes(1);
+      expect(secondListRoots).not.toHaveBeenCalled();
+      expect(getStorageHealthSnapshot()).toEqual(firstSnap);
+
+      // キュー解放後の次回呼び出しは正常に実行できること
+      const thirdSnap = await refreshStorageDiagnostics({
+        database: customDb,
+        logger,
+        now: () => 3_000,
+      });
+      expect(thirdSnap?.lastCheckedAt).toBe(3_000);
+      expect(getStorageHealthSnapshot()).toEqual(thirdSnap);
+    } finally {
+      await customDb.delete();
+    }
+  });
 });
