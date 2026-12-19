@@ -1,3 +1,4 @@
+import { diagnosticLogger } from "../../diagnostics/diagnosticLogger";
 import type { DiagnosticLogger } from "../../diagnostics/types";
 import {
   DEFAULT_WING_ICON_PRESET,
@@ -8,6 +9,7 @@ import {
   normalizeWingDisplayNameInput,
 } from "../../shared/bookshelf/wingTheme";
 import { ExLibrisDatabase, db } from "../db";
+import { logStorageCorruption } from "../storageDiagnostics";
 import type { DriveSyncRootRecord, UpdateWingSettingsInput } from "../types";
 
 export type { UpdateWingSettingsInput };
@@ -116,6 +118,7 @@ export function compareDriveSyncRootsAsc(
 export class DexieDriveSyncRootsRepository implements DriveSyncRootsRepository {
   private readonly database: ExLibrisDatabase;
   private readonly now: () => number;
+  private readonly logger: DiagnosticLogger;
   private queue: Promise<void> = Promise.resolve();
 
   constructor(
@@ -124,6 +127,7 @@ export class DexieDriveSyncRootsRepository implements DriveSyncRootsRepository {
   ) {
     this.database = database;
     this.now = options.now ?? Date.now;
+    this.logger = options.logger ?? diagnosticLogger;
   }
 
   private enqueue<T>(operation: () => Promise<T>): Promise<T> {
@@ -149,6 +153,13 @@ export class DexieDriveSyncRootsRepository implements DriveSyncRootsRepository {
     }
     if (corruptKeys.length > 0) {
       await this.database.driveSyncRoots.bulkDelete(corruptKeys);
+      logStorageCorruption({
+        logger: this.logger,
+        table: "driveSyncRoots",
+        count: corruptKeys.length,
+        reason: "invalid-record",
+        action: "deleted",
+      });
     }
     return valid;
   }
@@ -163,6 +174,13 @@ export class DexieDriveSyncRootsRepository implements DriveSyncRootsRepository {
     const normalized = normalizeDriveSyncRootRecordOnRead(existing);
     if (normalized === null) {
       await this.database.driveSyncRoots.delete(normalizedId);
+      logStorageCorruption({
+        logger: this.logger,
+        table: "driveSyncRoots",
+        count: 1,
+        reason: "invalid-record",
+        action: "deleted",
+      });
       return null;
     }
     if (normalized.deletedAt !== null) {
@@ -209,6 +227,15 @@ export class DexieDriveSyncRootsRepository implements DriveSyncRootsRepository {
           const validExisting = existing
             ? normalizeDriveSyncRootRecordOnRead(existing)
             : null;
+          if (existing && validExisting === null) {
+            logStorageCorruption({
+              logger: this.logger,
+              table: "driveSyncRoots",
+              count: 1,
+              reason: "invalid-record",
+              action: "skipped",
+            });
+          }
           const timestamp = this.now();
           const resolvedMetadataFetchEnabled: 0 | 1 =
             input.metadataFetchEnabled === 0 || input.metadataFetchEnabled === 1

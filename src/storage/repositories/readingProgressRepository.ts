@@ -1,5 +1,7 @@
+import { diagnosticLogger } from "../../diagnostics/diagnosticLogger";
 import type { DiagnosticLogger } from "../../diagnostics/types";
 import { ExLibrisDatabase, db } from "../db";
+import { logStorageCorruption } from "../storageDiagnostics";
 import type { ReadStatus, ReadingProgressRecord } from "../types";
 
 export const LOCAL_READING_PROGRESS_MAX_ENTRIES = 100;
@@ -152,6 +154,7 @@ export class DexieReadingProgressRepository implements ReadingProgressRepository
   private readonly database: ExLibrisDatabase;
   private readonly maxLocalEntries: number;
   private readonly now: () => number;
+  private readonly logger: DiagnosticLogger;
   private queue: Promise<void> = Promise.resolve();
 
   constructor(
@@ -162,6 +165,7 @@ export class DexieReadingProgressRepository implements ReadingProgressRepository
     this.maxLocalEntries =
       options.maxLocalEntries ?? LOCAL_READING_PROGRESS_MAX_ENTRIES;
     this.now = options.now ?? Date.now;
+    this.logger = options.logger ?? diagnosticLogger;
   }
 
   private enqueue<T>(operation: () => Promise<T>): Promise<T> {
@@ -181,6 +185,13 @@ export class DexieReadingProgressRepository implements ReadingProgressRepository
       }
       if (!isValidRecord(record)) {
         await this.database.readingProgress.delete(targetKey);
+        logStorageCorruption({
+          logger: this.logger,
+          table: "readingProgress",
+          count: 1,
+          reason: "invalid-record",
+          action: "deleted",
+        });
         return null;
       }
       return record;
@@ -274,6 +285,13 @@ export class DexieReadingProgressRepository implements ReadingProgressRepository
           }
           if (corruptKeys.length > 0) {
             await this.database.readingProgress.bulkDelete(corruptKeys);
+            logStorageCorruption({
+              logger: this.logger,
+              table: "readingProgress",
+              count: corruptKeys.length,
+              reason: "invalid-record",
+              action: "deleted",
+            });
           }
         },
       );
@@ -295,11 +313,23 @@ export class DexieReadingProgressRepository implements ReadingProgressRepository
         .toArray();
 
       const items: LocalReadingHistoryItem[] = [];
+      let skippedCount = 0;
       for (const record of records) {
         const item = toLocalReadingHistoryItem(record);
         if (item !== null) {
           items.push(item);
+        } else {
+          skippedCount += 1;
         }
+      }
+      if (skippedCount > 0) {
+        logStorageCorruption({
+          logger: this.logger,
+          table: "readingProgress",
+          count: skippedCount,
+          reason: "invalid-record",
+          action: "skipped",
+        });
       }
 
       items.sort((a, b) =>

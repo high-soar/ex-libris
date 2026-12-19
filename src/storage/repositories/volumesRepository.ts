@@ -1,5 +1,7 @@
+import { diagnosticLogger } from "../../diagnostics/diagnosticLogger";
 import type { DiagnosticLogger } from "../../diagnostics/types";
 import { ExLibrisDatabase, db } from "../db";
+import { logStorageCorruption } from "../storageDiagnostics";
 import type { CoverCropMode, VolumeRecord } from "../types";
 
 export interface UpsertVolumeFromDriveSyncInput {
@@ -204,6 +206,7 @@ export class DexieVolumesRepository implements VolumesRepository {
   private readonly database: ExLibrisDatabase;
   private readonly now: () => number;
   private readonly idGenerator: () => string;
+  private readonly logger: DiagnosticLogger;
   private queue: Promise<void> = Promise.resolve();
 
   constructor(
@@ -213,6 +216,7 @@ export class DexieVolumesRepository implements VolumesRepository {
     this.database = database;
     this.now = options.now ?? Date.now;
     this.idGenerator = options.idGenerator ?? (() => crypto.randomUUID());
+    this.logger = options.logger ?? diagnosticLogger;
   }
 
   private enqueue<T>(operation: () => Promise<T>): Promise<T> {
@@ -222,6 +226,16 @@ export class DexieVolumesRepository implements VolumesRepository {
       () => undefined,
     );
     return run;
+  }
+
+  private logCorruptDeleted(count: number): void {
+    logStorageCorruption({
+      logger: this.logger,
+      table: "volumes",
+      count,
+      reason: "invalid-record",
+      action: "deleted",
+    });
   }
 
   private async filterAndPurgeCorrupt(
@@ -238,6 +252,7 @@ export class DexieVolumesRepository implements VolumesRepository {
     }
     if (corruptKeys.length > 0) {
       await this.database.volumes.bulkDelete(corruptKeys);
+      this.logCorruptDeleted(corruptKeys.length);
     }
     return valid;
   }
@@ -254,6 +269,7 @@ export class DexieVolumesRepository implements VolumesRepository {
       }
       if (!isValidVolumeRecord(existing)) {
         await this.database.volumes.delete(normalizedId);
+        this.logCorruptDeleted(1);
         return null;
       }
       return existing;
@@ -275,6 +291,7 @@ export class DexieVolumesRepository implements VolumesRepository {
       }
       if (!isValidVolumeRecord(existing)) {
         await this.database.volumes.delete(existing.id);
+        this.logCorruptDeleted(1);
         return null;
       }
       return existing;
@@ -382,6 +399,7 @@ export class DexieVolumesRepository implements VolumesRepository {
               existing = existingRaw;
             } else {
               await this.database.volumes.delete(existingRaw.id);
+              this.logCorruptDeleted(1);
             }
           }
 
@@ -469,6 +487,7 @@ export class DexieVolumesRepository implements VolumesRepository {
         this.database.volumes,
         async () => {
           let updatedCount = 0;
+          let corruptCount = 0;
           for (const driveFileId of uniqueIds) {
             const existing = await this.database.volumes
               .where("driveFileId")
@@ -479,6 +498,7 @@ export class DexieVolumesRepository implements VolumesRepository {
             }
             if (!isValidVolumeRecord(existing)) {
               await this.database.volumes.delete(existing.id);
+              corruptCount += 1;
               continue;
             }
             if (existing.isTrashed === 1) {
@@ -489,6 +509,9 @@ export class DexieVolumesRepository implements VolumesRepository {
               isTrashed: 1,
             });
             updatedCount += 1;
+          }
+          if (corruptCount > 0) {
+            this.logCorruptDeleted(corruptCount);
           }
           return updatedCount;
         },
@@ -524,6 +547,7 @@ export class DexieVolumesRepository implements VolumesRepository {
           }
           if (!isValidVolumeRecord(existing)) {
             await this.database.volumes.delete(normalizedId);
+            this.logCorruptDeleted(1);
             return null;
           }
           if (
@@ -653,6 +677,7 @@ export class DexieVolumesRepository implements VolumesRepository {
           }
           if (!isValidVolumeRecord(baseRecord)) {
             await this.database.volumes.delete(normalizedId);
+            this.logCorruptDeleted(1);
             return [];
           }
           if (baseRecord.isTrashed !== 0) {

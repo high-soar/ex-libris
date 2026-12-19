@@ -1,3 +1,4 @@
+import { diagnosticLogger } from "../diagnostics/diagnosticLogger";
 import type { DiagnosticLogger } from "../diagnostics/types";
 
 export type StorageCorruptionTable =
@@ -28,8 +29,13 @@ export interface LogStorageCorruptionParams {
   readonly action: StorageCorruptionAction;
 }
 
-export function logStorageCorruption(
-  _params: LogStorageCorruptionParams,
-): void {
-  // TDD Red stub
+export function logStorageCorruption(params: LogStorageCorruptionParams): void {
+  if (!Number.isFinite(params.count) || params.count <= 0) {
+    return;
+  }
+  const logger = params.logger ?? diagnosticLogger;
+  logger.warn(
+    "storage",
+    `Storage corruption detected (table=${params.table}, count=${params.count}, reason=${params.reason}, action=${params.action})`,
+  );
 }

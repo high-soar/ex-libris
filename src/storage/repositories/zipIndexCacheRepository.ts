@@ -1,7 +1,9 @@
+import { diagnosticLogger } from "../../diagnostics/diagnosticLogger";
 import type { DiagnosticLogger } from "../../diagnostics/types";
 import type { ZipPageEntry } from "../../engine/types";
 import { validateZipIndexEntries } from "../../engine/zip/zipIndexValidation";
 import { ExLibrisDatabase, db } from "../db";
+import { logStorageCorruption } from "../storageDiagnostics";
 import type { ZipIndexCacheRecord } from "../types";
 
 export const ZIP_INDEX_CACHE_MAX_ENTRIES = 500;
@@ -22,6 +24,7 @@ export class DexieZipIndexCacheRepository implements ZipIndexCacheRepository {
   private readonly database: ExLibrisDatabase;
   private readonly maxEntries: number;
   private readonly now: () => number;
+  private readonly logger: DiagnosticLogger;
 
   constructor(
     database: ExLibrisDatabase = db,
@@ -30,6 +33,7 @@ export class DexieZipIndexCacheRepository implements ZipIndexCacheRepository {
     this.database = database;
     this.maxEntries = options.maxEntries ?? ZIP_INDEX_CACHE_MAX_ENTRIES;
     this.now = options.now ?? Date.now;
+    this.logger = options.logger ?? diagnosticLogger;
   }
 
   async get(cacheKey: string): Promise<readonly ZipPageEntry[] | null> {
@@ -45,6 +49,13 @@ export class DexieZipIndexCacheRepository implements ZipIndexCacheRepository {
       !validateZipIndexEntries(record.entries, record.pageCount)
     ) {
       await this.database.zipIndexCache.delete(cacheKey);
+      logStorageCorruption({
+        logger: this.logger,
+        table: "zipIndexCache",
+        count: 1,
+        reason: "corrupt-entry",
+        action: "deleted",
+      });
       return null;
     }
 

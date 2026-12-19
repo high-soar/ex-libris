@@ -1452,7 +1452,7 @@ describe("DexieVolumesRepository", () => {
       }),
     ).toEqual([]);
     await repo.upsertFromDriveSync({
-      seriesId: "s-1",
+      seriesId: "series-1",
       volumeNumber: 1,
       volumeLabel: "第01巻",
       rawFileName: "正常化.cbz",
@@ -1463,7 +1463,7 @@ describe("DexieVolumesRepository", () => {
       md5Checksum: "md5-ok",
       driveModifiedTime: 1000,
     });
-    expect(await repo.listBySeriesId("s-1")).toHaveLength(1);
+    expect(await repo.listBySeriesId("series-1")).toHaveLength(1);
 
     expect(logger.getEntries()).toHaveLength(7);
     for (const entry of logger.getEntries()) {

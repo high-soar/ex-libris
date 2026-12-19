@@ -1,6 +1,10 @@
 import { diagnosticLogger } from "../../diagnostics/diagnosticLogger";
 import type { DiagnosticLogger } from "../../diagnostics/types";
 import { ExLibrisDatabase, db } from "../db";
+import {
+  type StorageCorruptionReason,
+  logStorageCorruption,
+} from "../storageDiagnostics";
 
 export const METADATA_SETTINGS_META_KEY = "metadataSettingsJson";
 
@@ -53,14 +57,16 @@ export class DexieMetadataSettingsRepository implements MetadataSettingsReposito
   }
 
   private async deleteCorruptedAndFallback(
-    reason: string,
+    reason: StorageCorruptionReason,
   ): Promise<MetadataSettings> {
     await this.database.syncMeta.delete(METADATA_SETTINGS_META_KEY);
-    this.logger.warn(
-      "metadata",
-      "破損した書誌設定レコードを削除して初期値へフォールバックしました",
+    logStorageCorruption({
+      logger: this.logger,
+      table: "syncMeta",
+      count: 1,
       reason,
-    );
+      action: "deleted",
+    });
     return { googleBooksApiKey: null };
   }
 
@@ -81,16 +87,16 @@ export class DexieMetadataSettingsRepository implements MetadataSettingsReposito
       }
 
       if (!isPlainObject(parsed)) {
-        return this.deleteCorruptedAndFallback("non-plain-object");
+        return this.deleteCorruptedAndFallback("invalid-schema");
       }
 
       if (!Object.prototype.hasOwnProperty.call(parsed, "googleBooksApiKey")) {
-        return this.deleteCorruptedAndFallback("missing-googleBooksApiKey");
+        return this.deleteCorruptedAndFallback("invalid-schema");
       }
 
       const rawKey = parsed.googleBooksApiKey;
       if (rawKey !== null && typeof rawKey !== "string") {
-        return this.deleteCorruptedAndFallback("invalid-googleBooksApiKey");
+        return this.deleteCorruptedAndFallback("invalid-schema");
       }
 
       return { googleBooksApiKey: normalizeApiKey(rawKey) };
