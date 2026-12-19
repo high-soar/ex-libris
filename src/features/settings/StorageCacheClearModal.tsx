@@ -51,7 +51,7 @@ export function StorageCacheClearModal({
         style={{
           paddingBottom: "calc(1.25rem + env(safe-area-inset-bottom, 0px))",
         }}
-        className="relative z-10 flex w-full max-w-md flex-col rounded-2xl border border-slate-700/80 bg-slate-900 p-5 text-slate-100 shadow-2xl focus:outline-none"
+        className="relative z-10 flex max-h-[90dvh] w-full max-w-md flex-col overflow-y-auto overscroll-contain rounded-2xl border border-slate-700/80 bg-slate-900 p-5 text-slate-100 shadow-2xl focus:outline-none"
       >
         <h2
           id="storage-cache-clear-modal-title"

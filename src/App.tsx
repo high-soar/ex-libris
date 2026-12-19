@@ -111,6 +111,13 @@ function AppShell({
   useEffect(() => {
     diagnosticLogger.info("app", "ExLibris shell initialized");
     let isActive = true;
+    let hasSignedOutSinceMount = false;
+    const unsubscribeSession = googleAuthBridge.subscribeSession((session) => {
+      if (session === null) {
+        hasSignedOutSinceMount = true;
+        useStorageHealthStore.getState().handleSessionSignedOut();
+      }
+    });
     void (async () => {
       let session: GoogleAuthSession | null = null;
       try {
@@ -125,22 +132,18 @@ function AppShell({
         driveSyncRootsRepo,
         seriesRepo,
         isStartupEvaluation: true,
-        isGoogleLinked: session !== null,
+        isGoogleLinked: !hasSignedOutSinceMount && session !== null,
         isStillActive: () => isActive,
       });
+      if (hasSignedOutSinceMount) {
+        useStorageHealthStore.getState().handleSessionSignedOut();
+      }
     })();
     return () => {
       isActive = false;
+      unsubscribeSession();
     };
   }, [driveSyncRootsRepo, googleAuthBridge, seriesRepo]);
-
-  useEffect(() => {
-    return googleAuthBridge.subscribeSession((session) => {
-      if (session === null) {
-        useStorageHealthStore.getState().handleSessionSignedOut();
-      }
-    });
-  }, [googleAuthBridge]);
 
   useEffect(() => {
     let isActive = true;
@@ -153,6 +156,9 @@ function AppShell({
         return;
       }
       prevCompletedSyncCount = nextCount;
+      if (routeNameRef.current === "settings") {
+        return;
+      }
       void refreshStorageDiagnostics({
         driveSyncRootsRepo,
         seriesRepo,

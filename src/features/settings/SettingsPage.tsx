@@ -629,40 +629,57 @@ export function SettingsPage({
     setStorageDiagnosticsErrorMessage(null);
 
     coverExtractionScheduler.pause("storage-maintenance");
+    let clearResult: {
+      readonly clearedCoverCount: number;
+      readonly clearedZipCount: number;
+    } | null = null;
     try {
-      const clearedCoverCount = await volumesRepo.clearAllCoverBlobs();
-      const clearedZipCount = await zipIndexCacheRepo.clearAll();
-      logger.info(
-        "storage",
-        `Storage cache cleared (covers=${clearedCoverCount}, zipCache=${clearedZipCount})`,
-      );
-      await coverExtractionScheduler.syncQueue();
+      try {
+        const clearedCoverCount = await volumesRepo.clearAllCoverBlobs();
+        const clearedZipCount = await zipIndexCacheRepo.clearAll();
+        logger.info(
+          "storage",
+          `Storage cache cleared (covers=${clearedCoverCount}, zipCache=${clearedZipCount})`,
+        );
+        clearResult = { clearedCoverCount, clearedZipCount };
+      } catch (error: unknown) {
+        logger.warn(
+          "storage",
+          "ストレージキャッシュのクリアに失敗しました",
+          classifyDatabaseOpenError(error).errorCode,
+        );
+      }
+
+      try {
+        await coverExtractionScheduler.syncQueue();
+      } catch (syncError: unknown) {
+        logger.warn(
+          "storage",
+          "キャッシュクリア後の表紙抽出キュー同期に失敗しました",
+          classifyDatabaseOpenError(syncError).errorCode,
+        );
+      }
+
       await refreshStorageDiagnostics({
         driveSyncRootsRepo,
         seriesRepo,
         logger,
         isStillActive: () => isMountedRef.current,
       });
+
       if (!isMountedRef.current) {
         return;
       }
       setIsCacheClearModalOpen(false);
-      setStorageDiagnosticsFeedbackMessage(
-        `キャッシュをクリアしました（表紙 ${clearedCoverCount} 冊 / ZIP 目次 ${clearedZipCount} 件）。`,
-      );
-    } catch (error: unknown) {
-      if (!isMountedRef.current) {
-        return;
+      if (clearResult !== null) {
+        setStorageDiagnosticsFeedbackMessage(
+          `キャッシュをクリアしました（表紙 ${clearResult.clearedCoverCount} 冊 / ZIP 目次 ${clearResult.clearedZipCount} 件）。`,
+        );
+      } else {
+        setStorageDiagnosticsErrorMessage(
+          "キャッシュのクリアに失敗しました。しばらく時間をおいて再試行してください。",
+        );
       }
-      logger.warn(
-        "storage",
-        "ストレージキャッシュのクリアに失敗しました",
-        classifyDatabaseOpenError(error).errorCode,
-      );
-      setIsCacheClearModalOpen(false);
-      setStorageDiagnosticsErrorMessage(
-        "キャッシュのクリアに失敗しました。しばらく時間をおいて再試行してください。",
-      );
     } finally {
       coverExtractionScheduler.resume("storage-maintenance");
       if (isMountedRef.current) {
