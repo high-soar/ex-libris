@@ -164,7 +164,7 @@ export interface CloudBackupPayloadV1 {
   5. `bookmarks`: `excludedVolumeIds.has(b.volumeId)` の行を除外する。
   6. `series`: 全巻（`isTrashed === 1` 含む）のうち 1 冊以上が `volumes` テーブルに存在し、かつ **非シークレット巻が 0 冊** であるシリーズを除外する（`excludedSeriesIds` 集合を構築）。通常館とシークレット館の双方に巻が混在する例外シリーズはシリーズ本体を残しつつシークレット側巻のみ除外し、さらに **`representativeVolumeId !== null && excludedVolumeIds.has(representativeVolumeId)` の場合はペイロード上のコピーのみ `representativeVolumeId: null` へ正規化する**（ローカル DB と `series.updatedAt` は変更しない）。
   7. `seriesCollections`: `excludedSeriesIds.has(sc.seriesId)` の行を除外する。
-  8. `collections`: `kind === "smart"` の行について `parseSmartFilterJson(c.smartFilterJson)` で検証し、**① `status === "ok"` かつ `criteria.rootFolderId !== null && secretRootIds.has(criteria.rootFolderId)` であるスマート棚、または ② `status === "invalid"`（破損により非シークレットと証明できないスマート棚）** を除外する（`includesSecretWings === true` 時はデータ保全のため保持する）。
+  8. `collections`: `kind === "smart"` の行について `parseSmartFilterJson(c.smartFilterJson)` で検証し、**① `status === "valid"` かつ `criteria.rootFolderId !== null && secretRootIds.has(criteria.rootFolderId)` であるスマート棚、または ② `status === "invalid"`（破損により非シークレットと証明できないスマート棚）** を除外する（`includesSecretWings === true` 時はデータ保全のため保持する）。
 - **注意**: Drive `appProperties` および `[backup]` 診断ログには `includesSecretWings` フラグやシークレット館の存在有無を一切出力しない（`includesSecretWings` は gzip 済みペイロード本体内部のみに保持する）。
 
 ### 2.5 決定的正規化と SHA-256 `contentHash`
