@@ -637,6 +637,16 @@ describe("MetadataEnrichmentSchedulerCore", () => {
       phase: "paused",
       pauseReasons: ["drive-sync"],
     });
+    scheduler.pause("storage-maintenance");
+    expect(scheduler.getSnapshot()).toMatchObject({
+      phase: "paused",
+      pauseReasons: ["drive-sync", "storage-maintenance"],
+    });
+    scheduler.resume("storage-maintenance");
+    expect(scheduler.getSnapshot()).toMatchObject({
+      phase: "paused",
+      pauseReasons: ["drive-sync"],
+    });
     scheduler.resume("drive-sync");
 
     await waitForSnapshot(

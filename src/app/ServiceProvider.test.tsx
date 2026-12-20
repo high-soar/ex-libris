@@ -2668,6 +2668,8 @@ describe("ServiceProvider", () => {
         })),
         dispose: vi.fn(),
         resetForTest: vi.fn(async () => {}),
+        waitForIdle: vi.fn(async () => {}),
+        applyRestoredBaseline: vi.fn(async () => {}),
       };
       return {
         scheduler,
@@ -2718,6 +2720,7 @@ describe("ServiceProvider", () => {
     const customClient: DriveAppDataClient = {
       listBackups: vi.fn(async () => []),
       uploadBackup: vi.fn(),
+      downloadBackup: vi.fn(async () => new Uint8Array()),
       deleteBackup: vi.fn(async () => {}),
     };
     const mockAuthAdapter = new MockGoogleAuthAdapter();

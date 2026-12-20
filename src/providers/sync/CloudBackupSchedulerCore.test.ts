@@ -414,6 +414,7 @@ describe("CloudBackupSchedulerCore", () => {
         contentHash: input.contentHash,
         counts: input.counts,
       })),
+      downloadBackup: vi.fn().mockResolvedValue(new Uint8Array()),
       deleteBackup: vi.fn().mockRejectedValueOnce(new Error("delete fail")),
     };
     const lagHarness = createHarness({ driveAppDataClient: lagClient });
@@ -439,6 +440,7 @@ describe("CloudBackupSchedulerCore", () => {
         contentHash: input.contentHash,
         counts: input.counts,
       })),
+      downloadBackup: vi.fn().mockResolvedValue(new Uint8Array()),
       deleteBackup: vi.fn(),
     };
     const listFailHarness = createHarness({
@@ -492,6 +494,7 @@ describe("CloudBackupSchedulerCore", () => {
           counts: input.counts,
         };
       }),
+      downloadBackup: vi.fn().mockResolvedValue(new Uint8Array()),
       deleteBackup: vi.fn().mockResolvedValue(undefined),
     };
 
@@ -614,6 +617,7 @@ describe("CloudBackupSchedulerCore", () => {
         });
         return slowAutoGate.promise;
       }),
+      downloadBackup: vi.fn().mockResolvedValue(new Uint8Array()),
       deleteBackup: vi.fn().mockResolvedValue(undefined),
     };
     const disposeScheduler = new CloudBackupSchedulerCore({
@@ -643,6 +647,7 @@ describe("CloudBackupSchedulerCore", () => {
         });
         return manualUploadGate.promise;
       }),
+      downloadBackup: vi.fn().mockResolvedValue(new Uint8Array()),
       deleteBackup: vi.fn().mockResolvedValue(undefined),
     };
     const manualAbortScheduler = new CloudBackupSchedulerCore({
@@ -728,6 +733,7 @@ describe("CloudBackupSchedulerCore", () => {
         contentHash: input.contentHash,
         counts: input.counts,
       })),
+      downloadBackup: vi.fn().mockResolvedValue(new Uint8Array()),
       deleteBackup: vi.fn().mockResolvedValue(undefined),
     };
     const tieScheduler = new CloudBackupSchedulerCore({
@@ -778,6 +784,7 @@ describe("CloudBackupSchedulerCore", () => {
         manualStarted.resolve();
         return manualGate.promise;
       }),
+      downloadBackup: vi.fn().mockResolvedValue(new Uint8Array()),
       deleteBackup: vi.fn().mockResolvedValue(undefined),
     };
     const settingsRepo = new DexieCloudBackupSettingsRepository(testDb);
@@ -914,6 +921,7 @@ describe("CloudBackupSchedulerCore", () => {
           counts: input.counts,
         };
       }),
+      downloadBackup: vi.fn().mockResolvedValue(new Uint8Array()),
       deleteBackup: vi.fn().mockResolvedValue(undefined),
     };
     const raceScheduler1 = new CloudBackupSchedulerCore({
@@ -964,6 +972,7 @@ describe("CloudBackupSchedulerCore", () => {
           counts: input.counts,
         };
       }),
+      downloadBackup: vi.fn().mockResolvedValue(new Uint8Array()),
       deleteBackup: vi.fn().mockResolvedValue(undefined),
     };
     const raceScheduler2 = new CloudBackupSchedulerCore({
@@ -1009,6 +1018,7 @@ describe("CloudBackupSchedulerCore", () => {
         contentHash: input.contentHash,
         counts: input.counts,
       })),
+      downloadBackup: vi.fn().mockResolvedValue(new Uint8Array()),
       deleteBackup: vi.fn(),
     };
     const listAbortScheduler = new CloudBackupSchedulerCore({
@@ -1059,6 +1069,7 @@ describe("CloudBackupSchedulerCore", () => {
         contentHash: input.contentHash,
         counts: input.counts,
       })),
+      downloadBackup: vi.fn().mockResolvedValue(new Uint8Array()),
       deleteBackup: vi
         .fn()
         .mockRejectedValueOnce(new DOMException("Aborted", "AbortError")),
@@ -1215,6 +1226,266 @@ describe("CloudBackupSchedulerCore", () => {
       status: "skipped-disabled",
     });
     await expect(noop.resetForTest()).resolves.toBeUndefined();
+    await expect(noop.waitForIdle()).resolves.toBeUndefined();
+    await expect(
+      noop.applyRestoredBaseline({
+        lastSuccessAt: 1000,
+        lastSuccessKind: "manual",
+        lastSuccessByteSize: 128,
+        lastSuccessContentHash: "a".repeat(64),
+        lastSuccessCounts: {
+          roots: 1,
+          series: 1,
+          volumes: 1,
+          progress: 0,
+          collections: 0,
+          seriesCollections: 0,
+          bookmarks: 0,
+        },
+      }),
+    ).resolves.toBeUndefined();
     noop.dispose();
+  });
+
+  it("waitForIdleがアイドル即時解決・auto中断待機・manual完了待機を行うこと (AC-BK-08, AC-BK-14)", async () => {
+    vi.useFakeTimers();
+    try {
+      await testDb.driveSyncRoots.put(makeRoot());
+      await testDb.series.put(makeSeries());
+      await testDb.volumes.put(makeVolume());
+
+      let resolveAutoUpload!: (meta: CloudBackupMetadata) => void;
+      let autoAborted = false;
+      let resolveManualUpload!: (meta: CloudBackupMetadata) => void;
+      const client: DriveAppDataClient = {
+        listBackups: vi.fn().mockResolvedValue([]),
+        uploadBackup: vi.fn().mockImplementation(async (input, signal) => {
+          if (input.kind === "auto") {
+            return new Promise<CloudBackupMetadata>((resolve, reject) => {
+              resolveAutoUpload = resolve;
+              signal?.addEventListener(
+                "abort",
+                () => {
+                  autoAborted = true;
+                  reject(new DOMException("Aborted", "AbortError"));
+                },
+                { once: true },
+              );
+            });
+          }
+          return new Promise<CloudBackupMetadata>((resolve) => {
+            resolveManualUpload = resolve;
+          });
+        }),
+        downloadBackup: vi.fn().mockResolvedValue(new Uint8Array()),
+        deleteBackup: vi.fn().mockResolvedValue(undefined),
+      };
+
+      const harness = createHarness({ driveAppDataClient: client });
+      // 1. アイドル時は即時解決
+      await expect(harness.scheduler.waitForIdle()).resolves.toBeUndefined();
+
+      // 2. auto 実行中に pause("storage-maintenance") -> waitForIdle() で中断・収束を待機
+      harness.scheduler.requestAutoBackup("data-changed");
+      await vi.advanceTimersByTimeAsync(BACKUP_AUTO_DEBOUNCE_MS);
+      await vi.waitFor(() => {
+        expect(client.uploadBackup).toHaveBeenCalledTimes(1);
+      });
+
+      let autoIdleSettled = false;
+      harness.scheduler.pause("storage-maintenance");
+      const autoWait = harness.scheduler.waitForIdle().then(() => {
+        autoIdleSettled = true;
+      });
+      await autoWait;
+      expect(autoAborted).toBe(true);
+      expect(autoIdleSettled).toBe(true);
+      expect(resolveAutoUpload).toBeDefined();
+      harness.scheduler.resume("storage-maintenance");
+
+      // 3. manual 実行中は pause しても中断せず、完了まで waitForIdle() が待機
+      const manualPromise = harness.scheduler.runManualBackup();
+      await vi.waitFor(() => {
+        expect(client.uploadBackup).toHaveBeenCalledTimes(2);
+      });
+      let manualIdleSettled = false;
+      harness.scheduler.pause("storage-maintenance");
+      const manualWait = harness.scheduler.waitForIdle().then(() => {
+        manualIdleSettled = true;
+      });
+      await Promise.resolve();
+      expect(manualIdleSettled).toBe(false);
+
+      resolveManualUpload({
+        fileId: "manual-done",
+        name: "manual.json.gz",
+        kind: "manual",
+        schemaVersion: 1,
+        appVersion: "0.7.0",
+        createdAt: 5_000,
+        byteSize: 100,
+        contentHash: "e".repeat(64),
+        counts: {
+          roots: 1,
+          series: 1,
+          volumes: 1,
+          progress: 0,
+          collections: 0,
+          seriesCollections: 0,
+          bookmarks: 0,
+        },
+      });
+      await manualWait;
+      expect(manualIdleSettled).toBe(true);
+      expect((await manualPromise).status).toBe("uploaded");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("applyRestoredBaselineがベースライン永続化・予約タイマーとダーティフラグ消去・非running時idle復帰・running時維持・disposed抑止を行うこと (AC-BK-08, AC-BK-14)", async () => {
+    vi.useFakeTimers();
+    try {
+      await testDb.driveSyncRoots.put(makeRoot());
+      await testDb.series.put(makeSeries());
+      await testDb.volumes.put(makeVolume());
+
+      const baselineCounts = {
+        roots: 1,
+        series: 2,
+        volumes: 3,
+        progress: 4,
+        collections: 5,
+        seriesCollections: 6,
+        bookmarks: 7,
+      };
+      const baseline = {
+        lastSuccessAt: 1_700_000_000_000,
+        lastSuccessKind: "manual" as const,
+        lastSuccessByteSize: 512,
+        lastSuccessContentHash: "f".repeat(64),
+        lastSuccessCounts: baselineCounts,
+      };
+
+      const harness = createHarness();
+      // エラー状態＋予約タイマーありの状態を作る
+      harness.mockClient.queueNextUploadError(
+        new CloudBackupError("NETWORK_ERROR", "fail"),
+      );
+      await harness.scheduler.runManualBackup();
+      expect(harness.scheduler.getSnapshot().phase).toBe("error");
+
+      harness.scheduler.requestAutoBackup("data-changed");
+      await harness.scheduler.applyRestoredBaseline(baseline);
+      baselineCounts.roots = 999;
+
+      const stored = await harness.settingsRepo.getSettings();
+      expect(stored.lastSuccessAt).toBe(1_700_000_000_000);
+      expect(stored.lastSuccessKind).toBe("manual");
+      expect(stored.lastSuccessByteSize).toBe(512);
+      expect(stored.lastSuccessContentHash).toBe("f".repeat(64));
+      expect(stored.lastSuccessCounts?.roots).toBe(1);
+
+      const snap = harness.scheduler.getSnapshot();
+      expect(snap.phase).toBe("idle");
+      expect(snap.lastSuccessAt).toBe(1_700_000_000_000);
+      expect(snap.lastSuccessKind).toBe("manual");
+      expect(snap.lastSuccessByteSize).toBe(512);
+      expect(snap.lastSuccessCounts?.roots).toBe(1);
+      expect(snap.errorCode).toBeNull();
+      expect(snap.errorMessage).toBeNull();
+
+      // 予約されていた自動バックアップ・ダーティフラグが消去され、pause/resume しても走らないこと
+      await vi.advanceTimersByTimeAsync(BACKUP_AUTO_DEBOUNCE_MS + 100);
+      expect(await harness.mockClient.listBackups()).toEqual([]);
+      harness.scheduler.pause("reader");
+      harness.scheduler.resume("reader");
+      await vi.advanceTimersByTimeAsync(BACKUP_AUTO_DEBOUNCE_MS + 100);
+      expect(await harness.mockClient.listBackups()).toEqual([]);
+
+      // running 中に呼ばれた場合は phase: "running" を維持しつつ lastSuccess* を反映
+      let resolveUpload!: (meta: CloudBackupMetadata) => void;
+      const slowClient: DriveAppDataClient = {
+        listBackups: vi.fn().mockResolvedValue([]),
+        uploadBackup: vi.fn(
+          () =>
+            new Promise<CloudBackupMetadata>((resolve) => {
+              resolveUpload = resolve;
+            }),
+        ),
+        downloadBackup: vi.fn().mockResolvedValue(new Uint8Array()),
+        deleteBackup: vi.fn().mockResolvedValue(undefined),
+      };
+      const runningHarness = createHarness({ driveAppDataClient: slowClient });
+      const manualTask = runningHarness.scheduler.runManualBackup();
+      await vi.waitFor(() => {
+        expect(slowClient.uploadBackup).toHaveBeenCalledTimes(1);
+      });
+      await runningHarness.scheduler.applyRestoredBaseline(baseline);
+      expect(runningHarness.scheduler.getSnapshot().phase).toBe("running");
+      expect(runningHarness.scheduler.getSnapshot().lastSuccessByteSize).toBe(
+        512,
+      );
+      resolveUpload({
+        fileId: "m-2",
+        name: "m2.json.gz",
+        kind: "manual",
+        schemaVersion: 1,
+        appVersion: "0.7.0",
+        createdAt: 2_000,
+        byteSize: 200,
+        contentHash: "a".repeat(64),
+        counts: baseline.lastSuccessCounts,
+      });
+      await manualTask;
+
+      // disposed 後はスナップショット通知を行わないこと
+      const listener = vi.fn();
+      runningHarness.scheduler.subscribeProgress(listener);
+      runningHarness.scheduler.dispose();
+      await runningHarness.scheduler.applyRestoredBaseline(baseline);
+      expect(listener).not.toHaveBeenCalled();
+
+      // recordBackupSuccess 失敗時も予約タイマー・ダーティフラグが消去され、resume 後に重複自動バックアップが発火しないこと
+      const failRepo = new DexieCloudBackupSettingsRepository(testDb);
+      vi.spyOn(failRepo, "recordBackupSuccess").mockRejectedValueOnce(
+        new Error("persist baseline failed"),
+      );
+      const failClient = new MockDriveAppDataClient();
+      const failScheduler = new CloudBackupSchedulerCore({
+        driveAppDataClient: failClient,
+        cloudBackupSettingsRepo: failRepo,
+        readBackupSource: () => readRawBackupSourceFromDatabase(testDb),
+        getStorageHealth: makeHealthyStorage,
+        appVersion: "0.7.0",
+      });
+      failScheduler.requestAutoBackup("data-changed");
+      failScheduler.pause("storage-maintenance");
+      await expect(
+        failScheduler.applyRestoredBaseline(baseline),
+      ).rejects.toThrow("persist baseline failed");
+      failScheduler.resume("storage-maintenance");
+      await vi.advanceTimersByTimeAsync(BACKUP_AUTO_DEBOUNCE_MS + 100);
+      expect(await failClient.listBackups()).toEqual([]);
+      failScheduler.dispose();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("storage-maintenance 一時停止中は新規 runManualBackup() が skipped-paused で抑止されること (AC-BK-08, AC-BK-14)", async () => {
+    await testDb.driveSyncRoots.put(makeRoot());
+    await testDb.series.put(makeSeries());
+    await testDb.volumes.put(makeVolume());
+
+    const harness = createHarness();
+    harness.scheduler.pause("storage-maintenance");
+    expect(await harness.scheduler.runManualBackup()).toEqual({
+      status: "skipped-paused",
+    });
+    expect(await harness.mockClient.listBackups()).toEqual([]);
+
+    harness.scheduler.resume("storage-maintenance");
+    expect((await harness.scheduler.runManualBackup()).status).toBe("uploaded");
   });
 });

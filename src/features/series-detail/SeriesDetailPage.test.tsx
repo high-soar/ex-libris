@@ -410,6 +410,8 @@ function createMockServices(
       })),
       dispose: vi.fn(),
       resetForTest: vi.fn(async () => undefined),
+      waitForIdle: vi.fn(async () => undefined),
+      applyRestoredBaseline: vi.fn(async () => undefined),
     } satisfies CloudBackupScheduler,
     ...overrides,
   } as unknown as ServiceContextValue;
@@ -4732,6 +4734,8 @@ describe("SeriesDetailPage", () => {
         })),
         dispose: vi.fn(),
         resetForTest: vi.fn(async () => undefined),
+        waitForIdle: vi.fn(async () => undefined),
+        applyRestoredBaseline: vi.fn(async () => undefined),
       },
     });
 

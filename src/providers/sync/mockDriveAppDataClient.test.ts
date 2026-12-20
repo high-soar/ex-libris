@@ -132,4 +132,55 @@ describe("MockDriveAppDataClient", () => {
       name: "AbortError",
     });
   });
+
+  it("downloadBackupが防御コピー返却・NOT_FOUND・queueNextDownloadError・nextError・AbortSignal・resetに対応すること (AC-BK-11)", async () => {
+    const client = new MockDriveAppDataClient();
+
+    await expect(client.downloadBackup("missing-id")).rejects.toSatisfy(
+      (err: unknown) =>
+        err instanceof CloudBackupError && err.code === "NOT_FOUND",
+    );
+
+    const uploaded = await client.uploadBackup(
+      makeInput({ gzipBytes: new Uint8Array([31, 139, 8, 0]) }),
+    );
+    const downloaded = await client.downloadBackup(uploaded.fileId);
+    expect(downloaded).toEqual(new Uint8Array([31, 139, 8, 0]));
+    downloaded[0] = 0;
+    expect(await client.downloadBackup(uploaded.fileId)).toEqual(
+      new Uint8Array([31, 139, 8, 0]),
+    );
+
+    client.queueNextDownloadError(
+      new CloudBackupError("NETWORK_ERROR", "download failed"),
+    );
+    await expect(client.downloadBackup(uploaded.fileId)).rejects.toMatchObject({
+      code: "NETWORK_ERROR",
+    });
+    // 1 回消費後は通常通りダウンロード成功
+    expect(await client.downloadBackup(uploaded.fileId)).toEqual(
+      new Uint8Array([31, 139, 8, 0]),
+    );
+
+    client.queueNextError(new CloudBackupError("UNAUTHORIZED", "unauth"));
+    await expect(client.downloadBackup(uploaded.fileId)).rejects.toMatchObject({
+      code: "UNAUTHORIZED",
+    });
+
+    // reset() で nextDownloadError がクリアされること
+    client.queueNextDownloadError(
+      new CloudBackupError("RATE_LIMITED", "rate limit"),
+    );
+    client.reset();
+    await expect(client.downloadBackup(uploaded.fileId)).rejects.toSatisfy(
+      (err: unknown) =>
+        err instanceof CloudBackupError && err.code === "NOT_FOUND",
+    );
+
+    const controller = new AbortController();
+    controller.abort();
+    await expect(
+      client.downloadBackup(uploaded.fileId, controller.signal),
+    ).rejects.toMatchObject({ name: "AbortError" });
+  });
 });

@@ -517,6 +517,8 @@ function TestServiceProvider({ children, ...props }: ServiceProviderProps) {
         })),
         dispose: vi.fn(),
         resetForTest: vi.fn(async () => undefined),
+        waitForIdle: vi.fn(async () => undefined),
+        applyRestoredBaseline: vi.fn(async () => undefined),
       },
     };
   }
@@ -9390,6 +9392,8 @@ describe("BookshelfPage", () => {
       })),
       dispose: vi.fn(),
       resetForTest: vi.fn(async () => undefined),
+      waitForIdle: vi.fn(async () => undefined),
+      applyRestoredBaseline: vi.fn(async () => undefined),
     };
     const root1: DriveSyncRootRecord = {
       folderId: "root-1",

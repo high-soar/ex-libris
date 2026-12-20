@@ -30,6 +30,7 @@ import {
   type CloudBackupRunResult,
   type CloudBackupScheduler,
   type DriveAppDataClient,
+  type RecordBackupSuccessInput,
 } from "./types";
 
 export {
@@ -230,6 +231,9 @@ export class CloudBackupSchedulerCore implements CloudBackupScheduler {
     if (this.pendingManualPromise !== null) {
       return this.pendingManualPromise;
     }
+    if (this.pauseReasons.has("storage-maintenance")) {
+      return Promise.resolve({ status: "skipped-paused" });
+    }
 
     this.clearScheduledTimer();
 
@@ -273,6 +277,38 @@ export class CloudBackupSchedulerCore implements CloudBackupScheduler {
     this.disposed = false;
     this.snapshot = cloneSnapshot(INITIAL_SNAPSHOT);
     this.emitSnapshot();
+  }
+
+  async waitForIdle(): Promise<void> {
+    while (
+      this.activeJobPromise !== null ||
+      this.pendingManualPromise !== null
+    ) {
+      const pending = [this.activeJobPromise, this.pendingManualPromise].filter(
+        (p): p is Promise<CloudBackupRunResult> => p !== null,
+      );
+      await Promise.allSettled(pending);
+    }
+  }
+
+  async applyRestoredBaseline(input: RecordBackupSuccessInput): Promise<void> {
+    this.clearScheduledTimer();
+    this.hasPendingAutoBackup = false;
+    this.pendingRescheduleAfterJob = false;
+    await this.deps.cloudBackupSettingsRepo.recordBackupSuccess(input);
+    if (!this.disposed) {
+      const patch: Partial<CloudBackupProgressSnapshot> = {
+        lastSuccessAt: input.lastSuccessAt,
+        lastSuccessKind: input.lastSuccessKind,
+        lastSuccessByteSize: input.lastSuccessByteSize,
+        lastSuccessCounts: { ...input.lastSuccessCounts },
+        errorCode: null,
+        errorMessage: null,
+      };
+      this.updateSnapshot(
+        this.snapshot.phase !== "running" ? { ...patch, phase: "idle" } : patch,
+      );
+    }
   }
 
   private clearScheduledTimer(): void {
@@ -780,6 +816,15 @@ export class NoopCloudBackupScheduler implements CloudBackupScheduler {
   dispose(): void {}
 
   async resetForTest(): Promise<void> {
+    return undefined;
+  }
+
+  async waitForIdle(): Promise<void> {
+    return undefined;
+  }
+
+  async applyRestoredBaseline(_input: RecordBackupSuccessInput): Promise<void> {
+    void _input;
     return undefined;
   }
 }

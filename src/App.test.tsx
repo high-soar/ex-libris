@@ -1854,6 +1854,8 @@ describe("App", () => {
       })),
       dispose: vi.fn(),
       resetForTest: vi.fn(async () => {}),
+      waitForIdle: vi.fn(async () => {}),
+      applyRestoredBaseline: vi.fn(async () => {}),
     };
 
     let triggerNavigate: ((to: string) => void) | null = null;

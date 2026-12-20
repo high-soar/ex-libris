@@ -1,5 +1,14 @@
 import { create } from "zustand";
-import type { CloudBackupProgressSnapshot } from "../../providers/sync/types";
+import type {
+  CloudBackupMetadata,
+  CloudBackupProgressSnapshot,
+} from "../../providers/sync/types";
+
+export interface RecoveryProbeResultInput {
+  readonly checkKey: string;
+  readonly latestBackup: CloudBackupMetadata | null;
+  readonly backupCount: number;
+}
 
 export const INITIAL_CLOUD_BACKUP_SNAPSHOT: CloudBackupProgressSnapshot = {
   phase: "idle",
@@ -14,11 +23,34 @@ export const INITIAL_CLOUD_BACKUP_SNAPSHOT: CloudBackupProgressSnapshot = {
 };
 
 export interface CloudBackupState extends CloudBackupProgressSnapshot {
+  readonly recoveryCheckKey: string | null;
+  readonly recoveryLatestBackup: CloudBackupMetadata | null;
+  readonly recoveryBackupCount: number;
+  readonly recoveryDismissed: boolean;
   readonly applySnapshot: (snapshot: CloudBackupProgressSnapshot) => void;
+  readonly setRecoveryProbeResult: (input: RecoveryProbeResultInput) => void;
+  readonly dismissRecoveryBanner: () => void;
+  readonly clearRecoveryState: () => void;
 }
+
+function cloneBackupMetadata(
+  metadata: CloudBackupMetadata | null,
+): CloudBackupMetadata | null {
+  return metadata !== null
+    ? { ...metadata, counts: { ...metadata.counts } }
+    : null;
+}
+
+const INITIAL_RECOVERY_STATE = {
+  recoveryCheckKey: null as string | null,
+  recoveryLatestBackup: null as CloudBackupMetadata | null,
+  recoveryBackupCount: 0,
+  recoveryDismissed: false,
+};
 
 export const useCloudBackupStateStore = create<CloudBackupState>((set) => ({
   ...INITIAL_CLOUD_BACKUP_SNAPSHOT,
+  ...INITIAL_RECOVERY_STATE,
   applySnapshot: (snapshot) => {
     set({
       phase: snapshot.phase,
@@ -35,6 +67,23 @@ export const useCloudBackupStateStore = create<CloudBackupState>((set) => ({
       errorMessage: snapshot.errorMessage,
     });
   },
+  setRecoveryProbeResult: (input) => {
+    set((state) => ({
+      recoveryCheckKey: input.checkKey,
+      recoveryLatestBackup: cloneBackupMetadata(input.latestBackup),
+      recoveryBackupCount: input.backupCount,
+      recoveryDismissed:
+        state.recoveryCheckKey === input.checkKey
+          ? state.recoveryDismissed
+          : false,
+    }));
+  },
+  dismissRecoveryBanner: () => {
+    set({ recoveryDismissed: true });
+  },
+  clearRecoveryState: () => {
+    set({ ...INITIAL_RECOVERY_STATE });
+  },
 }));
 
 export function resetCloudBackupState(): void {
@@ -42,5 +91,6 @@ export function resetCloudBackupState(): void {
     ...INITIAL_CLOUD_BACKUP_SNAPSHOT,
     pauseReasons: [],
     lastSuccessCounts: null,
+    ...INITIAL_RECOVERY_STATE,
   });
 }
