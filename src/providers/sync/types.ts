@@ -1,0 +1,173 @@
+import type {
+  BookmarkRecord,
+  CollectionRecord,
+  CoverCropMode,
+  DriveSyncRootRecord,
+  ReadingProgressRecord,
+  SeriesCollectionRecord,
+  SeriesRecord,
+} from "../../storage/types";
+
+export const BACKUP_FORMAT_ID = "ex-libris-backup" as const;
+export const BACKUP_SCHEMA_VERSION = 1 as const;
+export const BACKUP_AUTO_KEEP_COUNT = 3;
+export const BACKUP_MANUAL_KEEP_COUNT = 2;
+export const BACKUP_AUTO_DEBOUNCE_MS = 5_000;
+export const BACKUP_AUTO_MIN_INTERVAL_MS = 15 * 60 * 1_000;
+export const BACKUP_MAX_COMPRESSED_BYTES = 20_971_520;
+export const BACKUP_MAX_DECOMPRESSED_BYTES = 52_428_800;
+export const BACKUP_MIME_TYPE = "application/gzip" as const;
+export const BACKUP_APP_PROPERTY_TYPE = "backup" as const;
+
+export type CloudBackupKind = "auto" | "manual";
+
+export type CloudBackupErrorCode =
+  | "UNAUTHORIZED"
+  | "SCOPE_REQUIRED"
+  | "FORBIDDEN"
+  | "NOT_FOUND"
+  | "RATE_LIMITED"
+  | "NETWORK_ERROR"
+  | "PAYLOAD_INVALID"
+  | "UNSUPPORTED_SCHEMA"
+  | "EMPTY_DB_SKIPPED"
+  | "STORAGE_UNHEALTHY"
+  | "AUTH_CANCELLED";
+
+/** payload.data 各配列の実格納件数（Tombstone 込み・appProperties と 1 対 1 一致） */
+export interface CloudBackupCounts {
+  readonly roots: number;
+  readonly series: number;
+  readonly volumes: number;
+  readonly progress: number;
+  readonly collections: number;
+  readonly seriesCollections: number;
+  readonly bookmarks: number;
+}
+
+export interface CloudBackupVolumeRecord {
+  readonly id: string;
+  readonly seriesId: string;
+  readonly volumeNumber: number | null;
+  readonly volumeLabel: string;
+  readonly rawFileName: string;
+  readonly driveFileId: string;
+  readonly parentFolderId: string | null;
+  readonly rootFolderId: string;
+  readonly fileSize: number;
+  readonly md5Checksum: string | null;
+  readonly driveModifiedTime: number;
+  readonly coverCropMode: CoverCropMode;
+  readonly coverPageIndex: number;
+  readonly isTrashed: 0 | 1;
+  readonly addedAt: number;
+  readonly updatedAt: number;
+}
+
+export interface CloudBackupDataV1 {
+  readonly driveSyncRoots: readonly DriveSyncRootRecord[];
+  readonly series: readonly SeriesRecord[];
+  readonly volumes: readonly CloudBackupVolumeRecord[];
+  readonly readingProgress: readonly ReadingProgressRecord[];
+  readonly collections: readonly CollectionRecord[];
+  readonly seriesCollections: readonly SeriesCollectionRecord[];
+  readonly bookmarks: readonly BookmarkRecord[];
+  readonly defaultReaderSettingsJson: string | null;
+}
+
+export interface CloudBackupPayloadV1 {
+  readonly format: typeof BACKUP_FORMAT_ID;
+  readonly schemaVersion: typeof BACKUP_SCHEMA_VERSION;
+  readonly appVersion: string;
+  readonly kind: CloudBackupKind;
+  readonly createdAt: number;
+  readonly includesSecretWings: boolean;
+  readonly contentHash: string;
+  readonly data: CloudBackupDataV1;
+}
+
+export interface CloudBackupMetadata {
+  readonly fileId: string;
+  readonly name: string;
+  readonly kind: CloudBackupKind;
+  readonly schemaVersion: number;
+  readonly appVersion: string;
+  readonly createdAt: number;
+  readonly byteSize: number;
+  readonly contentHash: string;
+  readonly counts: CloudBackupCounts;
+}
+
+export interface UploadBackupInput {
+  readonly fileName: string;
+  readonly gzipBytes: Uint8Array;
+  readonly kind: CloudBackupKind;
+  readonly schemaVersion: typeof BACKUP_SCHEMA_VERSION;
+  readonly appVersion: string;
+  readonly createdAt: number;
+  readonly contentHash: string;
+  readonly counts: CloudBackupCounts;
+}
+
+export interface DriveAppDataClient {
+  listBackups(signal?: AbortSignal): Promise<readonly CloudBackupMetadata[]>;
+  uploadBackup(
+    input: UploadBackupInput,
+    signal?: AbortSignal,
+  ): Promise<CloudBackupMetadata>;
+  deleteBackup(fileId: string, signal?: AbortSignal): Promise<void>;
+}
+
+export type CloudBackupPauseReason =
+  | "reader"
+  | "drive-sync"
+  | "storage-maintenance"
+  | "unauthenticated"
+  | "missing-scope"
+  | "test-harness";
+
+export type CloudBackupAutoTrigger =
+  "drive-sync-completed" | "reader-exit" | "data-changed" | "app-resume";
+
+export type CloudBackupUiPhase = "idle" | "running" | "completed" | "error";
+
+export interface CloudBackupProgressSnapshot {
+  readonly phase: CloudBackupUiPhase;
+  readonly activeKind: CloudBackupKind | null;
+  readonly pauseReasons: readonly CloudBackupPauseReason[];
+  readonly lastSuccessAt: number | null;
+  readonly lastSuccessKind: CloudBackupKind | null;
+  readonly lastSuccessByteSize: number | null;
+  readonly lastSuccessCounts: CloudBackupCounts | null;
+  readonly errorCode: CloudBackupErrorCode | null;
+  readonly errorMessage: string | null;
+}
+
+export interface CloudBackupRunResult {
+  readonly status:
+    | "uploaded"
+    | "skipped-unchanged"
+    | "skipped-disabled"
+    | "skipped-paused"
+    | "skipped-empty-db"
+    | "skipped-unhealthy"
+    | "aborted"
+    | "error";
+  readonly metadata?: CloudBackupMetadata;
+  readonly errorCode?: CloudBackupErrorCode;
+}
+
+export interface CloudBackupScheduler {
+  getSnapshot(): CloudBackupProgressSnapshot;
+  subscribeProgress(
+    listener: (snapshot: CloudBackupProgressSnapshot) => void,
+  ): () => void;
+  pause(reason: CloudBackupPauseReason): void;
+  resume(reason: CloudBackupPauseReason): void;
+  requestAutoBackup(trigger: CloudBackupAutoTrigger): void;
+  /** requestAutoBackup("data-changed") の糖衣メソッド */
+  notifyDataChanged(): void;
+  runManualBackup(): Promise<CloudBackupRunResult>;
+  dispose(): void;
+  resetForTest(): Promise<void>;
+}
