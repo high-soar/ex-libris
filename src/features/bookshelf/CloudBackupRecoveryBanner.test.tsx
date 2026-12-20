@@ -15,7 +15,7 @@ describe("CloudBackupRecoveryBanner", () => {
 
   it("Hiddenストーリーでは何も描画しないこと (AC-BS-43)", () => {
     const { container } = render(<Hidden />);
-    expect(container).toBeEmptyDOMElement();
+    expect(container.firstElementChild).toBeEmptyDOMElement();
     expect(
       screen.queryByTestId("cloud-backup-recovery-banner"),
     ).not.toBeInTheDocument();

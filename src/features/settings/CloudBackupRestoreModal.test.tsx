@@ -20,7 +20,7 @@ describe("CloudBackupRestoreModal", () => {
 
   it("Closedストーリーでは何も描画しないこと (AC-ST-23)", () => {
     const { container } = render(<Closed />);
-    expect(container).toBeEmptyDOMElement();
+    expect(container.firstElementChild).toBeEmptyDOMElement();
     expect(
       screen.queryByTestId("cloud-backup-restore-modal"),
     ).not.toBeInTheDocument();

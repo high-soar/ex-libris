@@ -135,7 +135,7 @@ export const EmptyDbSkipped: Story = {
   args: {
     activeRootCount: 0,
     activeSeriesCount: 0,
-    backupPhase: "error",
+    backupPhase: "idle",
     errorMessage: "バックアップ対象データがありません",
   },
 };

@@ -12,15 +12,19 @@ export interface SettingsNavigationIntentState {
   ) => boolean;
 }
 
-/** Red 用スタブ: Green でワンショット消費を実装する */
 export const useSettingsNavigationIntentStore =
-  create<SettingsNavigationIntentState>(() => ({
+  create<SettingsNavigationIntentState>((set, get) => ({
     pendingSection: null,
-    setPendingSection: () => undefined,
-    consumePendingSection: () => false,
+    setPendingSection: (section) => set({ pendingSection: section }),
+    consumePendingSection: (section) => {
+      if (get().pendingSection !== section) {
+        return false;
+      }
+      set({ pendingSection: null });
+      return true;
+    },
   }));
 
-/** Red 用スタブ: Green でリセット処理を実装する */
 export function resetSettingsNavigationIntent(): void {
-  // no-op (Red)
+  useSettingsNavigationIntentStore.setState({ pendingSection: null });
 }

@@ -9764,6 +9764,7 @@ describe("BookshelfPage", () => {
 
     // 4. 照会失敗時は非機密 [backup] warn ログのみで安全非表示（未処理 reject なし）
     resetCloudBackupState();
+    recoveryBannerSpy.mockClear();
     const failingListBackups = vi
       .fn<DriveAppDataClient["listBackups"]>()
       .mockRejectedValueOnce(
@@ -9865,6 +9866,7 @@ describe("BookshelfPage", () => {
 
     // 7. ストレージ障害中は照会ゼロ
     resetCloudBackupState();
+    recoveryBannerSpy.mockClear();
     useStorageHealthStore.setState({
       phase: "error",
       healthKind: "db-error",

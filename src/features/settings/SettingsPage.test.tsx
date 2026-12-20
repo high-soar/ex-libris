@@ -6262,7 +6262,12 @@ describe("SettingsPage", () => {
   });
 
   it("連携＆権限済み時にバックアップ一覧を自動1回取得・権限喪失時クリア・失敗時非機密warnログ・手動更新ガード・競合世代保護を行うこと (AC-ST-22)", async () => {
-    let sessionListener: AuthSessionListener | null = null;
+    const sessionListeners = new Set<AuthSessionListener>();
+    const emitSession = (session: GoogleAuthSession | null) => {
+      for (const listener of [...sessionListeners]) {
+        listener(session);
+      }
+    };
     const currentSessionRef: { current: GoogleAuthSession | null } = {
       current: {
         email: "reader@example.com",
@@ -6274,9 +6279,9 @@ describe("SettingsPage", () => {
     const authBridge = createMockGoogleAuthBridge({
       getCachedSession: vi.fn(() => currentSessionRef.current),
       subscribeSession: vi.fn((listener) => {
-        sessionListener = listener;
+        sessionListeners.add(listener);
         return () => {
-          sessionListener = null;
+          sessionListeners.delete(listener);
         };
       }),
       signOut: vi.fn(async () => {
@@ -6307,13 +6312,29 @@ describe("SettingsPage", () => {
     expect(listBackups).toHaveBeenCalledTimes(1);
     expect(getCloudBackupProps().isLoadingBackupList).toBe(true);
 
-    // 手動更新で世代を進め、古い firstDeferred 解決は無視されること
-    await act(async () => {
+    // 取得中の手動更新は抑止されること
+    act(() => {
       getCloudBackupProps().onRefreshBackupList();
+    });
+    expect(listBackups).toHaveBeenCalledTimes(1);
+
+    // 権限喪失 -> 再連携で世代を進め、古い firstDeferred 解決は無視されること
+    const fullSession: GoogleAuthSession = {
+      email: "reader@example.com",
+      accessToken: "ya29.full",
+      expiresAt: Date.now() + 3_600_000,
+      hasAppDataScope: true,
+    };
+    act(() => {
+      currentSessionRef.current = null;
+      emitSession(null);
+    });
+    await act(async () => {
+      currentSessionRef.current = fullSession;
+      emitSession(fullSession);
       await flushMicrotasks();
     });
     expect(listBackups).toHaveBeenCalledTimes(2);
-    expect(firstDeferred.promise).toBeDefined();
 
     await act(async () => {
       firstDeferred.resolve([backup1]);
@@ -6357,7 +6378,7 @@ describe("SettingsPage", () => {
     // 権限喪失（セッション null）時に一覧・エラーがクリアされること
     act(() => {
       currentSessionRef.current = null;
-      sessionListener?.(null);
+      emitSession(null);
     });
     expect(getCloudBackupProps().backupList).toEqual([]);
     expect(getCloudBackupProps().backupListErrorMessage).toBeNull();
