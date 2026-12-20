@@ -558,6 +558,17 @@ async function triggerHardwareBack(page: Page): Promise<void> {
   });
 }
 
+async function waitForAnimationFrames(page: Page): Promise<void> {
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) => {
+        requestAnimationFrame(() => {
+          requestAnimationFrame(() => resolve());
+        });
+      }),
+  );
+}
+
 async function setCloudBackupAutoRun(
   page: Page,
   enabled: boolean,
@@ -704,6 +715,7 @@ test.describe("SCN-20: Google Drive appDataFolder クラウドバックアップ
     await page.getByTestId("settings-back-button").click();
     await expect(page).toHaveURL(/\/$/);
     await expect(page.getByTestId("library-entrance-view")).toBeVisible();
+    await waitForAnimationFrames(page);
     await expect(page.getByTestId("cloud-backup-recovery-banner")).toHaveCount(
       0,
     );
@@ -741,6 +753,7 @@ test.describe("SCN-20: Google Drive appDataFolder クラウドバックアップ
     await page.getByTestId("settings-back-button").click();
     await expect(page).toHaveURL(/\/$/);
     await expect(page.getByTestId("bookshelf-empty")).toBeVisible();
+    await waitForAnimationFrames(page);
     await expect(page.getByTestId("cloud-backup-recovery-banner")).toHaveCount(
       0,
     );
@@ -846,6 +859,11 @@ test.describe("SCN-20: Google Drive appDataFolder クラウドバックアップ
     await expect(page).toHaveURL(/\/$/);
     await page.getByTestId("header-settings-button").click();
     await expect(page).toHaveURL(/\/settings$/);
+    await expect(page.getByTestId("cloud-backup-section")).toBeVisible();
+    await expect(
+      page.getByTestId("settings-backup-refresh-list-button"),
+    ).toBeVisible();
+    await waitForAnimationFrames(page);
     await expect(
       page.getByTestId("settings-backup-refresh-list-button"),
     ).not.toBeFocused();
@@ -971,6 +989,7 @@ test.describe("SCN-20: Google Drive appDataFolder クラウドバックアップ
       const restoreBtn = firstItem.getByTestId(
         "settings-backup-restore-button",
       );
+      await restoreBtn.focus();
       await restoreBtn.click();
       const modal = page.getByTestId("cloud-backup-restore-modal");
       await expect(modal).toBeVisible();
@@ -996,12 +1015,14 @@ test.describe("SCN-20: Google Drive appDataFolder クラウドバックアップ
       await expect(
         page.getByTestId("settings-main-content"),
       ).not.toHaveAttribute("inert");
+      await expect(restoreBtn).toBeFocused();
 
       await restoreBtn.click();
       await expect(modal).toBeVisible();
       await triggerHardwareBack(page);
       await expect(modal).toHaveCount(0);
       await expect(page).toHaveURL(/\/settings$/);
+      await expect(restoreBtn).toBeFocused();
 
       await restoreBtn.click();
       await expect(modal).toBeVisible();
@@ -1010,8 +1031,10 @@ test.describe("SCN-20: Google Drive appDataFolder クラウドバックアップ
         .click({ position: { x: 4, y: 4 } });
       await expect(modal).toHaveCount(0);
       await expect(page).toHaveURL(/\/settings$/);
+      await expect(restoreBtn).toBeFocused();
 
       // migration-error（実 Dexie UpgradeError）時は「DB障害のため停止」かつ復元ボタン非活性
+      // （db-error 分類は src/ 改変不要のため既存 UT：CloudBackupSection.test.tsx / SettingsPage.test.tsx / cloudBackupRestore.test.ts で担保）
       await seedIncompatibleV10Db(page);
       await page.goto("/settings");
       await waitForServicesReady(page);
@@ -1415,6 +1438,10 @@ test.describe("SCN-20: Google Drive appDataFolder クラウドバックアップ
       "aria-pressed",
       "false",
     );
+    await expect(
+      page.getByTestId("settings-reader-direction-ltr"),
+    ).toHaveAttribute("aria-pressed", "true");
+    await expect(page.getByTestId("sync-root-item")).toHaveCount(2);
 
     // IndexedDB 整合検証
     const postRestoreDb = await readFullDbSnapshot(page);
@@ -1478,9 +1505,12 @@ test.describe("SCN-20: Google Drive appDataFolder クラウドバックアップ
     await page.evaluate(() => {
       document.dispatchEvent(new Event("visibilitychange"));
     });
-    await page.waitForTimeout(5_500);
-    const reportAfterResume = await copyDiagnosticsReportOnSettings(page);
-    expect(reportAfterResume).toContain("reason=skipped-unchanged");
+    await expect
+      .poll(() => copyDiagnosticsReportOnSettings(page), {
+        timeout: 10_000,
+        intervals: [500, 1_000],
+      })
+      .toContain("reason=skipped-unchanged");
     const uploadCalls = await page.evaluate(
       () =>
         (window as unknown as { __scn20UploadCalls?: number })
@@ -1800,17 +1830,25 @@ test.describe("SCN-20: Google Drive appDataFolder クラウドバックアップ
       expect(await readFullDbSnapshot(page)).toEqual(baselineDb);
     }
 
-    // [backup] 診断ログに固定エラーコードのみ記録され、機密情報が一切出力されないこと
+    // [backup] 診断ログに固定エラーコードのみが全 5 ケース分・実行順で記録され、機密情報が一切出力されないこと
     const report = await copyDiagnosticsReportOnSettings(page);
     const backupLogLines = report
       .split("\n")
       .filter((line) => line.includes("[backup]"));
-    const backupLogs = backupLogLines.join("\n");
-    expect(backupLogs).toContain("Backup restore started");
-    expect(backupLogs).toContain("Backup restore failed");
-    for (const tc of errorCases) {
-      expect(backupLogs).toContain(`errorCode=${tc.expectedCode}`);
-    }
+    const startedLines = backupLogLines.filter((line) =>
+      line.includes("Backup restore started"),
+    );
+    const failedLines = backupLogLines.filter(
+      (line) =>
+        line.includes("[ERROR]") && line.includes("Backup restore failed"),
+    );
+    expect(startedLines).toHaveLength(errorCases.length);
+    expect(failedLines).toHaveLength(errorCases.length);
+    const recordedErrorCodes = failedLines.map((line) => {
+      const match = /errorCode=([A-Z_]+)/.exec(line);
+      return match?.[1] ?? null;
+    });
+    expect(recordedErrorCodes).toEqual(errorCases.map((tc) => tc.expectedCode));
 
     for (const sensitive of [
       protectedTitle,
