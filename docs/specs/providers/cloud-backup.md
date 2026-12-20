@@ -181,7 +181,7 @@ export interface CloudBackupPayloadV1 {
   1. `JSON.parse` の reviver でキーが `"__proto__"`, `"constructor"`, `"prototype"` のいずれかに一致するプロパティを検出した場合は、`collectionFilterCodec.ts` と同様に **即時拒否（`CloudBackupError("PAYLOAD_INVALID")`）** する。
   2. ルートが非配列のプレーンオブジェクトであり、`Object.prototype.hasOwnProperty.call` ベースで必須フィールドのみを検証・抽出する。
   3. `format !== "ex-libris-backup"` の場合は `CloudBackupError("PAYLOAD_INVALID")`、`schemaVersion` が未定義・非整数・`1` 未満の場合は `CloudBackupError("PAYLOAD_INVALID")`、`1` 以上の安全整数で `schemaVersion !== 1`（未知将来バージョン）の場合のみ `CloudBackupError("UNSUPPORTED_SCHEMA")` を送出する。
-  4. `contentHash` が `/^[0-9a-f]{64}$/` に一致することを検証し、さらに `decompressAndParseBackup` では正規化後の `data` から再計算した SHA-256 と一致しない場合に改ざん／破損として `CloudBackupError("PAYLOAD_INVALID")` を送出する。
+  4. `contentHash` が `/^[0-9a-f]{64}$/` に一致することを検証し、さらに `decompressAndParseBackup` では正規化後の `{ includesSecretWings, data }` から再計算した SHA-256 と一致しない場合に改ざん／破損として `CloudBackupError("PAYLOAD_INVALID")` を送出する。
   5. `data` 配下の全配列・必須型（`id`, `folderId`, `targetKey`, `isSecret`, `coverCropMode`, `coverPageIndex`, `isTrashed`, 有限タイムスタンプ等）を検証し、`volumes` 内に混入した未知プロパティ（仮に `coverBlob` が含まれても）を取り込まずホワイトリスト項目のみ返却する。
   6. `readingProgress` は [db-schema.md §3.3](../db-schema.md#33-readingprogress読書進捗レジューム位置既読状態--v01) と完全整合させ、`targetKey` が `"vol:"` 始まり・非空 `volumeId` かつ `targetKey === "vol:" + volumeId`、`totalPageCount` が `1` 以上の安全整数、`0 <= currentPageIndex < totalPageCount`、`readStatus` が `"unread" | "reading" | "completed"`、`spreadPageOffset` が `0 | 1`、`lastReadAt`/`updatedAt` が有限数であることを検証する（違反時は `PAYLOAD_INVALID`）。
 
@@ -334,7 +334,7 @@ export interface CloudBackupScheduler {
   3. `data-changed`（ルート追加/有効切替/書誌連携切替/シークレット切替/館メタ設定更新/ルート解除・書誌編集/候補適用/ロック・代表表紙/表紙設定・作品別プリセット/リーダー既定設定・コレクション編集/所属変更・しおり作成/更新/削除）
   4. `app-resume`（起動時初回評価完了後・`visibilitychange(visible)`・`online` 復帰時）
 - **スロットリング・ダーティフラグ保持・重複抑止**:
-  - `pause` 中または `autoBackupEnabled === false` 中に `requestAutoBackup` が到達した場合、**`hasPendingAutoBackup = true`（ダーティフラグ）** を保持しつつタイマーを破棄する。その後 `resume` により `pauseReasons.size === 0` となった時点で `hasPendingAutoBackup === true` なら自動的にデバウンス評価を再スケジュールする（`dispose()` / `resetForTest()` ではクリア）。
+  - `requestAutoBackup` 受付時（`pause` 中・`autoBackupEnabled === false` 中含む）、および **`pause` による予約済みデバウンス／トレーリングタイマー破棄時** に無条件で **`hasPendingAutoBackup = true`（ダーティフラグ）** を保持しつつタイマーを破棄する。その後 `resume` により **`pauseReasons.size === 0 && autoBackupEnabled === true && hasPendingAutoBackup === true`** を満たした時点で自動的にデバウンス評価を再スケジュールする（自動アップロード成功・`skipped-unchanged`・手動成功・`dispose()` / `resetForTest()` でクリア）。
   - デバウンス **`5,000ms`**（短時間の連続編集を 1 回へ集約）の後に評価する。
   - 前回成功時刻から **`15 分`（`900,000ms`）未満** の場合は即実行せず、残り時間 **`remainingMs = Math.min(BACKUP_AUTO_MIN_INTERVAL_MS, Math.max(0, BACKUP_AUTO_MIN_INTERVAL_MS - (now - lastSuccessAt)))`**（端末時計の巻き戻りクランプ保護付き）後のトレーリングタイマーを 1 本だけ予約する。
   - 実行時にシリアライズ＆SHA-256 `contentHash` を算出し、`lastSuccessContentHash` と一致する場合は **通信ゼロ（`skipped-unchanged`）** で終了し `hasPendingAutoBackup = false` とする。
