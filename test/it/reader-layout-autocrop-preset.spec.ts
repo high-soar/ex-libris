@@ -1373,11 +1373,11 @@ test.describe("SCN-14: 表示レイアウト拡張・半裁・ワンタップ一
       .nth(1)
       .getByTestId("open-volume-reader-button")
       .click();
-    await expect(page.getByTestId("reader-canvas")).toBeVisible();
-    await expect(page.getByTestId("reader-canvas")).toHaveAttribute(
-      "data-auto-crop",
-      "true",
-    );
+    const vol2Canvas = page.getByTestId("reader-canvas");
+    await expect(vol2Canvas).toBeVisible();
+    await expect(vol2Canvas).toHaveAttribute("data-webgl-status", "ready");
+    await expect(page.getByTestId("reader-loading")).toHaveCount(0);
+    await expect(vol2Canvas).toHaveAttribute("data-auto-crop", "true");
     await openShaderSheet(page);
     await expect(page.getByTestId("reader-settings-source-badge")).toHaveText(
       "作品別設定",
