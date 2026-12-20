@@ -49,6 +49,7 @@ related_tests:
   - src/storage/repositories/seriesRepository.test.ts
   - src/storage/repositories/volumesRepository.test.ts
   - src/storage/repositories/bookmarksRepository.test.ts
+  - src/storage/repositories/cloudBackupSettingsRepository.test.ts
   - src/storage/repositories/collectionsRepository.test.ts
   - src/shared/bookshelf/bookshelfSearchEngine.test.ts
   - src/shared/bookshelf/collectionFilterCodec.test.ts
@@ -60,6 +61,7 @@ related_tests:
   - src/shared/reader/tapZone.test.ts
   - src/providers/metadata/metadataMatcher.test.ts
   - src/providers/metadata/MetadataEnrichmentSchedulerCore.test.ts
+  - src/providers/sync/cloudBackupRestore.test.ts
   - src/shared/sync/metadataEnrichmentStateStore.test.ts
   - src/engine/zip/zipIndexValidation.test.ts
   - src/features/bookshelf/BookshelfPage.test.tsx
@@ -82,6 +84,7 @@ related_tests:
   - test/it/reader-tr06-bookmarks-undo.spec.ts
   - test/it/storage-protection-diagnostics.spec.ts
   - test/it/cloud-backup.spec.ts
+  - test/it/cloud-backup-restore.spec.ts
 ---
 
 # ExLibris Dexie.js（IndexedDB）ローカルDBスキーマ定義

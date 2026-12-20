@@ -27,7 +27,17 @@ related_specs:
   - docs/specs/features/settings.md
   - docs/guidelines/testing.md
 related_tests:
+  - src/providers/sync/CloudBackupSchedulerCore.test.ts
+  - src/providers/sync/backupCompression.test.ts
+  - src/providers/sync/backupFormat.test.ts
+  - src/providers/sync/cloudBackupErrors.test.ts
+  - src/providers/sync/cloudBackupRestore.test.ts
+  - src/providers/sync/googleDriveAppDataClient.test.ts
+  - src/providers/sync/mockDriveAppDataClient.test.ts
+  - src/shared/sync/cloudBackupStateStore.test.ts
+  - src/storage/repositories/cloudBackupSettingsRepository.test.ts
   - test/it/cloud-backup.spec.ts
+  - test/it/cloud-backup-restore.spec.ts
 ---
 
 # Google Drive `appDataFolder` クラウドバックアップ仕様書

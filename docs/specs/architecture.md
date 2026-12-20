@@ -70,6 +70,7 @@ related_tests:
   - src/features/bookshelf/BookshelfPage.test.tsx
   - src/features/bookshelf/BookshelfSearchModal.test.tsx
   - src/features/bookshelf/BookshelfWingStatusStrip.test.tsx
+  - src/features/bookshelf/CloudBackupRecoveryBanner.test.tsx
   - src/features/bookshelf/CollectionManagerModal.test.tsx
   - src/features/bookshelf/LibraryBreadcrumbBar.test.tsx
   - src/features/bookshelf/LibraryDirectoryBayList.test.tsx
@@ -108,6 +109,13 @@ related_tests:
   - src/providers/metadata/googleBooksMetadataClient.test.ts
   - src/providers/metadata/metadataMatcher.test.ts
   - src/providers/metadata/MetadataEnrichmentSchedulerCore.test.ts
+  - src/providers/sync/CloudBackupSchedulerCore.test.ts
+  - src/providers/sync/backupCompression.test.ts
+  - src/providers/sync/backupFormat.test.ts
+  - src/providers/sync/cloudBackupErrors.test.ts
+  - src/providers/sync/cloudBackupRestore.test.ts
+  - src/providers/sync/googleDriveAppDataClient.test.ts
+  - src/providers/sync/mockDriveAppDataClient.test.ts
   - src/shared/bookshelf/bookshelfSearchEngine.test.ts
   - src/shared/bookshelf/collectionFilterCodec.test.ts
   - src/shared/bookshelf/collectionEvaluation.test.ts
@@ -124,6 +132,7 @@ related_tests:
   - src/shared/router/RouterProvider.test.tsx
   - src/shared/router/routeMatcher.test.ts
   - src/shared/router/routerContext.test.ts
+  - src/shared/sync/cloudBackupStateStore.test.ts
   - src/shared/sync/coverExtractionStateStore.test.ts
   - src/shared/sync/driveSyncStateStore.test.ts
   - src/shared/sync/metadataEnrichmentStateStore.test.ts
@@ -136,6 +145,7 @@ related_tests:
   - src/storage/storageHealthStore.test.ts
   - src/storage/storagePersistence.test.ts
   - src/storage/repositories/bookmarksRepository.test.ts
+  - src/storage/repositories/cloudBackupSettingsRepository.test.ts
   - src/storage/repositories/collectionsRepository.test.ts
   - src/storage/repositories/driveSyncMetaRepository.test.ts
   - src/storage/repositories/driveSyncRootsRepository.test.ts
@@ -150,6 +160,8 @@ related_tests:
   - src/features/series-detail/SeriesDetailPage.test.tsx
   - src/features/series-detail/SeriesMetadataEditModal.test.tsx
   - src/features/series-detail/metadataDisplay.test.ts
+  - src/features/settings/CloudBackupRestoreModal.test.tsx
+  - src/features/settings/CloudBackupSection.test.tsx
   - src/features/settings/CoverExtractionSection.test.tsx
   - src/features/settings/DriveSyncRootsSection.test.tsx
   - src/features/settings/MetadataProviderSection.test.tsx
@@ -157,6 +169,8 @@ related_tests:
   - src/features/settings/SettingsPage.test.tsx
   - src/features/settings/StorageCacheClearModal.test.tsx
   - src/features/settings/StorageDiagnosticsSection.test.tsx
+  - src/features/settings/cloudBackupDisplay.test.ts
+  - src/features/settings/settingsNavigationIntentStore.test.ts
   - src/webgl/ReaderCanvas.test.tsx
   - src/webgl/WebGLRendererCore.test.ts
   - src/webgl/cameraTransform.test.ts
@@ -182,6 +196,7 @@ related_tests:
   - test/it/reader-tr06-bookmarks-undo.spec.ts
   - test/it/storage-protection-diagnostics.spec.ts
   - test/it/cloud-backup.spec.ts
+  - test/it/cloud-backup-restore.spec.ts
 ---
 
 # ExLibris 4層＋マルチスレッドアーキテクチャと共通インターフェース契約
