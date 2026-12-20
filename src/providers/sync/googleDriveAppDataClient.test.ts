@@ -807,6 +807,11 @@ describe("GoogleDriveAppDataClient", () => {
       start() {},
       cancel: cancelSpy,
     });
+    const unsafeIntCancelSpy = vi.fn().mockResolvedValue(undefined);
+    const unsafeIntContentLengthStream = new ReadableStream<Uint8Array>({
+      start() {},
+      cancel: unsafeIntCancelSpy,
+    });
     const streamCancelSpy = vi.fn().mockResolvedValue(undefined);
     const chunkA = new Uint8Array([1, 2, 3, 4]);
     const chunkB = new Uint8Array([5, 6, 7]);
@@ -879,11 +884,20 @@ describe("GoogleDriveAppDataClient", () => {
           },
         }),
       )
-      // 4. ストリーム逐次超過 -> reader.cancel() & PAYLOAD_INVALID
+      // 4. Content-Length 安全整数超過 -> 即キャンセル & PAYLOAD_INVALID
+      .mockResolvedValueOnce(
+        new Response(unsafeIntContentLengthStream, {
+          status: 200,
+          headers: {
+            "content-length": "99999999999999999999",
+          },
+        }),
+      )
+      // 5. ストリーム逐次超過 -> reader.cancel() & PAYLOAD_INVALID
       .mockResolvedValueOnce(new Response(overflowStream, { status: 200 }))
-      // 5. body === null かつ非整数 Content-Length -> arrayBuffer フォールバック成功
+      // 6. body === null かつ非整数 Content-Length -> arrayBuffer フォールバック成功
       .mockResolvedValueOnce(nullBodyValid)
-      // 6. body === null 上限超過 -> PAYLOAD_INVALID
+      // 7. body === null 上限超過 -> PAYLOAD_INVALID
       .mockResolvedValueOnce(nullBodyOverflow);
 
     const logger = createDiagnosticLogger(20);
@@ -911,6 +925,12 @@ describe("GoogleDriveAppDataClient", () => {
         err instanceof CloudBackupError && err.code === "PAYLOAD_INVALID",
     );
     expect(cancelSpy).toHaveBeenCalledTimes(1);
+
+    await expect(client.downloadBackup("unsafe-int-header")).rejects.toSatisfy(
+      (err: unknown) =>
+        err instanceof CloudBackupError && err.code === "PAYLOAD_INVALID",
+    );
+    expect(unsafeIntCancelSpy).toHaveBeenCalledTimes(1);
 
     await expect(client.downloadBackup("too-big-stream")).rejects.toSatisfy(
       (err: unknown) =>

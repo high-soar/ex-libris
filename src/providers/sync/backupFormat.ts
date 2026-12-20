@@ -131,7 +131,9 @@ function assertPlainObjectWithKeys(
   return raw;
 }
 
-function isValidVolumeReadingProgress(record: ReadingProgressRecord): boolean {
+export function isValidVolumeReadingProgress(
+  record: ReadingProgressRecord,
+): boolean {
   return (
     typeof record.targetKey === "string" &&
     record.targetKey.startsWith("vol:") &&

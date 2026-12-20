@@ -356,7 +356,7 @@ export interface CloudBackupScheduler {
   - **自動実行 vs 手動実行の扱い分離**: 自動実行時の `STORAGE_UNHEALTHY` / `EMPTY_DB_SKIPPED` は非エラー（`phase` を `"error"` にせず `info` ログのみ）、手動実行時は `status: "skipped-unhealthy" | "skipped-empty-db"` と `errorCode` を返却し UI で `role="alert"` 表示する。**`EMPTY_DB_SKIPPED` の UI 文言はシークレット館の有無を推測させない中立表現（例: `「バックアップ対象データがありません」`）とする**。
 - **単一実行排他（Single-Flight）・手動優先・ジョブ世代ガード**:
   - 同時に複数のバックアップ処理を実行しない。単調増加する `activeJobId` で実行ジョブを識別し、`Abort` された先行ジョブの `catch` / `finally` が後続手動ジョブの `phase: "running"` や結果を上書きしないことを保証する。
-  - 自動バックアップ実行中に `runManualBackup()` が呼び出された場合は、進行中の自動バックアップ用 `AbortController` を中断し完了を待機してから新 `activeJobId` で手動バックアップを開始する。
+  - 自動バックアップ実行中に `runManualBackup()` が呼び出された場合は、進行中の自動バックアップ用 `AbortController` を中断し完了を待機してから新 `activeJobId` で手動バックアップを開始する。ただし `pauseReasons.has("storage-maintenance")` の間は、復元／キャッシュクリア／ルート解除との競合を防ぐため新規 `runManualBackup()` 開始を抑止して `{ status: "skipped-paused" }` を返却する（既に開始済みの手動ジョブは `waitForIdle()` で完了まで待機する）。
   - 手動バックアップ成功時は `cloudBackupSettingsRepository.recordBackupSuccess(...)` を更新し、予約中の自動デバウンス／トレーリングタイマーおよび `hasPendingAutoBackup` をクリアする。
 - **LWW `updatedAt` 非汚染**: バックアップの読み取り・圧縮・アップロードはいずれの業務テーブル（`driveSyncRoots`, `series`, `volumes`, `readingProgress`, `collections`, `seriesCollections`, `bookmarks`）の `updatedAt` / `deletedAt` も変更しない。
 

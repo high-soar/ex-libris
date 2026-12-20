@@ -20,6 +20,7 @@ import {
   computeBackupCounts,
   decompressAndParseBackup,
   isPlainObject,
+  isValidVolumeReadingProgress,
   parseJsonRejectingForbiddenKeys,
 } from "./backupFormat";
 import {
@@ -113,6 +114,14 @@ export function validateBackupDataForRestore(data: CloudBackupDataV1): void {
   assertUniqueKeys(data.volumes, (v) => v.id, "volumes");
   assertUniqueKeys(data.volumes, (v) => v.driveFileId, "volumes.driveFileId");
   assertUniqueKeys(data.readingProgress, (p) => p.targetKey, "readingProgress");
+  for (const progress of data.readingProgress) {
+    if (!isValidVolumeReadingProgress(progress)) {
+      throw new CloudBackupError(
+        "PAYLOAD_INVALID",
+        getCloudBackupErrorMessage("PAYLOAD_INVALID"),
+      );
+    }
+  }
   assertUniqueKeys(data.collections, (c) => c.id, "collections");
   assertUniqueKeys(data.seriesCollections, (sc) => sc.id, "seriesCollections");
   assertUniqueKeys(data.bookmarks, (b) => b.id, "bookmarks");
@@ -283,18 +292,20 @@ async function executeCloudBackupRestore(
       payload,
     );
 
-    await deps.cloudBackupScheduler.applyRestoredBaseline({
-      lastSuccessAt: deps.metadata.createdAt,
-      lastSuccessKind: deps.metadata.kind,
-      lastSuccessByteSize: bytes.byteLength,
-      lastSuccessContentHash: payload.contentHash,
-      lastSuccessCounts: restoredCounts,
-    });
-
     deps.hideSecretMode();
     deps.resetBookshelfUiState();
     deps.resetDriveSyncState();
     deps.resetReaderNavigationIntent();
+
+    await safePostRestoreStep(logger, "apply-restored-baseline", () =>
+      deps.cloudBackupScheduler.applyRestoredBaseline({
+        lastSuccessAt: deps.metadata.createdAt,
+        lastSuccessKind: deps.metadata.kind,
+        lastSuccessByteSize: bytes.byteLength,
+        lastSuccessContentHash: payload.contentHash,
+        lastSuccessCounts: restoredCounts,
+      }),
+    );
 
     await safePostRestoreStep(logger, "cover-sync-queue", () =>
       deps.coverExtractionScheduler.syncQueue(),

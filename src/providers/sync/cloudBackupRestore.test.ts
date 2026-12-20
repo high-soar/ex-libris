@@ -396,6 +396,17 @@ describe("cloudBackupRestore", () => {
         bookmarks: [makeBookmark(), makeBookmark({ note: "Dup" })],
       }),
     );
+    expectPayloadInvalid(() =>
+      validateBackupDataForRestore({
+        ...base,
+        readingProgress: [
+          makeProgress({
+            targetKey: "local:temp.zip:1234",
+            volumeId: null,
+          }),
+        ],
+      }),
+    );
 
     // defaultReaderSettingsJson: 不正JSON・非プレーンオブジェクト・禁止キー汚染・スキーマ不適合
     const badSettings = [
@@ -685,11 +696,11 @@ describe("cloudBackupRestore", () => {
       "backup:pause:storage-maintenance",
       "backup:waitForIdle",
       "download",
-      "backup:applyRestoredBaseline",
       "hideSecretMode",
       "resetBookshelfUiState",
       "resetDriveSyncState",
       "resetReaderNavigationIntent",
+      "backup:applyRestoredBaseline",
       "cover:syncQueue",
       "meta:syncQueue",
       "refreshStorageDiagnostics",
@@ -716,8 +727,16 @@ describe("cloudBackupRestore", () => {
       /SECRET_WORK_TITLE_DO_NOT_LOG|SECRET_FOLDER_NAME_DO_NOT_LOG|SECRET_DISPLAY_NAME|SECRET_AUTHOR|SECRET_BOOKMARK_NOTE_DO_NOT_LOG|includesSecretWings|isSecret|ya29\.|SECRET_API_KEY/,
     );
 
-    // 4. 事後ステップ(syncQueue/refreshStorageDiagnostics)が例外を送出しても復元成功と resume を維持
+    // 4. 事後ステップ(applyRestoredBaseline/syncQueue/refreshStorageDiagnostics)が例外を送出しても同期リセット・復元成功・resume を維持
     const postErr = makeDeps({
+      cloudBackupScheduler: {
+        pause: vi.fn(),
+        resume: vi.fn(),
+        waitForIdle: vi.fn(async () => undefined),
+        applyRestoredBaseline: vi
+          .fn()
+          .mockRejectedValueOnce(new Error("baseline fail")),
+      },
       coverExtractionScheduler: {
         pause: vi.fn(),
         resume: vi.fn(),
@@ -735,9 +754,28 @@ describe("cloudBackupRestore", () => {
     await expect(runCloudBackupRestore(postErr.deps)).resolves.toMatchObject({
       schemaVersion: 1,
     });
+    expect(postErr.deps.hideSecretMode).toHaveBeenCalledTimes(1);
+    expect(postErr.deps.resetBookshelfUiState).toHaveBeenCalledTimes(1);
+    expect(postErr.deps.resetDriveSyncState).toHaveBeenCalledTimes(1);
+    expect(postErr.deps.resetReaderNavigationIntent).toHaveBeenCalledTimes(1);
     expect(
-      postErr.logger.getEntries().filter((e) => e.level === "warn").length,
-    ).toBe(3);
+      postErr.deps.coverExtractionScheduler.syncQueue,
+    ).toHaveBeenCalledTimes(1);
+    expect(
+      postErr.deps.metadataEnrichmentScheduler.syncQueue,
+    ).toHaveBeenCalledTimes(1);
+    expect(postErr.deps.refreshStorageDiagnostics).toHaveBeenCalledTimes(1);
+    expect(
+      postErr.logger
+        .getEntries()
+        .filter((e) => e.level === "warn")
+        .map((e) => e.detail),
+    ).toEqual([
+      "reason=apply-restored-baseline",
+      "reason=cover-sync-queue",
+      "reason=metadata-sync-queue",
+      "reason=storage-diagnostics",
+    ]);
     expect(postErr.deps.coverExtractionScheduler.resume).toHaveBeenCalledWith(
       "storage-maintenance",
     );

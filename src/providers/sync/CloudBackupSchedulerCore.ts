@@ -231,6 +231,9 @@ export class CloudBackupSchedulerCore implements CloudBackupScheduler {
     if (this.pendingManualPromise !== null) {
       return this.pendingManualPromise;
     }
+    if (this.pauseReasons.has("storage-maintenance")) {
+      return Promise.resolve({ status: "skipped-paused" });
+    }
 
     this.clearScheduledTimer();
 
@@ -289,10 +292,10 @@ export class CloudBackupSchedulerCore implements CloudBackupScheduler {
   }
 
   async applyRestoredBaseline(input: RecordBackupSuccessInput): Promise<void> {
-    await this.deps.cloudBackupSettingsRepo.recordBackupSuccess(input);
     this.clearScheduledTimer();
     this.hasPendingAutoBackup = false;
     this.pendingRescheduleAfterJob = false;
+    await this.deps.cloudBackupSettingsRepo.recordBackupSuccess(input);
     if (!this.disposed) {
       const patch: Partial<CloudBackupProgressSnapshot> = {
         lastSuccessAt: input.lastSuccessAt,

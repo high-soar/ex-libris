@@ -661,15 +661,19 @@ export class GoogleDriveAppDataClient implements DriveAppDataClient {
 
     const contentLengthRaw = response.headers.get("content-length");
     if (contentLengthRaw !== null) {
-      const parsedLength = parseNonNegativeSafeIntString(
-        contentLengthRaw.trim(),
-      );
-      if (parsedLength !== null && parsedLength > BACKUP_MAX_COMPRESSED_BYTES) {
-        cancelResponseBody(response);
-        throw new CloudBackupError(
-          "PAYLOAD_INVALID",
-          getCloudBackupErrorMessage("PAYLOAD_INVALID"),
-        );
+      const trimmedLength = contentLengthRaw.trim();
+      if (NON_NEGATIVE_INT_PATTERN.test(trimmedLength)) {
+        const parsedLength = parseNonNegativeSafeIntString(trimmedLength);
+        if (
+          parsedLength === null ||
+          parsedLength > BACKUP_MAX_COMPRESSED_BYTES
+        ) {
+          cancelResponseBody(response);
+          throw new CloudBackupError(
+            "PAYLOAD_INVALID",
+            getCloudBackupErrorMessage("PAYLOAD_INVALID"),
+          );
+        }
       }
     }
 

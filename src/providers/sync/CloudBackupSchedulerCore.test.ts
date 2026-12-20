@@ -1445,8 +1445,47 @@ describe("CloudBackupSchedulerCore", () => {
       runningHarness.scheduler.dispose();
       await runningHarness.scheduler.applyRestoredBaseline(baseline);
       expect(listener).not.toHaveBeenCalled();
+
+      // recordBackupSuccess 失敗時も予約タイマー・ダーティフラグが消去され、resume 後に重複自動バックアップが発火しないこと
+      const failRepo = new DexieCloudBackupSettingsRepository(testDb);
+      vi.spyOn(failRepo, "recordBackupSuccess").mockRejectedValueOnce(
+        new Error("persist baseline failed"),
+      );
+      const failClient = new MockDriveAppDataClient();
+      const failScheduler = new CloudBackupSchedulerCore({
+        driveAppDataClient: failClient,
+        cloudBackupSettingsRepo: failRepo,
+        readBackupSource: () => readRawBackupSourceFromDatabase(testDb),
+        getStorageHealth: makeHealthyStorage,
+        appVersion: "0.7.0",
+      });
+      failScheduler.requestAutoBackup("data-changed");
+      failScheduler.pause("storage-maintenance");
+      await expect(
+        failScheduler.applyRestoredBaseline(baseline),
+      ).rejects.toThrow("persist baseline failed");
+      failScheduler.resume("storage-maintenance");
+      await vi.advanceTimersByTimeAsync(BACKUP_AUTO_DEBOUNCE_MS + 100);
+      expect(await failClient.listBackups()).toEqual([]);
+      failScheduler.dispose();
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("storage-maintenance 一時停止中は新規 runManualBackup() が skipped-paused で抑止されること (AC-BK-08, AC-BK-14)", async () => {
+    await testDb.driveSyncRoots.put(makeRoot());
+    await testDb.series.put(makeSeries());
+    await testDb.volumes.put(makeVolume());
+
+    const harness = createHarness();
+    harness.scheduler.pause("storage-maintenance");
+    expect(await harness.scheduler.runManualBackup()).toEqual({
+      status: "skipped-paused",
+    });
+    expect(await harness.mockClient.listBackups()).toEqual([]);
+
+    harness.scheduler.resume("storage-maintenance");
+    expect((await harness.scheduler.runManualBackup()).status).toBe("uploaded");
   });
 });
