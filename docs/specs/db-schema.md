@@ -158,7 +158,7 @@ erDiagram
   - `'lastDriveSyncAt'`: 有限 UNIX ms 数値の文字列表現（非数値・破損時はキーを削除して `null` へフォールバック）。
   - `'syncedRootFolderIds'`: 同期完了済みの `driveSyncRoots.folderId` 配列の JSON 文字列（JSON 破損・非配列・空要素混入時はキーを削除して `[]` へフォールバックし、次回同期で安全にフルスキャンを誘発する）。
   - `'syncedFolderIds'`: 有効ルート配下で既知となった全サブフォルダ ID（ルート自身を除く、多段中間フォルダ含む）配列の JSON 文字列（未保存・アップグレード直後・JSON 破損・非配列・空要素混入時はキーを削除して `null` へフォールバックし、空配列 `[]`［サブフォルダ 0 件で同期済み］と厳格区別して次回同期で安全にフルスキャンを誘発する）。
-  - 内部 Promise キューで FIFO 直列実行し、`saveSyncState({ startPageToken, lastDriveSyncAt, syncedRootFolderIds, syncedFolderIds })` は 4 キーを単一 `rw` トランザクションで原子保存する（`syncedFolderIds === null` 時はキーを削除）。
+  - 内部 Promise キューで FIFO 直列実行し、`saveSyncState({ startPageToken, lastDriveSyncAt, syncedRootFolderIds, syncedFolderIds })` は 4 キーを単一 `rw` トランザクションで原子保存する（`syncedFolderIds === null` 時はキーを削除）。また `v0.7 [3/3]` `#301` の原子的復元時は、`ExLibrisDatabase` `version(5)` を維持したまま単一 `rw` トランザクションで対象 7 テーブル（`readingProgress` は `vol:*` のみ、`volumes` は `coverBlob: null, coverStatus: "pending", coverUpdatedAt: null` 初期化）および `'defaultReaderSettingsJson'`（`null` 時削除）を置換し、上記 Drive 同期カーソル 4 キーを削除する（`zipIndexCache`・`readingProgress` `local:*`・`'metadataSettingsJson'`・`'cloudBackupSettingsJson'` は保持する）。
 
 ### 3.2 `zipIndexCache`（ZIP Central Directory 解析済み目次キャッシュ / `v0.1`〜）
 

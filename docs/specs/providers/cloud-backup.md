@@ -32,26 +32,27 @@ related_tests:
 
 # Google Drive `appDataFolder` クラウドバックアップ仕様書
 
-本ドキュメントは、ExLibris における Google Drive アプリ専用隠し領域（`appDataFolder`）へのバックアップ保存基盤（`v0.7 [2/3]` `#300`）に関するモジュール構成、バックアップフォーマット（`schemaVersion: 1` / `.json.gz`）、シークレット館フィルタリング契約、Prototype Pollution 防御パーサー、`DriveAppDataClient` REST API 契約、世代ローテーション（自動 3 ＋ 手動 2）、および自動スナップショットスケジューラ（`CloudBackupSchedulerCore`）の正本（Single Source of Truth）です。
+本ドキュメントは、ExLibris における Google Drive アプリ専用隠し領域（`appDataFolder`）へのバックアップ保存基盤（`v0.7 [2/3]` `#300`）および復元・再インストール復旧基盤（`v0.7 [3/3]` `#301`）に関するモジュール構成、バックアップフォーマット（`schemaVersion: 1` / `.json.gz`）、シークレット館フィルタリング契約、Prototype Pollution 防御パーサー、`DriveAppDataClient` REST API 契約、世代ローテーション（自動 3 ＋ 手動 2）、自動スナップショットスケジューラ（`CloudBackupSchedulerCore`）、および原子的復元・事後整合処理の正本（Single Source of Truth）です。
 
 > [!NOTE]
-> 復元 UI・`SCR-01` 空 DB 検知時の自動復旧誘導バナー・Android 実機復元検証は後続 **`#301`（`[v0.7][3/3]`）**、複数端末間の自動 LWW マージ同期は **`v1.0`** で拡張します。本仕様書で定義する `parseBackupEnvelope` / `decompressAndParseBackup` は `#301` 復元処理でも唯一の正本パーサーとして共用します。
+> 複数端末間の自動 LWW マージ同期は **`v1.0`** で拡張します。本仕様書で定義する `parseBackupEnvelope` / `decompressAndParseBackup` は `#300` 検証および `#301` 復元処理の唯一の正本パーサーとして共用します。
 
 ---
 
 ## 1. モジュール構成と責務分離
 
-| モジュールパス                                              |      レイヤー      | 責務                                                                                                                                                                                                                                                                              |
-| :---------------------------------------------------------- | :----------------: | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `src/providers/sync/types.ts`                               | Layer 1 (Provider) | `CloudBackupKind`, `CloudBackupCounts`, `CloudBackupPayloadV1`, `CloudBackupVolumeRecord`, `CloudBackupMetadata`, `DriveAppDataClient`, `CloudBackupScheduler` 等の純粋型定義                                                                                                     |
-| `src/providers/sync/cloudBackupErrors.ts`                   | Layer 1 (Provider) | 型付きエラー `CloudBackupError`（`UNAUTHORIZED`, `SCOPE_REQUIRED`, `FORBIDDEN`, `NOT_FOUND`, `RATE_LIMITED`, `NETWORK_ERROR`, `PAYLOAD_INVALID`, `UNSUPPORTED_SCHEMA`, `EMPTY_DB_SKIPPED`, `STORAGE_UNHEALTHY`, `AUTH_CANCELLED`）                                                |
-| `src/providers/sync/backupCompression.ts`                   | Layer 1 (Provider) | gzip 圧縮・展開（`CompressionStream("gzip")` / `DecompressionStream("gzip")` 優先、`fflate` `gzipSync` / ストリーミング `Gunzip` フォールバック、展開前 20MiB 圧縮上限・逐次 50MiB 展開爆弾ガード）                                                                               |
-| `src/providers/sync/backupFormat.ts`                        | Layer 1 (Provider) | バックアップ対象抽出（シークレット館除外・スマート棚除外・混在代表表紙正規化含む）、決定的正規化＋SHA-256 `contentHash` 算出、エンベロープ構築、および Prototype Pollution 防御・スキーマ検証付きパーサー（`#301` 共用）                                                          |
-| `src/providers/sync/googleDriveAppDataClient.ts`            | Layer 1 (Provider) | 標準 `fetch`（`CapacitorHttp.enabled: false` 厳守・GET 専用 `DriveHttpClient` 非流用）による `appDataFolder` `listBackups` / `uploadBackup`（バイナリ安全 `multipart/related`）/ `deleteBackup` 実装（`401` Compare-and-Refresh・`403` スコープ不足・`429`/`5xx` 指数バックオフ） |
-| `src/providers/sync/mockDriveAppDataClient.ts`              | Layer 1 (Provider) | Web / Vitest / Storybook / Playwright IT 向けのインメモリ決定論的 `appDataFolder` モック実装（`NFR-05`）                                                                                                                                                                          |
-| `src/providers/sync/CloudBackupSchedulerCore.ts`            | Layer 1 (Provider) | 自動/手動スナップショット実行、排他制御（ジョブ世代ガード付き手動優先中断）、ダーティフラグ保持、デバウンス（5s）・最小間隔（15m、時計逆行クランプ）スロットリング、ハッシュ差分スキップ、世代ローテーション、一時停止プリエンプション                                            |
-| `src/storage/repositories/cloudBackupSettingsRepository.ts` | Layer 3 (Storage)  | `syncMeta['cloudBackupSettingsJson']`（`version: 1`）の FIFO 直列読み書き・破損可視化（`logStorageCorruption`）・デフォルト正規化（端末ローカル専用、バックアップ対象外）                                                                                                         |
-| `src/shared/sync/cloudBackupStateStore.ts`                  | Layer 4 (UI/State) | 画面間共有のバックアップ状態ストア（Zustand：`phase`, `lastSuccess*`, `errorMessage`, `resetCloudBackupState`）                                                                                                                                                                   |
+| モジュールパス                                              |      レイヤー      | 責務                                                                                                                                                                                                                                                                                                                             |
+| :---------------------------------------------------------- | :----------------: | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `src/providers/sync/types.ts`                               | Layer 1 (Provider) | `CloudBackupKind`, `CloudBackupCounts`, `CloudBackupPayloadV1`, `CloudBackupVolumeRecord`, `CloudBackupMetadata`, `DriveAppDataClient`, `CloudBackupScheduler`, `CloudBackupRestoreResult` 等の純粋型定義                                                                                                                        |
+| `src/providers/sync/cloudBackupErrors.ts`                   | Layer 1 (Provider) | 型付きエラー `CloudBackupError`（`UNAUTHORIZED`, `SCOPE_REQUIRED`, `FORBIDDEN`, `NOT_FOUND`, `RATE_LIMITED`, `NETWORK_ERROR`, `PAYLOAD_INVALID`, `UNSUPPORTED_SCHEMA`, `EMPTY_DB_SKIPPED`, `STORAGE_UNHEALTHY`, `AUTH_CANCELLED`, `RESTORE_FAILED`）                                                                             |
+| `src/providers/sync/backupCompression.ts`                   | Layer 1 (Provider) | gzip 圧縮・展開（`CompressionStream("gzip")` / `DecompressionStream("gzip")` 優先、`fflate` `gzipSync` / ストリーミング `Gunzip` フォールバック、展開前 20MiB 圧縮上限・逐次 50MiB 展開爆弾ガード）                                                                                                                              |
+| `src/providers/sync/backupFormat.ts`                        | Layer 1 (Provider) | バックアップ対象抽出（シークレット館除外・スマート棚除外・混在代表表紙正規化含む）、決定的正規化＋SHA-256 `contentHash` 算出、エンベロープ構築、および Prototype Pollution 防御・スキーマ検証付きパーサー（`#301` 共用）                                                                                                         |
+| `src/providers/sync/googleDriveAppDataClient.ts`            | Layer 1 (Provider) | 標準 `fetch`（`CapacitorHttp.enabled: false` 厳守・GET 専用 `DriveHttpClient` 非流用）による `appDataFolder` `listBackups` / `uploadBackup`（バイナリ安全 `multipart/related`）/ `downloadBackup`（逐次 20MiB 圧縮上限ガード）/ `deleteBackup` 実装（`401` Compare-and-Refresh・`403` スコープ不足・`429`/`5xx` 指数バックオフ） |
+| `src/providers/sync/mockDriveAppDataClient.ts`              | Layer 1 (Provider) | Web / Vitest / Storybook / Playwright IT 向けのインメモリ決定論的 `appDataFolder` モック実装（`NFR-05`、`downloadBackup`・`queueNextDownloadError` 対応）                                                                                                                                                                        |
+| `src/providers/sync/CloudBackupSchedulerCore.ts`            | Layer 1 (Provider) | 自動/手動スナップショット実行、排他制御（ジョブ世代ガード付き手動優先中断）、ダーティフラグ保持、デバウンス（5s）・最小間隔（15m、時計逆行クランプ）スロットリング、ハッシュ差分スキップ、世代ローテーション、一時停止プリエンプション、`waitForIdle` / `applyRestoredBaseline` 連携                                             |
+| `src/providers/sync/cloudBackupRestore.ts`                  |  Layer 1 / 3 連携  | 復元前整合性検証（主キー・`driveFileId` 重複・`defaultReaderSettingsJson` 安全性/構文検証）、単一 Dexie `rw` 原子的復元（表紙 `pending` 初期化・`local:*`/端末固有設定保持・Drive カーソルクリア）、およびダウンロード〜展開〜書込〜ベースライン反映オーケストレーション（`#301`）                                               |
+| `src/storage/repositories/cloudBackupSettingsRepository.ts` | Layer 3 (Storage)  | `syncMeta['cloudBackupSettingsJson']`（`version: 1`）の FIFO 直列読み書き・破損可視化（`logStorageCorruption`）・デフォルト正規化（端末ローカル専用、バックアップ対象外）                                                                                                                                                        |
+| `src/shared/sync/cloudBackupStateStore.ts`                  | Layer 4 (UI/State) | 画面間共有のバックアップ状態・復元一覧・空 DB 復旧バナー状態ストア（Zustand：`phase`, `lastSuccess*`, `errorMessage`, `recoveryDismissed`, `resetCloudBackupState`）                                                                                                                                                             |
 
 ---
 
@@ -222,6 +223,7 @@ export interface DriveAppDataClient {
     input: UploadBackupInput,
     signal?: AbortSignal,
   ): Promise<CloudBackupMetadata>;
+  downloadBackup(fileId: string, signal?: AbortSignal): Promise<Uint8Array>;
   deleteBackup(fileId: string, signal?: AbortSignal): Promise<void>;
 }
 ```
@@ -240,10 +242,15 @@ export interface DriveAppDataClient {
      - **Drive API v3 制約**: `appProperties` は最大 30 キー・1 エントリ `key + value` 最大 124 UTF-8 bytes（`contentHash`: 11+64=75 bytes、`seriesCollectionCount`: 約 27 bytes、`appVersion` も ASCII 短文字列として上限内）。
      - バイナリパート（`Content-Type: application/gzip`）：生 `gzipBytes`
    - 送信前ガード：`gzipBytes.byteLength > BACKUP_MAX_COMPRESSED_BYTES` 時は通信を行わず `CloudBackupError("PAYLOAD_INVALID")` を送出する。
-3. **`deleteBackup(fileId, signal?)`**:
+3. **`downloadBackup(fileId, signal?)`（`#301` 新設）**:
+   - `GET https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?alt=media`
+   - `404 Not Found` は冪等成功ではなく `CloudBackupError("NOT_FOUND")` を送出する（`allowNotFound = false`）。
+   - `Content-Length` ヘッダが存在し非負整数として `BACKUP_MAX_COMPRESSED_BYTES`（20 MiB）を超過する場合は、ボディを `cancel()` して即座に `CloudBackupError("PAYLOAD_INVALID")` を送出する。
+   - レスポンスボディは `response.body?.getReader()` で逐次読み出し、累積バイト数が `BACKUP_MAX_COMPRESSED_BYTES` を超過した瞬間に `reader.cancel()` して `CloudBackupError("PAYLOAD_INVALID")` を送出する（`response.body === null` 環境のみ `arrayBuffer()` 取得後に同上限検査を実施）。
+4. **`deleteBackup(fileId, signal?)`**:
    - `DELETE https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}`
    - `204` / `2xx` および **`404 Not Found`** を冪等成功として扱う。
-4. **エラーマッピングとリトライ制御**:
+5. **エラーマッピングとリトライ制御**:
    - **事前セッション・スコープ確認**: リクエスト前に `authBridge.getCachedSession()`（未保持時は `getSession()`）を確認し、`session === null` の場合は `CloudBackupError("UNAUTHORIZED")`、`session.hasAppDataScope === false` の場合は通信せず `CloudBackupError("SCOPE_REQUIRED")` を送出する。
    - **`401 Unauthorized`**: 未読ボディを `response.body?.cancel()` で解放し、`authBridge.getValidAccessToken({ forceRefresh: true, failedToken: token })`（Compare-and-Refresh ＋ Single-Flight）で更新後、**更新後セッションの `hasAppDataScope` を再検証**（`false` なら `SCOPE_REQUIRED` で停止、`null` なら `UNAUTHORIZED`）した上で **1 回のみ透過リトライ** する。再失敗・`AUTH_REQUIRED` 時は `CloudBackupError("UNAUTHORIZED")`。
    - **`403`**: エラー JSON `reason` が `"insufficientPermissions"` またはメッセージに `"insufficient authentication scopes"` を含む場合は **`SCOPE_REQUIRED`（リトライしない）**、`"rateLimitExceeded"` / `"userRateLimitExceeded"` の場合は `RATE_LIMITED`、その他は `FORBIDDEN`。
@@ -318,24 +325,28 @@ export interface CloudBackupScheduler {
   runManualBackup(): Promise<CloudBackupRunResult>;
   dispose(): void;
   resetForTest(): Promise<void>;
+  /** 進行中の自動/手動バックアップジョブの完了・中断収束を待機する（#301 復元前排他用） */
+  waitForIdle(): Promise<void>;
+  /** 復元成功時に重複自動バックアップ抑止ベースラインを永続化・保留タイマー/ダーティフラグをクリアする（#301） */
+  applyRestoredBaseline(input: RecordBackupSuccessInput): Promise<void>;
 }
 ```
 
 - **一時停止理由（`pauseReasons` 集合）**:
   `"reader" | "drive-sync" | "storage-maintenance" | "unauthenticated" | "missing-scope" | "test-harness"`
-  - `SCR-03` リーダー表示中（`AppShell` `useLayoutEffect` で `"reader"`）、Drive 同期実行中（`"drive-sync"`）、手動キャッシュクリア／ルート解除 `coverBlob` 解放中（`"storage-maintenance"`）、未連携時（`"unauthenticated"`）、`hasAppDataScope === false` 時（`"missing-scope"`）、WebDriver E2E 既定（`"test-harness"`、`sessionStorage["exLibris:test:cloudBackupAutoRun"] === "1"` で解除）は自動バックアップを停止・中断する。
+  - `SCR-03` リーダー表示中（`AppShell` `useLayoutEffect` で `"reader"`）、Drive 同期実行中（`"drive-sync"`）、手動キャッシュクリア／ルート解除 `coverBlob` 解放／**クラウドバックアップ復元実行中**（`"storage-maintenance"`）、未連携時（`"unauthenticated"`）、`hasAppDataScope === false` 時（`"missing-scope"`）、WebDriver E2E 既定（`"test-harness"`、`sessionStorage["exLibris:test:cloudBackupAutoRun"] === "1"` で解除）は自動バックアップを停止・中断する。
   - **自動配線契約（`ServiceProvider` / `AppShell` / `SettingsPage`）**:
     - `googleAuthBridge.subscribeSession`（および初回 `getSession()`）：`session === null` → `pause("unauthenticated")`、`session !== null && !session.hasAppDataScope` → `resume("unauthenticated") + pause("missing-scope")`、`session.hasAppDataScope === true` → 両理由解除の上 `requestAutoBackup("app-resume")`。
     - `useDriveSyncStateStore`（`useBackgroundSchedulerResync` と同型）：`phase === "syncing"` で `pause("drive-sync")`、`wasSyncing = prevPhase === "syncing"` から **`"syncing"` 以外の全状態（`completed` / `idle` / `error`）へ遷移した時点で無条件に `resume("drive-sync")`** を呼び出し、`completedSyncCount` が増加かつ `lastResult?.mode !== "skipped-no-roots"` のときのみ `requestAutoBackup("drive-sync-completed")` を呼ぶ。
     - `AppShell`：`prevRouteNameRef` で直前ルートを追跡し（初期マウント `/` での誤発火を防止）、`"reader-volume"` → 非リーダー遷移時のみ `resume("reader") + requestAutoBackup("reader-exit")` を呼ぶ（`"reader-local"` 離脱時は `resume("reader")` のみ）。
-    - `SettingsPage`：`handleRemoveRoot` および `handleConfirmClearStorageCache` において、`coverExtractionScheduler.pause("storage-maintenance")` と対で `cloudBackupScheduler.pause("storage-maintenance")` を呼び、`finally` 内で `isMountedRef` 非依存かつ無条件に `resume("storage-maintenance")` する。
+    - `SettingsPage`：`handleRemoveRoot`・`handleConfirmClearStorageCache`・**`handleConfirmRestoreBackup`** において、`coverExtractionScheduler.pause("storage-maintenance")`（復元時は `metadataEnrichmentScheduler.pause("storage-maintenance")` も併用）と対で `cloudBackupScheduler.pause("storage-maintenance")` を呼び、`finally` 内で `isMountedRef` 非依存かつ無条件に全スケジューラの `resume("storage-maintenance")` を呼び出す。
 - **自動バックアップの評価契機（`requestAutoBackup(trigger)` / `notifyDataChanged()`）**:
   1. `drive-sync-completed`（Drive 同期完了、`skipped-no-roots` 除く）
   2. `reader-exit`（`SCR-03` `/read/volume/:volumeId` からの離脱時。ローカル一時 ZIP `/read/local` は `vol:*` 非変更のため対象外）
   3. `data-changed`（ルート追加/有効切替/書誌連携切替/シークレット切替/館メタ設定更新/ルート解除・書誌編集/候補適用/ロック・代表表紙/表紙設定・作品別プリセット/リーダー既定設定・コレクション編集/所属変更・しおり作成/更新/削除）
   4. `app-resume`（起動時初回評価完了後・`visibilitychange(visible)`・`online` 復帰時）
 - **スロットリング・ダーティフラグ保持・重複抑止**:
-  - `requestAutoBackup` 受付時（`pause` 中・`autoBackupEnabled === false` 中含む）、および **`pause` による予約済みデバウンス／トレーリングタイマー破棄時** に無条件で **`hasPendingAutoBackup = true`（ダーティフラグ）** を保持しつつタイマーを破棄する。その後 `resume` により **`pauseReasons.size === 0 && autoBackupEnabled === true && hasPendingAutoBackup === true`** を満たした時点で自動的にデバウンス評価を再スケジュールする（自動アップロード成功・`skipped-unchanged`・手動成功・`dispose()` / `resetForTest()` でクリア）。
+  - `requestAutoBackup` 受付時（`pause` 中・`autoBackupEnabled === false` 中含む）、および **`pause` による予約済みデバウンス／トレーリングタイマー破棄時** に無条件で **`hasPendingAutoBackup = true`（ダーティフラグ）** を保持しつつタイマーを破棄する。その後 `resume` により **`pauseReasons.size === 0 && autoBackupEnabled === true && hasPendingAutoBackup === true`** を満たした時点で自動的にデバウンス評価を再スケジュールする（自動アップロード成功・`skipped-unchanged`・手動成功・復元ベースライン反映 `applyRestoredBaseline`・`dispose()` / `resetForTest()` でクリア）。
   - デバウンス **`5,000ms`**（短時間の連続編集を 1 回へ集約）の後に評価する。
   - 前回成功時刻から **`15 分`（`900,000ms`）未満** の場合は即実行せず、残り時間 **`remainingMs = Math.min(BACKUP_AUTO_MIN_INTERVAL_MS, Math.max(0, BACKUP_AUTO_MIN_INTERVAL_MS - (now - lastSuccessAt)))`**（端末時計の巻き戻りクランプ保護付き）後のトレーリングタイマーを 1 本だけ予約する。
   - 実行時にシリアライズ＆SHA-256 `contentHash` を算出し、`lastSuccessContentHash` と一致する場合は **通信ゼロ（`skipped-unchanged`）** で終了し `hasPendingAutoBackup = false` とする。
@@ -349,29 +360,71 @@ export interface CloudBackupScheduler {
   - 手動バックアップ成功時は `cloudBackupSettingsRepository.recordBackupSuccess(...)` を更新し、予約中の自動デバウンス／トレーリングタイマーおよび `hasPendingAutoBackup` をクリアする。
 - **LWW `updatedAt` 非汚染**: バックアップの読み取り・圧縮・アップロードはいずれの業務テーブル（`driveSyncRoots`, `series`, `volumes`, `readingProgress`, `collections`, `seriesCollections`, `bookmarks`）の `updatedAt` / `deletedAt` も変更しない。
 
+### 4.3 原子的復元・事前検証・事後整合契約（`cloudBackupRestore.ts` / `#301`）
+
+```ts
+export interface CloudBackupRestoreResult {
+  readonly counts: CloudBackupCounts;
+  readonly schemaVersion: 1;
+  readonly appVersion: string;
+  readonly kind: CloudBackupKind;
+  readonly createdAt: number;
+  readonly byteSize: number;
+  readonly contentHash: string;
+  readonly durationMs: number;
+}
+```
+
+1. **復元前健全性ガード**:
+   - `storageHealth.healthKind === "db-error" || storageHealth.healthKind === "migration-error"`（または `phase === "error"`）の場合は通信・DB 書込を行わず `CloudBackupError("STORAGE_UNHEALTHY")` を送出する。
+   - `healthKind === "empty-while-linked"` および `healthKind === "healthy"`（空 DB / 非空 DB 上書き双方）は復元を許可する。
+   - 対象メタデータの `schemaVersion !== BACKUP_SCHEMA_VERSION` の場合は通信を行わず `CloudBackupError("UNSUPPORTED_SCHEMA")` を送出する。
+2. **ダウンロード・展開・厳格バリデーション**:
+   - `driveAppDataClient.downloadBackup(metadata.fileId, signal)`（逐次 20 MiB 圧縮上限ガード）→ `decompressAndParseBackup(bytes)`（逐次 50 MiB 展開爆弾ガード・Prototype Pollution 防御・`schemaVersion` 検証・SHA-256 `contentHash` 再計算一致検証）を実行する。
+   - 続けて `validateBackupDataForRestore(payload.data)` により以下を DB 書込前に検査し、違反時は既存 DB へ一切触れず `CloudBackupError("PAYLOAD_INVALID")` を送出する：
+     - 7 テーブル各主キーの重複チェック（`driveSyncRoots.folderId`, `series.id`, `volumes.id`, `readingProgress.targetKey`, `collections.id`, `seriesCollections.id`, `bookmarks.id`）
+     - `volumes.driveFileId` のユニーク重複チェック（Dexie `&driveFileId` 制約整合）
+     - `defaultReaderSettingsJson !== null` 時：禁止キー（`__proto__`, `constructor`, `prototype`）再帰拒否付き `JSON.parse` でプレーンオブジェクトであることを検証し、かつ `parseStoredDefaultReaderSettingsBundleJson(raw)` が非 `null` を返すこと（`v1` / `v2` / `v3` 後方互換維持）
+3. **単一 Dexie `"rw"` トランザクションによる原子的置換**:
+   - 対象テーブル：`[driveSyncRoots, series, volumes, readingProgress, collections, seriesCollections, bookmarks, syncMeta]`（Dexie `version(5)` 維持）。
+   - `driveSyncRoots`・`series`・`volumes`・`collections`・`seriesCollections`・`bookmarks` を `clear()` し、`readingProgress` は **`where("targetKey").startsWith("vol:").delete()`** で Drive 進捗のみ削除する（`local:*` 一時履歴は完全保持）。
+   - `volumes` は各レコードを `{ ...volume, coverBlob: null, coverStatus: "pending", coverUpdatedAt: null }` へ正規化（UUID・`coverCropMode`・`coverPageIndex`・`isTrashed`・`addedAt`・`updatedAt` 保持）した上で全 7 テーブルを `bulkPut` する。
+   - `syncMeta` は Drive 同期カーソル 4 キー（`driveStartPageToken`, `lastDriveSyncAt`, `syncedRootFolderIds`, `syncedFolderIds`）を削除し、`defaultReaderSettingsJson` が非 `null` なら `put`、`null` なら `delete` する。
+   - **完全保持対象**: `zipIndexCache`・`readingProgress`（`local:*`）・`syncMeta['metadataSettingsJson']`（API キー）・`syncMeta['cloudBackupSettingsJson']`（バックアップ設定）には一切触れない。
+   - トランザクション内で例外が発生した場合は Dexie が自動ロールバックし既存データを 100% 保持した上で `CloudBackupError("RESTORE_FAILED")` を送出する。
+4. **事後整合・排他・セキュリティ保護**:
+   - 復元呼び出し側は事前に `coverExtractionScheduler.pause("storage-maintenance")`・`metadataEnrichmentScheduler.pause("storage-maintenance")`・`cloudBackupScheduler.pause("storage-maintenance")` を呼び、**`await cloudBackupScheduler.waitForIdle()`** で進行中自動バックアップの終了を確認してからダウンロード／書込を行う（実行中は優先度 1 `isBackBlocked = true`）。
+   - 復元成功時は `await cloudBackupScheduler.applyRestoredBaseline({ lastSuccessAt: metadata.createdAt, lastSuccessKind: metadata.kind, lastSuccessByteSize: bytes.byteLength, lastSuccessContentHash: payload.contentHash, lastSuccessCounts: restoredCounts })` を実行して直後の重複自動バックアップを抑止し、`useSecretModeStore.getState().hideSecretMode()`（`isSecretVisible = false`・`FLAG_SECURE` 整合）・`resetBookshelfUiState()`・`resetDriveSyncState()`・`resetReaderNavigationIntent()` を実行する。
+   - `DriveSyncEngine.sync()` は自動起動せず（`NFR-03` 準拠）、`coverExtractionScheduler.syncQueue()`・`metadataEnrichmentScheduler.syncQueue()`・`refreshStorageDiagnostics()`（`empty-while-linked → healthy` 自動復帰）を実行し、`finally` 内で `isMountedRef` 非依存かつ無条件に 3 スケジューラを `resume("storage-maintenance")` する。
+
 ---
 
 ## 5. 非機密診断ログ契約（`scope: "backup"`）
 
 `diagnosticLogger` の `"backup"` スコープに記録してよい情報は以下の **数値・固定コードのみ** とする：
 
-- **許可**: `kind`（`auto` / `manual`）、`trigger`、`counts`（テーブル別整数件数）、`rawBytes`、`compressedBytes`、`deletedCount`、`durationMs`、`reason` / `errorCode`
-- **禁止**: 作品タイトル、フォルダ名、著者名、タグ、しおりメモ本文、OAuth トークン、Google Books API キー、`isSecret` 館の存在有無
+- **許可**: `kind`（`auto` / `manual`）、`trigger`、`schemaVersion`、`counts`（テーブル別整数件数）、`rawBytes`、`compressedBytes`、`deletedCount`、`durationMs`、`reason` / `errorCode`
+- **禁止**: 作品タイトル、フォルダ名、著者名、タグ、しおりメモ本文、OAuth トークン、Google Books API キー、`isSecret` 館の存在有無、`includesSecretWings` フラグ
 
 ---
 
 ## 6. 受け入れ条件（`AC-BK-xx`）
 
-|   AC ID    | 受け入れ条件                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| :--------: | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `AC-BK-01` | `backupFormat.ts` が `schemaVersion: 1` のエンベロープへ対象 7 テーブル（`volumes` は `coverBlob`/`coverStatus`/`coverUpdatedAt` 除外、`readingProgress` は `vol:*` のみ、Tombstone 込）と `defaultReaderSettingsJson` を抽出し、`metadataSettingsJson`・同期カーソル・`local:*`・`cloudBackupSettingsJson`・トークンを完全除外する。                                                                                          |
-| `AC-BK-02` | `includesSecretWings === false` 指定時にシークレット館ルート・所属巻・関連 `readingProgress`/`bookmarks`・シークレット専用シリーズ・混在シリーズのシークレット `representativeVolumeId`（`null` 正規化）・関連 `seriesCollections`・シークレット館スコープ／破損 `smartFilterJson` のスマート `collections` を漏れなく除外し、参照整合と非漏洩（`appProperties`・診断ログ非出力含む）を保証する。                              |
-| `AC-BK-03` | `backupCompression.ts` が展開前 20MiB 圧縮上限検査、および `CompressionStream`/`DecompressionStream` 優先・`fflate`（`gzipSync` / ストリーミング **`Gunzip`**）フォールバックの逐次累積 50MiB 上限中断（zip bomb ガード）で gzip 往復を保証し、超過入力を `PAYLOAD_INVALID` で拒否する。                                                                                                                                       |
-| `AC-BK-04` | `parseBackupEnvelope` / `decompressAndParseBackup` が `__proto__`/`constructor`/`prototype` 汚染キーの即時拒否（`PAYLOAD_INVALID`）、非プレーンオブジェクト・非整数 `schemaVersion`・`contentHash` 不一致・`readingProgress` 値域違反（`db-schema.md §3.3` 整合）（`PAYLOAD_INVALID`）、および未知整数 `schemaVersion !== 1`（`UNSUPPORTED_SCHEMA`）を厳格拒否する（`#301` 共用）。                                            |
-| `AC-BK-05` | `computeBackupContentHash` が配列順序非依存・ネスト `externalIds` 含む固定キー順・`createdAt`/`kind` 非依存・`includesSecretWings` 依存の決定的 SHA-256 64 桁 hex を返し、無変更時の自動バックアップを通信ゼロでスキップする。                                                                                                                                                                                                 |
-| `AC-BK-06` | `GoogleDriveAppDataClient` が `CapacitorHttp.enabled: false` 下で `listBackups`（ページング・破損個別スキップ・`size` 数値化）・`uploadBackup`（バイナリ安全 `multipart/related`・非機密 13 キー `appProperties`［`seriesCollectionCount` 込］）・`deleteBackup`（`404` 冪等）を実装し、事前/再取得後スコープ再検証・`401` Single-Flight 更新リトライ・`403` `SCOPE_REQUIRED` 非リトライ・`429`/`5xx` 指数バックオフを満たす。 |
-| `AC-BK-07` | 世代ローテーションが自動最新 3 世代・手動最新 2 世代を別枠管理し、新規アップロード成功後に直前 `fileId` を重複排除マージした上で同種別の超過最古分のみを削除する（アップロード失敗時は既存全保持、旧分削除失敗時は `warn` ログのみで成功扱い）。                                                                                                                                                                               |
-| `AC-BK-08` | `CloudBackupSchedulerCore` が 6 種 `pauseReasons` によるプリエンプション（`drive-sync` エラー終了時の無条件解除含む）、ダーティフラグ保持、5s デバウンス、15m 最小間隔（時計逆行クランプ）、`activeJobId` 世代ガード付き手動優先中断、アクティブ件数ベースの空 DB / 非 `healthy` DB ガード（auto サイレント / manual エラー返却分離）、および全業務テーブル `updatedAt` 非汚染を保証する。                                     |
-| `AC-BK-09` | `CloudBackupSettingsRepository` が `syncMeta['cloudBackupSettingsJson']`（`version: 1`）を FIFO 直列読み書きし、既定値 `{ autoBackupEnabled: true, includeSecretWings: true }`・破損時 `logStorageCorruption` 記録＆自動削除フォールバックを満たす。                                                                                                                                                                           |
-| `AC-BK-10` | `[backup]` 診断ログ出力に作品タイトル・フォルダ名・メモ・トークン・API キー・シークレット館有無が一切含まれないこと、および `src/providers/sync/`・`cloudBackupSettingsRepository.ts`・`cloudBackupStateStore.ts` が C0/C1/Functions/Lines 100% を PASS すること。                                                                                                                                                             |
-| `AC-BK-11` | Web / Vitest / Storybook / Playwright IT 環境では `MockDriveAppDataClient` へ自動フォールバックし、実ネットワークなしで一覧・保存・ローテーション・エラー分岐を検証できる（`NFR-05`）。                                                                                                                                                                                                                                        |
+|   AC ID    | 受け入れ条件                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| :--------: | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `AC-BK-01` | `backupFormat.ts` が `schemaVersion: 1` のエンベロープへ対象 7 テーブル（`volumes` は `coverBlob`/`coverStatus`/`coverUpdatedAt` 除外、`readingProgress` は `vol:*` のみ、Tombstone 込）と `defaultReaderSettingsJson` を抽出し、`metadataSettingsJson`・同期カーソル・`local:*`・`cloudBackupSettingsJson`・トークンを完全除外する。                                                                                                                                                                                                  |
+| `AC-BK-02` | `includesSecretWings === false` 指定時にシークレット館ルート・所属巻・関連 `readingProgress`/`bookmarks`・シークレット専用シリーズ・混在シリーズのシークレット `representativeVolumeId`（`null` 正規化）・関連 `seriesCollections`・シークレット館スコープ／破損 `smartFilterJson` のスマート `collections` を漏れなく除外し、参照整合と非漏洩（`appProperties`・診断ログ非出力含む）を保証する。                                                                                                                                      |
+| `AC-BK-03` | `backupCompression.ts` が展開前 20MiB 圧縮上限検査、および `CompressionStream`/`DecompressionStream` 優先・`fflate`（`gzipSync` / ストリーミング **`Gunzip`**）フォールバックの逐次累積 50MiB 上限中断（zip bomb ガード）で gzip 往復を保証し、超過入力を `PAYLOAD_INVALID` で拒否する。                                                                                                                                                                                                                                               |
+| `AC-BK-04` | `parseBackupEnvelope` / `decompressAndParseBackup` が `__proto__`/`constructor`/`prototype` 汚染キーの即時拒否（`PAYLOAD_INVALID`）、非プレーンオブジェクト・非整数 `schemaVersion`・`contentHash` 不一致・`readingProgress` 値域違反（`db-schema.md §3.3` 整合）（`PAYLOAD_INVALID`）、および未知整数 `schemaVersion !== 1`（`UNSUPPORTED_SCHEMA`）を厳格拒否する（`#301` 共用）。                                                                                                                                                    |
+| `AC-BK-05` | `computeBackupContentHash` が配列順序非依存・ネスト `externalIds` 含む固定キー順・`createdAt`/`kind` 非依存・`includesSecretWings` 依存の決定的 SHA-256 64 桁 hex を返し、無変更時の自動バックアップを通信ゼロでスキップする。                                                                                                                                                                                                                                                                                                         |
+| `AC-BK-06` | `GoogleDriveAppDataClient` が `CapacitorHttp.enabled: false` 下で `listBackups`（ページング・破損個別スキップ・`size` 数値化）・`uploadBackup`（バイナリ安全 `multipart/related`・非機密 13 キー `appProperties`［`seriesCollectionCount` 込］）・`downloadBackup`（`?alt=media`・`404`→`NOT_FOUND`・`Content-Length` ＆ ストリーム逐次 20MiB 上限遮断）・`deleteBackup`（`404` 冪等）を実装し、事前/再取得後スコープ再検証・`401` Single-Flight 更新リトライ・`403` `SCOPE_REQUIRED` 非リトライ・`429`/`5xx` 指数バックオフを満たす。 |
+| `AC-BK-07` | 世代ローテーションが自動最新 3 世代・手動最新 2 世代を別枠管理し、新規アップロード成功後に直前 `fileId` を重複排除マージした上で同種別の超過最古分のみを削除する（アップロード失敗時は既存全保持、旧分削除失敗時は `warn` ログのみで成功扱い）。                                                                                                                                                                                                                                                                                       |
+| `AC-BK-08` | `CloudBackupSchedulerCore` が 6 種 `pauseReasons` によるプリエンプション（`drive-sync` エラー終了時の無条件解除含む）、ダーティフラグ保持、5s デバウンス、15m 最小間隔（時計逆行クランプ）、`activeJobId` 世代ガード付き手動優先中断、`waitForIdle()` / `applyRestoredBaseline()`、アクティブ件数ベースの空 DB / 非 `healthy` DB ガード（auto サイレント / manual エラー返却分離）、および全業務テーブル `updatedAt` 非汚染を保証する。                                                                                                |
+| `AC-BK-09` | `CloudBackupSettingsRepository` が `syncMeta['cloudBackupSettingsJson']`（`version: 1`）を FIFO 直列読み書きし、既定値 `{ autoBackupEnabled: true, includeSecretWings: true }`・破損時 `logStorageCorruption` 記録＆自動削除フォールバックを満たす。                                                                                                                                                                                                                                                                                   |
+| `AC-BK-10` | `[backup]` 診断ログ出力に作品タイトル・フォルダ名・メモ・トークン・API キー・シークレット館有無・`includesSecretWings` が一切含まれないこと、および `src/providers/sync/`・`cloudBackupSettingsRepository.ts`・`cloudBackupStateStore.ts` が C0/C1/Functions/Lines 100% を PASS すること。                                                                                                                                                                                                                                             |
+| `AC-BK-11` | Web / Vitest / Storybook / Playwright IT 環境では `MockDriveAppDataClient` へ自動フォールバックし、実ネットワークなしで一覧・保存・ダウンロード・ローテーション・エラー分岐を検証できる（`NFR-05`）。                                                                                                                                                                                                                                                                                                                                  |
+| `AC-BK-12` | `validateBackupDataForRestore` が DB 書込前に 7 テーブル主キー重複・`volumes.driveFileId` ユニーク重複・`defaultReaderSettingsJson`（非 `null` 時）の禁止キー汚染＆JSON 構文/`v1`〜`v3` スキーマ検証を実施し、違反時は既存 DB に一切触れず `PAYLOAD_INVALID` で拒否する（`#301`）。                                                                                                                                                                                                                                                    |
+| `AC-BK-13` | `restoreBackupPayloadToDatabase` が単一 Dexie `rw` トランザクションで対象 7 テーブル（`readingProgress` は `vol:*` のみ置換、`volumes` は `coverBlob: null, coverStatus: "pending", coverUpdatedAt: null` 初期化）と `defaultReaderSettingsJson`（`null` 時は削除）を置換しつつ Drive 同期カーソル 4 キーを削除し、`zipIndexCache`・`local:*`・`metadataSettingsJson`・`cloudBackupSettingsJson` を完全保持する。失敗時はロールバックで既存データを 100% 保持し `RESTORE_FAILED` を送出する（`#301`）。                                |
+| `AC-BK-14` | 復元実行時に `db-error` / `migration-error` を `STORAGE_UNHEALTHY`、未知 `schemaVersion !== 1` を `UNSUPPORTED_SCHEMA` で拒否する一方、`empty-while-linked` からの復元を許可し、事前 `pause("storage-maintenance")`＋`waitForIdle()` で進行中ジョブ競合を防止し、成功後に `applyRestoredBaseline` で直後の重複自動バックアップを抑止し `finally` で無条件 `resume` する（`#301`）。                                                                                                                                                    |
+| `AC-BK-15` | 復元完了時に `useSecretModeStore.getState().hideSecretMode()`（`isSecretVisible = false`・`FLAG_SECURE` 整合）・UI/同期/遷移意図ストアリセット・`refreshStorageDiagnostics()`（`empty-while-linked → healthy`）が実行され、Drive 同期は自動起動せず（`NFR-03`）表紙抽出・書誌補完キューのみ自動再同期する（`#301`）。                                                                                                                                                                                                                  |
+| `AC-BK-16` | 復元開始〜完了〜失敗時の `[backup]` 診断ログに数値・固定コードのみが出力され、作品名・フォルダ名・メモ・トークン・API キー・シークレット館有無・`includesSecretWings` が一切出力されない（`#301`）。                                                                                                                                                                                                                                                                                                                                   |
