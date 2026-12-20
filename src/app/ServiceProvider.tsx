@@ -398,7 +398,10 @@ function buildGlobalServicesState(
       resetReaderNavigationIntent();
       resetStorageHealthState();
       params.mockVolumeKeyBridge?.reset();
-      params.mockGoogleAuthAdapter?.reset();
+      if (params.mockGoogleAuthAdapter !== undefined) {
+        params.mockGoogleAuthAdapter.reset();
+        await params.googleAuthBridge.signOut();
+      }
       params.mockDriveFolderClient?.reset();
       params.mockDriveSyncClient?.reset();
       params.mockMetadataHttpClient?.reset();

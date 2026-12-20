@@ -2,7 +2,7 @@
 type: spec-provider
 title: "Google OAuth（Single-Flight）・Google Drive フォルダ参照 ＆ 差分同期プロバイダ仕様書"
 description: "Android ネイティブ GoogleAuthPlugin（drive.readonly + drive.appdata 増分認可・透過フォールバック）・Web モック自動フォールバック、Single-Flight トークン管理、機密マスク、Drive ルートフォルダ参照、および指定ルート配下フルスキャン＆changes.list 増分差分同期エンジンの正本"
-status: "Review (#300)"
+status: "Approved"
 updated: "2026-12-20"
 tags:
   [
@@ -55,6 +55,7 @@ related_tests:
   - test/it/drive-sync.spec.ts
   - test/it/bookshelf-drive-reader.spec.ts
   - test/it/cover-extraction.spec.ts
+  - test/it/cloud-backup.spec.ts
 ---
 
 # Google OAuth（Single-Flight）・Google Drive フォルダ参照 ＆ 差分同期プロバイダ仕様書

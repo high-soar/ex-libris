@@ -1313,6 +1313,10 @@ describe("ServiceProvider", () => {
     expect(
       window.__exLibrisServices?.mockGoogleAuthAdapter?.getLinkedState().linked,
     ).toBe(false);
+    expect(capturedUpgrade[0]!.googleAuthBridge.getCachedSession()).toBeNull();
+    expect(
+      capturedUpgrade[0]!.cloudBackupScheduler.getSnapshot().pauseReasons,
+    ).toContain("unauthenticated");
     unmount2();
 
     const captured3: ServiceContextValue[] = [];

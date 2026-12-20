@@ -2,7 +2,7 @@
 type: spec-provider
 title: "Google Drive appDataFolder クラウドバックアップ仕様書"
 description: "appDataFolder バックアップ JSON エンベロープ（v1）・gzip 圧縮・SHA-256 重複抑止・Prototype Pollution 防御パーサー・世代管理（自動3/手動2）・自動スナップショットスケジューラ・非機密診断ログ契約の正本"
-status: "Review (#300)"
+status: "Approved"
 updated: "2026-12-20"
 tags:
   [
@@ -26,7 +26,8 @@ related_specs:
   - docs/specs/providers/google-drive.md
   - docs/specs/features/settings.md
   - docs/guidelines/testing.md
-related_tests: []
+related_tests:
+  - test/it/cloud-backup.spec.ts
 ---
 
 # Google Drive `appDataFolder` クラウドバックアップ仕様書
