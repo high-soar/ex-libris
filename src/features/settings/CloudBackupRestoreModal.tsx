@@ -5,6 +5,7 @@ import {
   formatByteSize,
   formatSyncTimestamp,
 } from "../bookshelf/bookshelfViewModel";
+import { formatCloudBackupCountLabels } from "./CloudBackupSection";
 
 export interface CloudBackupRestoreModalProps {
   readonly target: CloudBackupMetadata | null;
@@ -90,13 +91,9 @@ export function CloudBackupRestoreModal({
             <span>{formatByteSize(target.byteSize)}</span>
           </div>
           <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-slate-800/80 pt-2 text-slate-200">
-            <span>登録フォルダ {target.counts.roots} 件</span>
-            <span>作品 {target.counts.series} 件</span>
-            <span>巻 {target.counts.volumes} 冊</span>
-            <span>進捗 {target.counts.progress} 件</span>
-            <span>棚 {target.counts.collections} 件</span>
-            <span>棚所属 {target.counts.seriesCollections} 件</span>
-            <span>しおり {target.counts.bookmarks} 件</span>
+            {formatCloudBackupCountLabels(target.counts).map((label) => (
+              <span key={label}>{label}</span>
+            ))}
           </div>
         </div>
 

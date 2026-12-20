@@ -21,6 +21,21 @@ export interface CloudBackupLastSuccessSummary {
   readonly counts: CloudBackupCounts;
 }
 
+/** バックアップ件数（Tombstone 込み全 7 種）を表示ラベル配列へ整形する */
+export function formatCloudBackupCountLabels(
+  counts: CloudBackupCounts,
+): readonly string[] {
+  return [
+    `登録フォルダ ${counts.roots} 件`,
+    `作品 ${counts.series} 件`,
+    `巻 ${counts.volumes} 冊`,
+    `進捗 ${counts.progress} 件`,
+    `棚 ${counts.collections} 件`,
+    `棚所属 ${counts.seriesCollections} 件`,
+    `しおり ${counts.bookmarks} 件`,
+  ];
+}
+
 export interface CloudBackupSectionProps {
   readonly authStatus: GoogleAccountAuthStatus;
   readonly hasAppDataScope: boolean;
@@ -346,13 +361,9 @@ export function CloudBackupSection({
 
         {lastSuccess !== null && (
           <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-slate-800/80 pt-2 text-slate-200">
-            <span>登録フォルダ {lastSuccess.counts.roots} 件</span>
-            <span>作品 {lastSuccess.counts.series} 件</span>
-            <span>巻 {lastSuccess.counts.volumes} 冊</span>
-            <span>進捗 {lastSuccess.counts.progress} 件</span>
-            <span>棚 {lastSuccess.counts.collections} 件</span>
-            <span>棚所属 {lastSuccess.counts.seriesCollections} 件</span>
-            <span>しおり {lastSuccess.counts.bookmarks} 件</span>
+            {formatCloudBackupCountLabels(lastSuccess.counts).map((label) => (
+              <span key={label}>{label}</span>
+            ))}
           </div>
         )}
       </div>
@@ -545,13 +556,9 @@ export function CloudBackupSection({
                     </button>
                   </div>
                   <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-slate-800/80 pt-2 text-slate-300">
-                    <span>登録フォルダ {item.counts.roots} 件</span>
-                    <span>作品 {item.counts.series} 件</span>
-                    <span>巻 {item.counts.volumes} 冊</span>
-                    <span>進捗 {item.counts.progress} 件</span>
-                    <span>棚 {item.counts.collections} 件</span>
-                    <span>棚所属 {item.counts.seriesCollections} 件</span>
-                    <span>しおり {item.counts.bookmarks} 件</span>
+                    {formatCloudBackupCountLabels(item.counts).map((label) => (
+                      <span key={label}>{label}</span>
+                    ))}
                   </div>
                 </li>
               );

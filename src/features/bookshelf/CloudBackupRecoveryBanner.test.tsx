@@ -65,4 +65,33 @@ describe("CloudBackupRecoveryBanner", () => {
       screen.getByTestId("cloud-backup-recovery-dismiss-button"),
     ).toBeEnabled();
   });
+
+  it("最新バックアップが自動種別の場合に自動と表示すること (AC-BS-43)", () => {
+    render(
+      <WithLatestBackup
+        latestBackup={{
+          fileId: "bk-auto",
+          name: "auto.json.gz",
+          kind: "auto",
+          schemaVersion: 1,
+          appVersion: "0.7.0",
+          createdAt: Date.UTC(2026, 10, 25, 12, 30, 0),
+          byteSize: 2048,
+          contentHash: "b".repeat(64),
+          counts: {
+            roots: 1,
+            series: 3,
+            volumes: 9,
+            progress: 2,
+            collections: 0,
+            seriesCollections: 0,
+            bookmarks: 0,
+          },
+        }}
+      />,
+    );
+    expect(
+      screen.getByTestId("cloud-backup-recovery-banner"),
+    ).toHaveTextContent("自動");
+  });
 });

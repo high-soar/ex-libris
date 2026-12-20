@@ -9896,5 +9896,95 @@ describe("BookshelfPage", () => {
     expect(dbErrorListBackups).not.toHaveBeenCalled();
     expect(recoveryBannerSpy).not.toHaveBeenCalled();
     uDbErr();
+
+    // 8. 未知例外時の NETWORK_ERROR フォールバックとアンマウント後 resolve 保護
+    resetStorageHealthState();
+    resetCloudBackupState();
+    const resolveAfterUnmountDeferred =
+      createDeferred<readonly CloudBackupMetadata[]>();
+    const { unmount: uResolveUnmount } = render(
+      <TestServiceProvider
+        googleAuthBridge={createMockGoogleAuthBridge({
+          getCachedSession: vi.fn(() => fullAuthSession),
+        })}
+        driveAppDataClient={{
+          listBackups: vi.fn(() => resolveAfterUnmountDeferred.promise),
+          uploadBackup: vi.fn(),
+          downloadBackup: vi.fn(async () => new Uint8Array()),
+          deleteBackup: vi.fn(async () => undefined),
+        }}
+      >
+        <RouterProvider initialPath="/">
+          <BookshelfPage />
+        </RouterProvider>
+      </TestServiceProvider>,
+    );
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    uResolveUnmount();
+    await act(async () => {
+      resolveAfterUnmountDeferred.resolve([sampleBackup]);
+      await flushMicrotasks();
+    });
+    expect(useCloudBackupStateStore.getState().recoveryBackupCount).toBe(0);
+
+    resetCloudBackupState();
+    const { unmount: uUnknownErr } = render(
+      <TestServiceProvider
+        googleAuthBridge={createMockGoogleAuthBridge({
+          getCachedSession: vi.fn(() => fullAuthSession),
+        })}
+        driveAppDataClient={{
+          listBackups: vi.fn(async () => {
+            throw new Error("boom");
+          }),
+          uploadBackup: vi.fn(),
+          downloadBackup: vi.fn(async () => new Uint8Array()),
+          deleteBackup: vi.fn(async () => undefined),
+        }}
+      >
+        <RouterProvider initialPath="/">
+          <BookshelfPage />
+        </RouterProvider>
+      </TestServiceProvider>,
+    );
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(useCloudBackupStateStore.getState().recoveryBackupCount).toBe(0);
+    uUnknownErr();
+
+    // 9. しおり削除中（deletingBookmarkId !== null）は復旧誘導の遷移を抑止する
+    const { unmount: uDeleting } = render(
+      <TestServiceProvider>
+        <RouterProvider initialPath="/">
+          <CloudBackupRecoveryBannerVisible
+            initialSnapshot={{
+              driveSetupState: {
+                kind: "no-roots",
+                email: "reader@example.com",
+              },
+              seriesItems: [],
+              recentHistory: [],
+              deletingBookmarkId: "bm-busy",
+              cloudBackupRecoveryState: {
+                latestBackup: sampleBackup,
+                backupCount: 1,
+              },
+            }}
+          />
+        </RouterProvider>
+      </TestServiceProvider>,
+    );
+    window.history.replaceState(null, "", "/");
+    act(() => {
+      getLatestRecoveryBannerProps().onOpenRestore();
+    });
+    expect(window.location.pathname).toBe("/");
+    expect(
+      useSettingsNavigationIntentStore.getState().pendingSection,
+    ).toBeNull();
+    uDeleting();
   });
 });

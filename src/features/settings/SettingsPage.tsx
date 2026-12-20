@@ -84,6 +84,7 @@ import { CloudBackupRestoreModal } from "./CloudBackupRestoreModal";
 import {
   type CloudBackupLastSuccessSummary,
   CloudBackupSection,
+  formatCloudBackupCountLabels,
 } from "./CloudBackupSection";
 import { CoverExtractionSection } from "./CoverExtractionSection";
 import { DiagnosticsSection } from "./DiagnosticsSection";
@@ -103,6 +104,7 @@ import type {
   GoogleAccountAuthStatus,
   SettingsPageInitialSnapshot,
 } from "./types";
+import type { CloudBackupSettings } from "../../storage/repositories/cloudBackupSettingsRepository";
 
 export interface SettingsPageProps {
   readonly initialSnapshot?: SettingsPageInitialSnapshot;
@@ -173,6 +175,25 @@ function formatAuthErrorMessage(error: GoogleAuthError): string {
     return "Google アカウントの再認証が必要です。もう一度ログインしてください。";
   }
   return error.message;
+}
+
+function toBackupLastSuccessSummary(
+  settings: CloudBackupSettings,
+): CloudBackupLastSuccessSummary | null {
+  if (
+    settings.lastSuccessAt === null ||
+    settings.lastSuccessKind === null ||
+    settings.lastSuccessByteSize === null ||
+    settings.lastSuccessCounts === null
+  ) {
+    return null;
+  }
+  return {
+    at: settings.lastSuccessAt,
+    kind: settings.lastSuccessKind,
+    byteSize: settings.lastSuccessByteSize,
+    counts: settings.lastSuccessCounts,
+  };
 }
 
 export function SettingsPage({
@@ -1045,18 +1066,9 @@ export function SettingsPage({
         }
         setAutoBackupEnabled(settings.autoBackupEnabled);
         setIncludeSecretWings(settings.includeSecretWings);
-        if (
-          settings.lastSuccessAt !== null &&
-          settings.lastSuccessKind !== null &&
-          settings.lastSuccessByteSize !== null &&
-          settings.lastSuccessCounts !== null
-        ) {
-          setHydratedBackupLastSuccess({
-            at: settings.lastSuccessAt,
-            kind: settings.lastSuccessKind,
-            byteSize: settings.lastSuccessByteSize,
-            counts: settings.lastSuccessCounts,
-          });
+        const lastSuccess = toBackupLastSuccessSummary(settings);
+        if (lastSuccess !== null) {
+          setHydratedBackupLastSuccess(lastSuccess);
         }
         finishCloudBackupSettingsLoading();
       })
@@ -2356,7 +2368,7 @@ export function SettingsPage({
       }
       setRestoreTarget(null);
       setCloudBackupFeedbackMessage(
-        `バックアップを復元しました（登録フォルダ ${result.counts.roots} 件 / 作品 ${result.counts.series} 件 / 巻 ${result.counts.volumes} 冊 / 進捗 ${result.counts.progress} 件 / 棚 ${result.counts.collections} 件 / 棚所属 ${result.counts.seriesCollections} 件 / しおり ${result.counts.bookmarks} 件）。本棚へ戻るか、必要に応じて Google Drive 蔵書同期を実行してください。`,
+        `バックアップを復元しました（${formatCloudBackupCountLabels(result.counts).join(" / ")}）。本棚へ戻るか、必要に応じて Google Drive 蔵書同期を実行してください。`,
       );
 
       const [rootsResult, readerResult, backupSettingsResult] =
@@ -2396,19 +2408,7 @@ export function SettingsPage({
         const settings = backupSettingsResult.value;
         setAutoBackupEnabled(settings.autoBackupEnabled);
         setIncludeSecretWings(settings.includeSecretWings);
-        setHydratedBackupLastSuccess(
-          settings.lastSuccessAt !== null &&
-            settings.lastSuccessKind !== null &&
-            settings.lastSuccessByteSize !== null &&
-            settings.lastSuccessCounts !== null
-            ? {
-                at: settings.lastSuccessAt,
-                kind: settings.lastSuccessKind,
-                byteSize: settings.lastSuccessByteSize,
-                counts: settings.lastSuccessCounts,
-              }
-            : null,
-        );
+        setHydratedBackupLastSuccess(toBackupLastSuccessSummary(settings));
       } else {
         logger.warn(
           "backup",
