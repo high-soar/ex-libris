@@ -183,12 +183,7 @@ export function CloudBackupSection({
     backupPhase,
     hasLastSuccess: lastSuccess !== null,
   });
-  const isShowingRunningBadge =
-    authStatus === "connected" &&
-    hasAppDataScope &&
-    healthKind === "healthy" &&
-    !isEmptyDb &&
-    backupPhase === "running";
+  const isShowingRunningBadge = badge === BADGE_RUNNING;
 
   const showAuthorizePrompt = authStatus === "connected" && !hasAppDataScope;
   const isAuthorizeDisabled =
