@@ -1752,8 +1752,14 @@ describe("ServiceProvider", () => {
       expiresAt: Date.now() + 3_600_000,
       hasAppDataScope: true,
     };
-    let authListener: ((session: GoogleAuthSession | null) => void) | null =
-      null;
+    const authListeners = new Set<
+      (session: GoogleAuthSession | null) => void
+    >();
+    const emitAuth = (session: GoogleAuthSession | null) => {
+      for (const listener of [...authListeners]) {
+        listener(session);
+      }
+    };
     let resolveInitialSession!: (session: GoogleAuthSession | null) => void;
     const initialSessionPromise = new Promise<GoogleAuthSession | null>(
       (resolve) => {
@@ -1768,9 +1774,9 @@ describe("ServiceProvider", () => {
       signOut: vi.fn(async () => {}),
       getValidAccessToken: vi.fn(async () => sessionA.accessToken),
       subscribeSession: vi.fn((listener) => {
-        authListener = listener;
+        authListeners.add(listener);
         return () => {
-          authListener = null;
+          authListeners.delete(listener);
         };
       }),
     };
@@ -1840,18 +1846,18 @@ describe("ServiceProvider", () => {
 
     // subscribeSession によるログアウト/再ログイン
     act(() => {
-      authListener?.(null);
+      emitAuth(null);
     });
     expect(scheduler.pause).toHaveBeenLastCalledWith("unauthenticated");
     act(() => {
-      authListener?.(sessionA);
+      emitAuth(sessionA);
     });
     expect(scheduler.resume).toHaveBeenLastCalledWith("unauthenticated");
     expect(scheduler.syncQueue).toHaveBeenCalledTimes(3);
 
     unmount();
     expect(progressListener).toBeNull();
-    expect(authListener).toBeNull();
+    expect(authListeners.size).toBe(0);
 
     // 4. getSession() が null 解決・失敗・アンマウント後解決のケース
     resetDriveSyncState();
@@ -2937,6 +2943,16 @@ describe("ServiceProvider", () => {
     const mockClient = defaultCaptured[0]!
       .driveAppDataClient as MockDriveAppDataClient;
     const mockClientResetSpy = vi.spyOn(mockClient, "reset");
+    useStorageHealthStore.setState({
+      phase: "ready",
+      healthKind: "healthy",
+    });
+    const emptyManualResult =
+      await defaultCaptured[0]!.cloudBackupScheduler.runManualBackup();
+    expect(emptyManualResult).toEqual({
+      status: "skipped-empty-db",
+      errorCode: "EMPTY_DB_SKIPPED",
+    });
     await window.__exLibrisServices!.resetTestDb!();
     expect(mockClientResetSpy).toHaveBeenCalledTimes(1);
     unmountDefault();

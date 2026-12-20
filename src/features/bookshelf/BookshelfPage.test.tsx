@@ -9496,6 +9496,9 @@ describe("BookshelfPage", () => {
     expect(notifyDataChanged).toHaveBeenCalledTimes(1);
 
     act(() => {
+      getLatestWingGateListProps().onSelectWing("root-1");
+    });
+    act(() => {
       getLatestKineticStageProps().onOpenManageCollections();
     });
     await act(async () => {

@@ -72,6 +72,7 @@ function AppShell({
     coverExtractionScheduler,
     metadataRequestController,
     metadataEnrichmentScheduler,
+    cloudBackupScheduler,
     driveSyncRootsRepo,
     seriesRepo,
   } = useServices();
@@ -83,6 +84,7 @@ function AppShell({
   const settingsModalBackRef = useRef<(() => void) | null>(null);
   const routeNameRef = useRef(route.name);
   routeNameRef.current = route.name;
+  const prevRouteNameRef = useRef<typeof route.name | null>(null);
   const isBackBlockedRef = useRef(isBackBlocked);
   isBackBlockedRef.current = isBackBlocked;
   const backRef = useRef(back);
@@ -94,16 +96,24 @@ function AppShell({
   }, []);
 
   useLayoutEffect(() => {
+    const prevRouteName = prevRouteNameRef.current;
+    prevRouteNameRef.current = route.name;
     if (route.name === "reader-local" || route.name === "reader-volume") {
       coverExtractionScheduler.pause("reader");
       metadataRequestController.pause("reader");
       metadataEnrichmentScheduler.pause("reader");
+      cloudBackupScheduler.pause("reader");
       return;
     }
     coverExtractionScheduler.resume("reader");
     metadataRequestController.resume("reader");
     metadataEnrichmentScheduler.resume("reader");
+    cloudBackupScheduler.resume("reader");
+    if (prevRouteName === "reader-volume") {
+      cloudBackupScheduler.requestAutoBackup("reader-exit");
+    }
   }, [
+    cloudBackupScheduler,
     coverExtractionScheduler,
     metadataEnrichmentScheduler,
     metadataRequestController,

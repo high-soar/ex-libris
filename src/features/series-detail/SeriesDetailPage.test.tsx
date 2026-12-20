@@ -4669,6 +4669,7 @@ describe("SeriesDetailPage", () => {
     const router = createMockRouter();
     const notifyDataChanged = vi.fn();
     const series = createSeries({
+      representativeVolumeId: null,
       readerPresetJson: JSON.stringify({
         version: 2,
         readingDirection: "ltr",

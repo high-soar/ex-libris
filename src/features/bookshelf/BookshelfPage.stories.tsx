@@ -2,6 +2,7 @@ import type { Meta, StoryObj } from "@storybook/react";
 import { ServiceProvider } from "../../app/ServiceProvider";
 import { NoopCoverExtractionScheduler } from "../../engine/cover/CoverExtractionSchedulerCore";
 import { NoopMetadataEnrichmentScheduler } from "../../providers/metadata/MetadataEnrichmentSchedulerCore";
+import { NoopCloudBackupScheduler } from "../../providers/sync/CloudBackupSchedulerCore";
 import { RouterProvider } from "../../shared/router/RouterProvider";
 import type { LocalReadingHistoryItem } from "../../storage/repositories/readingProgressRepository";
 import type {
@@ -19,6 +20,7 @@ import type {
 const STORY_COVER_SCHEDULER = new NoopCoverExtractionScheduler();
 const STORY_METADATA_ENRICHMENT_SCHEDULER =
   new NoopMetadataEnrichmentScheduler();
+const STORY_CLOUD_BACKUP_SCHEDULER = new NoopCloudBackupScheduler();
 
 // 2026-11-25 21:30:00 JST (12:30:00 UTC)
 const FIXED_SYNCED_AT = Date.UTC(2026, 10, 25, 12, 30, 0);
@@ -194,6 +196,7 @@ const meta: Meta<typeof BookshelfPage> = {
       <ServiceProvider
         coverExtractionScheduler={STORY_COVER_SCHEDULER}
         metadataEnrichmentScheduler={STORY_METADATA_ENRICHMENT_SCHEDULER}
+        cloudBackupScheduler={STORY_CLOUD_BACKUP_SCHEDULER}
       >
         <RouterProvider initialPath="/">
           <Story />

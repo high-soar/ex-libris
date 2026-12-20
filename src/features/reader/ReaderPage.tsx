@@ -829,6 +829,7 @@ export function ReaderPage({
     seriesRepo,
     driveSyncRootsRepo,
     googleAuthBridge,
+    cloudBackupScheduler,
   } = useServices();
   const {
     route,
@@ -2261,6 +2262,7 @@ export function ReaderPage({
           }
           const saved =
             await readerSettingsRepo.saveInputSettings(payloadToSave);
+          cloudBackupScheduler.notifyDataChanged();
           if (!isMountedRef.current || inputSaveSeqRef.current !== saveSeq) {
             return;
           }
@@ -2285,7 +2287,7 @@ export function ReaderPage({
 
       void executeSave();
     },
-    [readerSettingsRepo],
+    [cloudBackupScheduler, readerSettingsRepo],
   );
 
   const handleSelectTapPreset = useCallback(
@@ -2316,6 +2318,7 @@ export function ReaderPage({
         const saved = await readerSettingsRepo.saveDefaultSettings(
           buildCurrentReaderSettings(),
         );
+        cloudBackupScheduler.notifyDataChanged();
         if (!isMountedRef.current) {
           return;
         }
@@ -2346,6 +2349,7 @@ export function ReaderPage({
   }, [
     applySessionReaderSettings,
     buildCurrentReaderSettings,
+    cloudBackupScheduler,
     readerSettingsRepo,
     runExclusiveSettingsSave,
   ]);
@@ -2374,6 +2378,7 @@ export function ReaderPage({
           setSaveStatusMessage("作品別設定の保存に失敗しました");
           return;
         }
+        cloudBackupScheduler.notifyDataChanged();
         hasSeriesPresetRef.current = true;
         setHasSeriesPreset(true);
         setSettingsSource("series");
@@ -2392,7 +2397,12 @@ export function ReaderPage({
         setSaveStatusMessage("作品別設定の保存に失敗しました");
       }
     });
-  }, [buildCurrentReaderSettings, runExclusiveSettingsSave, seriesRepo]);
+  }, [
+    buildCurrentReaderSettings,
+    cloudBackupScheduler,
+    runExclusiveSettingsSave,
+    seriesRepo,
+  ]);
 
   const handleClearSeriesPreset = useCallback(async () => {
     const seriesId = activeSeriesIdRef.current;
@@ -2415,6 +2425,7 @@ export function ReaderPage({
           setSaveStatusMessage("作品別設定の解除に失敗しました");
           return;
         }
+        cloudBackupScheduler.notifyDataChanged();
         const defaultSettings = await readDefaultSettingsSafely(
           readerSettingsRepo,
           () => isMountedRef.current,
@@ -2448,6 +2459,7 @@ export function ReaderPage({
     });
   }, [
     applySessionReaderSettings,
+    cloudBackupScheduler,
     readerSettingsRepo,
     runExclusiveSettingsSave,
     seriesRepo,
@@ -3545,6 +3557,7 @@ export function ReaderPage({
             pageIndex: targetPageIndex,
             note,
           });
+          cloudBackupScheduler.notifyDataChanged();
           if (!isMutationActive()) {
             return;
           }
@@ -3555,7 +3568,7 @@ export function ReaderPage({
           `volumeId=${targetVolumeId} (page=${targetPageIndex})`,
       );
     },
-    [bookmarksRepo, runExclusiveBookmarkMutation],
+    [bookmarksRepo, cloudBackupScheduler, runExclusiveBookmarkMutation],
   );
 
   const handleDeleteBookmark = useCallback(
@@ -3565,6 +3578,7 @@ export function ReaderPage({
         "しおりの削除に失敗しました",
         async (_targetVolumeId, isMutationActive) => {
           await bookmarksRepo.softDeleteBookmark(bookmarkId);
+          cloudBackupScheduler.notifyDataChanged();
           if (!isMutationActive()) {
             return;
           }
@@ -3574,7 +3588,7 @@ export function ReaderPage({
         (targetVolumeId) => `volumeId=${targetVolumeId}`,
       );
     },
-    [bookmarksRepo, runExclusiveBookmarkMutation],
+    [bookmarksRepo, cloudBackupScheduler, runExclusiveBookmarkMutation],
   );
 
   const handleJumpToBookmark = useCallback(

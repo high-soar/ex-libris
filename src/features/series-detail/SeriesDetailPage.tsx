@@ -135,6 +135,7 @@ export function SeriesDetailPage({
     anilistMetadataClient,
     googleBooksMetadataClient,
     metadataEnrichmentScheduler,
+    cloudBackupScheduler,
   } = useServices();
   const { navigate, replace, back, setBackBlocked } = useRouter();
   const isSecretVisible = useSecretModeStore((state) => state.isSecretVisible);
@@ -1047,6 +1048,7 @@ export function SeriesDetailPage({
               };
             });
             void coverExtractionScheduler.notifyVolumesPending(updatedVolumes);
+            cloudBackupScheduler.notifyDataChanged();
           }
         }
 
@@ -1076,6 +1078,7 @@ export function SeriesDetailPage({
                 representativeVolume: nextRepresentativeVolume,
               };
             });
+            cloudBackupScheduler.notifyDataChanged();
           }
         }
 
@@ -1101,7 +1104,13 @@ export function SeriesDetailPage({
         }
       }
     },
-    [coverExtractionScheduler, seriesId, seriesRepo, volumesRepo],
+    [
+      cloudBackupScheduler,
+      coverExtractionScheduler,
+      seriesId,
+      seriesRepo,
+      volumesRepo,
+    ],
   );
 
   const handleOpenMetadataSearch = useCallback(() => {
@@ -1161,6 +1170,7 @@ export function SeriesDetailPage({
       let createdCollection: CollectionRecord | null = null;
       try {
         const created = await collectionsRepo.createManualCollection(name);
+        cloudBackupScheduler.notifyDataChanged();
         if (isMountedRef.current) {
           setManualCollections((prev) => [...prev, created]);
           createdCollection = created;
@@ -1183,7 +1193,7 @@ export function SeriesDetailPage({
       }
       return createdCollection;
     },
-    [collectionsRepo],
+    [cloudBackupScheduler, collectionsRepo],
   );
 
   const handleSaveCollections = useCallback(
@@ -1200,6 +1210,7 @@ export function SeriesDetailPage({
           seriesId,
           selectedIds,
         );
+        cloudBackupScheduler.notifyDataChanged();
         if (!isMountedRef.current) {
           return;
         }
@@ -1224,7 +1235,7 @@ export function SeriesDetailPage({
         }
       }
     },
-    [collectionsRepo, seriesId],
+    [cloudBackupScheduler, collectionsRepo, seriesId],
   );
 
   const handleSearchMetadata = useCallback(async () => {
@@ -1330,6 +1341,7 @@ export function SeriesDetailPage({
         }
         if (updatedSeries !== null) {
           setViewModel((prev) => updateViewModelSeries(prev, updatedSeries));
+          cloudBackupScheduler.notifyDataChanged();
         }
         void metadataEnrichmentScheduler.syncQueue();
         setIsSearchModalOpen(false);
@@ -1352,7 +1364,7 @@ export function SeriesDetailPage({
         }
       }
     },
-    [metadataEnrichmentScheduler, seriesId, seriesRepo],
+    [cloudBackupScheduler, metadataEnrichmentScheduler, seriesId, seriesRepo],
   );
 
   const handleSaveManualMetadata = useCallback(
@@ -1374,6 +1386,7 @@ export function SeriesDetailPage({
         }
         if (updatedSeries !== null) {
           setViewModel((prev) => updateViewModelSeries(prev, updatedSeries));
+          cloudBackupScheduler.notifyDataChanged();
         }
         void metadataEnrichmentScheduler.syncQueue();
         setIsEditModalOpen(false);
@@ -1396,7 +1409,7 @@ export function SeriesDetailPage({
         }
       }
     },
-    [metadataEnrichmentScheduler, seriesId, seriesRepo],
+    [cloudBackupScheduler, metadataEnrichmentScheduler, seriesId, seriesRepo],
   );
 
   const handleToggleMetadataLock = useCallback(async () => {
@@ -1433,6 +1446,9 @@ export function SeriesDetailPage({
       setViewModel((prev) =>
         updateViewModelSeries(prev, updatedSeries ?? previousSeries),
       );
+      if (updatedSeries !== null) {
+        cloudBackupScheduler.notifyDataChanged();
+      }
       void metadataEnrichmentScheduler.syncQueue();
     } catch (error: unknown) {
       if (!isMountedRef.current) {
@@ -1451,7 +1467,7 @@ export function SeriesDetailPage({
         setIsTogglingLock(false);
       }
     }
-  }, [metadataEnrichmentScheduler, seriesId, seriesRepo]);
+  }, [cloudBackupScheduler, metadataEnrichmentScheduler, seriesId, seriesRepo]);
 
   const handleResetReaderPreset = useCallback(async () => {
     if (
@@ -1481,6 +1497,7 @@ export function SeriesDetailPage({
         return;
       }
       setViewModel((prev) => updateViewModelSeries(prev, updatedSeries));
+      cloudBackupScheduler.notifyDataChanged();
     } catch (error: unknown) {
       if (!isMountedRef.current) {
         return;
@@ -1497,7 +1514,7 @@ export function SeriesDetailPage({
         setIsSavingReaderPreset(false);
       }
     }
-  }, [seriesId, seriesRepo]);
+  }, [cloudBackupScheduler, seriesId, seriesRepo]);
 
   if (
     !hasSnapshot &&
