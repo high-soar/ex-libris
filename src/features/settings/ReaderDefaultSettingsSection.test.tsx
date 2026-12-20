@@ -714,4 +714,45 @@ describe("ReaderDefaultSettingsSection", () => {
       screen.queryByTestId("reader-settings-error"),
     ).not.toBeInTheDocument();
   });
+
+  it("isRestoringBackup=true時に全操作を非活性化し保存ラベルは既定設定を保存のまま維持すること", async () => {
+    const user = userEvent.setup();
+    const onChangeSettings = vi.fn();
+    const onChangeInputSettings = vi.fn();
+    const onResetShader = vi.fn();
+    const onSave = vi.fn();
+
+    render(
+      <DefaultSettings
+        isRestoringBackup={true}
+        onChangeSettings={onChangeSettings}
+        onChangeInputSettings={onChangeInputSettings}
+        onResetShader={onResetShader}
+        onSave={onSave}
+      />,
+    );
+
+    expect(getLatestTapZoneProps().disabled).toBe(true);
+    expect(screen.getByTestId("settings-reader-direction-ltr")).toBeDisabled();
+    expect(screen.getByTestId("settings-reader-spread-single")).toBeDisabled();
+    expect(
+      screen.getByTestId("settings-reader-split-spread-toggle"),
+    ).toBeDisabled();
+    expect(screen.getByTestId("settings-reader-reset-button")).toBeDisabled();
+    expect(
+      screen.getByTestId("settings-reader-sharpness-slider"),
+    ).toBeDisabled();
+    const saveButton = screen.getByTestId("settings-reader-save-button");
+    expect(saveButton).toBeDisabled();
+    expect(saveButton).toHaveTextContent("既定設定を保存");
+
+    await user.click(saveButton);
+    act(() => {
+      getLatestTapZoneProps().onTapCell?.(0);
+    });
+    expect(onChangeSettings).not.toHaveBeenCalled();
+    expect(onChangeInputSettings).not.toHaveBeenCalled();
+    expect(onResetShader).not.toHaveBeenCalled();
+    expect(onSave).not.toHaveBeenCalled();
+  });
 });

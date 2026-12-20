@@ -349,4 +349,50 @@ describe("MetadataProviderSection", () => {
       uDisabled();
     }
   });
+
+  it("isRestoringBackup=true時は入力欄・保存・削除・再照会を非活性化しsubmitを抑止すること", () => {
+    const onSaveApiKey = vi.fn();
+    render(
+      <MetadataProviderSection
+        hasGoogleBooksApiKey={true}
+        apiKeyInput="AIzaSy-test-key"
+        isSaving={false}
+        feedbackMessage={null}
+        errorMessage={null}
+        enrichmentState={{
+          phase: "idle",
+          totalCount: 4,
+          resolvedCount: 2,
+          pendingCount: 0,
+          notFoundCount: 2,
+          lockedCount: 0,
+          activeSeriesId: null,
+          pauseReasons: [],
+        }}
+        syncPhase="idle"
+        isBackBlocked={false}
+        isRestoringBackup={true}
+        onChangeApiKeyInput={vi.fn()}
+        onSaveApiKey={onSaveApiKey}
+        onClearApiKey={vi.fn()}
+        onRetryNotFoundMetadata={vi.fn()}
+      />,
+    );
+
+    const input = screen.getByTestId("google-books-api-key-input");
+    const saveBtn = screen.getByTestId("save-google-books-api-key-button");
+    const clearBtn = screen.getByTestId("clear-google-books-api-key-button");
+    const retryBtn = screen.getByTestId(
+      "settings-retry-not-found-metadata-button",
+    );
+
+    expect(input).toBeDisabled();
+    expect(saveBtn).toBeDisabled();
+    expect(saveBtn).toHaveTextContent("キーを保存");
+    expect(clearBtn).toBeDisabled();
+    expect(retryBtn).toBeDisabled();
+
+    fireEvent.submit(input.closest("form")!);
+    expect(onSaveApiKey).not.toHaveBeenCalled();
+  });
 });

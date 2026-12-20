@@ -64,7 +64,10 @@ import {
   buildSeriesDetailPath,
 } from "../../shared/router/routeMatcher";
 import { useRouter } from "../../shared/router/routerContext";
-import { useCloudBackupStateStore } from "../../shared/sync/cloudBackupStateStore";
+import {
+  syncRecoveryStateForSession,
+  useCloudBackupStateStore,
+} from "../../shared/sync/cloudBackupStateStore";
 import {
   INITIAL_COVER_EXTRACTION_SNAPSHOT,
   useCoverExtractionStateStore,
@@ -1886,12 +1889,14 @@ export function BookshelfPage({
       const currentEpoch = resolutionEpoch;
 
       if (session === null) {
+        syncRecoveryStateForSession(null);
         setAuthSessionForRecovery(null);
         setDriveSetupState({ kind: "unauthenticated" });
         setIsDriveSetupSettled(true);
         return;
       }
 
+      syncRecoveryStateForSession(session);
       setAuthSessionForRecovery({
         email: session.email,
         hasAppDataScope: session.hasAppDataScope,
@@ -1948,6 +1953,7 @@ export function BookshelfPage({
             "Google セッションの確認に失敗しました",
             formatErrorMessage(error),
           );
+          syncRecoveryStateForSession(null);
           setAuthSessionForRecovery(null);
           setDriveSetupState({ kind: "unauthenticated" });
           setIsDriveSetupSettled(true);

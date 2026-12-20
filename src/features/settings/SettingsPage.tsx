@@ -49,7 +49,10 @@ import type {
   ReaderInputSettings,
 } from "../../shared/reader/types";
 import { useRouter } from "../../shared/router/routerContext";
-import { useCloudBackupStateStore } from "../../shared/sync/cloudBackupStateStore";
+import {
+  syncRecoveryStateForSession,
+  useCloudBackupStateStore,
+} from "../../shared/sync/cloudBackupStateStore";
 import {
   INITIAL_COVER_EXTRACTION_SNAPSHOT,
   useCoverExtractionStateStore,
@@ -632,10 +635,12 @@ export function SettingsPage({
   const authFlowEpochRef = useRef<number>(0);
   const rootsMutationSeqRef = useRef<number>(0);
   const metadataSettingsMutationSeqRef = useRef<number>(0);
+  const readerSettingsMutationSeqRef = useRef<number>(0);
+  const cloudBackupSettingsMutationSeqRef = useRef<number>(0);
   const storageRefreshSeqRef = useRef<number>(0);
   const backupListRequestSeqRef = useRef<number>(0);
   const prevCompletedSyncCountRef = useRef<number>(storeCompletedSyncCount);
-  const prevBackupListEligibleRef = useRef<boolean>(false);
+  const prevBackupListAccountKeyRef = useRef<string | null>(null);
   const pickerEpochRef = useRef<number>(0);
   const addInputAbortRef = useRef<AbortController | null>(null);
   const pickerAbortRef = useRef<AbortController | null>(null);
@@ -924,6 +929,7 @@ export function SettingsPage({
       if (isAuthBusyRef.current || isAuthorizingAppDataScopeRef.current) {
         return;
       }
+      syncRecoveryStateForSession(nextSession);
       if (nextSession === null) {
         setAuthStatus("unlinked");
         setAuthEmail(null);
@@ -944,6 +950,7 @@ export function SettingsPage({
           if (!isActive || authFlowEpochRef.current !== mountAuthEpoch) {
             return;
           }
+          syncRecoveryStateForSession(session);
           if (session !== null) {
             setAuthStatus("connected");
             setAuthEmail(session.email);
@@ -1025,12 +1032,16 @@ export function SettingsPage({
       isLoadingReaderSettingsRef.current = false;
       setIsLoadingReaderSettings(false);
     };
+    const initialReaderSettingsSeq = readerSettingsMutationSeqRef.current;
     isLoadingReaderSettingsRef.current = true;
     setIsLoadingReaderSettings(true);
     void readerSettingsRepo
       .getDefaultSettingsBundle()
       .then((bundle) => {
-        if (!isActive) {
+        if (
+          !isActive ||
+          readerSettingsMutationSeqRef.current !== initialReaderSettingsSeq
+        ) {
           return;
         }
         setReaderDefaultSettings(normalizeReaderSettings(bundle.settings));
@@ -1038,7 +1049,10 @@ export function SettingsPage({
         finishReaderSettingsLoading();
       })
       .catch((error: unknown) => {
-        if (!isActive) {
+        if (
+          !isActive ||
+          readerSettingsMutationSeqRef.current !== initialReaderSettingsSeq
+        ) {
           return;
         }
         reportSettingsWarning(
@@ -1056,12 +1070,18 @@ export function SettingsPage({
       isLoadingCloudBackupSettingsRef.current = false;
       setIsLoadingCloudBackupSettings(false);
     };
+    const initialCloudBackupSettingsSeq =
+      cloudBackupSettingsMutationSeqRef.current;
     isLoadingCloudBackupSettingsRef.current = true;
     setIsLoadingCloudBackupSettings(true);
     void cloudBackupSettingsRepo
       .getSettings()
       .then((settings) => {
-        if (!isActive) {
+        if (
+          !isActive ||
+          cloudBackupSettingsMutationSeqRef.current !==
+            initialCloudBackupSettingsSeq
+        ) {
           return;
         }
         setAutoBackupEnabled(settings.autoBackupEnabled);
@@ -1073,7 +1093,11 @@ export function SettingsPage({
         finishCloudBackupSettingsLoading();
       })
       .catch((error: unknown) => {
-        if (!isActive) {
+        if (
+          !isActive ||
+          cloudBackupSettingsMutationSeqRef.current !==
+            initialCloudBackupSettingsSeq
+        ) {
           return;
         }
         reportSettingsWarning(
@@ -1186,6 +1210,7 @@ export function SettingsPage({
       if (!isMountedRef.current) {
         return;
       }
+      syncRecoveryStateForSession(session);
       setAuthStatus("connected");
       setAuthEmail(session.email);
       setHasAppDataScope(session.hasAppDataScope);
@@ -1194,6 +1219,7 @@ export function SettingsPage({
       if (!isMountedRef.current) {
         return;
       }
+      syncRecoveryStateForSession(null);
       const authError = toGoogleAuthError(
         error,
         "Google アカウント連携に失敗しました",
@@ -1242,6 +1268,7 @@ export function SettingsPage({
       if (!isMountedRef.current) {
         return;
       }
+      syncRecoveryStateForSession(null);
       setAuthStatus("unlinked");
       setAuthEmail(null);
       setHasAppDataScope(false);
@@ -1260,6 +1287,7 @@ export function SettingsPage({
         authError.message,
       );
       const latestSession = googleAuthBridge.getCachedSession();
+      syncRecoveryStateForSession(latestSession);
       if (latestSession === null) {
         setAuthStatus("unlinked");
         setAuthEmail(null);
@@ -1990,13 +2018,16 @@ export function SettingsPage({
   }, [metadataEnrichmentScheduler]);
 
   const handleChangeGoogleBooksApiKeyInput = useCallback((value: string) => {
+    if (isRestoringBackupRef.current) {
+      return;
+    }
     setGoogleBooksApiKeyInput(value);
     setMetadataSettingsFeedbackMessage(null);
     setMetadataSettingsErrorMessage(null);
   }, []);
 
   const handleSaveGoogleBooksApiKey = useCallback(async () => {
-    if (isSavingMetadataSettingsRef.current) {
+    if (isSavingMetadataSettingsRef.current || isRestoringBackupRef.current) {
       return;
     }
     const trimmed = googleBooksApiKeyInputRef.current.trim();
@@ -2043,7 +2074,7 @@ export function SettingsPage({
   }, [logger, metadataSettingsRepo, syncDiagnosticsFromLogger]);
 
   const handleClearGoogleBooksApiKey = useCallback(async () => {
-    if (isSavingMetadataSettingsRef.current) {
+    if (isSavingMetadataSettingsRef.current || isRestoringBackupRef.current) {
       return;
     }
 
@@ -2088,7 +2119,8 @@ export function SettingsPage({
   const applyLocalReaderSettingsUpdate = useCallback((updater: () => void) => {
     if (
       isLoadingReaderSettingsRef.current ||
-      isSavingReaderSettingsRef.current
+      isSavingReaderSettingsRef.current ||
+      isRestoringBackupRef.current
     ) {
       return;
     }
@@ -2129,7 +2161,8 @@ export function SettingsPage({
   const handleSaveReaderDefaultSettings = useCallback(async () => {
     if (
       isLoadingReaderSettingsRef.current ||
-      isSavingReaderSettingsRef.current
+      isSavingReaderSettingsRef.current ||
+      isRestoringBackupRef.current
     ) {
       return;
     }
@@ -2138,6 +2171,7 @@ export function SettingsPage({
       input: normalizeReaderInputSettings(readerInputSettingsRef.current),
     };
     isSavingReaderSettingsRef.current = true;
+    readerSettingsMutationSeqRef.current += 1;
     setIsSavingReaderSettings(true);
     setReaderSettingsFeedbackMessage(null);
     setReaderSettingsErrorMessage(null);
@@ -2241,16 +2275,20 @@ export function SettingsPage({
     }
   }, [driveAppDataClient, hasSnapshot, logger, syncDiagnosticsFromLogger]);
 
-  const canFetchBackupList = authStatus === "connected" && hasAppDataScope;
+  const backupListAccountKey =
+    authStatus === "connected" && hasAppDataScope
+      ? `${authEmail}:appdata`
+      : null;
   useEffect(() => {
     if (hasSnapshot) {
       return;
     }
-    const wasEligible = prevBackupListEligibleRef.current;
-    prevBackupListEligibleRef.current = canFetchBackupList;
-    if (canFetchBackupList && !wasEligible) {
-      void loadBackupList();
-    } else if (!canFetchBackupList && wasEligible) {
+    const prevAccountKey = prevBackupListAccountKeyRef.current;
+    prevBackupListAccountKeyRef.current = backupListAccountKey;
+    if (prevAccountKey === backupListAccountKey) {
+      return;
+    }
+    if (prevAccountKey !== null) {
       backupListAbortRef.current?.abort();
       backupListAbortRef.current = null;
       backupListRequestSeqRef.current += 1;
@@ -2262,7 +2300,10 @@ export function SettingsPage({
         setRestoreTarget(null);
       }
     }
-  }, [canFetchBackupList, hasSnapshot, loadBackupList]);
+    if (backupListAccountKey !== null) {
+      void loadBackupList();
+    }
+  }, [backupListAccountKey, hasSnapshot, loadBackupList]);
 
   useEffect(() => {
     if (hasSnapshot) {
@@ -2362,11 +2403,13 @@ export function SettingsPage({
       });
 
       useCloudBackupStateStore.getState().clearRecoveryState();
+      rootsMutationSeqRef.current += 1;
+      readerSettingsMutationSeqRef.current += 1;
+      cloudBackupSettingsMutationSeqRef.current += 1;
 
       if (!isMountedRef.current) {
         return;
       }
-      setRestoreTarget(null);
       setCloudBackupFeedbackMessage(
         `バックアップを復元しました（${formatCloudBackupCountLabels(result.counts).join(" / ")}）。本棚へ戻るか、必要に応じて Google Drive 蔵書同期を実行してください。`,
       );
@@ -2380,8 +2423,11 @@ export function SettingsPage({
       if (!isMountedRef.current) {
         return;
       }
+      isLoadingReaderSettingsRef.current = false;
+      setIsLoadingReaderSettings(false);
+      isLoadingCloudBackupSettingsRef.current = false;
+      setIsLoadingCloudBackupSettings(false);
       if (rootsResult.status === "fulfilled") {
-        rootsMutationSeqRef.current += 1;
         setSyncRoots(rootsResult.value);
       } else {
         logger.warn(
@@ -2416,19 +2462,19 @@ export function SettingsPage({
           "reason=backup-settings-reload",
         );
       }
-      void loadBackupList();
+      await loadBackupList();
     } catch (error: unknown) {
       if (!isMountedRef.current) {
         return;
       }
-      setRestoreTarget(null);
       const code =
         error instanceof CloudBackupError ? error.code : "RESTORE_FAILED";
       setCloudBackupErrorMessage(getCloudBackupErrorMessage(code));
     } finally {
+      isRestoringBackupRef.current = false;
       if (isMountedRef.current) {
-        isRestoringBackupRef.current = false;
         setIsRestoringBackup(false);
+        setRestoreTarget(null);
         syncDiagnosticsFromLogger();
       }
     }
@@ -2471,6 +2517,7 @@ export function SettingsPage({
       if (!isMountedRef.current) {
         return;
       }
+      syncRecoveryStateForSession(session);
       setAuthStatus("connected");
       setAuthEmail(session.email);
       setHasAppDataScope(session.hasAppDataScope);
@@ -2502,6 +2549,7 @@ export function SettingsPage({
         setCloudBackupErrorMessage(formatAuthErrorMessage(authError));
       }
       const latestSession = googleAuthBridge.getCachedSession();
+      syncRecoveryStateForSession(latestSession);
       if (latestSession === null) {
         setAuthStatus("unlinked");
         setAuthEmail(null);
@@ -2543,6 +2591,7 @@ export function SettingsPage({
         return;
       }
       isSavingCloudBackupSettingsRef.current = true;
+      cloudBackupSettingsMutationSeqRef.current += 1;
       isBackBlockedRef.current = true;
       setIsSavingCloudBackupSettings(true);
       setCloudBackupFeedbackMessage(null);
@@ -2829,6 +2878,7 @@ export function SettingsPage({
             enrichmentState={effectiveMetadataEnrichmentState}
             syncPhase={effectiveSyncPhase}
             isBackBlocked={isBackBlocked}
+            isRestoringBackup={isRestoringBackup}
             onChangeApiKeyInput={handleChangeGoogleBooksApiKeyInput}
             onSaveApiKey={handleSaveGoogleBooksApiKey}
             onClearApiKey={handleClearGoogleBooksApiKey}
@@ -2839,6 +2889,7 @@ export function SettingsPage({
             inputSettings={readerInputSettings}
             isLoading={isLoadingReaderSettings}
             isSaving={isSavingReaderSettings}
+            isRestoringBackup={isRestoringBackup}
             feedbackMessage={readerSettingsFeedbackMessage}
             errorMessage={readerSettingsErrorMessage}
             onChangeSettings={handleChangeReaderDefaultSettings}

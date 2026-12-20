@@ -86,6 +86,27 @@ export const useCloudBackupStateStore = create<CloudBackupState>((set) => ({
   },
 }));
 
+export function syncRecoveryStateForSession(
+  session: { readonly email: string; readonly hasAppDataScope: boolean } | null,
+): string | null {
+  const nextKey =
+    session !== null && session.hasAppDataScope
+      ? `${session.email}:appdata`
+      : null;
+  const state = useCloudBackupStateStore.getState();
+  const shouldClear =
+    nextKey === null
+      ? state.recoveryCheckKey !== null ||
+        state.recoveryLatestBackup !== null ||
+        state.recoveryBackupCount !== 0 ||
+        state.recoveryDismissed
+      : state.recoveryCheckKey !== null && state.recoveryCheckKey !== nextKey;
+  if (shouldClear) {
+    state.clearRecoveryState();
+  }
+  return nextKey;
+}
+
 export function resetCloudBackupState(): void {
   useCloudBackupStateStore.setState({
     ...INITIAL_CLOUD_BACKUP_SNAPSHOT,

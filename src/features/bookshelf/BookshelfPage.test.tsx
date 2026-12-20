@@ -9986,5 +9986,113 @@ describe("BookshelfPage", () => {
       useSettingsNavigationIntentStore.getState().pendingSection,
     ).toBeNull();
     uDeleting();
+
+    // 10. ログアウト・hasAppDataScope 喪失・アカウント切替・getSession 失敗で recoveryState がクリアされること
+    resetStorageHealthState();
+    resetCloudBackupState();
+    const sessionListeners = new Set<
+      (session: GoogleAuthSession | null) => void
+    >();
+    const emitSession = (next: GoogleAuthSession | null) => {
+      for (const listener of [...sessionListeners]) {
+        listener(next);
+      }
+    };
+    const { unmount: uClear } = render(
+      <TestServiceProvider
+        googleAuthBridge={createMockGoogleAuthBridge({
+          getCachedSession: vi.fn(() => fullAuthSession),
+          subscribeSession: vi.fn((listener) => {
+            sessionListeners.add(listener);
+            return () => {
+              sessionListeners.delete(listener);
+            };
+          }),
+        })}
+        driveAppDataClient={{
+          listBackups: vi.fn(async () => [sampleBackup]),
+          uploadBackup: vi.fn(),
+          downloadBackup: vi.fn(async () => new Uint8Array()),
+          deleteBackup: vi.fn(async () => undefined),
+        }}
+      >
+        <RouterProvider initialPath="/">
+          <BookshelfPage />
+        </RouterProvider>
+      </TestServiceProvider>,
+    );
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(useCloudBackupStateStore.getState().recoveryCheckKey).toBe(
+      "reader@example.com:appdata",
+    );
+    act(() => {
+      useCloudBackupStateStore.getState().dismissRecoveryBanner();
+      emitSession(null);
+    });
+    expect(useCloudBackupStateStore.getState().recoveryCheckKey).toBeNull();
+    expect(useCloudBackupStateStore.getState().recoveryBackupCount).toBe(0);
+    expect(useCloudBackupStateStore.getState().recoveryDismissed).toBe(false);
+
+    // スコープ喪失・アカウント切替でもクリア
+    act(() => {
+      useCloudBackupStateStore.getState().setRecoveryProbeResult({
+        checkKey: "reader@example.com:appdata",
+        latestBackup: sampleBackup,
+        backupCount: 1,
+      });
+      emitSession({ ...fullAuthSession, hasAppDataScope: false });
+    });
+    expect(useCloudBackupStateStore.getState().recoveryCheckKey).toBeNull();
+
+    act(() => {
+      useCloudBackupStateStore.getState().setRecoveryProbeResult({
+        checkKey: "reader@example.com:appdata",
+        latestBackup: sampleBackup,
+        backupCount: 1,
+      });
+      emitSession({ ...fullAuthSession, email: "other@example.com" });
+    });
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(useCloudBackupStateStore.getState().recoveryCheckKey).toBe(
+      "other@example.com:appdata",
+    );
+    uClear();
+
+    // getSession 失敗時にも残留 recoveryState をクリア
+    useCloudBackupStateStore.getState().setRecoveryProbeResult({
+      checkKey: "stale@example.com:appdata",
+      latestBackup: sampleBackup,
+      backupCount: 2,
+    });
+    const { unmount: uFailClear } = render(
+      <TestServiceProvider
+        googleAuthBridge={createMockGoogleAuthBridge({
+          getCachedSession: vi.fn(() => null),
+          getSession: vi.fn(async () => {
+            throw new Error("session-error");
+          }),
+        })}
+        driveAppDataClient={{
+          listBackups: vi.fn(async () => []),
+          uploadBackup: vi.fn(),
+          downloadBackup: vi.fn(async () => new Uint8Array()),
+          deleteBackup: vi.fn(async () => undefined),
+        }}
+      >
+        <RouterProvider initialPath="/">
+          <BookshelfPage />
+        </RouterProvider>
+      </TestServiceProvider>,
+    );
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(useCloudBackupStateStore.getState().recoveryCheckKey).toBeNull();
+    expect(useCloudBackupStateStore.getState().recoveryBackupCount).toBe(0);
+    uFailClear();
   });
 });
