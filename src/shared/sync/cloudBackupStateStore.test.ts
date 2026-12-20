@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import {
   INITIAL_CLOUD_BACKUP_SNAPSHOT,
   resetCloudBackupState,
+  syncRecoveryStateForSession,
   useCloudBackupStateStore,
 } from "./cloudBackupStateStore";
 
@@ -135,6 +136,86 @@ describe("cloudBackupStateStore", () => {
     expect(useCloudBackupStateStore.getState().recoveryCheckKey).toBeNull();
     expect(useCloudBackupStateStore.getState().recoveryLatestBackup).toBeNull();
     expect(useCloudBackupStateStore.getState().recoveryBackupCount).toBe(0);
+    expect(useCloudBackupStateStore.getState().recoveryDismissed).toBe(false);
+  });
+
+  it("syncRecoveryStateForSessionでログアウト・スコープ喪失・アカウント切替時にrecoveryStateをクリアし同一アカウント時は維持すること", () => {
+    const latest = {
+      fileId: "bk-sync-1",
+      name: "ex-libris-backup-manual-2000-abcdef12.json.gz",
+      kind: "manual" as const,
+      schemaVersion: 1,
+      appVersion: "0.7.0",
+      createdAt: 2000,
+      byteSize: 128,
+      contentHash: "b".repeat(64),
+      counts: {
+        roots: 1,
+        series: 1,
+        volumes: 1,
+        progress: 0,
+        collections: 0,
+        seriesCollections: 0,
+        bookmarks: 0,
+      },
+    };
+
+    // 初期クリーン状態での null 呼び出し
+    expect(syncRecoveryStateForSession(null)).toBeNull();
+
+    // 同一アカウント時は保持
+    useCloudBackupStateStore.getState().setRecoveryProbeResult({
+      checkKey: "alice@example.com:appdata",
+      latestBackup: latest,
+      backupCount: 1,
+    });
+    useCloudBackupStateStore.getState().dismissRecoveryBanner();
+    expect(
+      syncRecoveryStateForSession({
+        email: "alice@example.com",
+        hasAppDataScope: true,
+      }),
+    ).toBe("alice@example.com:appdata");
+    expect(useCloudBackupStateStore.getState().recoveryBackupCount).toBe(1);
+    expect(useCloudBackupStateStore.getState().recoveryDismissed).toBe(true);
+
+    // アカウント切替時はクリア
+    expect(
+      syncRecoveryStateForSession({
+        email: "bob@example.com",
+        hasAppDataScope: true,
+      }),
+    ).toBe("bob@example.com:appdata");
+    expect(useCloudBackupStateStore.getState().recoveryCheckKey).toBeNull();
+    expect(useCloudBackupStateStore.getState().recoveryBackupCount).toBe(0);
+    expect(useCloudBackupStateStore.getState().recoveryDismissed).toBe(false);
+
+    // スコープ喪失時はクリア
+    useCloudBackupStateStore.getState().setRecoveryProbeResult({
+      checkKey: "bob@example.com:appdata",
+      latestBackup: latest,
+      backupCount: 2,
+    });
+    expect(
+      syncRecoveryStateForSession({
+        email: "bob@example.com",
+        hasAppDataScope: false,
+      }),
+    ).toBeNull();
+    expect(useCloudBackupStateStore.getState().recoveryCheckKey).toBeNull();
+    expect(useCloudBackupStateStore.getState().recoveryBackupCount).toBe(0);
+
+    // 各個別フィールドのみ残留している場合も null でクリアされること
+    useCloudBackupStateStore.setState({ recoveryLatestBackup: latest });
+    syncRecoveryStateForSession(null);
+    expect(useCloudBackupStateStore.getState().recoveryLatestBackup).toBeNull();
+
+    useCloudBackupStateStore.setState({ recoveryBackupCount: 3 });
+    syncRecoveryStateForSession(null);
+    expect(useCloudBackupStateStore.getState().recoveryBackupCount).toBe(0);
+
+    useCloudBackupStateStore.setState({ recoveryDismissed: true });
+    syncRecoveryStateForSession(null);
     expect(useCloudBackupStateStore.getState().recoveryDismissed).toBe(false);
   });
 });

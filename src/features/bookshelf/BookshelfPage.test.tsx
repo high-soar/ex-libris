@@ -36,10 +36,19 @@ import type {
   CoverExtractionScheduler,
   CoverExtractionVolumeUpdateEvent,
 } from "../../engine/cover/types";
-import type { CloudBackupScheduler } from "../../providers/sync/types";
+import { CloudBackupError } from "../../providers/sync/cloudBackupErrors";
+import type {
+  CloudBackupMetadata,
+  CloudBackupScheduler,
+  DriveAppDataClient,
+} from "../../providers/sync/types";
 import { RouterProvider } from "../../shared/router/RouterProvider";
 import { useRouter } from "../../shared/router/routerContext";
-import { INITIAL_CLOUD_BACKUP_SNAPSHOT } from "../../shared/sync/cloudBackupStateStore";
+import {
+  INITIAL_CLOUD_BACKUP_SNAPSHOT,
+  resetCloudBackupState,
+  useCloudBackupStateStore,
+} from "../../shared/sync/cloudBackupStateStore";
 import {
   INITIAL_COVER_EXTRACTION_SNAPSHOT,
   resetCoverExtractionState,
@@ -86,6 +95,10 @@ import { EMPTY_BOOKSHELF_FILTER_CRITERIA } from "../../shared/bookshelf/bookshel
 import * as collectionEvaluationModule from "../../shared/bookshelf/collectionEvaluation";
 import { serializeSmartFilterJson } from "../../shared/bookshelf/collectionFilterCodec";
 import * as libraryStackModelModule from "../../shared/bookshelf/libraryStackModel";
+import {
+  resetSettingsNavigationIntent,
+  useSettingsNavigationIntentStore,
+} from "../settings/settingsNavigationIntentStore";
 import * as bookshelfViewModelModule from "./bookshelfViewModel";
 import * as BookPulloutPreviewModalModule from "./BookPulloutPreviewModal";
 import * as BookshelfCollectionBarModule from "./BookshelfCollectionBar";
@@ -100,6 +113,7 @@ import { CoverThumbnail } from "../../shared/ui/CoverThumbnail";
 import * as BookshelfSearchModalModule from "./BookshelfSearchModal";
 import * as BookshelfToolbarModule from "./BookshelfToolbar";
 import * as BookshelfWingStatusStripModule from "./BookshelfWingStatusStrip";
+import * as CloudBackupRecoveryBannerModule from "./CloudBackupRecoveryBanner";
 import * as CollectionManagerModalModule from "./CollectionManagerModal";
 import * as DriveSetupBannerModule from "./DriveSetupBanner";
 import * as DriveSyncEmptyStateModule from "./DriveSyncEmptyState";
@@ -153,6 +167,7 @@ const {
   EntranceWithSecretModeOn,
   StorageDatabaseError,
   StorageMigrationError,
+  CloudBackupRecoveryBannerVisible,
 } = composeStories(stories);
 
 interface Deferred<T> {
@@ -490,6 +505,7 @@ function TestServiceProvider({ children, ...props }: ServiceProviderProps) {
     driveSyncEngine: DriveSyncEngine;
     coverExtractionScheduler: CoverExtractionScheduler;
     metadataEnrichmentScheduler: MetadataEnrichmentScheduler;
+    driveAppDataClient: DriveAppDataClient;
     cloudBackupScheduler: CloudBackupScheduler;
   } | null>(null);
   if (defaultsRef.current === null) {
@@ -505,6 +521,12 @@ function TestServiceProvider({ children, ...props }: ServiceProviderProps) {
       driveSyncEngine: createMockDriveSyncEngine(),
       coverExtractionScheduler: createMockCoverExtractionScheduler(),
       metadataEnrichmentScheduler: createMockMetadataEnrichmentScheduler(),
+      driveAppDataClient: {
+        listBackups: vi.fn(async () => []),
+        uploadBackup: vi.fn(),
+        downloadBackup: vi.fn(async () => new Uint8Array()),
+        deleteBackup: vi.fn(async () => undefined),
+      },
       cloudBackupScheduler: {
         getSnapshot: vi.fn(() => INITIAL_CLOUD_BACKUP_SNAPSHOT),
         subscribeProgress: vi.fn(() => () => undefined),
@@ -546,6 +568,9 @@ function TestServiceProvider({ children, ...props }: ServiceProviderProps) {
         props.metadataEnrichmentScheduler ??
         defaults.metadataEnrichmentScheduler
       }
+      driveAppDataClient={
+        props.driveAppDataClient ?? defaults.driveAppDataClient
+      }
       cloudBackupScheduler={
         props.cloudBackupScheduler ?? defaults.cloudBackupScheduler
       }
@@ -566,6 +591,9 @@ describe("BookshelfPage", () => {
   let headerSpy: MockInstance<typeof BookshelfHeaderModule.BookshelfHeader>;
   let driveBannerSpy: MockInstance<
     typeof DriveSetupBannerModule.DriveSetupBanner
+  >;
+  let recoveryBannerSpy: MockInstance<
+    typeof CloudBackupRecoveryBannerModule.CloudBackupRecoveryBanner
   >;
   let collectionBarSpy: MockInstance<
     typeof BookshelfCollectionBarModule.BookshelfCollectionBar
@@ -636,6 +664,8 @@ describe("BookshelfPage", () => {
     resetCoverExtractionState();
     resetSecretModeState();
     resetStorageHealthState();
+    resetCloudBackupState();
+    resetSettingsNavigationIntent();
     window.history.replaceState(null, "", "/");
 
     headerSpy = vi
@@ -643,6 +673,9 @@ describe("BookshelfPage", () => {
       .mockImplementation(() => null);
     driveBannerSpy = vi
       .spyOn(DriveSetupBannerModule, "DriveSetupBanner")
+      .mockImplementation(() => null);
+    recoveryBannerSpy = vi
+      .spyOn(CloudBackupRecoveryBannerModule, "CloudBackupRecoveryBanner")
       .mockImplementation(() => null);
     collectionBarSpy = vi
       .spyOn(BookshelfCollectionBarModule, "BookshelfCollectionBar")
@@ -716,6 +749,8 @@ describe("BookshelfPage", () => {
     resetDriveSyncState();
     resetCoverExtractionState();
     resetStorageHealthState();
+    resetCloudBackupState();
+    resetSettingsNavigationIntent();
     window.history.replaceState(null, "", originalUrl || "/");
     if (originalClipboardDescriptor) {
       Object.defineProperty(
@@ -747,6 +782,13 @@ describe("BookshelfPage", () => {
       const lastCall = driveBannerSpy.mock.calls.at(-1);
       expect(lastCall).toBeDefined();
       return lastCall![0] as DriveSetupBannerModule.DriveSetupBannerProps;
+    };
+
+  const getLatestRecoveryBannerProps =
+    (): CloudBackupRecoveryBannerModule.CloudBackupRecoveryBannerProps => {
+      const lastCall = recoveryBannerSpy.mock.calls.at(-1);
+      expect(lastCall).toBeDefined();
+      return lastCall![0] as CloudBackupRecoveryBannerModule.CloudBackupRecoveryBannerProps;
     };
 
   const getLatestCollectionBarProps =
@@ -9533,5 +9575,524 @@ describe("BookshelfPage", () => {
     expect(notifyDataChanged).toHaveBeenCalledTimes(7);
 
     unmount();
+  });
+
+  it("CloudBackupRecoveryBannerVisibleストーリーでDriveSetupBanner直上へ復旧誘導バナーを配線し、復元導線でTR-03＋ワンショット意図設定・あとで非表示を行うこと (AC-BS-43)", async () => {
+    const { unmount } = render(
+      <TestServiceProvider>
+        <RouterProvider initialPath="/">
+          <CloudBackupRecoveryBannerVisible />
+        </RouterProvider>
+      </TestServiceProvider>,
+    );
+
+    expect(recoveryBannerSpy).toHaveBeenCalled();
+    expect(driveBannerSpy).toHaveBeenCalled();
+    expect(recoveryBannerSpy.mock.invocationCallOrder.at(-1)!).toBeLessThan(
+      driveBannerSpy.mock.invocationCallOrder.at(-1)!,
+    );
+    expect(getLatestRecoveryBannerProps()).toMatchObject({
+      backupCount: 2,
+      latestBackup: expect.objectContaining({ fileId: "bk-recovery-1" }),
+    });
+
+    act(() => {
+      getLatestRecoveryBannerProps().onDismiss();
+    });
+    expect(useCloudBackupStateStore.getState().recoveryDismissed).toBe(true);
+
+    act(() => {
+      getLatestRecoveryBannerProps().onOpenRestore();
+    });
+    expect(useSettingsNavigationIntentStore.getState().pendingSection).toBe(
+      "cloud-backup",
+    );
+    expect(window.location.pathname).toBe("/settings");
+    unmount();
+  });
+
+  it("連携＆drive.appdata許可済み空DBでのみ1回限りlistBackupsを照会し、蔵書あり・シークレット館のみ非表示・スコープ未許可・DB障害時は照会しないこと (AC-BS-38, AC-BS-43, NFR-03)", async () => {
+    const sampleBackup: CloudBackupMetadata = {
+      fileId: "bk-probe-1",
+      name: "ex-libris-backup-manual-1764073800000-a1b2c3d4.json.gz",
+      kind: "manual",
+      schemaVersion: 1,
+      appVersion: "0.7.0",
+      createdAt: Date.UTC(2026, 10, 25, 12, 30, 0),
+      byteSize: 4096,
+      contentHash: "a".repeat(64),
+      counts: {
+        roots: 1,
+        series: 2,
+        volumes: 4,
+        progress: 1,
+        collections: 0,
+        seriesCollections: 0,
+        bookmarks: 0,
+      },
+    };
+    const fullAuthSession: GoogleAuthSession = {
+      email: "reader@example.com",
+      accessToken: "ya29.full",
+      expiresAt: Date.now() + 3_600_000,
+      hasAppDataScope: true,
+    };
+
+    // 1. シークレット館のみ登録・表示 OFF（画面空でも DB 生件数 > 0）-> 照会も表示もゼロ (AC-BS-38)
+    const secretOnlyListBackups = vi.fn(async () => [sampleBackup]);
+    const secretRoot: DriveSyncRootRecord = {
+      folderId: "secret-root-1",
+      folderName: "秘密",
+      displayName: null,
+      iconPreset: "archive",
+      themePreset: "violet",
+      enabled: 1,
+      metadataFetchEnabled: 0,
+      isSecret: 1,
+      addedAt: 100,
+      updatedAt: 100,
+      deletedAt: null,
+    };
+    const { unmount: uSecret } = render(
+      <TestServiceProvider
+        googleAuthBridge={createMockGoogleAuthBridge({
+          getCachedSession: vi.fn(() => fullAuthSession),
+        })}
+        driveSyncRootsRepo={createMockDriveSyncRootsRepo({
+          listActive: vi.fn(async () => [secretRoot]),
+          countEnabled: vi.fn(async () => 1),
+        })}
+        driveAppDataClient={{
+          listBackups: secretOnlyListBackups,
+          uploadBackup: vi.fn(),
+          downloadBackup: vi.fn(async () => new Uint8Array()),
+          deleteBackup: vi.fn(async () => undefined),
+        }}
+      >
+        <RouterProvider initialPath="/">
+          <BookshelfPage />
+        </RouterProvider>
+      </TestServiceProvider>,
+    );
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(secretOnlyListBackups).not.toHaveBeenCalled();
+    expect(recoveryBannerSpy).not.toHaveBeenCalled();
+    uSecret();
+
+    // 2. hasAppDataScope === false -> 照会ゼロ
+    const noScopeListBackups = vi.fn(async () => [sampleBackup]);
+    const { unmount: uNoScope } = render(
+      <TestServiceProvider
+        googleAuthBridge={createMockGoogleAuthBridge({
+          getCachedSession: vi.fn(() => ({
+            ...fullAuthSession,
+            hasAppDataScope: false,
+          })),
+        })}
+        driveAppDataClient={{
+          listBackups: noScopeListBackups,
+          uploadBackup: vi.fn(),
+          downloadBackup: vi.fn(async () => new Uint8Array()),
+          deleteBackup: vi.fn(async () => undefined),
+        }}
+      >
+        <RouterProvider initialPath="/">
+          <BookshelfPage />
+        </RouterProvider>
+      </TestServiceProvider>,
+    );
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(noScopeListBackups).not.toHaveBeenCalled();
+    expect(recoveryBannerSpy).not.toHaveBeenCalled();
+    uNoScope();
+
+    // 3. 連携＆drive.appdata 許可済み＆空 DB -> 1 回だけ照会しバナー表示・再マウントでも同一キーは再照会ゼロ
+    const emptyListBackups = vi.fn(async () => [sampleBackup]);
+    const { unmount: uFirst } = render(
+      <TestServiceProvider
+        googleAuthBridge={createMockGoogleAuthBridge({
+          getCachedSession: vi.fn(() => fullAuthSession),
+        })}
+        driveAppDataClient={{
+          listBackups: emptyListBackups,
+          uploadBackup: vi.fn(),
+          downloadBackup: vi.fn(async () => new Uint8Array()),
+          deleteBackup: vi.fn(async () => undefined),
+        }}
+      >
+        <RouterProvider initialPath="/">
+          <BookshelfPage />
+        </RouterProvider>
+      </TestServiceProvider>,
+    );
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(emptyListBackups).toHaveBeenCalledTimes(1);
+    expect(getLatestRecoveryBannerProps()).toMatchObject({
+      backupCount: 1,
+      latestBackup: sampleBackup,
+    });
+    uFirst();
+
+    const { unmount: uSecond } = render(
+      <TestServiceProvider
+        googleAuthBridge={createMockGoogleAuthBridge({
+          getCachedSession: vi.fn(() => fullAuthSession),
+        })}
+        driveAppDataClient={{
+          listBackups: emptyListBackups,
+          uploadBackup: vi.fn(),
+          downloadBackup: vi.fn(async () => new Uint8Array()),
+          deleteBackup: vi.fn(async () => undefined),
+        }}
+      >
+        <RouterProvider initialPath="/">
+          <BookshelfPage />
+        </RouterProvider>
+      </TestServiceProvider>,
+    );
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(emptyListBackups).toHaveBeenCalledTimes(1);
+    uSecond();
+
+    // 4. 照会失敗時は非機密 [backup] warn ログのみで安全非表示（未処理 reject なし）
+    resetCloudBackupState();
+    recoveryBannerSpy.mockClear();
+    const failingListBackups = vi
+      .fn<DriveAppDataClient["listBackups"]>()
+      .mockRejectedValueOnce(
+        new CloudBackupError("NETWORK_ERROR", "leak-text"),
+      );
+    const { unmount: uFail } = render(
+      <TestServiceProvider
+        googleAuthBridge={createMockGoogleAuthBridge({
+          getCachedSession: vi.fn(() => fullAuthSession),
+        })}
+        driveAppDataClient={{
+          listBackups: failingListBackups,
+          uploadBackup: vi.fn(),
+          downloadBackup: vi.fn(async () => new Uint8Array()),
+          deleteBackup: vi.fn(async () => undefined),
+        }}
+      >
+        <RouterProvider initialPath="/">
+          <BookshelfPage />
+        </RouterProvider>
+      </TestServiceProvider>,
+    );
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(failingListBackups).toHaveBeenCalledTimes(1);
+    expect(recoveryBannerSpy).not.toHaveBeenCalled();
+    expect(
+      diagnosticLogger
+        .getEntries()
+        .some(
+          (entry) =>
+            entry.level === "warn" &&
+            entry.scope === "backup" &&
+            entry.detail?.includes("errorCode=NETWORK_ERROR") === true &&
+            !JSON.stringify(entry).includes("leak-text"),
+        ),
+    ).toBe(true);
+    uFail();
+
+    // 5. 未知例外・AbortError およびアンマウント後解決の保護
+    resetCloudBackupState();
+    const deferred = createDeferred<readonly CloudBackupMetadata[]>();
+    const abortListBackups = vi.fn(() => deferred.promise);
+    const { unmount: uAbort } = render(
+      <TestServiceProvider
+        googleAuthBridge={createMockGoogleAuthBridge({
+          getCachedSession: vi.fn(() => fullAuthSession),
+        })}
+        driveAppDataClient={{
+          listBackups: abortListBackups,
+          uploadBackup: vi.fn(),
+          downloadBackup: vi.fn(async () => new Uint8Array()),
+          deleteBackup: vi.fn(async () => undefined),
+        }}
+      >
+        <RouterProvider initialPath="/">
+          <BookshelfPage />
+        </RouterProvider>
+      </TestServiceProvider>,
+    );
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    uAbort();
+    await act(async () => {
+      deferred.reject(new DOMException("aborted", "AbortError"));
+      await flushMicrotasks();
+    });
+
+    // 6. getSession() 失敗経路でも照会されず安全に unauthenticated へ落ちること
+    resetCloudBackupState();
+    const unauthListBackups = vi.fn(async () => [sampleBackup]);
+    const { unmount: uGetSessionFail } = render(
+      <TestServiceProvider
+        googleAuthBridge={createMockGoogleAuthBridge({
+          getCachedSession: vi.fn(() => null),
+          getSession: vi.fn(async () => {
+            throw new Error("session-error");
+          }),
+        })}
+        driveAppDataClient={{
+          listBackups: unauthListBackups,
+          uploadBackup: vi.fn(),
+          downloadBackup: vi.fn(async () => new Uint8Array()),
+          deleteBackup: vi.fn(async () => undefined),
+        }}
+      >
+        <RouterProvider initialPath="/">
+          <BookshelfPage />
+        </RouterProvider>
+      </TestServiceProvider>,
+    );
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(unauthListBackups).not.toHaveBeenCalled();
+    uGetSessionFail();
+
+    // 7. ストレージ障害中は照会ゼロ
+    resetCloudBackupState();
+    recoveryBannerSpy.mockClear();
+    useStorageHealthStore.setState({
+      phase: "error",
+      healthKind: "db-error",
+      errorCode: "OpenFailedError",
+    });
+    const dbErrorListBackups = vi.fn(async () => [sampleBackup]);
+    const { unmount: uDbErr } = render(
+      <TestServiceProvider
+        googleAuthBridge={createMockGoogleAuthBridge({
+          getCachedSession: vi.fn(() => fullAuthSession),
+        })}
+        driveAppDataClient={{
+          listBackups: dbErrorListBackups,
+          uploadBackup: vi.fn(),
+          downloadBackup: vi.fn(async () => new Uint8Array()),
+          deleteBackup: vi.fn(async () => undefined),
+        }}
+      >
+        <RouterProvider initialPath="/">
+          <BookshelfPage />
+        </RouterProvider>
+      </TestServiceProvider>,
+    );
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(dbErrorListBackups).not.toHaveBeenCalled();
+    expect(recoveryBannerSpy).not.toHaveBeenCalled();
+    uDbErr();
+
+    // 8. 未知例外時の NETWORK_ERROR フォールバックとアンマウント後 resolve 保護
+    resetStorageHealthState();
+    resetCloudBackupState();
+    const resolveAfterUnmountDeferred =
+      createDeferred<readonly CloudBackupMetadata[]>();
+    const { unmount: uResolveUnmount } = render(
+      <TestServiceProvider
+        googleAuthBridge={createMockGoogleAuthBridge({
+          getCachedSession: vi.fn(() => fullAuthSession),
+        })}
+        driveAppDataClient={{
+          listBackups: vi.fn(() => resolveAfterUnmountDeferred.promise),
+          uploadBackup: vi.fn(),
+          downloadBackup: vi.fn(async () => new Uint8Array()),
+          deleteBackup: vi.fn(async () => undefined),
+        }}
+      >
+        <RouterProvider initialPath="/">
+          <BookshelfPage />
+        </RouterProvider>
+      </TestServiceProvider>,
+    );
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    uResolveUnmount();
+    await act(async () => {
+      resolveAfterUnmountDeferred.resolve([sampleBackup]);
+      await flushMicrotasks();
+    });
+    expect(useCloudBackupStateStore.getState().recoveryBackupCount).toBe(0);
+
+    resetCloudBackupState();
+    const { unmount: uUnknownErr } = render(
+      <TestServiceProvider
+        googleAuthBridge={createMockGoogleAuthBridge({
+          getCachedSession: vi.fn(() => fullAuthSession),
+        })}
+        driveAppDataClient={{
+          listBackups: vi.fn(async () => {
+            throw new Error("boom");
+          }),
+          uploadBackup: vi.fn(),
+          downloadBackup: vi.fn(async () => new Uint8Array()),
+          deleteBackup: vi.fn(async () => undefined),
+        }}
+      >
+        <RouterProvider initialPath="/">
+          <BookshelfPage />
+        </RouterProvider>
+      </TestServiceProvider>,
+    );
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(useCloudBackupStateStore.getState().recoveryBackupCount).toBe(0);
+    uUnknownErr();
+
+    // 9. しおり削除中（deletingBookmarkId !== null）は復旧誘導の遷移を抑止する
+    const { unmount: uDeleting } = render(
+      <TestServiceProvider>
+        <RouterProvider initialPath="/">
+          <CloudBackupRecoveryBannerVisible
+            initialSnapshot={{
+              driveSetupState: {
+                kind: "no-roots",
+                email: "reader@example.com",
+              },
+              seriesItems: [],
+              recentHistory: [],
+              deletingBookmarkId: "bm-busy",
+              cloudBackupRecoveryState: {
+                latestBackup: sampleBackup,
+                backupCount: 1,
+              },
+            }}
+          />
+        </RouterProvider>
+      </TestServiceProvider>,
+    );
+    window.history.replaceState(null, "", "/");
+    act(() => {
+      getLatestRecoveryBannerProps().onOpenRestore();
+    });
+    expect(window.location.pathname).toBe("/");
+    expect(
+      useSettingsNavigationIntentStore.getState().pendingSection,
+    ).toBeNull();
+    uDeleting();
+
+    // 10. ログアウト・hasAppDataScope 喪失・アカウント切替・getSession 失敗で recoveryState がクリアされること
+    resetStorageHealthState();
+    resetCloudBackupState();
+    const sessionListeners = new Set<
+      (session: GoogleAuthSession | null) => void
+    >();
+    const emitSession = (next: GoogleAuthSession | null) => {
+      for (const listener of [...sessionListeners]) {
+        listener(next);
+      }
+    };
+    const { unmount: uClear } = render(
+      <TestServiceProvider
+        googleAuthBridge={createMockGoogleAuthBridge({
+          getCachedSession: vi.fn(() => fullAuthSession),
+          subscribeSession: vi.fn((listener) => {
+            sessionListeners.add(listener);
+            return () => {
+              sessionListeners.delete(listener);
+            };
+          }),
+        })}
+        driveAppDataClient={{
+          listBackups: vi.fn(async () => [sampleBackup]),
+          uploadBackup: vi.fn(),
+          downloadBackup: vi.fn(async () => new Uint8Array()),
+          deleteBackup: vi.fn(async () => undefined),
+        }}
+      >
+        <RouterProvider initialPath="/">
+          <BookshelfPage />
+        </RouterProvider>
+      </TestServiceProvider>,
+    );
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(useCloudBackupStateStore.getState().recoveryCheckKey).toBe(
+      "reader@example.com:appdata",
+    );
+    act(() => {
+      useCloudBackupStateStore.getState().dismissRecoveryBanner();
+      emitSession(null);
+    });
+    expect(useCloudBackupStateStore.getState().recoveryCheckKey).toBeNull();
+    expect(useCloudBackupStateStore.getState().recoveryBackupCount).toBe(0);
+    expect(useCloudBackupStateStore.getState().recoveryDismissed).toBe(false);
+
+    // スコープ喪失・アカウント切替でもクリア
+    act(() => {
+      useCloudBackupStateStore.getState().setRecoveryProbeResult({
+        checkKey: "reader@example.com:appdata",
+        latestBackup: sampleBackup,
+        backupCount: 1,
+      });
+      emitSession({ ...fullAuthSession, hasAppDataScope: false });
+    });
+    expect(useCloudBackupStateStore.getState().recoveryCheckKey).toBeNull();
+
+    act(() => {
+      useCloudBackupStateStore.getState().setRecoveryProbeResult({
+        checkKey: "reader@example.com:appdata",
+        latestBackup: sampleBackup,
+        backupCount: 1,
+      });
+      emitSession({ ...fullAuthSession, email: "other@example.com" });
+    });
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(useCloudBackupStateStore.getState().recoveryCheckKey).toBe(
+      "other@example.com:appdata",
+    );
+    uClear();
+
+    // getSession 失敗時にも残留 recoveryState をクリア
+    useCloudBackupStateStore.getState().setRecoveryProbeResult({
+      checkKey: "stale@example.com:appdata",
+      latestBackup: sampleBackup,
+      backupCount: 2,
+    });
+    const { unmount: uFailClear } = render(
+      <TestServiceProvider
+        googleAuthBridge={createMockGoogleAuthBridge({
+          getCachedSession: vi.fn(() => null),
+          getSession: vi.fn(async () => {
+            throw new Error("session-error");
+          }),
+        })}
+        driveAppDataClient={{
+          listBackups: vi.fn(async () => []),
+          uploadBackup: vi.fn(),
+          downloadBackup: vi.fn(async () => new Uint8Array()),
+          deleteBackup: vi.fn(async () => undefined),
+        }}
+      >
+        <RouterProvider initialPath="/">
+          <BookshelfPage />
+        </RouterProvider>
+      </TestServiceProvider>,
+    );
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(useCloudBackupStateStore.getState().recoveryCheckKey).toBeNull();
+    expect(useCloudBackupStateStore.getState().recoveryBackupCount).toBe(0);
+    uFailClear();
   });
 });

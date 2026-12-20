@@ -36,7 +36,13 @@ import type {
   DriveSyncEngine,
 } from "../../providers/gdrive/types";
 import type { MetadataEnrichmentScheduler } from "../../providers/metadata/types";
-import type { CloudBackupScheduler } from "../../providers/sync/types";
+import * as cloudBackupRestoreModule from "../../providers/sync/cloudBackupRestore";
+import { CloudBackupError } from "../../providers/sync/cloudBackupErrors";
+import type {
+  CloudBackupMetadata,
+  CloudBackupScheduler,
+  DriveAppDataClient,
+} from "../../providers/sync/types";
 import {
   resetSecretModeState,
   useSecretModeStore,
@@ -68,7 +74,10 @@ import type {
   ReaderInputSettings,
 } from "../../shared/reader/types";
 import { resetTestDb } from "../../storage/db";
-import type { CloudBackupSettingsRepository } from "../../storage/repositories/cloudBackupSettingsRepository";
+import type {
+  CloudBackupSettings,
+  CloudBackupSettingsRepository,
+} from "../../storage/repositories/cloudBackupSettingsRepository";
 import type { DriveSyncMetaRepository } from "../../storage/repositories/driveSyncMetaRepository";
 import type { DriveSyncRootsRepository } from "../../storage/repositories/driveSyncRootsRepository";
 import type { MetadataSettingsRepository } from "../../storage/repositories/metadataSettingsRepository";
@@ -85,7 +94,10 @@ import * as storagePersistenceModule from "../../storage/storagePersistence";
 import type { DriveSyncRootRecord } from "../../storage/types";
 import { DEFAULT_SHADER_CORRECTION_PARAMS } from "../../webgl/shaderParams";
 import type { ReaderSettings } from "../../webgl/types";
+import { resetBookshelfUiState } from "../bookshelf/bookshelfUiStateStore";
+import { resetReaderNavigationIntent } from "../reader/readerNavigationIntentStore";
 import * as AppInfoSectionModule from "./AppInfoSection";
+import * as CloudBackupRestoreModalModule from "./CloudBackupRestoreModal";
 import * as CloudBackupSectionModule from "./CloudBackupSection";
 import * as CoverExtractionSectionModule from "./CoverExtractionSection";
 import * as DiagnosticsSectionModule from "./DiagnosticsSection";
@@ -98,6 +110,10 @@ import * as ReaderDefaultSettingsSectionModule from "./ReaderDefaultSettingsSect
 import * as SettingsHeaderModule from "./SettingsHeader";
 import { SettingsPage, type SettingsPageProps } from "./SettingsPage";
 import * as stories from "./SettingsPage.stories";
+import {
+  resetSettingsNavigationIntent,
+  useSettingsNavigationIntentStore,
+} from "./settingsNavigationIntentStore";
 import * as StorageCacheClearModalModule from "./StorageCacheClearModal";
 import * as StorageDiagnosticsSectionModule from "./StorageDiagnosticsSection";
 
@@ -113,6 +129,8 @@ const {
   ReaderDefaultSettingsConfigured,
   StorageCacheClearModalOpen,
   StorageDatabaseError,
+  CloudBackupRestoreJumpAndList,
+  CloudBackupRestoreModalOpen,
 } = composeStories(stories);
 
 interface Deferred<T> {
@@ -467,6 +485,18 @@ function createMockCloudBackupScheduler(
   };
 }
 
+function createMockDriveAppDataClient(
+  overrides: Partial<DriveAppDataClient> = {},
+): DriveAppDataClient {
+  return {
+    listBackups: vi.fn(async () => []),
+    uploadBackup: vi.fn(),
+    downloadBackup: vi.fn(async () => new Uint8Array()),
+    deleteBackup: vi.fn(async () => undefined),
+    ...overrides,
+  };
+}
+
 describe("SettingsPage", () => {
   const originalClipboardDescriptor = Object.getOwnPropertyDescriptor(
     navigator,
@@ -499,6 +529,9 @@ describe("SettingsPage", () => {
   let cloudBackupSpy: MockInstance<
     typeof CloudBackupSectionModule.CloudBackupSection
   >;
+  let cloudBackupRestoreModalSpy: MockInstance<
+    typeof CloudBackupRestoreModalModule.CloudBackupRestoreModal
+  >;
   let storageCacheClearModalSpy: MockInstance<
     typeof StorageCacheClearModalModule.StorageCacheClearModal
   >;
@@ -522,6 +555,9 @@ describe("SettingsPage", () => {
     resetSecretModeState();
     resetStorageHealthState();
     resetCloudBackupState();
+    resetSettingsNavigationIntent();
+    resetBookshelfUiState();
+    resetReaderNavigationIntent();
     window.history.replaceState(null, "", "/settings");
     refreshStorageDiagnosticsSpy = vi
       .spyOn(storagePersistenceModule, "refreshStorageDiagnostics")
@@ -558,6 +594,9 @@ describe("SettingsPage", () => {
     cloudBackupSpy = vi
       .spyOn(CloudBackupSectionModule, "CloudBackupSection")
       .mockImplementation(() => null);
+    cloudBackupRestoreModalSpy = vi
+      .spyOn(CloudBackupRestoreModalModule, "CloudBackupRestoreModal")
+      .mockImplementation(() => null);
     storageCacheClearModalSpy = vi
       .spyOn(StorageCacheClearModalModule, "StorageCacheClearModal")
       .mockImplementation(() => null);
@@ -581,6 +620,9 @@ describe("SettingsPage", () => {
     resetMetadataEnrichmentState();
     resetStorageHealthState();
     resetCloudBackupState();
+    resetSettingsNavigationIntent();
+    resetBookshelfUiState();
+    resetReaderNavigationIntent();
     window.history.replaceState(null, "", originalUrl || "/");
     if (originalClipboardDescriptor) {
       Object.defineProperty(
@@ -655,6 +697,13 @@ describe("SettingsPage", () => {
       return call![0] as CloudBackupSectionModule.CloudBackupSectionProps;
     };
 
+  const getCloudBackupRestoreModalProps =
+    (): CloudBackupRestoreModalModule.CloudBackupRestoreModalProps => {
+      const call = cloudBackupRestoreModalSpy.mock.calls.at(-1);
+      expect(call).toBeDefined();
+      return call![0] as CloudBackupRestoreModalModule.CloudBackupRestoreModalProps;
+    };
+
   const getStorageCacheClearModalProps =
     (): StorageCacheClearModalModule.StorageCacheClearModalProps => {
       const call = storageCacheClearModalSpy.mock.calls.at(-1);
@@ -700,6 +749,7 @@ describe("SettingsPage", () => {
       readonly metadataSettingsRepo?: MetadataSettingsRepository;
       readonly readerSettingsRepo?: ReaderSettingsRepository;
       readonly cloudBackupSettingsRepo?: CloudBackupSettingsRepository;
+      readonly driveAppDataClient?: DriveAppDataClient;
       readonly cloudBackupScheduler?: CloudBackupScheduler;
       readonly initialPath?: string;
       readonly routerProbe?: (blocked: boolean) => void;
@@ -739,6 +789,9 @@ describe("SettingsPage", () => {
         }
         cloudBackupSettingsRepo={
           deps.cloudBackupSettingsRepo ?? createMockCloudBackupSettingsRepo()
+        }
+        driveAppDataClient={
+          deps.driveAppDataClient ?? createMockDriveAppDataClient()
         }
         cloudBackupScheduler={
           deps.cloudBackupScheduler ?? createMockCloudBackupScheduler()
@@ -6069,5 +6122,1154 @@ describe("SettingsPage", () => {
       manualUnmountDeferred.resolve({ status: "aborted" });
       await flushMicrotasks();
     });
+  });
+
+  const sampleRestoreBackup = (
+    overrides: Partial<CloudBackupMetadata> = {},
+  ): CloudBackupMetadata => ({
+    fileId: "bk-restore-1",
+    name: "ex-libris-backup-manual-1764073800000-a1b2c3d4.json.gz",
+    kind: "manual",
+    schemaVersion: 1,
+    appVersion: "0.7.0",
+    createdAt: Date.UTC(2026, 10, 25, 12, 30, 0),
+    byteSize: 49_152,
+    contentHash: "a".repeat(64),
+    counts: {
+      roots: 2,
+      series: 12,
+      volumes: 48,
+      progress: 36,
+      collections: 4,
+      seriesCollections: 15,
+      bookmarks: 7,
+    },
+    ...overrides,
+  });
+
+  it("CloudBackupRestoreJumpAndListおよびCloudBackupRestoreModalOpenストーリーのProps配線・inert・上部ジャンプ案内・シークレット非依存を検証すること (AC-ST-22, AC-ST-23)", async () => {
+    const { unmount: u1 } = await renderAndFlush(
+      <CloudBackupRestoreJumpAndList />,
+    );
+    const jumpBanner = screen.getByTestId(
+      "settings-backup-restore-jump-banner",
+    );
+    expect(jumpBanner).toHaveTextContent("2 件");
+    expect(accountSpy.mock.invocationCallOrder.at(-1)!).toBeLessThan(
+      cloudBackupSpy.mock.invocationCallOrder.at(-1)!,
+    );
+    expect(getCloudBackupProps().backupList).toHaveLength(2);
+    expect(getCloudBackupRestoreModalProps().target).toBeNull();
+    expect(screen.getByTestId("settings-main-content")).not.toHaveAttribute(
+      "inert",
+    );
+
+    const scrollIntoViewMock = vi.fn();
+    Object.defineProperty(HTMLElement.prototype, "scrollIntoView", {
+      configurable: true,
+      value: scrollIntoViewMock,
+    });
+    const sectionEl = document.createElement("section");
+    const refreshBtnEl = document.createElement("button");
+    document.body.append(sectionEl, refreshBtnEl);
+    const focusSpy = vi.spyOn(refreshBtnEl, "focus");
+    const cbProps = getCloudBackupProps();
+    if (cbProps.sectionRef) {
+      cbProps.sectionRef.current = sectionEl;
+    }
+    if (cbProps.refreshBackupListButtonRef) {
+      cbProps.refreshBackupListButtonRef.current = refreshBtnEl;
+    }
+
+    act(() => {
+      screen.getByTestId("settings-backup-restore-jump-button").click();
+    });
+    expect(scrollIntoViewMock).toHaveBeenCalledWith({
+      behavior: "smooth",
+      block: "start",
+    });
+    expect(focusSpy).toHaveBeenCalledWith({ preventScroll: true });
+
+    // scrollIntoView 非関数環境でも安全に動作すること
+    Object.defineProperty(HTMLElement.prototype, "scrollIntoView", {
+      configurable: true,
+      value: undefined,
+    });
+    act(() => {
+      screen.getByTestId("settings-backup-restore-jump-button").click();
+    });
+    sectionEl.remove();
+    refreshBtnEl.remove();
+    u1();
+
+    const { unmount: u2 } = await renderAndFlush(
+      <CloudBackupRestoreModalOpen />,
+    );
+    expect(
+      screen.queryByTestId("settings-backup-restore-jump-banner"),
+    ).not.toBeInTheDocument();
+    expect(screen.getByTestId("settings-main-content")).toHaveAttribute(
+      "inert",
+    );
+    expect(getCloudBackupRestoreModalProps()).toMatchObject({
+      target: expect.objectContaining({ fileId: "bk-story-manual-1" }),
+      currentActiveRootCount: 2,
+      currentActiveSeriesCount: 12,
+      currentActiveVolumeCount: 48,
+      isRestoring: false,
+    });
+    u2();
+  });
+
+  it("settingsNavigationIntentStoreのワンショットcloud-backup意図を消費してscrollIntoViewし、initialSnapshot時はスキップすること (AC-ST-24)", async () => {
+    const scrollIntoViewMock = vi.fn();
+    Object.defineProperty(HTMLElement.prototype, "scrollIntoView", {
+      configurable: true,
+      value: scrollIntoViewMock,
+    });
+    useSettingsNavigationIntentStore
+      .getState()
+      .setPendingSection("cloud-backup");
+
+    const { unmount: uSnap } = await renderAndFlush(<Unlinked />);
+    expect(useSettingsNavigationIntentStore.getState().pendingSection).toBe(
+      "cloud-backup",
+    );
+    uSnap();
+
+    const { unmount: uLive } = await renderSettings();
+    expect(
+      useSettingsNavigationIntentStore.getState().pendingSection,
+    ).toBeNull();
+    uLive();
+
+    // sectionRef に実要素が結びついている場合の scrollIntoView 呼び出しも確認
+    useSettingsNavigationIntentStore
+      .getState()
+      .setPendingSection("cloud-backup");
+    const sectionEl = document.createElement("section");
+    document.body.append(sectionEl);
+    cloudBackupSpy.mockImplementation((props) => {
+      if (props.sectionRef) {
+        props.sectionRef.current = sectionEl;
+      }
+      return null;
+    });
+    const { unmount: uWithEl } = await renderSettings();
+    expect(scrollIntoViewMock).toHaveBeenCalledWith({
+      behavior: "smooth",
+      block: "start",
+    });
+    sectionEl.remove();
+    uWithEl();
+  });
+
+  it("連携＆権限済み時にバックアップ一覧を自動1回取得・権限喪失時クリア・失敗時非機密warnログ・手動更新ガード・競合世代保護を行うこと (AC-ST-22)", async () => {
+    const sessionListeners = new Set<AuthSessionListener>();
+    const emitSession = (session: GoogleAuthSession | null) => {
+      for (const listener of [...sessionListeners]) {
+        listener(session);
+      }
+    };
+    const currentSessionRef: { current: GoogleAuthSession | null } = {
+      current: {
+        email: "reader@example.com",
+        accessToken: "ya29.full",
+        expiresAt: Date.now() + 3_600_000,
+        hasAppDataScope: true,
+      },
+    };
+    const authBridge = createMockGoogleAuthBridge({
+      getCachedSession: vi.fn(() => currentSessionRef.current),
+      subscribeSession: vi.fn((listener) => {
+        sessionListeners.add(listener);
+        return () => {
+          sessionListeners.delete(listener);
+        };
+      }),
+      signOut: vi.fn(async () => {
+        currentSessionRef.current = null;
+      }),
+    });
+
+    const firstDeferred = createDeferred<readonly CloudBackupMetadata[]>();
+    const secondDeferred = createDeferred<readonly CloudBackupMetadata[]>();
+    const backup1 = sampleRestoreBackup({ fileId: "bk-1" });
+    const backup2 = sampleRestoreBackup({ fileId: "bk-2" });
+    const listBackups = vi
+      .fn<DriveAppDataClient["listBackups"]>()
+      .mockImplementationOnce(() => firstDeferred.promise)
+      .mockImplementationOnce(() => secondDeferred.promise)
+      .mockRejectedValueOnce(
+        new CloudBackupError("NETWORK_ERROR", "secret-name"),
+      )
+      .mockRejectedValueOnce(new Error("unexpected-network"))
+      .mockResolvedValueOnce([backup2]);
+
+    const appDataClient = createMockDriveAppDataClient({ listBackups });
+    const { unmount } = await renderSettings({
+      authBridge,
+      driveAppDataClient: appDataClient,
+    });
+
+    expect(listBackups).toHaveBeenCalledTimes(1);
+    expect(getCloudBackupProps().isLoadingBackupList).toBe(true);
+
+    // 取得中の手動更新は抑止されること
+    act(() => {
+      getCloudBackupProps().onRefreshBackupList();
+    });
+    expect(listBackups).toHaveBeenCalledTimes(1);
+
+    // 権限喪失 -> 再連携で世代を進め、古い firstDeferred 解決は無視されること
+    const fullSession: GoogleAuthSession = {
+      email: "reader@example.com",
+      accessToken: "ya29.full",
+      expiresAt: Date.now() + 3_600_000,
+      hasAppDataScope: true,
+    };
+    act(() => {
+      currentSessionRef.current = null;
+      emitSession(null);
+    });
+    await act(async () => {
+      currentSessionRef.current = fullSession;
+      emitSession(fullSession);
+      await flushMicrotasks();
+    });
+    expect(listBackups).toHaveBeenCalledTimes(2);
+
+    await act(async () => {
+      firstDeferred.resolve([backup1]);
+      await flushMicrotasks();
+    });
+    expect(getCloudBackupProps().backupList).toEqual([]);
+    expect(getCloudBackupProps().isLoadingBackupList).toBe(true);
+
+    await act(async () => {
+      secondDeferred.resolve([backup2]);
+      await flushMicrotasks();
+    });
+    expect(getCloudBackupProps().backupList).toEqual([backup2]);
+    expect(getCloudBackupProps().isLoadingBackupList).toBe(false);
+
+    // 失敗時（CloudBackupError）は非機密 [backup] warn ログのみ記録し本文メッセージを表示
+    await act(async () => {
+      getCloudBackupProps().onRefreshBackupList();
+      await flushMicrotasks();
+    });
+    expect(getCloudBackupProps().backupListErrorMessage).toContain("通信");
+    expect(
+      diagnosticLogger
+        .getEntries()
+        .some(
+          (entry) =>
+            entry.level === "warn" &&
+            entry.scope === "backup" &&
+            entry.detail?.includes("errorCode=NETWORK_ERROR") === true &&
+            !JSON.stringify(entry).includes("secret-name"),
+        ),
+    ).toBe(true);
+
+    // 未知例外でも NETWORK_ERROR へ丸めて表示
+    await act(async () => {
+      getCloudBackupProps().onRefreshBackupList();
+      await flushMicrotasks();
+    });
+    expect(getCloudBackupProps().backupListErrorMessage).toContain("通信");
+
+    // 権限喪失（セッション null）時に一覧・エラーがクリアされること
+    act(() => {
+      currentSessionRef.current = null;
+      emitSession(null);
+    });
+    expect(getCloudBackupProps().backupList).toEqual([]);
+    expect(getCloudBackupProps().backupListErrorMessage).toBeNull();
+    unmount();
+
+    // アンマウント後の resolve/reject は安全無視
+    const unmountDeferred = createDeferred<readonly CloudBackupMetadata[]>();
+    const abortClient = createMockDriveAppDataClient({
+      listBackups: vi.fn(() => unmountDeferred.promise),
+    });
+    const fullAuthBridge = createMockGoogleAuthBridge({
+      getCachedSession: vi.fn(() => ({
+        email: "reader@example.com",
+        accessToken: "ya29.full",
+        expiresAt: Date.now() + 3_600_000,
+        hasAppDataScope: true,
+      })),
+    });
+    const { unmount: uAbort } = await renderSettings({
+      authBridge: fullAuthBridge,
+      driveAppDataClient: abortClient,
+    });
+    uAbort();
+    await act(async () => {
+      unmountDeferred.reject(new DOMException("aborted", "AbortError"));
+      await flushMicrotasks();
+    });
+  });
+
+  it("権限許可直後および手動バックアップ成功後に一覧が再取得され、同期中・ブロック中は一覧更新を抑止すること (AC-ST-22)", async () => {
+    let cachedSession: GoogleAuthSession | null = {
+      email: "reader@example.com",
+      accessToken: "ya29.readonly",
+      expiresAt: Date.now() + 3_600_000,
+      hasAppDataScope: false,
+    };
+    const authBridge = createMockGoogleAuthBridge({
+      getCachedSession: vi.fn(() => cachedSession),
+      authorizeAppDataScope: vi.fn(async () => {
+        cachedSession = { ...cachedSession!, hasAppDataScope: true };
+        return cachedSession;
+      }),
+    });
+    const firstListDeferred = createDeferred<readonly CloudBackupMetadata[]>();
+    const listBackups = vi
+      .fn<DriveAppDataClient["listBackups"]>()
+      .mockImplementationOnce(() => firstListDeferred.promise)
+      .mockResolvedValueOnce([sampleRestoreBackup()]);
+    const appDataClient = createMockDriveAppDataClient({ listBackups });
+    const backupScheduler = createMockCloudBackupScheduler({
+      runManualBackup: vi.fn(async () => ({
+        status: "uploaded" as const,
+        metadata: sampleRestoreBackup({ fileId: "bk-uploaded" }),
+      })),
+    });
+    useStorageHealthStore.setState({
+      phase: "ready",
+      healthKind: "healthy",
+      counts: {
+        activeRootCount: 1,
+        activeSeriesCount: 1,
+        activeVolumeCount: 1,
+        cachedCoverCount: 0,
+        zipIndexCacheCount: 0,
+      },
+    });
+
+    const { unmount } = await renderSettings({
+      authBridge,
+      driveAppDataClient: appDataClient,
+      cloudBackupScheduler: backupScheduler,
+    });
+    expect(listBackups).not.toHaveBeenCalled();
+
+    // 権限許可直後に自動 1 回取得
+    await act(async () => {
+      getCloudBackupProps().onAuthorizeAppDataScope();
+      await flushMicrotasks();
+    });
+    expect(listBackups).toHaveBeenCalledTimes(1);
+
+    // 手動バックアップ成功後に先行 listBackups を abort して一覧再取得
+    await act(async () => {
+      getCloudBackupProps().onRunManualBackup();
+      await flushMicrotasks();
+    });
+    expect(listBackups).toHaveBeenCalledTimes(2);
+    expect(listBackups.mock.calls[0]?.[0]?.aborted).toBe(true);
+    await act(async () => {
+      firstListDeferred.resolve([]);
+      await flushMicrotasks();
+    });
+
+    // 同期中は手動更新抑止
+    act(() => {
+      useDriveSyncStateStore.setState({ phase: "syncing" });
+    });
+    act(() => {
+      getCloudBackupProps().onRefreshBackupList();
+    });
+    expect(listBackups).toHaveBeenCalledTimes(2);
+    unmount();
+  });
+
+  it("CloudBackupRestoreModalの開閉・優先度2戻り・復元実行中の優先度1ブロック・原子的復元成功/失敗/再読込失敗/ガード条件を検証すること (AC-ST-06, AC-ST-23)", async () => {
+    const authBridge = createMockGoogleAuthBridge({
+      getCachedSession: vi.fn(() => ({
+        email: "reader@example.com",
+        accessToken: "ya29.full",
+        expiresAt: Date.now() + 3_600_000,
+        hasAppDataScope: true,
+      })),
+    });
+    const backup = sampleRestoreBackup({ fileId: "bk-restore-ok" });
+    const appDataClient = createMockDriveAppDataClient({
+      listBackups: vi.fn(async () => [backup]),
+    });
+    const syncRootsRepo = createMockSyncRootsRepo();
+    const readerSettingsRepo = createMockReaderSettingsRepo();
+    const cloudBackupSettingsRepo = createMockCloudBackupSettingsRepo();
+    const backBlockedHistory: boolean[] = [];
+    let registeredModalBack: (() => void) | null = null;
+
+    useCloudBackupStateStore.getState().setRecoveryProbeResult({
+      checkKey: "reader@example.com:appdata",
+      latestBackup: backup,
+      backupCount: 1,
+    });
+    useSecretModeStore.setState({ isSecretVisible: true });
+
+    const restoreDeferred = createDeferred<{
+      readonly counts: CloudBackupMetadata["counts"];
+      readonly schemaVersion: 1;
+      readonly appVersion: string;
+      readonly kind: CloudBackupMetadata["kind"];
+      readonly createdAt: number;
+      readonly byteSize: number;
+      readonly contentHash: string;
+      readonly durationMs: number;
+    }>();
+    const runRestoreSpy = vi
+      .spyOn(cloudBackupRestoreModule, "runCloudBackupRestore")
+      .mockImplementationOnce(() => restoreDeferred.promise)
+      .mockRejectedValueOnce(new CloudBackupError("NOT_FOUND", "not found"))
+      .mockRejectedValueOnce(new Error("boom"));
+
+    const { unmount } = await renderSettings(
+      {
+        authBridge,
+        driveAppDataClient: appDataClient,
+        syncRootsRepo,
+        readerSettingsRepo,
+        cloudBackupSettingsRepo,
+        routerProbe: (blocked) => {
+          backBlockedHistory.push(blocked);
+        },
+      },
+      {
+        onRegisterModalBack: (fn) => {
+          registeredModalBack = fn;
+        },
+      },
+    );
+
+    // 対象未選択時の確認ガード
+    await act(async () => {
+      getCloudBackupRestoreModalProps().onConfirm();
+      await flushMicrotasks();
+    });
+    expect(runRestoreSpy).not.toHaveBeenCalled();
+
+    // 選択 -> モーダル表示・背面 inert・優先度2戻り閉鎖
+    act(() => {
+      getCloudBackupProps().onSelectRestoreBackup(backup);
+    });
+    expect(getCloudBackupRestoreModalProps().target).toEqual(backup);
+    expect(screen.getByTestId("settings-main-content")).toHaveAttribute(
+      "inert",
+    );
+    expect(registeredModalBack).not.toBeNull();
+
+    act(() => {
+      registeredModalBack?.();
+    });
+    expect(getCloudBackupRestoreModalProps().target).toBeNull();
+
+    // 再度開き、Escape でも閉じること
+    act(() => {
+      getCloudBackupProps().onSelectRestoreBackup(backup);
+    });
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    });
+    expect(getCloudBackupRestoreModalProps().target).toBeNull();
+
+    // 復元実行 -> 優先度1ブロック・閉鎖抑止・DriveSyncRootsSection へ isRestoringBackup 伝播
+    act(() => {
+      getCloudBackupProps().onSelectRestoreBackup(backup);
+    });
+    act(() => {
+      getCloudBackupRestoreModalProps().onConfirm();
+    });
+    expect(backBlockedHistory.at(-1)).toBe(true);
+    expect(getHeaderProps().isBackBlocked).toBe(true);
+    expect(getSyncRootsProps().isRestoringBackup).toBe(true);
+    expect(getCloudBackupProps().isRestoringBackup).toBe(true);
+    expect(getCloudBackupRestoreModalProps().isRestoring).toBe(true);
+
+    // 実行中の閉鎖・再確認・各アクションはすべて抑止されること
+    act(() => {
+      getCloudBackupRestoreModalProps().onClose();
+      getCloudBackupRestoreModalProps().onConfirm();
+      getCloudBackupProps().onRefreshBackupList();
+      getCloudBackupProps().onAuthorizeAppDataScope();
+      getCloudBackupProps().onToggleAutoBackup(false);
+      getCloudBackupProps().onRunManualBackup();
+      getStorageDiagnosticsProps().onRefresh();
+    });
+    expect(getCloudBackupRestoreModalProps().target).toEqual(backup);
+    expect(runRestoreSpy).toHaveBeenCalledTimes(1);
+
+    // 注入されたコールバックを確認（hideSecretMode 等）
+    const restoreArgs = runRestoreSpy.mock.calls[0]![0];
+    act(() => {
+      restoreArgs.hideSecretMode();
+    });
+    expect(useSecretModeStore.getState().isSecretVisible).toBe(false);
+    await restoreArgs.refreshStorageDiagnostics();
+    expect(refreshStorageDiagnosticsSpy).toHaveBeenCalled();
+
+    // 復元完了 -> feedback・recovery クリア・再読込
+    await act(async () => {
+      restoreDeferred.resolve({
+        counts: backup.counts,
+        schemaVersion: 1,
+        appVersion: backup.appVersion,
+        kind: backup.kind,
+        createdAt: backup.createdAt,
+        byteSize: backup.byteSize,
+        contentHash: backup.contentHash,
+        durationMs: 42,
+      });
+      await flushMicrotasks();
+    });
+    expect(getCloudBackupRestoreModalProps().target).toBeNull();
+    expect(getCloudBackupProps().isRestoringBackup).toBe(false);
+    expect(useCloudBackupStateStore.getState().recoveryBackupCount).toBe(0);
+    expect(getCloudBackupProps().feedbackMessage).toContain(
+      "登録フォルダ 2 件",
+    );
+    expect(getCloudBackupProps().feedbackMessage).toContain("本棚へ戻る");
+    expect(syncRootsRepo.listActive).toHaveBeenCalledTimes(2);
+    expect(readerSettingsRepo.getDefaultSettingsBundle).toHaveBeenCalledTimes(
+      2,
+    );
+    expect(cloudBackupSettingsRepo.getSettings).toHaveBeenCalledTimes(2);
+    expect(appDataClient.listBackups).toHaveBeenCalledTimes(2);
+
+    // 未知 schemaVersion 選択は抑止されること
+    act(() => {
+      getCloudBackupProps().onSelectRestoreBackup(
+        sampleRestoreBackup({ fileId: "bk-v2", schemaVersion: 2 }),
+      );
+    });
+    expect(getCloudBackupRestoreModalProps().target).toBeNull();
+
+    // CloudBackupError 失敗時
+    act(() => {
+      getCloudBackupProps().onSelectRestoreBackup(backup);
+    });
+    await act(async () => {
+      getCloudBackupRestoreModalProps().onConfirm();
+      await flushMicrotasks();
+    });
+    expect(getCloudBackupRestoreModalProps().target).toBeNull();
+    expect(getCloudBackupProps().errorMessage).toContain("見つかりません");
+
+    // 未知例外失敗時は RESTORE_FAILED メッセージ表示
+    act(() => {
+      getCloudBackupProps().onSelectRestoreBackup(backup);
+    });
+    await act(async () => {
+      getCloudBackupRestoreModalProps().onConfirm();
+      await flushMicrotasks();
+    });
+    expect(getCloudBackupProps().errorMessage).toContain("復元に失敗");
+    unmount();
+  });
+
+  it("復元成功後の再読込が個別失敗しても非機密warnログで安全継続すること、および復元中アンマウント耐性を検証すること (AC-ST-23)", async () => {
+    const authBridge = createMockGoogleAuthBridge({
+      getCachedSession: vi.fn(() => ({
+        email: "reader@example.com",
+        accessToken: "ya29.full",
+        expiresAt: Date.now() + 3_600_000,
+        hasAppDataScope: true,
+      })),
+    });
+    const backup = sampleRestoreBackup({ fileId: "bk-reload-fail" });
+    const appDataClient = createMockDriveAppDataClient({
+      listBackups: vi.fn(async () => [backup]),
+    });
+    const syncRootsRepo = createMockSyncRootsRepo({
+      listActive: vi
+        .fn()
+        .mockResolvedValueOnce([])
+        .mockRejectedValueOnce(new Error("roots-fail")),
+    });
+    const readerSettingsRepo = createMockReaderSettingsRepo({
+      getDefaultSettingsBundle: vi
+        .fn()
+        .mockResolvedValueOnce({
+          settings: DEFAULT_READER_SETTINGS,
+          input: DEFAULT_READER_INPUT_SETTINGS,
+        })
+        .mockRejectedValueOnce(new Error("reader-fail")),
+    });
+    const cloudBackupSettingsRepo = createMockCloudBackupSettingsRepo({
+      getSettings: vi
+        .fn()
+        .mockResolvedValueOnce({
+          autoBackupEnabled: true,
+          includeSecretWings: true,
+          lastSuccessAt: null,
+          lastSuccessKind: null,
+          lastSuccessByteSize: null,
+          lastSuccessContentHash: null,
+          lastSuccessCounts: null,
+        })
+        .mockRejectedValueOnce(new Error("backup-settings-fail")),
+    });
+
+    vi.spyOn(
+      cloudBackupRestoreModule,
+      "runCloudBackupRestore",
+    ).mockResolvedValue({
+      counts: backup.counts,
+      schemaVersion: 1,
+      appVersion: backup.appVersion,
+      kind: backup.kind,
+      createdAt: backup.createdAt,
+      byteSize: backup.byteSize,
+      contentHash: backup.contentHash,
+      durationMs: 10,
+    });
+
+    const { unmount } = await renderSettings({
+      authBridge,
+      driveAppDataClient: appDataClient,
+      syncRootsRepo,
+      readerSettingsRepo,
+      cloudBackupSettingsRepo,
+    });
+
+    act(() => {
+      getCloudBackupProps().onSelectRestoreBackup(backup);
+    });
+    await act(async () => {
+      getCloudBackupRestoreModalProps().onConfirm();
+      await flushMicrotasks();
+    });
+
+    expect(getCloudBackupProps().feedbackMessage).toContain("復元しました");
+    const warnings = diagnosticLogger
+      .getEntries()
+      .filter((entry) => entry.level === "warn" && entry.scope === "backup");
+    expect(
+      warnings.some((entry) => entry.detail === "reason=roots-reload"),
+    ).toBe(true);
+    expect(
+      warnings.some(
+        (entry) => entry.detail === "reason=reader-settings-reload",
+      ),
+    ).toBe(true);
+    expect(
+      warnings.some(
+        (entry) => entry.detail === "reason=backup-settings-reload",
+      ),
+    ).toBe(true);
+    unmount();
+
+    // 1. 復元完了前のアンマウント耐性 + 復元失敗前のアンマウント耐性
+    const resolveAfterUnmount = createDeferred<{
+      readonly counts: CloudBackupMetadata["counts"];
+      readonly schemaVersion: 1;
+      readonly appVersion: string;
+      readonly kind: CloudBackupMetadata["kind"];
+      readonly createdAt: number;
+      readonly byteSize: number;
+      readonly contentHash: string;
+      readonly durationMs: number;
+    }>();
+    const rejectAfterUnmount = createDeferred<never>();
+    const reloadDeferred = createDeferred<readonly DriveSyncRootRecord[]>();
+    const sessionListeners = new Set<AuthSessionListener>();
+    const emitSession = (session: GoogleAuthSession | null) => {
+      for (const listener of [...sessionListeners]) {
+        listener(session);
+      }
+    };
+    const logoutDuringReloadBridge = createMockGoogleAuthBridge({
+      getCachedSession: vi.fn(() => ({
+        email: "reader@example.com",
+        accessToken: "ya29.full",
+        expiresAt: Date.now() + 3_600_000,
+        hasAppDataScope: true,
+      })),
+      subscribeSession: vi.fn((listener) => {
+        sessionListeners.add(listener);
+        return () => {
+          sessionListeners.delete(listener);
+        };
+      }),
+    });
+    const runRestoreSpy = vi
+      .spyOn(cloudBackupRestoreModule, "runCloudBackupRestore")
+      .mockImplementationOnce(() => resolveAfterUnmount.promise)
+      .mockImplementationOnce(() => rejectAfterUnmount.promise)
+      .mockResolvedValueOnce({
+        counts: backup.counts,
+        schemaVersion: 1,
+        appVersion: backup.appVersion,
+        kind: backup.kind,
+        createdAt: backup.createdAt,
+        byteSize: backup.byteSize,
+        contentHash: backup.contentHash,
+        durationMs: 1,
+      })
+      .mockResolvedValueOnce({
+        counts: backup.counts,
+        schemaVersion: 1,
+        appVersion: backup.appVersion,
+        kind: backup.kind,
+        createdAt: backup.createdAt,
+        byteSize: backup.byteSize,
+        contentHash: backup.contentHash,
+        durationMs: 1,
+      });
+
+    const { unmount: u1 } = await renderSettings({
+      authBridge,
+      driveAppDataClient: appDataClient,
+    });
+    act(() => {
+      getCloudBackupProps().onSelectRestoreBackup(backup);
+    });
+    act(() => {
+      getCloudBackupRestoreModalProps().onConfirm();
+    });
+    u1();
+    await act(async () => {
+      resolveAfterUnmount.resolve({
+        counts: backup.counts,
+        schemaVersion: 1,
+        appVersion: backup.appVersion,
+        kind: backup.kind,
+        createdAt: backup.createdAt,
+        byteSize: backup.byteSize,
+        contentHash: backup.contentHash,
+        durationMs: 1,
+      });
+      await flushMicrotasks();
+    });
+
+    const { unmount: u2 } = await renderSettings({
+      authBridge,
+      driveAppDataClient: appDataClient,
+    });
+    act(() => {
+      getCloudBackupProps().onSelectRestoreBackup(backup);
+    });
+    act(() => {
+      getCloudBackupRestoreModalProps().onConfirm();
+    });
+    u2();
+    await act(async () => {
+      rejectAfterUnmount.reject(new Error("late-fail"));
+      await flushMicrotasks();
+    });
+
+    // 2. 復元成功後の再読込待機中アンマウント耐性
+    const slowRootsRepo = createMockSyncRootsRepo({
+      listActive: vi
+        .fn()
+        .mockResolvedValueOnce([])
+        .mockImplementationOnce(() => reloadDeferred.promise),
+    });
+    const { unmount: u3 } = await renderSettings({
+      authBridge,
+      driveAppDataClient: appDataClient,
+      syncRootsRepo: slowRootsRepo,
+    });
+    act(() => {
+      getCloudBackupProps().onSelectRestoreBackup(backup);
+    });
+    await act(async () => {
+      getCloudBackupRestoreModalProps().onConfirm();
+      await flushMicrotasks();
+    });
+    u3();
+    await act(async () => {
+      reloadDeferred.resolve([]);
+      await flushMicrotasks();
+    });
+
+    // 3. 復元後の再読込中にログアウトされた場合は後続 loadBackupList がスキップされること
+    const reloadLogoutDeferred =
+      createDeferred<readonly DriveSyncRootRecord[]>();
+    const logoutListBackups = vi.fn(async () => [backup]);
+    const { unmount: uLogout } = await renderSettings({
+      authBridge: logoutDuringReloadBridge,
+      driveAppDataClient: createMockDriveAppDataClient({
+        listBackups: logoutListBackups,
+      }),
+      syncRootsRepo: createMockSyncRootsRepo({
+        listActive: vi
+          .fn()
+          .mockResolvedValueOnce([])
+          .mockImplementationOnce(() => reloadLogoutDeferred.promise),
+      }),
+    });
+    expect(logoutListBackups).toHaveBeenCalledTimes(1);
+    act(() => {
+      getCloudBackupProps().onSelectRestoreBackup(backup);
+    });
+    await act(async () => {
+      getCloudBackupRestoreModalProps().onConfirm();
+      await flushMicrotasks();
+    });
+    act(() => {
+      emitSession(null);
+    });
+    await act(async () => {
+      reloadLogoutDeferred.resolve([]);
+      await flushMicrotasks();
+    });
+    expect(logoutListBackups).toHaveBeenCalledTimes(1);
+    expect(runRestoreSpy).toHaveBeenCalledTimes(4);
+    uLogout();
+
+    // 4. loadBackupList() のアンマウント後 resolve 保護
+    const listResolveDeferred =
+      createDeferred<readonly CloudBackupMetadata[]>();
+    const { unmount: u4 } = await renderSettings({
+      authBridge,
+      driveAppDataClient: createMockDriveAppDataClient({
+        listBackups: vi.fn(() => listResolveDeferred.promise),
+      }),
+    });
+    u4();
+    await act(async () => {
+      listResolveDeferred.resolve([backup]);
+      await flushMicrotasks();
+    });
+  });
+
+  it("Round 1 [P1][P2][P3]: 復元後listBackups完了までinert保持・失敗時非固着・復元中の設定抑止・recoveryStateクリア・アカウント切替再取得・初回読込世代ガードを検証すること", async () => {
+    const aliceSession: GoogleAuthSession = {
+      email: "alice@example.com",
+      accessToken: "ya29.alice",
+      expiresAt: Date.now() + 3_600_000,
+      hasAppDataScope: true,
+    };
+    const bobSession: GoogleAuthSession = {
+      email: "bob@example.com",
+      accessToken: "ya29.bob",
+      expiresAt: Date.now() + 3_600_000,
+      hasAppDataScope: true,
+    };
+    const sessionListeners = new Set<AuthSessionListener>();
+    const emitSession = (session: GoogleAuthSession | null) => {
+      for (const listener of [...sessionListeners]) {
+        listener(session);
+      }
+    };
+    const authBridge = createMockGoogleAuthBridge({
+      getCachedSession: vi.fn(() => aliceSession),
+      subscribeSession: vi.fn((listener) => {
+        sessionListeners.add(listener);
+        return () => {
+          sessionListeners.delete(listener);
+        };
+      }),
+    });
+
+    const backup = sampleRestoreBackup({ fileId: "bk-r1-1" });
+    const bobBackup = sampleRestoreBackup({ fileId: "bk-bob-1" });
+    const restoreListDeferred =
+      createDeferred<readonly CloudBackupMetadata[]>();
+    const restoreFailListDeferred =
+      createDeferred<readonly CloudBackupMetadata[]>();
+    const bobListDeferred = createDeferred<readonly CloudBackupMetadata[]>();
+    const listBackups = vi
+      .fn<(signal?: AbortSignal) => Promise<readonly CloudBackupMetadata[]>>()
+      .mockResolvedValueOnce([backup])
+      .mockImplementationOnce(() => restoreListDeferred.promise)
+      .mockImplementationOnce(() => restoreFailListDeferred.promise)
+      .mockImplementationOnce(() => bobListDeferred.promise);
+
+    const restoreDeferred = createDeferred<{
+      readonly counts: CloudBackupMetadata["counts"];
+      readonly schemaVersion: 1;
+      readonly appVersion: string;
+      readonly kind: CloudBackupMetadata["kind"];
+      readonly createdAt: number;
+      readonly byteSize: number;
+      readonly contentHash: string;
+      readonly durationMs: number;
+    }>();
+    const runRestoreSpy = vi
+      .spyOn(cloudBackupRestoreModule, "runCloudBackupRestore")
+      .mockImplementationOnce(() => restoreDeferred.promise)
+      .mockResolvedValueOnce({
+        counts: backup.counts,
+        schemaVersion: 1,
+        appVersion: backup.appVersion,
+        kind: backup.kind,
+        createdAt: backup.createdAt,
+        byteSize: backup.byteSize,
+        contentHash: backup.contentHash,
+        durationMs: 5,
+      });
+
+    const metadataSettingsRepo = createMockMetadataSettingsRepo({
+      getSettings: vi.fn(async () => ({ googleBooksApiKey: "existing-key" })),
+    });
+    const readerSettingsRepo = createMockReaderSettingsRepo();
+    const cloudBackupSettingsRepo = createMockCloudBackupSettingsRepo();
+
+    const { unmount } = await renderSettings({
+      authBridge,
+      driveAppDataClient: createMockDriveAppDataClient({ listBackups }),
+      metadataSettingsRepo,
+      readerSettingsRepo,
+      cloudBackupSettingsRepo,
+    });
+
+    // 1. 復元実行中: MetadataProviderSection / ReaderDefaultSettingsSection も抑止されハンドラも無視される
+    act(() => {
+      getCloudBackupProps().onSelectRestoreBackup(backup);
+    });
+    act(() => {
+      getCloudBackupRestoreModalProps().onConfirm();
+    });
+    expect(getMetadataProviderProps().isRestoringBackup).toBe(true);
+    expect(getReaderDefaultSettingsProps().isRestoringBackup).toBe(true);
+    act(() => {
+      getMetadataProviderProps().onChangeApiKeyInput("blocked-key");
+      getMetadataProviderProps().onSaveApiKey();
+      getMetadataProviderProps().onClearApiKey();
+      getReaderDefaultSettingsProps().onChangeSettings({
+        ...DEFAULT_READER_SETTINGS,
+        readingDirection: "ltr",
+      });
+      getReaderDefaultSettingsProps().onChangeInputSettings({
+        ...DEFAULT_READER_INPUT_SETTINGS,
+        volumeKeyPagingMode: "inverted",
+      });
+      getReaderDefaultSettingsProps().onResetShader();
+      getReaderDefaultSettingsProps().onSave();
+    });
+    expect(metadataSettingsRepo.saveGoogleBooksApiKey).not.toHaveBeenCalled();
+    expect(metadataSettingsRepo.clearGoogleBooksApiKey).not.toHaveBeenCalled();
+    expect(readerSettingsRepo.saveDefaultSettingsBundle).not.toHaveBeenCalled();
+    expect(getMetadataProviderProps().apiKeyInput).toBe("");
+    expect(getReaderDefaultSettingsProps().settings.readingDirection).toBe(
+      "rtl",
+    );
+
+    // 2. [P1] 復元成功後も listBackups 完了まではモーダル・isRestoring・inert を維持する
+    await act(async () => {
+      restoreDeferred.resolve({
+        counts: backup.counts,
+        schemaVersion: 1,
+        appVersion: backup.appVersion,
+        kind: backup.kind,
+        createdAt: backup.createdAt,
+        byteSize: backup.byteSize,
+        contentHash: backup.contentHash,
+        durationMs: 12,
+      });
+      await flushMicrotasks();
+    });
+    expect(listBackups).toHaveBeenCalledTimes(2);
+    expect(getCloudBackupProps().isLoadingBackupList).toBe(true);
+    expect(getCloudBackupProps().isRestoringBackup).toBe(true);
+    expect(getCloudBackupRestoreModalProps().target).toEqual(backup);
+    expect(getCloudBackupRestoreModalProps().isRestoring).toBe(true);
+    expect(screen.getByTestId("settings-main-content")).toHaveAttribute(
+      "inert",
+    );
+
+    // listBackups 完了で同一コミット解除（inert 解除・モーダル閉鎖・isLoadingBackupList=false）
+    await act(async () => {
+      restoreListDeferred.resolve([backup]);
+      await flushMicrotasks();
+    });
+    expect(getCloudBackupProps().isLoadingBackupList).toBe(false);
+    expect(getCloudBackupProps().isRestoringBackup).toBe(false);
+    expect(getCloudBackupRestoreModalProps().target).toBeNull();
+    expect(getHeaderProps().isBackBlocked).toBe(false);
+    expect(screen.getByTestId("settings-main-content")).not.toHaveAttribute(
+      "inert",
+    );
+
+    // 3. [P1] 復元後 listBackups が失敗してもモーダルが固着せずエラー表示されること
+    act(() => {
+      getCloudBackupProps().onSelectRestoreBackup(backup);
+    });
+    await act(async () => {
+      getCloudBackupRestoreModalProps().onConfirm();
+      await flushMicrotasks();
+    });
+    expect(getCloudBackupRestoreModalProps().target).toEqual(backup);
+    await act(async () => {
+      restoreFailListDeferred.reject(new Error("list-failed"));
+      await flushMicrotasks();
+    });
+    expect(getCloudBackupProps().isLoadingBackupList).toBe(false);
+    expect(getCloudBackupProps().isRestoringBackup).toBe(false);
+    expect(getCloudBackupRestoreModalProps().target).toBeNull();
+    expect(getCloudBackupProps().backupListErrorMessage).not.toBeNull();
+    expect(runRestoreSpy).toHaveBeenCalledTimes(2);
+
+    // 4. [P2] & [P3] null 非経由アカウント切替で recoveryState クリア＋前アカウント一覧破棄＋再取得
+    useCloudBackupStateStore.getState().setRecoveryProbeResult({
+      checkKey: "alice@example.com:appdata",
+      latestBackup: backup,
+      backupCount: 1,
+    });
+    act(() => {
+      emitSession(bobSession);
+    });
+    expect(useCloudBackupStateStore.getState().recoveryCheckKey).toBeNull();
+    expect(listBackups).toHaveBeenCalledTimes(4);
+    expect(getCloudBackupProps().backupList).toEqual([]);
+    await act(async () => {
+      bobListDeferred.resolve([bobBackup]);
+      await flushMicrotasks();
+    });
+    expect(getCloudBackupProps().backupList).toEqual([bobBackup]);
+
+    // スコープ喪失・ログアウトでも recoveryState がクリアされること
+    useCloudBackupStateStore.getState().setRecoveryProbeResult({
+      checkKey: "bob@example.com:appdata",
+      latestBackup: bobBackup,
+      backupCount: 1,
+    });
+    act(() => {
+      emitSession({ ...bobSession, hasAppDataScope: false });
+    });
+    expect(useCloudBackupStateStore.getState().recoveryCheckKey).toBeNull();
+    unmount();
+
+    // 5. [P2] 遅延した初回マウント readerSettings / cloudBackupSettings 応答・拒否が復元後状態を上書きしないこと
+    const initialReaderResolveDeferred = createDeferred<{
+      readonly settings: ReaderSettings;
+      readonly input: ReaderInputSettings;
+    }>();
+    const initialBackupResolveDeferred = createDeferred<CloudBackupSettings>();
+    const restoredReaderBundle = {
+      settings: {
+        ...DEFAULT_READER_SETTINGS,
+        readingDirection: "ltr" as const,
+      },
+      input: {
+        ...DEFAULT_READER_INPUT_SETTINGS,
+        volumeKeyPagingMode: "standard" as const,
+      },
+    };
+    const restoredBackupSettings: CloudBackupSettings = {
+      autoBackupEnabled: false,
+      includeSecretWings: true,
+      lastSuccessAt: 1_700_000_000_000,
+      lastSuccessKind: "manual",
+      lastSuccessByteSize: 512,
+      lastSuccessContentHash: "c".repeat(64),
+      lastSuccessCounts: backup.counts,
+    };
+    const seqReaderRepo = createMockReaderSettingsRepo({
+      getDefaultSettingsBundle: vi
+        .fn()
+        .mockImplementationOnce(() => initialReaderResolveDeferred.promise)
+        .mockResolvedValueOnce(restoredReaderBundle),
+    });
+    const seqBackupRepo = createMockCloudBackupSettingsRepo({
+      getSettings: vi
+        .fn()
+        .mockImplementationOnce(() => initialBackupResolveDeferred.promise)
+        .mockResolvedValueOnce(restoredBackupSettings),
+    });
+    vi.spyOn(
+      cloudBackupRestoreModule,
+      "runCloudBackupRestore",
+    ).mockResolvedValue({
+      counts: backup.counts,
+      schemaVersion: 1,
+      appVersion: backup.appVersion,
+      kind: backup.kind,
+      createdAt: backup.createdAt,
+      byteSize: backup.byteSize,
+      contentHash: backup.contentHash,
+      durationMs: 3,
+    });
+    const seqAuthBridge = createMockGoogleAuthBridge({
+      getCachedSession: vi.fn(() => aliceSession),
+    });
+    const seqAppDataClient = createMockDriveAppDataClient({
+      listBackups: vi.fn(async () => [backup]),
+    });
+
+    const { unmount: uSeq1 } = await renderSettings({
+      authBridge: seqAuthBridge,
+      driveAppDataClient: seqAppDataClient,
+      readerSettingsRepo: seqReaderRepo,
+      cloudBackupSettingsRepo: seqBackupRepo,
+    });
+    act(() => {
+      getCloudBackupProps().onSelectRestoreBackup(backup);
+    });
+    await act(async () => {
+      getCloudBackupRestoreModalProps().onConfirm();
+      await flushMicrotasks();
+    });
+    expect(getReaderDefaultSettingsProps().isLoading).toBe(false);
+    expect(getCloudBackupProps().isLoadingSettings).toBe(false);
+    expect(getReaderDefaultSettingsProps().settings.readingDirection).toBe(
+      "ltr",
+    );
+    expect(getCloudBackupProps().autoBackupEnabled).toBe(false);
+
+    // 遅延した初回マウント応答が後から resolve しても復元後状態を上書きしないこと
+    await act(async () => {
+      initialReaderResolveDeferred.resolve({
+        settings: DEFAULT_READER_SETTINGS,
+        input: DEFAULT_READER_INPUT_SETTINGS,
+      });
+      initialBackupResolveDeferred.resolve({
+        autoBackupEnabled: true,
+        includeSecretWings: false,
+        lastSuccessAt: null,
+        lastSuccessKind: null,
+        lastSuccessByteSize: null,
+        lastSuccessContentHash: null,
+        lastSuccessCounts: null,
+      });
+      await flushMicrotasks();
+    });
+    expect(getReaderDefaultSettingsProps().settings.readingDirection).toBe(
+      "ltr",
+    );
+    expect(getCloudBackupProps().autoBackupEnabled).toBe(false);
+    expect(getCloudBackupProps().includeSecretWings).toBe(true);
+    uSeq1();
+
+    // 初回マウント読込が復元成功後に reject した場合もエラー表示しないこと
+    const initialReaderRejectDeferred = createDeferred<never>();
+    const initialBackupRejectDeferred = createDeferred<never>();
+    const { unmount: uSeq2 } = await renderSettings({
+      authBridge: seqAuthBridge,
+      driveAppDataClient: seqAppDataClient,
+      readerSettingsRepo: createMockReaderSettingsRepo({
+        getDefaultSettingsBundle: vi
+          .fn()
+          .mockImplementationOnce(() => initialReaderRejectDeferred.promise)
+          .mockResolvedValueOnce(restoredReaderBundle),
+      }),
+      cloudBackupSettingsRepo: createMockCloudBackupSettingsRepo({
+        getSettings: vi
+          .fn()
+          .mockImplementationOnce(() => initialBackupRejectDeferred.promise)
+          .mockResolvedValueOnce(restoredBackupSettings),
+      }),
+    });
+    act(() => {
+      getCloudBackupProps().onSelectRestoreBackup(backup);
+    });
+    await act(async () => {
+      getCloudBackupRestoreModalProps().onConfirm();
+      await flushMicrotasks();
+    });
+    await act(async () => {
+      initialReaderRejectDeferred.reject(new Error("stale-reader-fail"));
+      initialBackupRejectDeferred.reject(new Error("stale-backup-fail"));
+      await flushMicrotasks();
+    });
+    expect(getReaderDefaultSettingsProps().errorMessage).toBeNull();
+    expect(getCloudBackupProps().errorMessage).toBeNull();
+    uSeq2();
   });
 });

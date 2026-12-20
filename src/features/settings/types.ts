@@ -10,7 +10,10 @@ import type {
 } from "../../shared/sync/driveSyncStateStore";
 import type { StorageHealthSnapshot } from "../../storage/storageHealthStore";
 import type { DriveSyncRootRecord } from "../../storage/types";
-import type { CloudBackupUiPhase } from "../../providers/sync/types";
+import type {
+  CloudBackupMetadata,
+  CloudBackupUiPhase,
+} from "../../providers/sync/types";
 import type { MetadataEnrichmentProgressSnapshot } from "../../providers/metadata/types";
 import type { ReaderInputSettings } from "../../shared/reader/types";
 import type { ReaderSettings } from "../../webgl/types";
@@ -85,6 +88,11 @@ export interface SettingsCloudBackupSnapshotState {
   readonly isSavingSettings?: boolean;
   readonly isAuthorizingAppDataScope?: boolean;
   readonly isRunningManualBackup?: boolean;
+  readonly backupList?: readonly CloudBackupMetadata[];
+  readonly isLoadingBackupList?: boolean;
+  readonly backupListErrorMessage?: string | null;
+  readonly restoreTarget?: CloudBackupMetadata | null;
+  readonly isRestoringBackup?: boolean;
   readonly feedbackMessage?: string | null;
   readonly errorMessage?: string | null;
 }

@@ -18,6 +18,7 @@ import type {
   CoverExtractionVolumeUpdateEvent,
 } from "../../engine/cover/types";
 import type { DriveSyncResult } from "../../providers/gdrive/types";
+import type { CloudBackupMetadata } from "../../providers/sync/types";
 import {
   EMPTY_BOOKSHELF_FILTER_CRITERIA,
   type BookshelfFilterCriteria,
@@ -55,12 +56,18 @@ import {
   getWingThemePresetMeta,
   resolveWingDisplayName,
 } from "../../shared/bookshelf/wingTheme";
+import { isAbortError } from "../../engine/zip/errors";
+import { CloudBackupError } from "../../providers/sync/cloudBackupErrors";
 import {
   SETTINGS_ROUTE,
   buildReaderVolumePath,
   buildSeriesDetailPath,
 } from "../../shared/router/routeMatcher";
 import { useRouter } from "../../shared/router/routerContext";
+import {
+  syncRecoveryStateForSession,
+  useCloudBackupStateStore,
+} from "../../shared/sync/cloudBackupStateStore";
 import {
   INITIAL_COVER_EXTRACTION_SNAPSHOT,
   useCoverExtractionStateStore,
@@ -91,6 +98,7 @@ import type {
 } from "../../storage/types";
 import { useLocalReaderSessionStore } from "../reader/localReaderSessionStore";
 import { useReaderNavigationIntentStore } from "../reader/readerNavigationIntentStore";
+import { useSettingsNavigationIntentStore } from "../settings/settingsNavigationIntentStore";
 import { BookPulloutPreviewModal } from "./BookPulloutPreviewModal";
 import { BookshelfCollectionBar } from "./BookshelfCollectionBar";
 import { BookshelfHeader } from "./BookshelfHeader";
@@ -100,6 +108,7 @@ import {
 } from "./BookshelfSearchModal";
 import { BookshelfToolbar } from "./BookshelfToolbar";
 import { BookshelfWingStatusStrip } from "./BookshelfWingStatusStrip";
+import { CloudBackupRecoveryBanner } from "./CloudBackupRecoveryBanner";
 import { CollectionManagerModal } from "./CollectionManagerModal";
 import {
   DriveSetupBanner,
@@ -146,6 +155,12 @@ export interface BookshelfStorageHealthSnapshotState {
   readonly errorCode: string | null;
 }
 
+export interface BookshelfCloudBackupRecoverySnapshotState {
+  readonly latestBackup: CloudBackupMetadata | null;
+  readonly backupCount: number;
+  readonly dismissed?: boolean;
+}
+
 export interface BookshelfPageInitialSnapshot {
   readonly driveSetupState: DriveSetupBannerState;
   readonly initialViewMode?: BookshelfViewMode;
@@ -173,6 +188,7 @@ export interface BookshelfPageInitialSnapshot {
   readonly syncErrorMessage?: string | null;
   readonly coverExtractionState?: CoverExtractionProgressSnapshot;
   readonly storageHealthState?: BookshelfStorageHealthSnapshotState;
+  readonly cloudBackupRecoveryState?: BookshelfCloudBackupRecoverySnapshotState;
   readonly recentHistory?: readonly LocalReadingHistoryItem[];
   readonly errorMessage?: string | null;
   readonly isDragActive?: boolean;
@@ -505,6 +521,7 @@ export function BookshelfPage({
     coverExtractionScheduler,
     metadataRequestController,
     metadataEnrichmentScheduler,
+    driveAppDataClient,
     cloudBackupScheduler,
   } = useServices();
   const { navigate, setBackBlocked } = useRouter();
@@ -634,6 +651,27 @@ export function BookshelfPage({
   const storeStorageErrorCode = useStorageHealthStore(
     (state) => state.errorCode,
   );
+  const recoveryLatestBackup = useCloudBackupStateStore(
+    (state) => state.recoveryLatestBackup,
+  );
+  const recoveryBackupCount = useCloudBackupStateStore(
+    (state) => state.recoveryBackupCount,
+  );
+  const recoveryDismissed = useCloudBackupStateStore(
+    (state) => state.recoveryDismissed,
+  );
+  const dismissRecoveryBanner = useCloudBackupStateStore(
+    (state) => state.dismissRecoveryBanner,
+  );
+
+  const [authSessionForRecovery, setAuthSessionForRecovery] = useState<{
+    readonly email: string;
+    readonly hasAppDataScope: boolean;
+  } | null>(null);
+  const [rawDbCounts, setRawDbCounts] = useState<{
+    readonly activeRootCount: number;
+    readonly activeSeriesCount: number;
+  } | null>(null);
 
   const hasSnapshot = initialSnapshot !== undefined;
   const resolvedInitialDriveSetup =
@@ -964,6 +1002,25 @@ export function BookshelfPage({
 
   const isInitialLoading =
     !isShelfDataSettled || driveSetupState.kind === "loading";
+  const effectiveRecoveryLatestBackup = hasSnapshot
+    ? (initialSnapshot.cloudBackupRecoveryState?.latestBackup ?? null)
+    : recoveryLatestBackup;
+  const effectiveRecoveryBackupCount = hasSnapshot
+    ? (initialSnapshot.cloudBackupRecoveryState?.backupCount ?? 0)
+    : recoveryBackupCount;
+  const effectiveRecoveryDismissed = hasSnapshot
+    ? (initialSnapshot.cloudBackupRecoveryState?.dismissed ?? false)
+    : recoveryDismissed;
+  const showCloudBackupRecoveryBanner =
+    !hasStorageError &&
+    !isInitialLoading &&
+    effectiveRecoveryBackupCount > 0 &&
+    !effectiveRecoveryDismissed &&
+    (hasSnapshot ||
+      (rawDbCounts !== null &&
+        rawDbCounts.activeRootCount === 0 &&
+        rawDbCounts.activeSeriesCount === 0 &&
+        authSessionForRecovery?.hasAppDataScope === true));
   const hasVisibleSeries = seriesItems.length > 0;
   const isHiddenSecretOnlyEmpty =
     !isSecretVisible && effectiveHasEnabledSecret && activeRoots.length === 0;
@@ -1679,6 +1736,10 @@ export function BookshelfPage({
           mergedVisibleVolumes,
         );
         rawVisibleVolumesRef.current = stabilizedVisibleVolumes;
+        setRawDbCounts({
+          activeRootCount: activeRootRecords.length,
+          activeSeriesCount: seriesList.length,
+        });
         setHasEnabledSecret(nextHasEnabledSecret);
         setActiveRoots(enabledRootOptions);
         setRawVisibleVolumes(stabilizedVisibleVolumes);
@@ -1828,10 +1889,18 @@ export function BookshelfPage({
       const currentEpoch = resolutionEpoch;
 
       if (session === null) {
+        syncRecoveryStateForSession(null);
+        setAuthSessionForRecovery(null);
         setDriveSetupState({ kind: "unauthenticated" });
         setIsDriveSetupSettled(true);
         return;
       }
+
+      syncRecoveryStateForSession(session);
+      setAuthSessionForRecovery({
+        email: session.email,
+        hasAppDataScope: session.hasAppDataScope,
+      });
 
       try {
         const enabledCount = await driveSyncRootsRepo.countEnabled();
@@ -1884,6 +1953,8 @@ export function BookshelfPage({
             "Google セッションの確認に失敗しました",
             formatErrorMessage(error),
           );
+          syncRecoveryStateForSession(null);
+          setAuthSessionForRecovery(null);
           setDriveSetupState({ kind: "unauthenticated" });
           setIsDriveSetupSettled(true);
         });
@@ -1895,6 +1966,75 @@ export function BookshelfPage({
     };
   }, [driveSyncRootsRepo, googleAuthBridge, resolvedInitialDriveSetup]);
 
+  useEffect(() => {
+    if (
+      hasSnapshot ||
+      hasStorageError ||
+      !isShelfDataSettled ||
+      !isDriveSetupSettled ||
+      driveSetupState.kind === "loading" ||
+      rawDbCounts === null ||
+      rawDbCounts.activeRootCount > 0 ||
+      rawDbCounts.activeSeriesCount > 0 ||
+      authSessionForRecovery === null ||
+      !authSessionForRecovery.hasAppDataScope
+    ) {
+      return;
+    }
+
+    const checkKey = `${authSessionForRecovery.email}:appdata`;
+    if (useCloudBackupStateStore.getState().recoveryCheckKey === checkKey) {
+      return;
+    }
+
+    let cancelled = false;
+    const controller = new AbortController();
+
+    void driveAppDataClient
+      .listBackups(controller.signal)
+      .then((backups) => {
+        if (cancelled) {
+          return;
+        }
+        useCloudBackupStateStore.getState().setRecoveryProbeResult({
+          checkKey,
+          latestBackup: backups[0] ?? null,
+          backupCount: backups.length,
+        });
+      })
+      .catch((error: unknown) => {
+        if (cancelled || isAbortError(error)) {
+          return;
+        }
+        const code =
+          error instanceof CloudBackupError ? error.code : "NETWORK_ERROR";
+        diagnosticLogger.warn(
+          "backup",
+          "Recovery backup probe failed",
+          `errorCode=${code}`,
+        );
+        useCloudBackupStateStore.getState().setRecoveryProbeResult({
+          checkKey,
+          latestBackup: null,
+          backupCount: 0,
+        });
+      });
+
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, [
+    authSessionForRecovery,
+    driveAppDataClient,
+    driveSetupState.kind,
+    hasSnapshot,
+    hasStorageError,
+    isDriveSetupSettled,
+    isShelfDataSettled,
+    rawDbCounts,
+  ]);
+
   const handleOpenSettings = useCallback(() => {
     if (deletingBookmarkIdRef.current !== null) {
       return;
@@ -1902,6 +2042,16 @@ export function BookshelfPage({
     saveScrollY(window.scrollY);
     navigate(SETTINGS_ROUTE.path);
   }, [navigate, saveScrollY]);
+
+  const handleOpenCloudBackupRestore = useCallback(() => {
+    if (deletingBookmarkIdRef.current !== null) {
+      return;
+    }
+    useSettingsNavigationIntentStore
+      .getState()
+      .setPendingSection("cloud-backup");
+    handleOpenSettings();
+  }, [handleOpenSettings]);
 
   const handleSyncDrive = useCallback(() => {
     if (driveSetupState.kind !== "ready") {
@@ -2965,6 +3115,15 @@ export function BookshelfPage({
                 </button>
               </div>
             </section>
+          )}
+
+          {showCloudBackupRecoveryBanner && (
+            <CloudBackupRecoveryBanner
+              latestBackup={effectiveRecoveryLatestBackup}
+              backupCount={effectiveRecoveryBackupCount}
+              onOpenRestore={handleOpenCloudBackupRestore}
+              onDismiss={dismissRecoveryBanner}
+            />
           )}
 
           {!hasStorageError && (

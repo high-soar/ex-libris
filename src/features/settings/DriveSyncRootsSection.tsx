@@ -32,6 +32,7 @@ export interface DriveSyncRootsSectionProps {
   readonly isSavingSyncRoot?: boolean;
   readonly isClearingStorageCache?: boolean;
   readonly isRunningManualBackup?: boolean;
+  readonly isRestoringBackup?: boolean;
   readonly isAuthorizingAppDataScope?: boolean;
   readonly isSecretVisible?: boolean;
   readonly editingWingFolderId?: string | null;
@@ -459,6 +460,7 @@ export function DriveSyncRootsSection({
   isSavingSyncRoot = false,
   isClearingStorageCache = false,
   isRunningManualBackup = false,
+  isRestoringBackup = false,
   isAuthorizingAppDataScope = false,
   isSecretVisible = false,
   editingWingFolderId = null,
@@ -495,6 +497,7 @@ export function DriveSyncRootsSection({
     isSyncing ||
     isClearingStorageCache ||
     isRunningManualBackup ||
+    isRestoringBackup ||
     isAuthorizingAppDataScope;
   const isRowActionsDisabled = isSavingAny || isExternalBusy;
   const isAdditionDisabled = !isConnected || isSavingAny || isExternalBusy;

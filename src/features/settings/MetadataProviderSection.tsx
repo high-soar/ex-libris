@@ -11,6 +11,7 @@ export interface MetadataProviderSectionProps {
   readonly enrichmentState: MetadataEnrichmentProgressSnapshot;
   readonly syncPhase: DriveSyncUiPhase;
   readonly isBackBlocked: boolean;
+  readonly isRestoringBackup?: boolean;
   readonly onChangeApiKeyInput: (value: string) => void;
   readonly onSaveApiKey: () => void;
   readonly onClearApiKey: () => void;
@@ -87,19 +88,22 @@ export function MetadataProviderSection({
   enrichmentState,
   syncPhase,
   isBackBlocked,
+  isRestoringBackup = false,
   onChangeApiKeyInput,
   onSaveApiKey,
   onClearApiKey,
   onRetryNotFoundMetadata,
 }: MetadataProviderSectionProps): ReactNode {
-  const isSaveDisabled = isSaving || apiKeyInput.trim().length === 0;
+  const isFormDisabled = isSaving || isRestoringBackup;
+  const isSaveDisabled = isFormDisabled || apiKeyInput.trim().length === 0;
   const hasFeedback = feedbackMessage !== null && feedbackMessage.length > 0;
   const hasError = errorMessage !== null && errorMessage.length > 0;
   const enrichmentBadge = resolveMetadataEnrichmentBadge(enrichmentState);
   const canRetryNotFoundMetadata =
     enrichmentState.notFoundCount > 0 &&
     syncPhase !== "syncing" &&
-    !isBackBlocked;
+    !isBackBlocked &&
+    !isRestoringBackup;
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -205,7 +209,7 @@ export function MetadataProviderSection({
           aria-label="Google Books API キー（任意）"
           placeholder="Google Books API キーを入力（任意）"
           value={apiKeyInput}
-          disabled={isSaving}
+          disabled={isFormDisabled}
           onChange={(event) => onChangeApiKeyInput(event.currentTarget.value)}
           className="min-w-0 flex-1 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-100 placeholder:text-slate-500 focus:border-indigo-400 focus:outline-none disabled:cursor-not-allowed disabled:opacity-50 sm:text-sm"
         />
@@ -222,7 +226,7 @@ export function MetadataProviderSection({
             <button
               type="button"
               data-testid="clear-google-books-api-key-button"
-              disabled={isSaving}
+              disabled={isFormDisabled}
               onClick={onClearApiKey}
               className="touch-manipulation rounded-lg border border-slate-700 bg-slate-800 px-3.5 py-2 text-xs font-medium text-slate-200 transition-colors hover:border-rose-500/50 hover:bg-rose-950/50 hover:text-rose-200 disabled:cursor-not-allowed disabled:opacity-40 sm:text-sm"
             >

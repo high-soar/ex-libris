@@ -528,3 +528,128 @@ export const StorageDatabaseError: Story = {
     },
   },
 };
+
+const STORY_RESTORE_BACKUP_LIST = [
+  {
+    fileId: "bk-story-manual-1",
+    name: "ex-libris-backup-manual-1764073800000-a1b2c3d4.json.gz",
+    kind: "manual" as const,
+    schemaVersion: 1,
+    appVersion: "0.7.0",
+    createdAt: Date.UTC(2026, 10, 25, 12, 30, 0),
+    byteSize: 49_152,
+    contentHash: "a".repeat(64),
+    counts: {
+      roots: 2,
+      series: 12,
+      volumes: 48,
+      progress: 36,
+      collections: 4,
+      seriesCollections: 15,
+      bookmarks: 7,
+    },
+  },
+  {
+    fileId: "bk-story-future-2",
+    name: "ex-libris-backup-auto-1764077400000-b2c3d4e5.json.gz",
+    kind: "auto" as const,
+    schemaVersion: 2,
+    appVersion: "1.0.0",
+    createdAt: Date.UTC(2026, 10, 25, 13, 30, 0),
+    byteSize: 32_768,
+    contentHash: "b".repeat(64),
+    counts: {
+      roots: 2,
+      series: 12,
+      volumes: 48,
+      progress: 36,
+      collections: 4,
+      seriesCollections: 15,
+      bookmarks: 7,
+    },
+  },
+];
+
+/** 空DB・連携済みで上部復元ジャンプ案内とスナップショット一覧を表示している状態 */
+export const CloudBackupRestoreJumpAndList: Story = {
+  name: "空DB（上部復元案内・スナップショット一覧）",
+  args: {
+    logger: createDeterministicStoryLogger(FIXED_DIAGNOSTIC_ENTRIES),
+    initialSnapshot: {
+      authState: {
+        status: "connected",
+        email: "reader@example.com",
+        hasAppDataScope: true,
+      },
+      syncRoots: [],
+      storageDiagnosticsState: {
+        phase: "ready",
+        healthKind: "empty-while-linked",
+        dbVersion: 5,
+        persistence: "denied",
+        usageBytes: 0,
+        quotaBytes: 1_073_741_824,
+        counts: {
+          activeRootCount: 0,
+          activeSeriesCount: 0,
+          activeVolumeCount: 0,
+          cachedCoverCount: 0,
+          zipIndexCacheCount: 0,
+        },
+        errorCode: null,
+        lastCheckedAt: Date.UTC(2026, 10, 25, 12, 30, 0),
+      },
+      cloudBackupState: {
+        phase: "idle",
+        lastSuccess: null,
+        autoBackupEnabled: true,
+        includeSecretWings: true,
+        backupList: STORY_RESTORE_BACKUP_LIST,
+      },
+      diagnosticEntries: FIXED_DIAGNOSTIC_ENTRIES,
+      copyStatus: "idle",
+    },
+  },
+};
+
+/** クラウドバックアップ復元確認モーダルを展開している状態 */
+export const CloudBackupRestoreModalOpen: Story = {
+  name: "バックアップ復元確認モーダル展開",
+  args: {
+    logger: createDeterministicStoryLogger(FIXED_DIAGNOSTIC_ENTRIES),
+    initialSnapshot: {
+      authState: {
+        status: "connected",
+        email: "reader@example.com",
+        hasAppDataScope: true,
+      },
+      syncRoots: SAMPLE_SYNC_ROOTS,
+      storageDiagnosticsState: {
+        phase: "ready",
+        healthKind: "healthy",
+        dbVersion: 5,
+        persistence: "denied",
+        usageBytes: 67_108_864,
+        quotaBytes: 1_073_741_824,
+        counts: {
+          activeRootCount: 2,
+          activeSeriesCount: 12,
+          activeVolumeCount: 48,
+          cachedCoverCount: 40,
+          zipIndexCacheCount: 12,
+        },
+        errorCode: null,
+        lastCheckedAt: Date.UTC(2026, 10, 25, 12, 30, 0),
+      },
+      cloudBackupState: {
+        phase: "idle",
+        autoBackupEnabled: true,
+        includeSecretWings: true,
+        backupList: STORY_RESTORE_BACKUP_LIST,
+        restoreTarget: STORY_RESTORE_BACKUP_LIST[0],
+      },
+      diagnosticEntries: FIXED_DIAGNOSTIC_ENTRIES,
+      copyStatus: "idle",
+    },
+  },
+};

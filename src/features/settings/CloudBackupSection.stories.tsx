@@ -1,4 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/react";
+import type { CloudBackupMetadata } from "../../providers/sync/types";
 import { CloudBackupSection } from "./CloudBackupSection";
 
 const noop = () => {};
@@ -14,6 +15,51 @@ const SAMPLE_COUNTS = {
   seriesCollections: 15,
   bookmarks: 7,
 } as const;
+
+const SAMPLE_BACKUP_LIST: readonly CloudBackupMetadata[] = [
+  {
+    fileId: "bk-manual-1",
+    name: "ex-libris-backup-manual-1764073800000-a1b2c3d4.json.gz",
+    kind: "manual",
+    schemaVersion: 1,
+    appVersion: "0.7.0",
+    createdAt: FIXED_BACKUP_AT,
+    byteSize: 24_576,
+    contentHash: "a".repeat(64),
+    counts: SAMPLE_COUNTS,
+  },
+  {
+    fileId: "bk-auto-1",
+    name: "ex-libris-backup-auto-1764070200000-b2c3d4e5.json.gz",
+    kind: "auto",
+    schemaVersion: 1,
+    appVersion: "0.7.0",
+    createdAt: FIXED_BACKUP_AT - 3_600_000,
+    byteSize: 1_572_864,
+    contentHash: "b".repeat(64),
+    counts: {
+      roots: 2,
+      series: 11,
+      volumes: 44,
+      progress: 20,
+      collections: 3,
+      seriesCollections: 12,
+      bookmarks: 5,
+    },
+  },
+];
+
+const SAMPLE_UNSUPPORTED_BACKUP: CloudBackupMetadata = {
+  fileId: "bk-future-1",
+  name: "ex-libris-backup-manual-1764077400000-c3d4e5f6.json.gz",
+  kind: "manual",
+  schemaVersion: 2,
+  appVersion: "1.0.0",
+  createdAt: FIXED_BACKUP_AT + 3_600_000,
+  byteSize: 32_768,
+  contentHash: "c".repeat(64),
+  counts: SAMPLE_COUNTS,
+};
 
 const meta: Meta<typeof CloudBackupSection> = {
   title: "Settings/CloudBackupSection",
@@ -48,12 +94,18 @@ const meta: Meta<typeof CloudBackupSection> = {
     isRunningManualBackup: false,
     isClearingStorageCache: false,
     isBackBlocked: false,
+    backupList: [],
+    isLoadingBackupList: false,
+    backupListErrorMessage: null,
+    isRestoringBackup: false,
     feedbackMessage: null,
     errorMessage: null,
     onAuthorizeAppDataScope: noop,
     onToggleAutoBackup: noop,
     onToggleIncludeSecretWings: noop,
     onRunManualBackup: noop,
+    onRefreshBackupList: noop,
+    onSelectRestoreBackup: noop,
   },
 };
 
@@ -83,7 +135,7 @@ export const EmptyDbSkipped: Story = {
   args: {
     activeRootCount: 0,
     activeSeriesCount: 0,
-    backupPhase: "error",
+    backupPhase: "idle",
     errorMessage: "バックアップ対象データがありません",
   },
 };
@@ -100,6 +152,7 @@ export const SavedWithSecretToggle: Story = {
       byteSize: 24_576,
       counts: SAMPLE_COUNTS,
     },
+    backupList: SAMPLE_BACKUP_LIST,
     feedbackMessage: "バックアップを保存しました。",
   },
 };
@@ -118,6 +171,7 @@ export const Running: Story = {
       byteSize: 1_572_864,
       counts: SAMPLE_COUNTS,
     },
+    backupList: SAMPLE_BACKUP_LIST,
   },
 };
 
@@ -127,6 +181,7 @@ export const StorageUnhealthy: Story = {
   args: {
     healthKind: "db-error",
     backupPhase: "error",
+    backupList: SAMPLE_BACKUP_LIST,
     errorMessage:
       "ローカルデータベースの状態を確認できないためバックアップを中断しました",
   },
@@ -146,6 +201,37 @@ export const ErrorWithSecretExcluded: Story = {
       byteSize: 512,
       counts: SAMPLE_COUNTS,
     },
+    backupListErrorMessage: "Googleドライブとの通信に失敗しました",
     errorMessage: "Googleドライブとの通信に失敗しました",
+  },
+};
+
+/** 連携済みでローカル DB が空（empty-while-linked）でも一覧取得・復元が可能な状態 */
+export const EmptyWhileLinkedWithBackups: Story = {
+  name: "空DB（連携済・復元可能）",
+  args: {
+    healthKind: "empty-while-linked",
+    activeRootCount: 0,
+    activeSeriesCount: 0,
+    backupList: [SAMPLE_UNSUPPORTED_BACKUP, ...SAMPLE_BACKUP_LIST],
+  },
+};
+
+/** バックアップ一覧取得中のローディング状態 */
+export const LoadingBackupList: Story = {
+  name: "一覧取得中",
+  args: {
+    isLoadingBackupList: true,
+  },
+};
+
+/** バックアップ復元実行中で全操作を排他ロックした状態 */
+export const RestoringBackup: Story = {
+  name: "復元実行中（排他ロック）",
+  args: {
+    secretRootCount: 1,
+    isRestoringBackup: true,
+    isBackBlocked: true,
+    backupList: SAMPLE_BACKUP_LIST,
   },
 };
