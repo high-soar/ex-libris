@@ -2,6 +2,7 @@ import Dexie, { type Table } from "dexie";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createDiagnosticLogger } from "../diagnostics/diagnosticLogger";
 import type { ZipPageEntry } from "../engine/types";
+import { useCloudBackupStateStore } from "../shared/sync/cloudBackupStateStore";
 import { ExLibrisDatabase, db, resetTestDb } from "./db";
 import { openDatabaseSafely } from "./dbLifecycle";
 import type {
@@ -186,6 +187,36 @@ describe("ExLibrisDatabase", () => {
 
     await resetTestDb();
     expect(await db.syncMeta.count()).toBe(0);
+  });
+
+  it("resetTestDbがcloudBackupStateStoreも初期状態へリセットすること", async () => {
+    useCloudBackupStateStore.setState({
+      phase: "completed",
+      activeKind: null,
+      pauseReasons: ["reader"],
+      lastSuccessAt: 1234,
+      lastSuccessKind: "manual",
+      lastSuccessByteSize: 512,
+      lastSuccessCounts: {
+        roots: 1,
+        series: 1,
+        volumes: 1,
+        progress: 0,
+        collections: 0,
+        seriesCollections: 0,
+        bookmarks: 0,
+      },
+      errorCode: null,
+      errorMessage: null,
+    });
+
+    await resetTestDb();
+
+    const state = useCloudBackupStateStore.getState();
+    expect(state.phase).toBe("idle");
+    expect(state.pauseReasons).toEqual([]);
+    expect(state.lastSuccessAt).toBeNull();
+    expect(state.lastSuccessCounts).toBeNull();
   });
 
   it("version(2)でzipIndexCacheとreadingProgressテーブルが生成されCRUDとresetTestDbが動作すること (AC-ENG-11)", async () => {

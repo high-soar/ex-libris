@@ -1,0 +1,479 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createDiagnosticLogger } from "../../diagnostics/diagnosticLogger";
+import { ExLibrisDatabase, resetTestDb } from "../../storage/db";
+import { DexieCloudBackupSettingsRepository } from "../../storage/repositories/cloudBackupSettingsRepository";
+import {
+  INITIAL_STORAGE_HEALTH_SNAPSHOT,
+  type StorageHealthSnapshot,
+} from "../../storage/storageHealthStore";
+import type {
+  DriveSyncRootRecord,
+  SeriesRecord,
+  VolumeRecord,
+} from "../../storage/types";
+import {
+  BACKUP_AUTO_DEBOUNCE_MS,
+  BACKUP_AUTO_KEEP_COUNT,
+  BACKUP_AUTO_MIN_INTERVAL_MS,
+  BACKUP_MANUAL_KEEP_COUNT,
+  CloudBackupSchedulerCore,
+} from "./CloudBackupSchedulerCore";
+import {
+  decompressAndParseBackup,
+  readRawBackupSourceFromDatabase,
+} from "./backupFormat";
+import { CloudBackupError } from "./cloudBackupErrors";
+import { MockDriveAppDataClient } from "./mockDriveAppDataClient";
+import type {
+  CloudBackupMetadata,
+  CloudBackupProgressSnapshot,
+  DriveAppDataClient,
+} from "./types";
+
+function makeHealthyStorage(): StorageHealthSnapshot {
+  return {
+    ...INITIAL_STORAGE_HEALTH_SNAPSHOT,
+    phase: "ready",
+    healthKind: "healthy",
+  };
+}
+
+function makeRoot(
+  overrides: Partial<DriveSyncRootRecord> = {},
+): DriveSyncRootRecord {
+  return {
+    folderId: "root-1",
+    folderName: "SECRET-FOLDER-NAME",
+    displayName: "SECRET-WING-DISPLAY",
+    iconPreset: "manga",
+    themePreset: "amber",
+    enabled: 1,
+    metadataFetchEnabled: 1,
+    isSecret: 0,
+    addedAt: 100,
+    updatedAt: 200,
+    deletedAt: null,
+    ...overrides,
+  };
+}
+
+function makeSeries(overrides: Partial<SeriesRecord> = {}): SeriesRecord {
+  return {
+    id: "series-1",
+    title: "SECRET-SERIES-TITLE",
+    titleReading: "ひみつ",
+    authors: ["SECRET-AUTHOR"],
+    publisher: "出版社",
+    label: "レーベル",
+    tags: [],
+    synopsis: "",
+    publicationStatus: "ongoing",
+    knownTotalVolumes: 3,
+    externalIds: {},
+    metadataStatus: "resolved",
+    sourceTitleKeys: ["ひみつ"],
+    metadataLocked: false,
+    representativeVolumeId: null,
+    readerPresetJson: null,
+    lastReadAt: null,
+    addedAt: 100,
+    updatedAt: 200,
+    deletedAt: null,
+    ...overrides,
+  };
+}
+
+function makeVolume(overrides: Partial<VolumeRecord> = {}): VolumeRecord {
+  return {
+    id: "vol-1",
+    seriesId: "series-1",
+    volumeNumber: 1,
+    volumeLabel: "第01巻",
+    rawFileName: "secret_01.cbz",
+    driveFileId: "df-1",
+    parentFolderId: "root-1",
+    rootFolderId: "root-1",
+    fileSize: 1000,
+    md5Checksum: "md5-1",
+    driveModifiedTime: 300,
+    coverBlob: null,
+    coverStatus: "pending",
+    coverCropMode: "auto",
+    coverPageIndex: 0,
+    coverUpdatedAt: null,
+    isTrashed: 0,
+    addedAt: 100,
+    updatedAt: 200,
+    ...overrides,
+  };
+}
+
+function createDeferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+describe("CloudBackupSchedulerCore", () => {
+  const testDb = new ExLibrisDatabase("ExLibrisCloudBackupSchedulerTestDB");
+
+  beforeEach(async () => {
+    await resetTestDb(testDb);
+    await testDb.driveSyncRoots.put(makeRoot());
+    await testDb.series.put(makeSeries());
+    await testDb.volumes.put(makeVolume());
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    vi.setSystemTime(2_000_000);
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  function createHarness(
+    overrides: {
+      driveAppDataClient?: DriveAppDataClient;
+      getStorageHealth?: () => StorageHealthSnapshot;
+      now?: () => number;
+    } = {},
+  ) {
+    const mockClient = new MockDriveAppDataClient();
+    const settingsRepo = new DexieCloudBackupSettingsRepository(testDb);
+    const logger = createDiagnosticLogger(100);
+    let seq = 0;
+    const scheduler = new CloudBackupSchedulerCore({
+      driveAppDataClient: overrides.driveAppDataClient ?? mockClient,
+      cloudBackupSettingsRepo: settingsRepo,
+      readBackupSource: () => readRawBackupSourceFromDatabase(testDb),
+      getStorageHealth: overrides.getStorageHealth ?? makeHealthyStorage,
+      appVersion: "0.7.0",
+      logger,
+      now: overrides.now ?? (() => Date.now()),
+      idGenerator: () => `id${String(++seq).padStart(6, "0")}`,
+    });
+    return { scheduler, mockClient, settingsRepo, logger };
+  }
+
+  it("定数値が仕様通りであること", () => {
+    expect(BACKUP_AUTO_DEBOUNCE_MS).toBe(5_000);
+    expect(BACKUP_AUTO_MIN_INTERVAL_MS).toBe(900_000);
+    expect(BACKUP_AUTO_KEEP_COUNT).toBe(3);
+    expect(BACKUP_MANUAL_KEEP_COUNT).toBe(2);
+  });
+
+  it("5sデバウンス・contentHash重複抑止・非汚染updatedAt・非機密[backup]ログを満たすこと (AC-BK-05, AC-BK-08, AC-BK-10)", async () => {
+    const { scheduler, mockClient, settingsRepo, logger } = createHarness();
+    const snapshots: CloudBackupProgressSnapshot[] = [];
+    const unsubscribe = scheduler.subscribeProgress((s) => snapshots.push(s));
+
+    scheduler.notifyDataChanged();
+    await vi.advanceTimersByTimeAsync(3_000);
+    scheduler.requestAutoBackup("drive-sync-completed");
+    await vi.advanceTimersByTimeAsync(4_999);
+    expect(await mockClient.listBackups()).toHaveLength(0);
+
+    await vi.advanceTimersByTimeAsync(1);
+    const uploaded = await mockClient.listBackups();
+    expect(uploaded).toHaveLength(1);
+    expect(uploaded[0]?.kind).toBe("auto");
+    expect(scheduler.getSnapshot().phase).toBe("completed");
+    expect((await settingsRepo.getSettings()).lastSuccessKind).toBe("auto");
+
+    // 展開・復元パーサーで往復検証
+    const rawBytes = mockClient.getRawBytes(uploaded[0]!.fileId)!;
+    const envelope = await decompressAndParseBackup(rawBytes);
+    expect(envelope.contentHash).toBe(uploaded[0]!.contentHash);
+
+    // 業務テーブル updatedAt / deletedAt 非汚染
+    expect((await testDb.driveSyncRoots.get("root-1"))?.updatedAt).toBe(200);
+    expect((await testDb.series.get("series-1"))?.updatedAt).toBe(200);
+    expect((await testDb.volumes.get("vol-1"))?.updatedAt).toBe(200);
+
+    // 15m 経過後でも無変更なら通信ゼロで skipped-unchanged
+    vi.setSystemTime(Date.now() + BACKUP_AUTO_MIN_INTERVAL_MS + 1_000);
+    const uploadSpy = vi.spyOn(mockClient, "uploadBackup");
+    scheduler.requestAutoBackup("app-resume");
+    await vi.advanceTimersByTimeAsync(BACKUP_AUTO_DEBOUNCE_MS);
+    expect(uploadSpy).not.toHaveBeenCalled();
+
+    // [backup] ログに機密情報・タイトル・フォルダ名・シークレット有無が一切含まれないこと
+    const report = logger.formatReport();
+    expect(report).not.toContain("SECRET-SERIES-TITLE");
+    expect(report).not.toContain("SECRET-FOLDER-NAME");
+    expect(report).not.toContain("SECRET-WING-DISPLAY");
+    expect(report).not.toContain("SECRET-AUTHOR");
+    expect(report).not.toContain("isSecret");
+    expect(report).not.toContain("includesSecretWings");
+
+    expect(snapshots.length).toBeGreaterThan(0);
+    unsubscribe();
+    scheduler.dispose();
+  });
+
+  it("pause/resumeで全6種理由・タイマー破棄時ダーティ保持・autoBackupEnabled=false維持を保証すること (AC-BK-08)", async () => {
+    const { scheduler, mockClient, settingsRepo } = createHarness();
+
+    // autoBackupEnabled=false 中の要求はアップロードせずダーティフラグを維持
+    await settingsRepo.setAutoBackupEnabled(false);
+    scheduler.requestAutoBackup("data-changed");
+    await vi.advanceTimersByTimeAsync(BACKUP_AUTO_DEBOUNCE_MS);
+    expect(await mockClient.listBackups()).toHaveLength(0);
+
+    // 有効化してタイマー予約中に pause("reader") -> タイマー破棄しつつダーティ保持
+    await settingsRepo.setAutoBackupEnabled(true);
+    scheduler.pause("drive-sync");
+    scheduler.pause("missing-scope");
+    scheduler.pause("unauthenticated");
+    scheduler.pause("storage-maintenance");
+    scheduler.pause("test-harness");
+    scheduler.resume("drive-sync");
+    scheduler.resume("missing-scope");
+    scheduler.resume("unauthenticated");
+    scheduler.resume("storage-maintenance");
+    scheduler.resume("test-harness");
+    // まだタイマー完了前
+    await vi.advanceTimersByTimeAsync(2_000);
+    scheduler.pause("reader");
+    expect(scheduler.getSnapshot().pauseReasons).toEqual(["reader"]);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(await mockClient.listBackups()).toHaveLength(0);
+
+    // 未保持の理由 resume は no-op
+    scheduler.resume("drive-sync");
+    // reader 解除で自動再スケジュールされて 5s 後にアップロードされる
+    scheduler.resume("reader");
+    await vi.advanceTimersByTimeAsync(BACKUP_AUTO_DEBOUNCE_MS);
+    expect(await mockClient.listBackups()).toHaveLength(1);
+    scheduler.dispose();
+  });
+
+  it("15分最小間隔スロットリングと端末時計巻き戻りクランプが動作すること (AC-BK-08)", async () => {
+    const { scheduler, mockClient, settingsRepo } = createHarness();
+
+    await settingsRepo.recordBackupSuccess({
+      lastSuccessAt: 2_000_000,
+      lastSuccessKind: "auto",
+      lastSuccessByteSize: 100,
+      lastSuccessContentHash: "f".repeat(64),
+      lastSuccessCounts: {
+        roots: 1,
+        series: 1,
+        volumes: 1,
+        progress: 0,
+        collections: 0,
+        seriesCollections: 0,
+        bookmarks: 0,
+      },
+    });
+
+    // 時計が 10 秒過去へ巻き戻っても remainingMs は 900_000ms にクランプされる
+    vi.setSystemTime(1_990_000);
+    scheduler.requestAutoBackup("data-changed");
+    await vi.advanceTimersByTimeAsync(BACKUP_AUTO_DEBOUNCE_MS);
+    expect(await mockClient.listBackups()).toHaveLength(0);
+
+    await vi.advanceTimersByTimeAsync(BACKUP_AUTO_MIN_INTERVAL_MS - 1);
+    expect(await mockClient.listBackups()).toHaveLength(0);
+
+    await vi.advanceTimersByTimeAsync(1);
+    expect(await mockClient.listBackups()).toHaveLength(1);
+    scheduler.dispose();
+  });
+
+  it("空DB/シークレット除外後空DB/非healthyDBでautoはサイレント非エラー・manualはエラー返却すること (AC-BK-08)", async () => {
+    let health: StorageHealthSnapshot = {
+      ...INITIAL_STORAGE_HEALTH_SNAPSHOT,
+      phase: "error",
+      healthKind: "db-error",
+    };
+    const { scheduler, settingsRepo } = createHarness({
+      getStorageHealth: () => health,
+    });
+
+    // 非 healthy: auto はサイレント、manual は skipped-unhealthy
+    scheduler.requestAutoBackup("app-resume");
+    await vi.advanceTimersByTimeAsync(BACKUP_AUTO_DEBOUNCE_MS);
+    expect(scheduler.getSnapshot().phase).toBe("idle");
+
+    const unhealthyRes = await scheduler.runManualBackup();
+    expect(unhealthyRes).toEqual({
+      status: "skipped-unhealthy",
+      errorCode: "STORAGE_UNHEALTHY",
+    });
+    expect(scheduler.getSnapshot().phase).toBe("error");
+
+    // healthy + シークレット館のみ登録 + includeSecretWings=false -> EMPTY_DB_SKIPPED
+    health = makeHealthyStorage();
+    await resetTestDb(testDb);
+    await testDb.driveSyncRoots.put(makeRoot({ isSecret: 1 }));
+    await testDb.series.put(makeSeries());
+    await testDb.volumes.put(makeVolume());
+    await settingsRepo.setIncludeSecretWings(false);
+
+    scheduler.requestAutoBackup("data-changed");
+    await vi.advanceTimersByTimeAsync(BACKUP_AUTO_DEBOUNCE_MS);
+    expect(scheduler.getSnapshot().phase).not.toBe("error"); // 実際は直前の manual error を上書きしない・または idle
+
+    const emptyManual = await scheduler.runManualBackup();
+    expect(emptyManual).toEqual({
+      status: "skipped-empty-db",
+      errorCode: "EMPTY_DB_SKIPPED",
+    });
+    expect(scheduler.getSnapshot().errorMessage).toBe(
+      "バックアップ対象データがありません",
+    );
+    expect(scheduler.getSnapshot().errorMessage).not.toMatch(
+      /シークレット|secret/i,
+    );
+    scheduler.dispose();
+  });
+
+  it("Upload-Before-Deleteで自動3/手動2を別枠ローテーションし結果整合性遅延・削除失敗にも耐えること (AC-BK-07)", async () => {
+    const { scheduler, mockClient, logger } = createHarness();
+
+    // 自動 4 回 (各々内容を変更して hash スキップ回避)
+    for (let i = 1; i <= 4; i += 1) {
+      vi.setSystemTime(2_000_000 + i * (BACKUP_AUTO_MIN_INTERVAL_MS + 10_000));
+      await testDb.series.update("series-1", { title: `作品${i}` });
+      scheduler.requestAutoBackup("data-changed");
+      await vi.advanceTimersByTimeAsync(BACKUP_AUTO_DEBOUNCE_MS);
+    }
+    const autoAfter4 = (await mockClient.listBackups()).filter(
+      (b) => b.kind === "auto",
+    );
+    expect(autoAfter4).toHaveLength(3);
+
+    // 手動 3 回 (自動 3 世代を押し出さないこと)
+    for (let i = 1; i <= 3; i += 1) {
+      vi.setSystemTime(10_000_000 + i * 1_000);
+      await scheduler.runManualBackup();
+    }
+    const allAfterManual = await mockClient.listBackups();
+    expect(allAfterManual.filter((b) => b.kind === "auto")).toHaveLength(3);
+    expect(allAfterManual.filter((b) => b.kind === "manual")).toHaveLength(2);
+
+    // 直前アップロードが listBackups に未反映でも uploaded.fileId を重複排除マージして最古削除
+    const lagClient: DriveAppDataClient = {
+      listBackups: vi
+        .fn()
+        .mockResolvedValue(allAfterManual.filter((b) => b.kind === "manual")),
+      uploadBackup: vi.fn().mockImplementation(async (input) => ({
+        fileId: "lagged-new-manual",
+        name: input.fileName,
+        kind: input.kind,
+        schemaVersion: 1,
+        appVersion: input.appVersion,
+        createdAt: input.createdAt,
+        byteSize: input.gzipBytes.byteLength,
+        contentHash: input.contentHash,
+        counts: input.counts,
+      })),
+      deleteBackup: vi.fn().mockRejectedValueOnce(new Error("delete fail")),
+    };
+    const lagHarness = createHarness({ driveAppDataClient: lagClient });
+    vi.setSystemTime(20_000_000);
+    const lagRes = await lagHarness.scheduler.runManualBackup();
+    expect(lagRes.status).toBe("uploaded");
+    expect(lagClient.deleteBackup).toHaveBeenCalledTimes(1);
+    expect(lagHarness.logger.getEntries().some((e) => e.level === "warn")).toBe(
+      true,
+    );
+
+    // listBackups 一時失敗でもアップロード自体は成功扱い
+    const listFailClient: DriveAppDataClient = {
+      listBackups: vi.fn().mockRejectedValueOnce(new Error("list fail")),
+      uploadBackup: vi.fn().mockImplementation(async (input) => ({
+        fileId: "manual-ok",
+        name: input.fileName,
+        kind: input.kind,
+        schemaVersion: 1,
+        appVersion: input.appVersion,
+        createdAt: input.createdAt,
+        byteSize: input.gzipBytes.byteLength,
+        contentHash: input.contentHash,
+        counts: input.counts,
+      })),
+      deleteBackup: vi.fn(),
+    };
+    const listFailHarness = createHarness({
+      driveAppDataClient: listFailClient,
+    });
+    expect((await listFailHarness.scheduler.runManualBackup()).status).toBe(
+      "uploaded",
+    );
+
+    // uploadBackup 失敗時は既存世代を削除しない
+    mockClient.queueNextUploadError(
+      new CloudBackupError("NETWORK_ERROR", "upload failed"),
+    );
+    const failRes = await scheduler.runManualBackup();
+    expect(failRes).toEqual({ status: "error", errorCode: "NETWORK_ERROR" });
+    expect(await mockClient.listBackups()).toHaveLength(5);
+    expect(logger.getEntries().some((e) => e.level === "error")).toBe(true);
+
+    scheduler.dispose();
+    lagHarness.scheduler.dispose();
+    listFailHarness.scheduler.dispose();
+  });
+
+  it("自動実行中の手動バックアップがAbortController中断・activeJobId世代ガード・Single-Flightで優先実行されること (AC-BK-08)", async () => {
+    const autoUploadStarted = createDeferred<void>();
+    const autoUploadGate = createDeferred<CloudBackupMetadata>();
+    let autoSignalAborted = false;
+    let callCount = 0;
+
+    const client: DriveAppDataClient = {
+      listBackups: vi.fn().mockResolvedValue([]),
+      uploadBackup: vi.fn().mockImplementation(async (input, signal) => {
+        callCount += 1;
+        if (callCount === 1) {
+          autoUploadStarted.resolve();
+          signal?.addEventListener("abort", () => {
+            autoSignalAborted = true;
+            autoUploadGate.reject(new DOMException("Aborted", "AbortError"));
+          });
+          return autoUploadGate.promise;
+        }
+        return {
+          fileId: `manual-${callCount}`,
+          name: input.fileName,
+          kind: input.kind,
+          schemaVersion: 1,
+          appVersion: input.appVersion,
+          createdAt: input.createdAt,
+          byteSize: input.gzipBytes.byteLength,
+          contentHash: input.contentHash,
+          counts: input.counts,
+        };
+      }),
+      deleteBackup: vi.fn().mockResolvedValue(undefined),
+    };
+
+    const { scheduler } = createHarness({ driveAppDataClient: client });
+    scheduler.requestAutoBackup("data-changed");
+    await vi.advanceTimersByTimeAsync(BACKUP_AUTO_DEBOUNCE_MS);
+    await autoUploadStarted.promise;
+
+    // 同時手動実行は Single-Flight で同一 Promise に合流
+    const manual1 = scheduler.runManualBackup();
+    const manual2 = scheduler.runManualBackup();
+    const [res1, res2] = await Promise.all([manual1, manual2]);
+
+    expect(autoSignalAborted).toBe(true);
+    expect(res1.status).toBe("uploaded");
+    expect(res2).toEqual(res1);
+    expect(scheduler.getSnapshot().phase).toBe("completed");
+    expect(scheduler.getSnapshot().lastSuccessKind).toBe("manual");
+
+    // resetForTest / dispose 後は安全に初期化・停止されること
+    await scheduler.resetForTest();
+    expect(scheduler.getSnapshot().phase).toBe("idle");
+    scheduler.dispose();
+    expect((await scheduler.runManualBackup()).status).toBe("aborted");
+  });
+});
