@@ -178,10 +178,14 @@ describe("CloudBackupSchedulerCore", () => {
     expect(await mockClient.listBackups()).toHaveLength(0);
 
     await vi.advanceTimersByTimeAsync(1);
+    await vi.waitFor(async () => {
+      expect(await mockClient.listBackups()).toHaveLength(1);
+    });
     const uploaded = await mockClient.listBackups();
-    expect(uploaded).toHaveLength(1);
     expect(uploaded[0]?.kind).toBe("auto");
-    expect(scheduler.getSnapshot().phase).toBe("completed");
+    await vi.waitFor(() => {
+      expect(scheduler.getSnapshot().phase).toBe("completed");
+    });
     expect((await settingsRepo.getSettings()).lastSuccessKind).toBe("auto");
 
     // 展開・復元パーサーで往復検証
@@ -199,6 +203,13 @@ describe("CloudBackupSchedulerCore", () => {
     const uploadSpy = vi.spyOn(mockClient, "uploadBackup");
     scheduler.requestAutoBackup("app-resume");
     await vi.advanceTimersByTimeAsync(BACKUP_AUTO_DEBOUNCE_MS);
+    await vi.waitFor(() => {
+      expect(
+        logger
+          .getEntries()
+          .some((e) => e.detail?.includes("skipped-unchanged")),
+      ).toBe(true);
+    });
     expect(uploadSpy).not.toHaveBeenCalled();
 
     // [backup] ログに機密情報・タイトル・フォルダ名・シークレット有無が一切含まれないこと
@@ -248,7 +259,9 @@ describe("CloudBackupSchedulerCore", () => {
     // reader 解除で自動再スケジュールされて 5s 後にアップロードされる
     scheduler.resume("reader");
     await vi.advanceTimersByTimeAsync(BACKUP_AUTO_DEBOUNCE_MS);
-    expect(await mockClient.listBackups()).toHaveLength(1);
+    await vi.waitFor(async () => {
+      expect(await mockClient.listBackups()).toHaveLength(1);
+    });
     scheduler.dispose();
   });
 
@@ -271,66 +284,87 @@ describe("CloudBackupSchedulerCore", () => {
       },
     });
 
-    // 時計が 10 秒過去へ巻き戻っても remainingMs は 900_000ms にクランプされる
+    // 時計が 10 秒過去へ巻き戻っても初回トレーリング待機は 900_000ms にクランプされる
     vi.setSystemTime(1_990_000);
     scheduler.requestAutoBackup("data-changed");
-    await vi.advanceTimersByTimeAsync(BACKUP_AUTO_DEBOUNCE_MS);
+    await vi.advanceTimersByTimeAsync(BACKUP_AUTO_DEBOUNCE_MS); // t = 1_995_000
     expect(await mockClient.listBackups()).toHaveLength(0);
 
-    await vi.advanceTimersByTimeAsync(BACKUP_AUTO_MIN_INTERVAL_MS - 1);
+    // 900_000ms 経過 (t = 2_895_000) では lastSuccessAt=2_000_000 から 895_000ms のため再予約(残5_000ms)
+    await vi.advanceTimersByTimeAsync(BACKUP_AUTO_MIN_INTERVAL_MS);
     expect(await mockClient.listBackups()).toHaveLength(0);
 
-    await vi.advanceTimersByTimeAsync(1);
-    expect(await mockClient.listBackups()).toHaveLength(1);
+    // さらに 5_000ms (t = 2_900_000、非クランプ時の 2_905_000 より前) でアップロード完了
+    await vi.advanceTimersByTimeAsync(5_000);
+    await vi.waitFor(async () => {
+      expect(await mockClient.listBackups()).toHaveLength(1);
+    });
     scheduler.dispose();
   });
 
   it("空DB/シークレット除外後空DB/非healthyDBでautoはサイレント非エラー・manualはエラー返却すること (AC-BK-08)", async () => {
-    let health: StorageHealthSnapshot = {
+    const unhealthyStorage: StorageHealthSnapshot = {
       ...INITIAL_STORAGE_HEALTH_SNAPSHOT,
       phase: "error",
       healthKind: "db-error",
     };
-    const { scheduler, settingsRepo } = createHarness({
-      getStorageHealth: () => health,
+    const unhealthyHarness = createHarness({
+      getStorageHealth: () => unhealthyStorage,
     });
 
     // 非 healthy: auto はサイレント、manual は skipped-unhealthy
-    scheduler.requestAutoBackup("app-resume");
+    unhealthyHarness.scheduler.requestAutoBackup("app-resume");
     await vi.advanceTimersByTimeAsync(BACKUP_AUTO_DEBOUNCE_MS);
-    expect(scheduler.getSnapshot().phase).toBe("idle");
+    await vi.waitFor(() => {
+      expect(
+        unhealthyHarness.logger
+          .getEntries()
+          .some((e) => e.detail?.includes("STORAGE_UNHEALTHY")),
+      ).toBe(true);
+    });
+    expect(unhealthyHarness.scheduler.getSnapshot().phase).toBe("idle");
 
-    const unhealthyRes = await scheduler.runManualBackup();
+    const unhealthyRes = await unhealthyHarness.scheduler.runManualBackup();
     expect(unhealthyRes).toEqual({
       status: "skipped-unhealthy",
       errorCode: "STORAGE_UNHEALTHY",
     });
-    expect(scheduler.getSnapshot().phase).toBe("error");
+    expect(unhealthyHarness.scheduler.getSnapshot().phase).toBe("error");
+    unhealthyHarness.scheduler.dispose();
 
     // healthy + シークレット館のみ登録 + includeSecretWings=false -> EMPTY_DB_SKIPPED
-    health = makeHealthyStorage();
+    const emptyHarness = createHarness({
+      getStorageHealth: makeHealthyStorage,
+    });
     await resetTestDb(testDb);
     await testDb.driveSyncRoots.put(makeRoot({ isSecret: 1 }));
     await testDb.series.put(makeSeries());
     await testDb.volumes.put(makeVolume());
-    await settingsRepo.setIncludeSecretWings(false);
+    await emptyHarness.settingsRepo.setIncludeSecretWings(false);
 
-    scheduler.requestAutoBackup("data-changed");
+    emptyHarness.scheduler.requestAutoBackup("data-changed");
     await vi.advanceTimersByTimeAsync(BACKUP_AUTO_DEBOUNCE_MS);
-    expect(scheduler.getSnapshot().phase).not.toBe("error"); // 実際は直前の manual error を上書きしない・または idle
+    await vi.waitFor(() => {
+      expect(
+        emptyHarness.logger
+          .getEntries()
+          .some((e) => e.detail?.includes("EMPTY_DB_SKIPPED")),
+      ).toBe(true);
+    });
+    expect(emptyHarness.scheduler.getSnapshot().phase).toBe("idle");
 
-    const emptyManual = await scheduler.runManualBackup();
+    const emptyManual = await emptyHarness.scheduler.runManualBackup();
     expect(emptyManual).toEqual({
       status: "skipped-empty-db",
       errorCode: "EMPTY_DB_SKIPPED",
     });
-    expect(scheduler.getSnapshot().errorMessage).toBe(
+    expect(emptyHarness.scheduler.getSnapshot().errorMessage).toBe(
       "バックアップ対象データがありません",
     );
-    expect(scheduler.getSnapshot().errorMessage).not.toMatch(
+    expect(emptyHarness.scheduler.getSnapshot().errorMessage).not.toMatch(
       /シークレット|secret/i,
     );
-    scheduler.dispose();
+    emptyHarness.scheduler.dispose();
   });
 
   it("Upload-Before-Deleteで自動3/手動2を別枠ローテーションし結果整合性遅延・削除失敗にも耐えること (AC-BK-07)", async () => {
@@ -342,6 +376,12 @@ describe("CloudBackupSchedulerCore", () => {
       await testDb.series.update("series-1", { title: `作品${i}` });
       scheduler.requestAutoBackup("data-changed");
       await vi.advanceTimersByTimeAsync(BACKUP_AUTO_DEBOUNCE_MS);
+      await vi.waitFor(() => {
+        expect(
+          logger.getEntries().filter((e) => e.message === "Backup completed")
+            .length,
+        ).toBe(i);
+      });
     }
     const autoAfter4 = (await mockClient.listBackups()).filter(
       (b) => b.kind === "auto",

@@ -1,13 +1,30 @@
+import { diagnosticLogger } from "../../diagnostics/diagnosticLogger";
 import type { DiagnosticLogger } from "../../diagnostics/types";
+import { isAbortError } from "../../engine/zip/errors";
 import type { CloudBackupSettingsRepository } from "../../storage/repositories/cloudBackupSettingsRepository";
 import type { StorageHealthSnapshot } from "../../storage/storageHealthStore";
-import type { RawBackupSourceData } from "./backupFormat";
+import { compressBackupText } from "./backupCompression";
+import {
+  type RawBackupSourceData,
+  buildBackupFileName,
+  buildBackupPayload,
+  extractBackupData,
+} from "./backupFormat";
+import {
+  CloudBackupError,
+  getCloudBackupErrorMessage,
+} from "./cloudBackupErrors";
 import {
   BACKUP_AUTO_DEBOUNCE_MS,
   BACKUP_AUTO_KEEP_COUNT,
   BACKUP_AUTO_MIN_INTERVAL_MS,
   BACKUP_MANUAL_KEEP_COUNT,
+  BACKUP_SCHEMA_VERSION,
   type CloudBackupAutoTrigger,
+  type CloudBackupCounts,
+  type CloudBackupErrorCode,
+  type CloudBackupKind,
+  type CloudBackupMetadata,
   type CloudBackupPauseReason,
   type CloudBackupProgressSnapshot,
   type CloudBackupRunResult,
@@ -37,50 +54,671 @@ export interface CloudBackupSchedulerDeps {
   readonly manualKeepCount?: number;
 }
 
+const INITIAL_SNAPSHOT: CloudBackupProgressSnapshot = {
+  phase: "idle",
+  activeKind: null,
+  pauseReasons: [],
+  lastSuccessAt: null,
+  lastSuccessKind: null,
+  lastSuccessByteSize: null,
+  lastSuccessCounts: null,
+  errorCode: null,
+  errorMessage: null,
+};
+
+function cloneSnapshot(
+  snapshot: CloudBackupProgressSnapshot,
+): CloudBackupProgressSnapshot {
+  return {
+    ...snapshot,
+    pauseReasons: [...snapshot.pauseReasons],
+    lastSuccessCounts:
+      snapshot.lastSuccessCounts !== null
+        ? { ...snapshot.lastSuccessCounts }
+        : null,
+  };
+}
+
+function compareBackupMetadataDesc(
+  a: CloudBackupMetadata,
+  b: CloudBackupMetadata,
+): number {
+  if (a.createdAt !== b.createdAt) {
+    return b.createdAt - a.createdAt;
+  }
+  return a.fileId > b.fileId ? -1 : a.fileId < b.fileId ? 1 : 0;
+}
+
+function formatCounts(counts: CloudBackupCounts): string {
+  return `roots=${counts.roots} series=${counts.series} volumes=${counts.volumes} progress=${counts.progress} collections=${counts.collections} seriesCollections=${counts.seriesCollections} bookmarks=${counts.bookmarks}`;
+}
+
+function toBackupErrorCode(error: unknown): CloudBackupErrorCode {
+  return error instanceof CloudBackupError ? error.code : "NETWORK_ERROR";
+}
+
+function isStorageHealthy(health: StorageHealthSnapshot): boolean {
+  return health.phase === "ready" && health.healthKind === "healthy";
+}
+
+function isExtractedDbEmpty(extracted: {
+  readonly preFilterActiveRoots: number;
+  readonly preFilterActiveSeries: number;
+  readonly activeRoots: number;
+  readonly activeSeries: number;
+}): boolean {
+  return (
+    (extracted.preFilterActiveRoots === 0 &&
+      extracted.preFilterActiveSeries === 0) ||
+    (extracted.activeRoots === 0 && extracted.activeSeries === 0)
+  );
+}
+
 export class CloudBackupSchedulerCore implements CloudBackupScheduler {
-  constructor(_deps: CloudBackupSchedulerDeps) {
-    void _deps;
+  private readonly deps: CloudBackupSchedulerDeps;
+  private readonly logger: DiagnosticLogger;
+  private readonly now: () => number;
+  private readonly idGenerator: () => string;
+  private readonly debounceMs: number;
+  private readonly minIntervalMs: number;
+  private readonly autoKeepCount: number;
+  private readonly manualKeepCount: number;
+
+  private readonly listeners = new Set<
+    (snapshot: CloudBackupProgressSnapshot) => void
+  >();
+  private readonly pauseReasons = new Set<CloudBackupPauseReason>();
+
+  private snapshot: CloudBackupProgressSnapshot =
+    cloneSnapshot(INITIAL_SNAPSHOT);
+  private hasPendingAutoBackup = false;
+  private scheduledTimer: ReturnType<typeof setTimeout> | null = null;
+  private lastTrigger: CloudBackupAutoTrigger | null = null;
+  private activeJobId = 0;
+  private activeJobKind: CloudBackupKind | null = null;
+  private activeJobAbortController: AbortController | null = null;
+  private activeJobPromise: Promise<CloudBackupRunResult> | null = null;
+  private pendingManualPromise: Promise<CloudBackupRunResult> | null = null;
+  private disposed = false;
+
+  constructor(deps: CloudBackupSchedulerDeps) {
+    this.deps = deps;
+    this.logger = deps.logger ?? diagnosticLogger;
+    this.now = deps.now ?? Date.now;
+    this.idGenerator =
+      deps.idGenerator ?? (() => globalThis.crypto.randomUUID());
+    this.debounceMs = deps.debounceMs ?? BACKUP_AUTO_DEBOUNCE_MS;
+    this.minIntervalMs = deps.minIntervalMs ?? BACKUP_AUTO_MIN_INTERVAL_MS;
+    this.autoKeepCount = deps.autoKeepCount ?? BACKUP_AUTO_KEEP_COUNT;
+    this.manualKeepCount = deps.manualKeepCount ?? BACKUP_MANUAL_KEEP_COUNT;
   }
 
   getSnapshot(): CloudBackupProgressSnapshot {
-    throw new Error("Not implemented");
+    return cloneSnapshot(this.snapshot);
   }
 
   subscribeProgress(
-    _listener: (snapshot: CloudBackupProgressSnapshot) => void,
+    listener: (snapshot: CloudBackupProgressSnapshot) => void,
   ): () => void {
-    void _listener;
-    throw new Error("Not implemented");
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
   }
 
-  pause(_reason: CloudBackupPauseReason): void {
-    void _reason;
-    throw new Error("Not implemented");
+  pause(reason: CloudBackupPauseReason): void {
+    this.pauseReasons.add(reason);
+    if (this.scheduledTimer !== null) {
+      clearTimeout(this.scheduledTimer);
+      this.scheduledTimer = null;
+      this.hasPendingAutoBackup = true;
+    }
+    if (
+      this.activeJobKind === "auto" &&
+      this.activeJobAbortController !== null
+    ) {
+      this.activeJobAbortController.abort();
+    }
+    this.updateSnapshot({
+      pauseReasons: [...this.pauseReasons].sort(),
+    });
   }
 
-  resume(_reason: CloudBackupPauseReason): void {
-    void _reason;
-    throw new Error("Not implemented");
+  resume(reason: CloudBackupPauseReason): void {
+    if (!this.pauseReasons.delete(reason)) {
+      return;
+    }
+    this.updateSnapshot({
+      pauseReasons: [...this.pauseReasons].sort(),
+    });
+    if (
+      !this.disposed &&
+      this.pauseReasons.size === 0 &&
+      this.hasPendingAutoBackup &&
+      this.scheduledTimer === null &&
+      this.activeJobPromise === null
+    ) {
+      this.scheduleTimer(this.debounceMs);
+    }
   }
 
-  requestAutoBackup(_trigger: CloudBackupAutoTrigger): void {
-    void _trigger;
-    throw new Error("Not implemented");
+  requestAutoBackup(trigger: CloudBackupAutoTrigger): void {
+    if (this.disposed) {
+      return;
+    }
+    this.hasPendingAutoBackup = true;
+    this.lastTrigger = trigger;
+    if (this.pauseReasons.size > 0) {
+      return;
+    }
+    this.scheduleTimer(this.debounceMs);
   }
 
   notifyDataChanged(): void {
-    throw new Error("Not implemented");
+    this.requestAutoBackup("data-changed");
   }
 
-  async runManualBackup(): Promise<CloudBackupRunResult> {
-    throw new Error("Not implemented");
+  runManualBackup(): Promise<CloudBackupRunResult> {
+    if (this.disposed) {
+      return Promise.resolve({ status: "aborted" });
+    }
+    if (this.pendingManualPromise !== null) {
+      return this.pendingManualPromise;
+    }
+
+    this.clearScheduledTimer();
+
+    const task = this.executeManualWithPreemption().finally(() => {
+      if (this.pendingManualPromise === task) {
+        this.pendingManualPromise = null;
+      }
+    });
+    this.pendingManualPromise = task;
+    return task;
   }
 
   dispose(): void {
-    throw new Error("Not implemented");
+    this.disposed = true;
+    this.clearScheduledTimer();
+    this.hasPendingAutoBackup = false;
+    this.activeJobAbortController?.abort();
+    this.listeners.clear();
   }
 
   async resetForTest(): Promise<void> {
-    throw new Error("Not implemented");
+    this.disposed = true;
+    this.clearScheduledTimer();
+    this.hasPendingAutoBackup = false;
+    this.lastTrigger = null;
+    this.activeJobAbortController?.abort();
+
+    const pendingJobs = [
+      this.activeJobPromise,
+      this.pendingManualPromise,
+    ].filter((p): p is Promise<CloudBackupRunResult> => p !== null);
+    await Promise.allSettled(pendingJobs);
+
+    this.pauseReasons.clear();
+    this.activeJobKind = null;
+    this.activeJobAbortController = null;
+    this.activeJobPromise = null;
+    this.pendingManualPromise = null;
+    this.disposed = false;
+    this.snapshot = cloneSnapshot(INITIAL_SNAPSHOT);
+    this.emitSnapshot();
+  }
+
+  private clearScheduledTimer(): void {
+    if (this.scheduledTimer !== null) {
+      clearTimeout(this.scheduledTimer);
+      this.scheduledTimer = null;
+    }
+  }
+
+  private scheduleTimer(delayMs: number): void {
+    this.clearScheduledTimer();
+    this.scheduledTimer = setTimeout(() => {
+      this.scheduledTimer = null;
+      if (
+        this.disposed ||
+        this.pauseReasons.size > 0 ||
+        !this.hasPendingAutoBackup ||
+        this.activeJobPromise !== null
+      ) {
+        return;
+      }
+      this.startAutoJob();
+    }, delayMs);
+  }
+
+  private updateSnapshot(patch: Partial<CloudBackupProgressSnapshot>): void {
+    this.snapshot = cloneSnapshot({ ...this.snapshot, ...patch });
+    this.emitSnapshot();
+  }
+
+  private emitSnapshot(): void {
+    const current = cloneSnapshot(this.snapshot);
+    for (const listener of this.listeners) {
+      listener(current);
+    }
+  }
+
+  private isJobStale(jobId: number, signal: AbortSignal): boolean {
+    return this.disposed || signal.aborted || this.activeJobId !== jobId;
+  }
+
+  private startAutoJob(): void {
+    const jobId = ++this.activeJobId;
+    const controller = new AbortController();
+    this.activeJobKind = "auto";
+    this.activeJobAbortController = controller;
+
+    let trailingDelayMs: number | null = null;
+    const jobPromise = this.runAutoJob(jobId, controller.signal, (delayMs) => {
+      trailingDelayMs = delayMs;
+    }).finally(() => {
+      if (this.activeJobId === jobId) {
+        this.activeJobPromise = null;
+        this.activeJobKind = null;
+        this.activeJobAbortController = null;
+        if (
+          trailingDelayMs !== null &&
+          !this.disposed &&
+          this.pauseReasons.size === 0 &&
+          this.hasPendingAutoBackup &&
+          this.scheduledTimer === null
+        ) {
+          this.scheduleTimer(trailingDelayMs);
+        }
+      }
+    });
+    this.activeJobPromise = jobPromise;
+  }
+
+  private async executeManualWithPreemption(): Promise<CloudBackupRunResult> {
+    if (this.activeJobKind === "auto" && this.activeJobPromise !== null) {
+      const pendingAuto = this.activeJobPromise;
+      this.activeJobAbortController?.abort();
+      await pendingAuto.catch(() => undefined);
+    }
+    if (this.disposed) {
+      return { status: "aborted" };
+    }
+
+    const jobId = ++this.activeJobId;
+    const controller = new AbortController();
+    this.activeJobKind = "manual";
+    this.activeJobAbortController = controller;
+
+    const jobPromise = this.runManualJob(jobId, controller.signal).finally(
+      () => {
+        if (this.activeJobId === jobId) {
+          this.activeJobPromise = null;
+          this.activeJobKind = null;
+          this.activeJobAbortController = null;
+        }
+      },
+    );
+    this.activeJobPromise = jobPromise;
+    return jobPromise;
+  }
+
+  private async rotateBackups(
+    kind: CloudBackupKind,
+    uploaded: CloudBackupMetadata,
+    signal: AbortSignal,
+  ): Promise<number> {
+    const keepCount =
+      kind === "auto" ? this.autoKeepCount : this.manualKeepCount;
+    let listed: readonly CloudBackupMetadata[];
+    try {
+      listed = await this.deps.driveAppDataClient.listBackups(signal);
+    } catch (error) {
+      this.logger.warn(
+        "backup",
+        "Backup rotation list failed",
+        `kind=${kind} errorCode=${toBackupErrorCode(error)}`,
+      );
+      return 0;
+    }
+
+    const mergedById = new Map<string, CloudBackupMetadata>();
+    for (const item of listed) {
+      if (item.kind === kind) {
+        mergedById.set(item.fileId, item);
+      }
+    }
+    mergedById.set(uploaded.fileId, uploaded);
+
+    const toDelete = [...mergedById.values()]
+      .sort(compareBackupMetadataDesc)
+      .slice(keepCount);
+
+    let deletedCount = 0;
+    for (const target of toDelete) {
+      try {
+        await this.deps.driveAppDataClient.deleteBackup(target.fileId, signal);
+        deletedCount += 1;
+      } catch (error) {
+        this.logger.warn(
+          "backup",
+          "Failed to delete old backup",
+          `kind=${kind} errorCode=${toBackupErrorCode(error)}`,
+        );
+      }
+    }
+    return deletedCount;
+  }
+
+  private async runAutoJob(
+    jobId: number,
+    signal: AbortSignal,
+    scheduleTrailing: (delayMs: number) => void,
+  ): Promise<CloudBackupRunResult> {
+    const startedAt = this.now();
+    const trigger = this.lastTrigger ?? "data-changed";
+    let enteredRunning = false;
+
+    try {
+      const settings = await this.deps.cloudBackupSettingsRepo.getSettings();
+      if (this.isJobStale(jobId, signal)) {
+        return { status: "aborted" };
+      }
+      if (this.pauseReasons.size > 0) {
+        return { status: "skipped-paused" };
+      }
+      if (!settings.autoBackupEnabled) {
+        return { status: "skipped-disabled" };
+      }
+
+      if (settings.lastSuccessAt !== null) {
+        const elapsed = this.now() - settings.lastSuccessAt;
+        const remainingMs = Math.min(
+          this.minIntervalMs,
+          Math.max(0, this.minIntervalMs - elapsed),
+        );
+        if (remainingMs > 0) {
+          scheduleTrailing(remainingMs);
+          return { status: "skipped-paused" };
+        }
+      }
+
+      if (!isStorageHealthy(this.deps.getStorageHealth())) {
+        this.logger.info(
+          "backup",
+          "Auto backup skipped",
+          `kind=auto trigger=${trigger} reason=STORAGE_UNHEALTHY`,
+        );
+        return { status: "skipped-unhealthy", errorCode: "STORAGE_UNHEALTHY" };
+      }
+
+      const rawSource = await this.deps.readBackupSource();
+      if (this.isJobStale(jobId, signal)) {
+        return { status: "aborted" };
+      }
+      const extracted = extractBackupData(
+        rawSource,
+        settings.includeSecretWings,
+      );
+      if (isExtractedDbEmpty(extracted)) {
+        this.logger.info(
+          "backup",
+          "Auto backup skipped",
+          `kind=auto trigger=${trigger} reason=EMPTY_DB_SKIPPED`,
+        );
+        return { status: "skipped-empty-db", errorCode: "EMPTY_DB_SKIPPED" };
+      }
+
+      const createdAt = this.now();
+      const payload = await buildBackupPayload({
+        data: extracted.data,
+        includesSecretWings: settings.includeSecretWings,
+        appVersion: this.deps.appVersion,
+        kind: "auto",
+        createdAt,
+      });
+      if (this.isJobStale(jobId, signal)) {
+        return { status: "aborted" };
+      }
+
+      if (
+        settings.lastSuccessContentHash !== null &&
+        payload.contentHash === settings.lastSuccessContentHash
+      ) {
+        this.hasPendingAutoBackup = false;
+        this.logger.info(
+          "backup",
+          "Auto backup skipped (unchanged)",
+          `kind=auto trigger=${trigger} ${formatCounts(extracted.counts)} reason=skipped-unchanged`,
+        );
+        return { status: "skipped-unchanged" };
+      }
+
+      enteredRunning = true;
+      this.updateSnapshot({
+        phase: "running",
+        activeKind: "auto",
+        errorCode: null,
+        errorMessage: null,
+      });
+
+      const rawJson = JSON.stringify(payload);
+      const rawBytes = new TextEncoder().encode(rawJson).byteLength;
+      const gzipBytes = await compressBackupText(rawJson);
+      if (this.isJobStale(jobId, signal)) {
+        return { status: "aborted" };
+      }
+
+      const fileName = buildBackupFileName(
+        "auto",
+        createdAt,
+        this.idGenerator(),
+      );
+      const uploaded = await this.deps.driveAppDataClient.uploadBackup(
+        {
+          fileName,
+          gzipBytes,
+          kind: "auto",
+          schemaVersion: BACKUP_SCHEMA_VERSION,
+          appVersion: this.deps.appVersion,
+          createdAt,
+          contentHash: payload.contentHash,
+          counts: extracted.counts,
+        },
+        signal,
+      );
+
+      await this.deps.cloudBackupSettingsRepo.recordBackupSuccess({
+        lastSuccessAt: uploaded.createdAt,
+        lastSuccessKind: "auto",
+        lastSuccessByteSize: uploaded.byteSize,
+        lastSuccessContentHash: uploaded.contentHash,
+        lastSuccessCounts: extracted.counts,
+      });
+      this.hasPendingAutoBackup = false;
+
+      const deletedCount = await this.rotateBackups("auto", uploaded, signal);
+      const durationMs = Math.max(0, this.now() - startedAt);
+      this.logger.info(
+        "backup",
+        "Backup completed",
+        `kind=auto trigger=${trigger} ${formatCounts(extracted.counts)} rawBytes=${rawBytes} compressedBytes=${gzipBytes.byteLength} deletedCount=${deletedCount} durationMs=${durationMs}`,
+      );
+
+      if (this.activeJobId === jobId && !this.disposed) {
+        this.updateSnapshot({
+          phase: "completed",
+          activeKind: null,
+          lastSuccessAt: uploaded.createdAt,
+          lastSuccessKind: "auto",
+          lastSuccessByteSize: uploaded.byteSize,
+          lastSuccessCounts: extracted.counts,
+          errorCode: null,
+          errorMessage: null,
+        });
+      }
+
+      return { status: "uploaded", metadata: uploaded };
+    } catch (error) {
+      if (isAbortError(error) || signal.aborted) {
+        if (enteredRunning && this.activeJobId === jobId && !this.disposed) {
+          this.updateSnapshot({ phase: "idle", activeKind: null });
+        }
+        return { status: "aborted" };
+      }
+      const errorCode = toBackupErrorCode(error);
+      this.logger.warn(
+        "backup",
+        "Auto backup failed",
+        `kind=auto trigger=${trigger} errorCode=${errorCode}`,
+      );
+      if (enteredRunning && this.activeJobId === jobId && !this.disposed) {
+        this.updateSnapshot({ phase: "idle", activeKind: null });
+      }
+      return { status: "error", errorCode };
+    }
+  }
+
+  private async runManualJob(
+    jobId: number,
+    signal: AbortSignal,
+  ): Promise<CloudBackupRunResult> {
+    const startedAt = this.now();
+    this.updateSnapshot({
+      phase: "running",
+      activeKind: "manual",
+      errorCode: null,
+      errorMessage: null,
+    });
+
+    try {
+      if (!isStorageHealthy(this.deps.getStorageHealth())) {
+        const errorCode: CloudBackupErrorCode = "STORAGE_UNHEALTHY";
+        this.logger.warn(
+          "backup",
+          "Manual backup skipped",
+          `kind=manual reason=${errorCode}`,
+        );
+        if (this.activeJobId === jobId && !this.disposed) {
+          this.updateSnapshot({
+            phase: "error",
+            activeKind: null,
+            errorCode,
+            errorMessage: getCloudBackupErrorMessage(errorCode),
+          });
+        }
+        return { status: "skipped-unhealthy", errorCode };
+      }
+
+      const settings = await this.deps.cloudBackupSettingsRepo.getSettings();
+      const rawSource = await this.deps.readBackupSource();
+      const extracted = extractBackupData(
+        rawSource,
+        settings.includeSecretWings,
+      );
+      if (isExtractedDbEmpty(extracted)) {
+        const errorCode: CloudBackupErrorCode = "EMPTY_DB_SKIPPED";
+        this.logger.info(
+          "backup",
+          "Manual backup skipped",
+          `kind=manual reason=${errorCode}`,
+        );
+        if (this.activeJobId === jobId && !this.disposed) {
+          this.updateSnapshot({
+            phase: "error",
+            activeKind: null,
+            errorCode,
+            errorMessage: getCloudBackupErrorMessage(errorCode),
+          });
+        }
+        return { status: "skipped-empty-db", errorCode };
+      }
+
+      const createdAt = this.now();
+      const payload = await buildBackupPayload({
+        data: extracted.data,
+        includesSecretWings: settings.includeSecretWings,
+        appVersion: this.deps.appVersion,
+        kind: "manual",
+        createdAt,
+      });
+      const rawJson = JSON.stringify(payload);
+      const rawBytes = new TextEncoder().encode(rawJson).byteLength;
+      const gzipBytes = await compressBackupText(rawJson);
+      const fileName = buildBackupFileName(
+        "manual",
+        createdAt,
+        this.idGenerator(),
+      );
+
+      const uploaded = await this.deps.driveAppDataClient.uploadBackup(
+        {
+          fileName,
+          gzipBytes,
+          kind: "manual",
+          schemaVersion: BACKUP_SCHEMA_VERSION,
+          appVersion: this.deps.appVersion,
+          createdAt,
+          contentHash: payload.contentHash,
+          counts: extracted.counts,
+        },
+        signal,
+      );
+
+      await this.deps.cloudBackupSettingsRepo.recordBackupSuccess({
+        lastSuccessAt: uploaded.createdAt,
+        lastSuccessKind: "manual",
+        lastSuccessByteSize: uploaded.byteSize,
+        lastSuccessContentHash: uploaded.contentHash,
+        lastSuccessCounts: extracted.counts,
+      });
+      this.hasPendingAutoBackup = false;
+      this.clearScheduledTimer();
+
+      const deletedCount = await this.rotateBackups("manual", uploaded, signal);
+      const durationMs = Math.max(0, this.now() - startedAt);
+      this.logger.info(
+        "backup",
+        "Backup completed",
+        `kind=manual ${formatCounts(extracted.counts)} rawBytes=${rawBytes} compressedBytes=${gzipBytes.byteLength} deletedCount=${deletedCount} durationMs=${durationMs}`,
+      );
+
+      if (this.activeJobId === jobId && !this.disposed) {
+        this.updateSnapshot({
+          phase: "completed",
+          activeKind: null,
+          lastSuccessAt: uploaded.createdAt,
+          lastSuccessKind: "manual",
+          lastSuccessByteSize: uploaded.byteSize,
+          lastSuccessCounts: extracted.counts,
+          errorCode: null,
+          errorMessage: null,
+        });
+      }
+
+      return { status: "uploaded", metadata: uploaded };
+    } catch (error) {
+      if (isAbortError(error) || signal.aborted) {
+        if (this.activeJobId === jobId && !this.disposed) {
+          this.updateSnapshot({ phase: "idle", activeKind: null });
+        }
+        return { status: "aborted" };
+      }
+      const errorCode = toBackupErrorCode(error);
+      this.logger.error(
+        "backup",
+        "Manual backup failed",
+        `kind=manual errorCode=${errorCode}`,
+      );
+      if (this.activeJobId === jobId && !this.disposed) {
+        this.updateSnapshot({
+          phase: "error",
+          activeKind: null,
+          errorCode,
+          errorMessage: getCloudBackupErrorMessage(errorCode),
+        });
+      }
+      return { status: "error", errorCode };
+    }
   }
 }

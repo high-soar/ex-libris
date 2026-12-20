@@ -17,13 +17,30 @@ export interface CloudBackupState extends CloudBackupProgressSnapshot {
   readonly applySnapshot: (snapshot: CloudBackupProgressSnapshot) => void;
 }
 
-export const useCloudBackupStateStore = create<CloudBackupState>(() => ({
+export const useCloudBackupStateStore = create<CloudBackupState>((set) => ({
   ...INITIAL_CLOUD_BACKUP_SNAPSHOT,
-  applySnapshot: () => {
-    throw new Error("Not implemented");
+  applySnapshot: (snapshot) => {
+    set({
+      phase: snapshot.phase,
+      activeKind: snapshot.activeKind,
+      pauseReasons: [...snapshot.pauseReasons],
+      lastSuccessAt: snapshot.lastSuccessAt,
+      lastSuccessKind: snapshot.lastSuccessKind,
+      lastSuccessByteSize: snapshot.lastSuccessByteSize,
+      lastSuccessCounts:
+        snapshot.lastSuccessCounts !== null
+          ? { ...snapshot.lastSuccessCounts }
+          : null,
+      errorCode: snapshot.errorCode,
+      errorMessage: snapshot.errorMessage,
+    });
   },
 }));
 
 export function resetCloudBackupState(): void {
-  throw new Error("Not implemented");
+  useCloudBackupStateStore.setState({
+    ...INITIAL_CLOUD_BACKUP_SNAPSHOT,
+    pauseReasons: [],
+    lastSuccessCounts: null,
+  });
 }
