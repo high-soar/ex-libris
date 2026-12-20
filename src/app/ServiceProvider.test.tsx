@@ -2896,18 +2896,53 @@ describe("ServiceProvider", () => {
     ).toBeNull();
     expect(backupMock.scheduler.pause).toHaveBeenCalledWith("test-harness");
 
-    // 7. resetTestDb() でフラグ・ストア・scheduler resetForTest・WebDriver test-harness 再pause
+    // 7. resetTestDb() でフラグ・ストア・scheduler resetForTest・WebDriver test-harness 再pause・auth pauseReasons 再付与
+    await act(async () => {
+      await authBridge.signOut();
+    });
+    mockAuthAdapter.setAppDataScopeGranted(false);
+    mockAuthAdapter.seedLinkedSession({
+      email: "reader@example.com",
+      accessToken: "ya29.limited-reset",
+    });
+    await act(async () => {
+      await authBridge.getSession();
+    });
     window.sessionStorage.setItem("exLibris:test:cloudBackupAutoRun", "1");
     vi.mocked(backupMock.scheduler.pause).mockClear();
+    vi.mocked(backupMock.scheduler.resume).mockClear();
+    vi.mocked(backupMock.scheduler.requestAutoBackup).mockClear();
     await window.__exLibrisServices!.resetTestDb!();
     expect(
       window.sessionStorage.getItem("exLibris:test:cloudBackupAutoRun"),
     ).toBeNull();
     expect(backupMock.scheduler.resetForTest).toHaveBeenCalledTimes(1);
     expect(backupMock.scheduler.pause).toHaveBeenCalledWith("test-harness");
+    expect(backupMock.scheduler.pause).toHaveBeenCalledWith("missing-scope");
+    expect(backupMock.scheduler.requestAutoBackup).not.toHaveBeenCalled();
     expect(useCloudBackupStateStore.getState()).toMatchObject(
       INITIAL_CLOUD_BACKUP_SNAPSHOT,
     );
+
+    // full scope 保持時も resetTestDb() では requestAutoBackup を自動発火しないこと
+    await act(async () => {
+      await authBridge.authorizeAppDataScope();
+    });
+    vi.mocked(backupMock.scheduler.resume).mockClear();
+    vi.mocked(backupMock.scheduler.requestAutoBackup).mockClear();
+    await window.__exLibrisServices!.resetTestDb!();
+    expect(backupMock.scheduler.resume).toHaveBeenCalledWith("unauthenticated");
+    expect(backupMock.scheduler.resume).toHaveBeenCalledWith("missing-scope");
+    expect(backupMock.scheduler.requestAutoBackup).not.toHaveBeenCalled();
+
+    // 未連携(null)時は resetTestDb() 後に pause("unauthenticated") を再付与すること
+    await act(async () => {
+      await authBridge.signOut();
+    });
+    vi.mocked(backupMock.scheduler.pause).mockClear();
+    await window.__exLibrisServices!.resetTestDb!();
+    expect(backupMock.scheduler.pause).toHaveBeenCalledWith("test-harness");
+    expect(backupMock.scheduler.pause).toHaveBeenCalledWith("unauthenticated");
 
     unmount();
     expect(backupMock.scheduler.dispose).not.toHaveBeenCalled();

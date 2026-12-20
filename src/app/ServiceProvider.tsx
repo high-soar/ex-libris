@@ -183,6 +183,7 @@ interface GlobalServicesBuildParams {
   readonly appBridge: AppBridge;
   readonly volumeKeyBridge: VolumeKeyBridge;
   readonly mockVolumeKeyBridge?: MockVolumeKeyBridge;
+  readonly googleAuthBridge: GoogleAuthBridge;
   readonly mockGoogleAuthAdapter?: MockGoogleAuthAdapter;
   readonly mockDriveFolderClient?: MockDriveFolderClient;
   readonly driveSyncEngine: DriveSyncEngine;
@@ -337,6 +338,26 @@ function createTestCloudBackupAutoRunToggle(
   };
 }
 
+function syncCloudBackupAuthPause(
+  scheduler: CloudBackupScheduler,
+  session: GoogleAuthSession | null,
+  requestOnReady: boolean,
+): void {
+  if (session === null) {
+    scheduler.pause("unauthenticated");
+    return;
+  }
+  scheduler.resume("unauthenticated");
+  if (!session.hasAppDataScope) {
+    scheduler.pause("missing-scope");
+    return;
+  }
+  scheduler.resume("missing-scope");
+  if (requestOnReady) {
+    scheduler.requestAutoBackup("app-resume");
+  }
+}
+
 function buildGlobalServicesState(
   params: GlobalServicesBuildParams,
 ): ExLibrisServicesState {
@@ -382,6 +403,11 @@ function buildGlobalServicesState(
       params.mockDriveSyncClient?.reset();
       params.mockMetadataHttpClient?.reset();
       params.mockDriveAppDataClient?.reset();
+      syncCloudBackupAuthPause(
+        params.cloudBackupScheduler,
+        params.googleAuthBridge.getCachedSession(),
+        false,
+      );
       await resetTestDb();
     },
     ...(params.mockGoogleAuthAdapter !== undefined
@@ -1111,17 +1137,7 @@ export function ServiceProvider({
   useEffect(() => {
     let active = true;
     const applyAuthSession = (session: GoogleAuthSession | null): void => {
-      if (session === null) {
-        resolvedCloudBackupScheduler.pause("unauthenticated");
-        return;
-      }
-      resolvedCloudBackupScheduler.resume("unauthenticated");
-      if (!session.hasAppDataScope) {
-        resolvedCloudBackupScheduler.pause("missing-scope");
-        return;
-      }
-      resolvedCloudBackupScheduler.resume("missing-scope");
-      resolvedCloudBackupScheduler.requestAutoBackup("app-resume");
+      syncCloudBackupAuthPause(resolvedCloudBackupScheduler, session, true);
     };
 
     const cached = resolvedGoogleAuthBridge.getCachedSession();
@@ -1202,6 +1218,7 @@ export function ServiceProvider({
       appBridge: resolvedAppBridge,
       volumeKeyBridge: resolvedVolumeKeyBridge,
       mockVolumeKeyBridge: resolvedMockVolumeKeyBridge,
+      googleAuthBridge: resolvedGoogleAuthBridge,
       mockGoogleAuthAdapter: resolvedMockGoogleAuthAdapter,
       mockDriveFolderClient: resolvedMockDriveFolderClient,
       driveSyncEngine: resolvedDriveSyncEngine,
@@ -1224,6 +1241,7 @@ export function ServiceProvider({
     resolvedAppBridge,
     resolvedVolumeKeyBridge,
     resolvedMockVolumeKeyBridge,
+    resolvedGoogleAuthBridge,
     resolvedMockGoogleAuthAdapter,
     resolvedMockDriveFolderClient,
     resolvedDriveSyncEngine,

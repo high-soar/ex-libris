@@ -5364,7 +5364,45 @@ describe("SettingsPage", () => {
       ]),
     );
 
-    // 4. 非キャンセルエラー時は warn ログとエラー表示を出しつつ既存 drive.readonly セッションを維持
+    // 3b. 個別スコープ同意で drive.appdata を見送った解決(hasAppDataScope: false)時は成功扱いせず非破壊案内・未許可ログへ分岐
+    vi.mocked(authBridge.authorizeAppDataScope).mockResolvedValueOnce({
+      email: "reader@example.com",
+      accessToken: "ya29.limited-again",
+      expiresAt: Date.now() + 3_600_000,
+      hasAppDataScope: false,
+    });
+    logger.clear();
+    await act(async () => {
+      getCloudBackupProps().onAuthorizeAppDataScope();
+      await flushMicrotasks();
+    });
+    expect(getAccountProps().status).toBe("connected");
+    expect(getCloudBackupProps()).toMatchObject({
+      hasAppDataScope: false,
+      feedbackMessage:
+        "バックアップ権限は許可されませんでした。既存の閲覧・同期は継続できます。",
+      errorMessage: null,
+    });
+    expect(logger.getEntries()).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          level: "info",
+          scope: "oauth",
+          message: "Google drive.appdata 権限は許可されませんでした",
+        }),
+      ]),
+    );
+    expect(logger.formatReport()).not.toContain(
+      "Google drive.appdata 権限を許可しました",
+    );
+
+    // 4. 非キャンセルエラー時は warn ログとエラー表示を出しつつキャッシュセッションへ再同期（別セッション更新・null失効）
+    vi.mocked(authBridge.getCachedSession).mockReturnValueOnce({
+      email: "other@example.com",
+      accessToken: "ya29.other",
+      expiresAt: Date.now() + 3_600_000,
+      hasAppDataScope: true,
+    });
     vi.mocked(authBridge.authorizeAppDataScope).mockRejectedValueOnce(
       new GoogleAuthError("AUTH_NETWORK_ERROR", "offline"),
     );
@@ -5372,8 +5410,11 @@ describe("SettingsPage", () => {
       getCloudBackupProps().onAuthorizeAppDataScope();
       await flushMicrotasks();
     });
-    expect(getAccountProps().status).toBe("connected");
-    expect(getCloudBackupProps().hasAppDataScope).toBe(false);
+    expect(getAccountProps()).toMatchObject({
+      status: "connected",
+      email: "other@example.com",
+    });
+    expect(getCloudBackupProps().hasAppDataScope).toBe(true);
     expect(getCloudBackupProps().errorMessage).toContain(
       "Google アカウントとの通信に失敗しました",
     );
@@ -5386,7 +5427,27 @@ describe("SettingsPage", () => {
       ]),
     );
 
-    // 5. signOut で hasAppDataScope=false へ戻り、未連携時は authorize 抑止
+    // 4b. 待機中失効・サインアウト（getCachedSession() === null）時は catch 節で unlinked へ再同期
+    vi.mocked(authBridge.getCachedSession).mockReturnValueOnce(null);
+    vi.mocked(authBridge.authorizeAppDataScope).mockRejectedValueOnce(
+      new GoogleAuthError("AUTH_REQUIRED", "expired"),
+    );
+    await act(async () => {
+      getCloudBackupProps().onAuthorizeAppDataScope();
+      await flushMicrotasks();
+    });
+    expect(getAccountProps()).toMatchObject({
+      status: "unlinked",
+      email: null,
+    });
+    expect(getCloudBackupProps().hasAppDataScope).toBe(false);
+
+    // 5. signIn で再連携後に signOut で hasAppDataScope=false へ戻り、未連携時は authorize 抑止
+    await act(async () => {
+      await getAccountProps().onSignIn();
+      await flushMicrotasks();
+    });
+    expect(getCloudBackupProps().hasAppDataScope).toBe(true);
     await act(async () => {
       await getAccountProps().onSignOut();
       await flushMicrotasks();
@@ -5466,14 +5527,32 @@ describe("SettingsPage", () => {
     expect(getCloudBackupProps().autoBackupEnabled).toBe(false);
     expect(getCloudBackupProps().isSavingSettings).toBe(false);
     expect(getHeaderProps().isBackBlocked).toBe(false);
-    expect(backupScheduler.notifyDataChanged).toHaveBeenCalledTimes(1);
+    // autoBackupEnabled=false 時は不要な notifyDataChanged() を呼ばない
+    expect(backupScheduler.notifyDataChanged).not.toHaveBeenCalled();
 
-    // シークレット館を含めるトグル成功
+    // シークレット館を含めるトグル成功時は通知する
     await act(async () => {
       getCloudBackupProps().onToggleIncludeSecretWings(false);
       await flushMicrotasks();
     });
     expect(getCloudBackupProps().includeSecretWings).toBe(false);
+    expect(backupScheduler.notifyDataChanged).toHaveBeenCalledTimes(1);
+
+    // autoBackupEnabled=true への復帰時は通知する
+    vi.mocked(backupRepo.setAutoBackupEnabled).mockResolvedValueOnce({
+      autoBackupEnabled: true,
+      includeSecretWings: false,
+      lastSuccessAt: null,
+      lastSuccessKind: null,
+      lastSuccessByteSize: null,
+      lastSuccessContentHash: null,
+      lastSuccessCounts: null,
+    });
+    await act(async () => {
+      getCloudBackupProps().onToggleAutoBackup(true);
+      await flushMicrotasks();
+    });
+    expect(getCloudBackupProps().autoBackupEnabled).toBe(true);
     expect(backupScheduler.notifyDataChanged).toHaveBeenCalledTimes(2);
 
     // 保存失敗時は直前状態へロールバックしエラー表示

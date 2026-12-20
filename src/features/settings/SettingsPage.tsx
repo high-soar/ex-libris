@@ -2126,10 +2126,18 @@ export function SettingsPage({
       if (!isMountedRef.current) {
         return;
       }
+      setAuthStatus("connected");
       setAuthEmail(session.email);
       setHasAppDataScope(session.hasAppDataScope);
-      setCloudBackupFeedbackMessage("バックアップ権限を許可しました。");
-      logger.info("oauth", "Google drive.appdata 権限を許可しました");
+      if (session.hasAppDataScope) {
+        setCloudBackupFeedbackMessage("バックアップ権限を許可しました。");
+        logger.info("oauth", "Google drive.appdata 権限を許可しました");
+      } else {
+        setCloudBackupFeedbackMessage(
+          "バックアップ権限は許可されませんでした。既存の閲覧・同期は継続できます。",
+        );
+        logger.info("oauth", "Google drive.appdata 権限は許可されませんでした");
+      }
     } catch (error: unknown) {
       if (!isMountedRef.current) {
         return;
@@ -2148,6 +2156,16 @@ export function SettingsPage({
         );
         setCloudBackupErrorMessage(formatAuthErrorMessage(authError));
       }
+      const latestSession = googleAuthBridge.getCachedSession();
+      if (latestSession === null) {
+        setAuthStatus("unlinked");
+        setAuthEmail(null);
+        setHasAppDataScope(false);
+      } else {
+        setAuthStatus("connected");
+        setAuthEmail(latestSession.email);
+        setHasAppDataScope(latestSession.hasAppDataScope);
+      }
     } finally {
       if (isMountedRef.current) {
         isAuthorizingAppDataScopeRef.current = false;
@@ -2165,6 +2183,7 @@ export function SettingsPage({
         readonly applyOptimistic: (value: boolean) => void;
         readonly save: (value: boolean) => Promise<void>;
         readonly logMessage: string;
+        readonly notifyOnSuccess: boolean;
       },
     ) => {
       if (
@@ -2189,7 +2208,9 @@ export function SettingsPage({
         if (!isMountedRef.current) {
           return;
         }
-        cloudBackupScheduler.notifyDataChanged();
+        if (options.notifyOnSuccess) {
+          cloudBackupScheduler.notifyDataChanged();
+        }
       } catch (error: unknown) {
         if (!isMountedRef.current) {
           return;
@@ -2230,6 +2251,7 @@ export function SettingsPage({
           }
         },
         logMessage: "自動バックアップ設定の保存に失敗しました",
+        notifyOnSuccess: nextEnabled,
       });
     },
     [cloudBackupSettingsRepo, persistCloudBackupToggle],
@@ -2252,6 +2274,7 @@ export function SettingsPage({
           }
         },
         logMessage: "シークレット館包含設定の保存に失敗しました",
+        notifyOnSuccess: true,
       });
     },
     [cloudBackupSettingsRepo, persistCloudBackupToggle],
