@@ -5,7 +5,7 @@ import {
   formatByteSize,
   formatSyncTimestamp,
 } from "../bookshelf/bookshelfViewModel";
-import { formatCloudBackupCountLabels } from "./CloudBackupSection";
+import { formatCloudBackupCountLabels } from "./cloudBackupDisplay";
 
 export interface CloudBackupRestoreModalProps {
   readonly target: CloudBackupMetadata | null;

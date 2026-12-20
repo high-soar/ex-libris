@@ -81,10 +81,10 @@ import { resetBookshelfUiState } from "../bookshelf/bookshelfUiStateStore";
 import { resetReaderNavigationIntent } from "../reader/readerNavigationIntentStore";
 import { AppInfoSection } from "./AppInfoSection";
 import { CloudBackupRestoreModal } from "./CloudBackupRestoreModal";
+import { formatCloudBackupCountLabels } from "./cloudBackupDisplay";
 import {
   type CloudBackupLastSuccessSummary,
   CloudBackupSection,
-  formatCloudBackupCountLabels,
 } from "./CloudBackupSection";
 import { CoverExtractionSection } from "./CoverExtractionSection";
 import { DiagnosticsSection } from "./DiagnosticsSection";
