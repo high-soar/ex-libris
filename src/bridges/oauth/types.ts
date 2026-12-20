@@ -6,6 +6,8 @@ export interface GoogleAuthSession {
   readonly accessToken: string;
   /** UNIX ms（GMS 取得時は取得時刻 + 3_600_000） */
   readonly expiresAt: number;
+  /** drive.appdata スコープ認可済みフラグ（#300〜） */
+  readonly hasAppDataScope: boolean;
 }
 
 export interface GetAccessTokenOptions {
@@ -23,6 +25,7 @@ export interface GoogleAuthBridge {
   getCachedSession(): GoogleAuthSession | null;
   getSession(): Promise<GoogleAuthSession | null>;
   signIn(): Promise<GoogleAuthSession>;
+  authorizeAppDataScope(): Promise<GoogleAuthSession>;
   signOut(): Promise<void>;
   getValidAccessToken(options?: GetAccessTokenOptions): Promise<string>;
   subscribeSession(listener: AuthSessionListener): () => void;
@@ -35,6 +38,7 @@ export type GoogleAuthAdapterRestoreResult =
       readonly accessToken: string;
       readonly email: string;
       readonly expiresAt?: number;
+      readonly hasAppDataScope?: boolean;
     };
 
 export type GoogleAuthAdapterSignInResult =
@@ -44,6 +48,7 @@ export type GoogleAuthAdapterSignInResult =
       readonly accessToken: string;
       readonly email: string;
       readonly expiresAt?: number;
+      readonly hasAppDataScope?: boolean;
     };
 
 export interface GoogleAuthAdapterRefreshOptions {
@@ -55,6 +60,7 @@ export interface GoogleAuthAdapterRefreshResult {
   readonly accessToken: string;
   readonly email?: string;
   readonly expiresAt?: number;
+  readonly hasAppDataScope?: boolean;
 }
 
 export interface GoogleAuthAdapterSignOutOptions {
@@ -64,6 +70,7 @@ export interface GoogleAuthAdapterSignOutOptions {
 export interface GoogleAuthAdapter {
   restoreSession(): Promise<GoogleAuthAdapterRestoreResult>;
   signIn(): Promise<GoogleAuthAdapterSignInResult>;
+  authorizeAppDataScope(): Promise<GoogleAuthAdapterSignInResult>;
   refreshAccessToken(
     options: GoogleAuthAdapterRefreshOptions,
   ): Promise<GoogleAuthAdapterRefreshResult>;
@@ -73,6 +80,7 @@ export interface GoogleAuthAdapter {
 export interface GoogleAuthCapacitorPlugin {
   restoreSession(): Promise<GoogleAuthAdapterRestoreResult>;
   signIn(): Promise<GoogleAuthAdapterSignInResult>;
+  authorizeAppDataScope(): Promise<GoogleAuthAdapterSignInResult>;
   refreshAccessToken(options: {
     previousToken: string | null;
     clearCache: boolean;

@@ -89,6 +89,13 @@ function createMockGoogleAuthBridge(
       email: "reader@example.com",
       accessToken: "ya29.signed-in",
       expiresAt: Date.now() + 3_600_000,
+      hasAppDataScope: true,
+    })),
+    authorizeAppDataScope: vi.fn(async () => ({
+      email: "reader@example.com",
+      accessToken: "ya29.signed-in",
+      expiresAt: Date.now() + 3_600_000,
+      hasAppDataScope: true,
     })),
     signOut: vi.fn(async () => undefined),
     getValidAccessToken: vi.fn(async () => "ya29.valid"),
@@ -1500,6 +1507,7 @@ describe("App", () => {
       email: "reader@example.com",
       accessToken: "ya29.linked",
       expiresAt: Date.now() + 3_600_000,
+      hasAppDataScope: true,
     };
 
     // 1. 連携済み＋DB 空（roots=0, series=0） -> empty-while-linked + [storage] warn 1 回
@@ -1615,6 +1623,7 @@ describe("App", () => {
       email: "reader@example.com",
       accessToken: "ya29.linked",
       expiresAt: Date.now() + 3_600_000,
+      hasAppDataScope: true,
     };
     const linkedAuth = createMockGoogleAuthBridge({
       getSession: vi.fn(async () => linkedSession),
@@ -1729,6 +1738,7 @@ describe("App", () => {
       email: "reader@example.com",
       accessToken: "ya29.linked",
       expiresAt: Date.now() + 3_600_000,
+      hasAppDataScope: true,
     };
 
     // 1. getSession() 待機中にログアウト通知 -> isGoogleLinked=false で評価され healthy のまま（warn なし）

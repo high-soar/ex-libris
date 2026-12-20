@@ -509,11 +509,13 @@ describe("coordinatorClient", () => {
       email: "reader@example.com",
       accessToken: "ya29.cached-initial",
       expiresAt: Date.now() + 3_600_000,
+      hasAppDataScope: true,
     };
     const authBridge: GoogleAuthBridge = {
       getCachedSession: vi.fn(() => cachedSession),
       getSession: vi.fn(async () => cachedSession),
       signIn: vi.fn(async () => cachedSession),
+      authorizeAppDataScope: vi.fn(async () => cachedSession),
       signOut: vi.fn(async () => {}),
       getValidAccessToken: vi.fn(async () => "ya29.refreshed-by-host"),
       subscribeSession: vi.fn((listener) => {
@@ -585,6 +587,7 @@ describe("coordinatorClient", () => {
       email: "reader@example.com",
       accessToken: "ya29.rotated-token",
       expiresAt: Date.now() + 3_600_000,
+      hasAppDataScope: true,
     });
     sessionListener!(null);
     expect(rawApi.updateAccessToken).toHaveBeenNthCalledWith(
@@ -726,6 +729,7 @@ describe("coordinatorClient", () => {
         email: "reader@example.com",
         accessToken: "ya29.channel-init",
         expiresAt: Date.now() + 3_600_000,
+        hasAppDataScope: true,
       })),
       getValidAccessToken: vi.fn(async () => "ya29.channel-refreshed"),
     };

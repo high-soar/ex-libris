@@ -19,6 +19,7 @@ describe("MockGoogleAuthAdapter", () => {
       linked: false,
       email: "reader@example.com",
       currentAccessToken: null,
+      hasAppDataScope: true,
       refreshCount: 0,
       lastRefreshOptions: null,
     });
@@ -32,12 +33,13 @@ describe("MockGoogleAuthAdapter", () => {
       code: "AUTH_REQUIRED",
     });
 
-    // サインインでトークン発行・連携済みへ遷移
+    // サインインでトークン発行・連携済み（drive.appdata 既定許可）へ遷移
     const signInRes = await adapter.signIn();
     expect(signInRes).toEqual({
       status: "connected",
       accessToken: "mock-drive-token-1",
       email: "reader@example.com",
+      hasAppDataScope: true,
     });
     expect(await adapter.restoreSession()).toEqual(signInRes);
 
@@ -49,6 +51,7 @@ describe("MockGoogleAuthAdapter", () => {
     expect(refresh1).toEqual({
       accessToken: "mock-drive-token-2",
       email: "reader@example.com",
+      hasAppDataScope: true,
     });
 
     adapter.setEmail("custom@example.com");
@@ -60,11 +63,13 @@ describe("MockGoogleAuthAdapter", () => {
     expect(refresh2).toEqual({
       accessToken: "custom-rotated-token",
       email: "custom@example.com",
+      hasAppDataScope: true,
     });
     expect(adapter.getLinkedState()).toEqual({
       linked: true,
       email: "custom@example.com",
       currentAccessToken: "custom-rotated-token",
+      hasAppDataScope: true,
       refreshCount: 2,
       lastRefreshOptions: {
         previousToken: "mock-drive-token-2",
@@ -93,6 +98,7 @@ describe("MockGoogleAuthAdapter", () => {
       accessToken: "seeded-token-0",
       email: "seeded@example.com",
       expiresAt: 70_000,
+      hasAppDataScope: true,
     });
 
     // 1回限りのサインインキャンセル注入
@@ -146,6 +152,7 @@ describe("MockGoogleAuthAdapter", () => {
       linked: true,
       email: "reseeded@example.com",
       currentAccessToken: "reseeded-token",
+      hasAppDataScope: true,
     });
 
     adapter.seedLinkedSession();
@@ -164,6 +171,7 @@ describe("MockGoogleAuthAdapter", () => {
       linked: false,
       email: "reader@example.com",
       currentAccessToken: null,
+      hasAppDataScope: true,
       refreshCount: 0,
       lastRefreshOptions: null,
     });
@@ -175,6 +183,96 @@ describe("MockGoogleAuthAdapter", () => {
       status: "connected",
       accessToken: "mock-drive-token-1",
       email: "reader@example.com",
+      hasAppDataScope: true,
     });
+  });
+
+  it("drive.appdata スコープ初期値・切替・増分認可成功・キャンセル・個別拒否・エラー注入が既存セッションを保護しつつ動作すること (AC-GD-17)", async () => {
+    const adapter = new MockGoogleAuthAdapter({
+      initialLinked: true,
+      email: "legacy@example.com",
+      initialAccessToken: "legacy-readonly-token",
+      initialAppDataScopeGranted: false,
+    });
+
+    expect(adapter.getLinkedState().hasAppDataScope).toBe(false);
+    expect(await adapter.restoreSession()).toEqual({
+      status: "connected",
+      accessToken: "legacy-readonly-token",
+      email: "legacy@example.com",
+      hasAppDataScope: false,
+    });
+
+    // キャンセル時は既存セッションと hasAppDataScope: false を維持
+    adapter.queueNextAppDataScopeCancelled();
+    expect(await adapter.authorizeAppDataScope()).toEqual({
+      status: "cancelled",
+    });
+    expect(adapter.getLinkedState()).toMatchObject({
+      linked: true,
+      currentAccessToken: "legacy-readonly-token",
+      hasAppDataScope: false,
+    });
+
+    // エラー時も既存セッションと hasAppDataScope: false を維持
+    adapter.queueNextFailure("authorizeAppDataScope", "AUTH_NETWORK_ERROR");
+    await expect(adapter.authorizeAppDataScope()).rejects.toMatchObject({
+      code: "AUTH_NETWORK_ERROR",
+    });
+    expect(adapter.getLinkedState()).toMatchObject({
+      linked: true,
+      currentAccessToken: "legacy-readonly-token",
+      hasAppDataScope: false,
+    });
+
+    // 個別スコープ拒否（RESULT_OK だが hasAppDataScope: false）
+    adapter.queueNextAppDataScopeDenied();
+    expect(await adapter.authorizeAppDataScope()).toEqual({
+      status: "connected",
+      accessToken: "legacy-readonly-token",
+      email: "legacy@example.com",
+      hasAppDataScope: false,
+    });
+    expect(adapter.getLinkedState().hasAppDataScope).toBe(false);
+
+    // 未連携状態で個別スコープ拒否が呼ばれてもトークンを発行して安全に返す
+    const unlinkedAdapter = new MockGoogleAuthAdapter({
+      initialAppDataScopeGranted: false,
+    });
+    unlinkedAdapter.queueNextAppDataScopeDenied();
+    expect(await unlinkedAdapter.authorizeAppDataScope()).toEqual({
+      status: "connected",
+      accessToken: "mock-drive-token-1",
+      email: "reader@example.com",
+      hasAppDataScope: false,
+    });
+
+    // 増分認可成功で hasAppDataScope: true へ昇格
+    const granted = await adapter.authorizeAppDataScope();
+    expect(granted).toEqual({
+      status: "connected",
+      accessToken: "mock-drive-token-1",
+      email: "legacy@example.com",
+      hasAppDataScope: true,
+    });
+    expect(adapter.getLinkedState().hasAppDataScope).toBe(true);
+
+    // setAppDataScopeGranted(false) で refreshAccessToken / restoreSession にも反映
+    adapter.setAppDataScopeGranted(false);
+    expect(
+      await adapter.refreshAccessToken({
+        previousToken: "mock-drive-token-1",
+        clearCache: true,
+      }),
+    ).toMatchObject({
+      hasAppDataScope: false,
+    });
+    expect(await adapter.restoreSession()).toMatchObject({
+      hasAppDataScope: false,
+    });
+
+    // reset() は既定 hasAppDataScope: true に戻る
+    adapter.reset();
+    expect(adapter.getLinkedState().hasAppDataScope).toBe(true);
   });
 });

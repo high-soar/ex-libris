@@ -12,6 +12,7 @@ function createMockAuthBridge(
     getCachedSession: vi.fn().mockReturnValue(null),
     getSession: vi.fn().mockResolvedValue(null),
     signIn: vi.fn(),
+    authorizeAppDataScope: vi.fn(),
     signOut: vi.fn().mockResolvedValue(undefined),
     getValidAccessToken: vi.fn().mockResolvedValue("ya29.valid-initial-token"),
     subscribeSession: vi.fn().mockReturnValue(() => {}),

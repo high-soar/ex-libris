@@ -174,6 +174,7 @@ function createMockGoogleAuthBridge(
     getCachedSession: vi.fn(() => null),
     getSession: vi.fn(async () => null),
     signIn: vi.fn(),
+    authorizeAppDataScope: vi.fn(),
     signOut: vi.fn(async () => undefined),
     getValidAccessToken: vi.fn(async () => "ya29.mock"),
     subscribeSession: vi.fn((listener: AuthSessionListener) => {
@@ -999,6 +1000,7 @@ describe("SeriesDetailPage", () => {
       email: "reader@example.com",
       accessToken: "ya29.ok",
       expiresAt: Date.now() + 3_600_000,
+      hasAppDataScope: true,
     };
     const authBridge = createMockGoogleAuthBridge({
       getCachedSession: vi.fn(() => null),

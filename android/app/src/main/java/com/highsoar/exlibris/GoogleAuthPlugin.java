@@ -36,7 +36,9 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
 import java.util.Collections;
+import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
@@ -48,6 +50,9 @@ import org.json.JSONObject;
 public class GoogleAuthPlugin extends Plugin {
 
     private static final String DRIVE_READONLY_SCOPE = "https://www.googleapis.com/auth/drive.readonly";
+    private static final String DRIVE_APPDATA_SCOPE = "https://www.googleapis.com/auth/drive.appdata";
+    private static final String AUTH_KIND_SIGN_IN = "signIn";
+    private static final String AUTH_KIND_APPDATA_SCOPE = "appDataScope";
     private static final String PREFS_NAME = "exlibris_google_auth";
     private static final String PREF_KEY_IS_LINKED = "is_linked";
     private static final String PREF_KEY_EMAIL = "email";
@@ -63,11 +68,12 @@ public class GoogleAuthPlugin extends Plugin {
     private static final String ERROR_AUTH_NETWORK = "AUTH_NETWORK_ERROR";
     private static final String ERROR_AUTH_FAILED = "AUTH_FAILED";
 
-    private final Object signInLock = new Object();
+    private final Object authLock = new Object();
     private final AtomicInteger authEpoch = new AtomicInteger(0);
-    private volatile String pendingSignInCallId;
-    private volatile int pendingSignInEpoch = 0;
-    private volatile boolean signInInProgress = false;
+    private volatile String pendingAuthCallId;
+    private volatile String pendingAuthKind;
+    private volatile int pendingAuthEpoch = 0;
+    private volatile boolean authInProgress = false;
     private volatile boolean isDestroyed = false;
 
     private ActivityResultLauncher<IntentSenderRequest> authorizationLauncher;
@@ -89,11 +95,12 @@ public class GoogleAuthPlugin extends Plugin {
         isDestroyed = true;
         authEpoch.incrementAndGet();
         String callIdToRelease;
-        synchronized (signInLock) {
-            callIdToRelease = pendingSignInCallId;
-            pendingSignInCallId = null;
-            pendingSignInEpoch = 0;
-            signInInProgress = false;
+        synchronized (authLock) {
+            callIdToRelease = pendingAuthCallId;
+            pendingAuthCallId = null;
+            pendingAuthKind = null;
+            pendingAuthEpoch = 0;
+            authInProgress = false;
         }
         if (callIdToRelease != null && getBridge() != null) {
             PluginCall savedCall = getBridge().getSavedCall(callIdToRelease);
@@ -125,8 +132,9 @@ public class GoogleAuthPlugin extends Plugin {
         }
 
         final int epochAtStart = authEpoch.get();
-        Identity.getAuthorizationClient(activity)
-            .authorize(buildAuthorizationRequest())
+        AuthorizationClient authClient = Identity.getAuthorizationClient(activity);
+        authClient
+            .authorize(buildAuthorizationRequest(true))
             .addOnSuccessListener(authResult -> {
                 if (isDestroyed) {
                     return;
@@ -135,9 +143,10 @@ public class GoogleAuthPlugin extends Plugin {
                     call.resolve(buildStatusResult("unlinked"));
                     return;
                 }
-                if (authResult.hasResolution()) {
-                    clearAuthPreferences();
-                    call.resolve(buildStatusResult("unlinked"));
+                boolean hasReadonlyScope = hasScope(authResult, DRIVE_READONLY_SCOPE);
+                if (authResult.hasResolution() || !hasReadonlyScope) {
+                    // 既存 drive.readonly のみ連携済みユーザーは SharedPreferences を消さず透過フォールバックする
+                    executeRestoreReadonlyFallback(call, authClient, epochAtStart);
                     return;
                 }
 
@@ -146,6 +155,7 @@ public class GoogleAuthPlugin extends Plugin {
                     call.reject("Authorization succeeded without an access token", ERROR_AUTH_FAILED);
                     return;
                 }
+                boolean hasAppDataScope = hasScope(authResult, DRIVE_APPDATA_SCOPE);
 
                 resolveEmailAndReply(
                     authResult,
@@ -159,8 +169,66 @@ public class GoogleAuthPlugin extends Plugin {
                             call.resolve(buildStatusResult("unlinked"));
                             return;
                         }
-                        saveAuthPreferences(resolvedEmail);
-                        call.resolve(buildConnectedResult(accessToken, resolvedEmail));
+                        saveAuthPreferences(resolvedEmail, true);
+                        call.resolve(buildConnectedResult(accessToken, resolvedEmail, hasAppDataScope));
+                    }
+                );
+            })
+            .addOnFailureListener(ex -> {
+                if (isDestroyed) {
+                    return;
+                }
+                if (authEpoch.get() != epochAtStart) {
+                    call.resolve(buildStatusResult("unlinked"));
+                    return;
+                }
+                // 一時的なネットワーク/GMS障害時は SharedPreferences の連携状態をクリアせず維持する
+                rejectWithAuthError(call, "Failed to restore Google session", ex);
+            });
+    }
+
+    private void executeRestoreReadonlyFallback(
+        @NonNull PluginCall call,
+        @NonNull AuthorizationClient authClient,
+        int epochAtStart
+    ) {
+        authClient
+            .authorize(buildAuthorizationRequest(false))
+            .addOnSuccessListener(fallbackResult -> {
+                if (isDestroyed) {
+                    return;
+                }
+                if (authEpoch.get() != epochAtStart) {
+                    call.resolve(buildStatusResult("unlinked"));
+                    return;
+                }
+                boolean hasReadonlyScope = hasScope(fallbackResult, DRIVE_READONLY_SCOPE);
+                if (fallbackResult.hasResolution() || !hasReadonlyScope) {
+                    clearAuthPreferences();
+                    call.resolve(buildStatusResult("unlinked"));
+                    return;
+                }
+
+                String accessToken = trimToNull(fallbackResult.getAccessToken());
+                if (accessToken == null) {
+                    call.reject("Authorization succeeded without an access token", ERROR_AUTH_FAILED);
+                    return;
+                }
+
+                resolveEmailAndReply(
+                    fallbackResult,
+                    accessToken,
+                    true,
+                    resolvedEmail -> {
+                        if (isDestroyed) {
+                            return;
+                        }
+                        if (authEpoch.get() != epochAtStart) {
+                            call.resolve(buildStatusResult("unlinked"));
+                            return;
+                        }
+                        saveAuthPreferences(resolvedEmail, true);
+                        call.resolve(buildConnectedResult(accessToken, resolvedEmail, false));
                     }
                 );
             })
@@ -179,6 +247,16 @@ public class GoogleAuthPlugin extends Plugin {
 
     @PluginMethod
     public void signIn(PluginCall call) {
+        startInteractiveAuthorization(call, AUTH_KIND_SIGN_IN);
+    }
+
+    @PluginMethod
+    public void authorizeAppDataScope(PluginCall call) {
+        startInteractiveAuthorization(call, AUTH_KIND_APPDATA_SCOPE);
+    }
+
+    private void startInteractiveAuthorization(@NonNull PluginCall call, @NonNull String authKind) {
+        boolean isAppDataScope = AUTH_KIND_APPDATA_SCOPE.equals(authKind);
         AppCompatActivity activity = getActivity();
         if (activity == null || getBridge() == null || authorizationLauncher == null) {
             call.reject("Activity or authorization launcher is unavailable", ERROR_AUTH_FAILED);
@@ -186,50 +264,61 @@ public class GoogleAuthPlugin extends Plugin {
         }
 
         final int epochAtStart;
-        synchronized (signInLock) {
-            if (signInInProgress || pendingSignInCallId != null) {
-                call.reject("Google sign-in is already in progress", ERROR_AUTH_FAILED);
+        synchronized (authLock) {
+            if (authInProgress || pendingAuthCallId != null) {
+                call.reject("Google authorization is already in progress", ERROR_AUTH_FAILED);
                 return;
             }
             epochAtStart = authEpoch.get();
-            pendingSignInEpoch = epochAtStart;
-            signInInProgress = true;
+            pendingAuthEpoch = epochAtStart;
+            pendingAuthKind = authKind;
+            authInProgress = true;
         }
 
         Identity.getAuthorizationClient(activity)
-            .authorize(buildAuthorizationRequest())
+            .authorize(buildAuthorizationRequest(true))
             .addOnSuccessListener(authResult -> {
                 if (isDestroyed) {
-                    clearSignInProgress();
+                    clearAuthInProgress();
                     return;
                 }
                 if (authEpoch.get() != epochAtStart) {
-                    clearSignInProgress();
-                    call.reject("Google sign-in was superseded by sign-out", ERROR_AUTH_REQUIRED);
+                    clearAuthInProgress();
+                    call.reject("Google authorization was superseded by sign-out", ERROR_AUTH_REQUIRED);
                     return;
                 }
                 if (!authResult.hasResolution()) {
+                    boolean hasReadonlyScope = hasScope(authResult, DRIVE_READONLY_SCOPE);
+                    if (!hasReadonlyScope) {
+                        clearAuthInProgress();
+                        call.reject(
+                            "Google Drive read scope is required",
+                            isAppDataScope ? ERROR_AUTH_FAILED : ERROR_AUTH_REQUIRED
+                        );
+                        return;
+                    }
                     String accessToken = trimToNull(authResult.getAccessToken());
                     if (accessToken == null) {
-                        clearSignInProgress();
+                        clearAuthInProgress();
                         call.reject("Authorization succeeded without an access token", ERROR_AUTH_FAILED);
                         return;
                     }
+                    boolean hasAppDataScope = hasScope(authResult, DRIVE_APPDATA_SCOPE);
                     resolveEmailAndReply(
                         authResult,
                         accessToken,
-                        false,
+                        isAppDataScope,
                         resolvedEmail -> {
-                            clearSignInProgress();
+                            clearAuthInProgress();
                             if (isDestroyed) {
                                 return;
                             }
                             if (authEpoch.get() != epochAtStart) {
-                                call.reject("Google sign-in was superseded by sign-out", ERROR_AUTH_REQUIRED);
+                                call.reject("Google authorization was superseded by sign-out", ERROR_AUTH_REQUIRED);
                                 return;
                             }
-                            saveAuthPreferences(resolvedEmail);
-                            call.resolve(buildConnectedResult(accessToken, resolvedEmail));
+                            saveAuthPreferences(resolvedEmail, isAppDataScope);
+                            call.resolve(buildConnectedResult(accessToken, resolvedEmail, hasAppDataScope));
                         }
                     );
                     return;
@@ -237,48 +326,55 @@ public class GoogleAuthPlugin extends Plugin {
 
                 PendingIntent pendingIntent = authResult.getPendingIntent();
                 if (pendingIntent == null) {
-                    clearSignInProgress();
+                    clearAuthInProgress();
                     call.reject("Authorization resolution is missing PendingIntent", ERROR_AUTH_FAILED);
                     return;
                 }
 
-                synchronized (signInLock) {
+                synchronized (authLock) {
                     if (isDestroyed || authEpoch.get() != epochAtStart) {
-                        pendingSignInCallId = null;
-                        pendingSignInEpoch = 0;
-                        signInInProgress = false;
+                        pendingAuthCallId = null;
+                        pendingAuthKind = null;
+                        pendingAuthEpoch = 0;
+                        authInProgress = false;
                         if (!isDestroyed) {
-                            call.reject("Google sign-in was superseded by sign-out", ERROR_AUTH_REQUIRED);
+                            call.reject("Google authorization was superseded by sign-out", ERROR_AUTH_REQUIRED);
                         }
                         return;
                     }
-                    pendingSignInCallId = call.getCallbackId();
-                    pendingSignInEpoch = epochAtStart;
+                    pendingAuthCallId = call.getCallbackId();
+                    pendingAuthKind = authKind;
+                    pendingAuthEpoch = epochAtStart;
                 }
                 getBridge().saveCall(call);
                 try {
                     IntentSenderRequest request = new IntentSenderRequest.Builder(pendingIntent.getIntentSender()).build();
                     authorizationLauncher.launch(request);
                 } catch (Exception ex) {
-                    synchronized (signInLock) {
-                        pendingSignInCallId = null;
-                        pendingSignInEpoch = 0;
-                        signInInProgress = false;
+                    synchronized (authLock) {
+                        pendingAuthCallId = null;
+                        pendingAuthKind = null;
+                        pendingAuthEpoch = 0;
+                        authInProgress = false;
                     }
                     getBridge().releaseCall(call);
                     call.reject("Failed to launch Google authorization screen", ERROR_AUTH_FAILED, ex);
                 }
             })
             .addOnFailureListener(ex -> {
-                clearSignInProgress();
+                clearAuthInProgress();
                 if (isDestroyed) {
                     return;
                 }
                 if (authEpoch.get() != epochAtStart) {
-                    call.reject("Google sign-in was superseded by sign-out", ERROR_AUTH_REQUIRED);
+                    call.reject("Google authorization was superseded by sign-out", ERROR_AUTH_REQUIRED);
                     return;
                 }
-                rejectWithAuthError(call, "Google sign-in authorization failed", ex);
+                rejectWithAuthError(
+                    call,
+                    isAppDataScope ? "Google appData scope authorization failed" : "Google sign-in authorization failed",
+                    ex
+                );
             });
     }
 
@@ -371,7 +467,7 @@ public class GoogleAuthPlugin extends Plugin {
         int epochAtStart
     ) {
         authClient
-            .authorize(buildAuthorizationRequest())
+            .authorize(buildAuthorizationRequest(true))
             .addOnSuccessListener(authResult -> {
                 if (isDestroyed || authEpoch.get() != epochAtStart) {
                     if (!isDestroyed) {
@@ -379,9 +475,9 @@ public class GoogleAuthPlugin extends Plugin {
                     }
                     return;
                 }
-                if (authResult.hasResolution()) {
-                    clearAuthPreferences();
-                    call.reject("Google authorization consent is required", ERROR_AUTH_REQUIRED);
+                boolean hasReadonlyScope = hasScope(authResult, DRIVE_READONLY_SCOPE);
+                if (authResult.hasResolution() || !hasReadonlyScope) {
+                    executeRefreshReadonlyFallback(call, authClient, epochAtStart);
                     return;
                 }
 
@@ -390,6 +486,7 @@ public class GoogleAuthPlugin extends Plugin {
                     call.reject("Token refresh succeeded without an access token", ERROR_AUTH_FAILED);
                     return;
                 }
+                boolean hasAppDataScope = hasScope(authResult, DRIVE_APPDATA_SCOPE);
 
                 resolveEmailAndReply(
                     authResult,
@@ -402,11 +499,63 @@ public class GoogleAuthPlugin extends Plugin {
                             }
                             return;
                         }
-                        saveAuthPreferences(resolvedEmail);
-                        JSObject result = new JSObject();
-                        result.put("accessToken", accessToken);
-                        result.put("email", resolvedEmail);
-                        call.resolve(result);
+                        saveAuthPreferences(resolvedEmail, true);
+                        call.resolve(buildRefreshResult(accessToken, resolvedEmail, hasAppDataScope));
+                    }
+                );
+            })
+            .addOnFailureListener(ex -> {
+                if (isDestroyed) {
+                    return;
+                }
+                if (authEpoch.get() != epochAtStart) {
+                    call.reject("Google token refresh was superseded by sign-out", ERROR_AUTH_REQUIRED);
+                    return;
+                }
+                rejectWithAuthError(call, "Failed to refresh Google access token", ex);
+            });
+    }
+
+    private void executeRefreshReadonlyFallback(
+        @NonNull PluginCall call,
+        @NonNull AuthorizationClient authClient,
+        int epochAtStart
+    ) {
+        authClient
+            .authorize(buildAuthorizationRequest(false))
+            .addOnSuccessListener(fallbackResult -> {
+                if (isDestroyed || authEpoch.get() != epochAtStart) {
+                    if (!isDestroyed) {
+                        call.reject("Google token refresh was superseded by sign-out", ERROR_AUTH_REQUIRED);
+                    }
+                    return;
+                }
+                boolean hasReadonlyScope = hasScope(fallbackResult, DRIVE_READONLY_SCOPE);
+                if (fallbackResult.hasResolution() || !hasReadonlyScope) {
+                    clearAuthPreferences();
+                    call.reject("Google authorization consent is required", ERROR_AUTH_REQUIRED);
+                    return;
+                }
+
+                String accessToken = trimToNull(fallbackResult.getAccessToken());
+                if (accessToken == null) {
+                    call.reject("Token refresh succeeded without an access token", ERROR_AUTH_FAILED);
+                    return;
+                }
+
+                resolveEmailAndReply(
+                    fallbackResult,
+                    accessToken,
+                    true,
+                    resolvedEmail -> {
+                        if (isDestroyed || authEpoch.get() != epochAtStart) {
+                            if (!isDestroyed) {
+                                call.reject("Google token refresh was superseded by sign-out", ERROR_AUTH_REQUIRED);
+                            }
+                            return;
+                        }
+                        saveAuthPreferences(resolvedEmail, true);
+                        call.resolve(buildRefreshResult(accessToken, resolvedEmail, false));
                     }
                 );
             })
@@ -424,44 +573,48 @@ public class GoogleAuthPlugin extends Plugin {
 
     private void handleAuthorizationActivityResult(@NonNull ActivityResult activityResult) {
         String callbackId;
+        String authKind;
         int epochAtStart;
-        synchronized (signInLock) {
-            callbackId = pendingSignInCallId;
-            epochAtStart = pendingSignInEpoch;
-            pendingSignInCallId = null;
-            pendingSignInEpoch = 0;
+        synchronized (authLock) {
+            callbackId = pendingAuthCallId;
+            authKind = pendingAuthKind;
+            epochAtStart = pendingAuthEpoch;
+            pendingAuthCallId = null;
+            pendingAuthKind = null;
+            pendingAuthEpoch = 0;
         }
 
-        if (callbackId == null || getBridge() == null) {
-            clearSignInProgress();
+        if (callbackId == null || authKind == null || getBridge() == null) {
+            clearAuthInProgress();
             return;
         }
 
         PluginCall savedCall = getBridge().getSavedCall(callbackId);
         if (savedCall == null) {
-            clearSignInProgress();
+            clearAuthInProgress();
             return;
         }
         getBridge().releaseCall(savedCall);
 
+        boolean isAppDataScope = AUTH_KIND_APPDATA_SCOPE.equals(authKind);
         if (isDestroyed) {
-            clearSignInProgress();
+            clearAuthInProgress();
             return;
         }
         if (authEpoch.get() != epochAtStart) {
-            clearSignInProgress();
-            savedCall.reject("Google sign-in was superseded by sign-out", ERROR_AUTH_REQUIRED);
+            clearAuthInProgress();
+            savedCall.reject("Google authorization was superseded by sign-out", ERROR_AUTH_REQUIRED);
             return;
         }
 
         if (activityResult.getResultCode() == Activity.RESULT_CANCELED) {
-            clearSignInProgress();
+            clearAuthInProgress();
             savedCall.resolve(buildStatusResult("cancelled"));
             return;
         }
 
         if (activityResult.getResultCode() != Activity.RESULT_OK) {
-            clearSignInProgress();
+            clearAuthInProgress();
             savedCall.reject("Google authorization failed with resultCode=" + activityResult.getResultCode(), ERROR_AUTH_FAILED);
             return;
         }
@@ -469,7 +622,7 @@ public class GoogleAuthPlugin extends Plugin {
         Intent intentData = activityResult.getData();
         AppCompatActivity activity = getActivity();
         if (activity == null || intentData == null) {
-            clearSignInProgress();
+            clearAuthInProgress();
             savedCall.reject("Google authorization result intent is unavailable", ERROR_AUTH_FAILED);
             return;
         }
@@ -478,37 +631,47 @@ public class GoogleAuthPlugin extends Plugin {
             AuthorizationResult authResult = Identity
                 .getAuthorizationClient(activity)
                 .getAuthorizationResultFromIntent(intentData);
+            boolean hasReadonlyScope = hasScope(authResult, DRIVE_READONLY_SCOPE);
+            if (!hasReadonlyScope) {
+                clearAuthInProgress();
+                savedCall.reject(
+                    "Google Drive read scope is required",
+                    isAppDataScope ? ERROR_AUTH_FAILED : ERROR_AUTH_REQUIRED
+                );
+                return;
+            }
             String accessToken = trimToNull(authResult.getAccessToken());
             if (accessToken == null) {
-                clearSignInProgress();
+                clearAuthInProgress();
                 savedCall.reject("Authorization result did not include an access token", ERROR_AUTH_FAILED);
                 return;
             }
+            boolean hasAppDataScope = hasScope(authResult, DRIVE_APPDATA_SCOPE);
 
             resolveEmailAndReply(
                 authResult,
                 accessToken,
-                false,
+                isAppDataScope,
                 resolvedEmail -> {
-                    clearSignInProgress();
+                    clearAuthInProgress();
                     if (isDestroyed) {
                         return;
                     }
                     if (authEpoch.get() != epochAtStart) {
-                        savedCall.reject("Google sign-in was superseded by sign-out", ERROR_AUTH_REQUIRED);
+                        savedCall.reject("Google authorization was superseded by sign-out", ERROR_AUTH_REQUIRED);
                         return;
                     }
-                    saveAuthPreferences(resolvedEmail);
-                    savedCall.resolve(buildConnectedResult(accessToken, resolvedEmail));
+                    saveAuthPreferences(resolvedEmail, isAppDataScope);
+                    savedCall.resolve(buildConnectedResult(accessToken, resolvedEmail, hasAppDataScope));
                 }
             );
         } catch (ApiException ex) {
-            clearSignInProgress();
+            clearAuthInProgress();
             if (isDestroyed) {
                 return;
             }
             if (authEpoch.get() != epochAtStart) {
-                savedCall.reject("Google sign-in was superseded by sign-out", ERROR_AUTH_REQUIRED);
+                savedCall.reject("Google authorization was superseded by sign-out", ERROR_AUTH_REQUIRED);
                 return;
             }
             if (ex.getStatusCode() == CommonStatusCodes.CANCELED) {
@@ -517,12 +680,12 @@ public class GoogleAuthPlugin extends Plugin {
             }
             rejectWithAuthError(savedCall, "Failed to extract Google authorization result", ex);
         } catch (Exception ex) {
-            clearSignInProgress();
+            clearAuthInProgress();
             if (isDestroyed) {
                 return;
             }
             if (authEpoch.get() != epochAtStart) {
-                savedCall.reject("Google sign-in was superseded by sign-out", ERROR_AUTH_REQUIRED);
+                savedCall.reject("Google authorization was superseded by sign-out", ERROR_AUTH_REQUIRED);
                 return;
             }
             savedCall.reject("Unexpected failure while processing Google authorization result", ERROR_AUTH_FAILED, ex);
@@ -576,6 +739,11 @@ public class GoogleAuthPlugin extends Plugin {
         GoogleSignInAccount account = result.toGoogleSignInAccount();
         String rawEmail = account != null ? account.getEmail() : null;
         return trimToNull(rawEmail);
+    }
+
+    private static boolean hasScope(@NonNull AuthorizationResult result, @NonNull String targetScope) {
+        List<String> grantedScopes = result.getGrantedScopes();
+        return grantedScopes != null && grantedScopes.contains(targetScope);
     }
 
     @Nullable
@@ -654,17 +822,30 @@ public class GoogleAuthPlugin extends Plugin {
     }
 
     @NonNull
-    private static JSObject buildConnectedResult(@NonNull String accessToken, @NonNull String email) {
+    private static JSObject buildConnectedResult(@NonNull String accessToken, @NonNull String email, boolean hasAppDataScope) {
         JSObject result = new JSObject();
         result.put("status", "connected");
         result.put("accessToken", accessToken);
         result.put("email", email);
+        result.put("hasAppDataScope", hasAppDataScope);
         return result;
     }
 
     @NonNull
-    private static AuthorizationRequest buildAuthorizationRequest() {
-        return AuthorizationRequest.builder().setRequestedScopes(Collections.singletonList(new Scope(DRIVE_READONLY_SCOPE))).build();
+    private static JSObject buildRefreshResult(@NonNull String accessToken, @NonNull String email, boolean hasAppDataScope) {
+        JSObject result = new JSObject();
+        result.put("accessToken", accessToken);
+        result.put("email", email);
+        result.put("hasAppDataScope", hasAppDataScope);
+        return result;
+    }
+
+    @NonNull
+    private static AuthorizationRequest buildAuthorizationRequest(boolean includeAppDataScope) {
+        List<Scope> scopes = includeAppDataScope
+            ? Arrays.asList(new Scope(DRIVE_READONLY_SCOPE), new Scope(DRIVE_APPDATA_SCOPE))
+            : Collections.singletonList(new Scope(DRIVE_READONLY_SCOPE));
+        return AuthorizationRequest.builder().setRequestedScopes(scopes).build();
     }
 
     @Nullable
@@ -676,7 +857,7 @@ public class GoogleAuthPlugin extends Plugin {
         return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
     }
 
-    private void saveAuthPreferences(@NonNull String email) {
+    private void saveAuthPreferences(@NonNull String email, boolean preserveExistingEmail) {
         SharedPreferences prefs = getAuthPreferences();
         if (prefs == null) {
             return;
@@ -685,7 +866,7 @@ public class GoogleAuthPlugin extends Plugin {
         editor.putBoolean(PREF_KEY_IS_LINKED, true);
         if (!FALLBACK_EMAIL_LABEL.equals(email)) {
             editor.putString(PREF_KEY_EMAIL, email);
-        } else {
+        } else if (!preserveExistingEmail) {
             editor.remove(PREF_KEY_EMAIL);
         }
         editor.apply();
@@ -699,10 +880,11 @@ public class GoogleAuthPlugin extends Plugin {
         prefs.edit().clear().apply();
     }
 
-    private void clearSignInProgress() {
-        synchronized (signInLock) {
-            signInInProgress = false;
-            pendingSignInEpoch = 0;
+    private void clearAuthInProgress() {
+        synchronized (authLock) {
+            authInProgress = false;
+            pendingAuthKind = null;
+            pendingAuthEpoch = 0;
         }
     }
 

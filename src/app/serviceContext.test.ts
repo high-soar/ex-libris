@@ -41,6 +41,7 @@ describe("serviceContext", () => {
       getCachedSession: vi.fn(() => null),
       getSession: vi.fn(async () => null),
       signIn: vi.fn(),
+      authorizeAppDataScope: vi.fn(),
       signOut: vi.fn(async () => {}),
       getValidAccessToken: vi.fn(async () => "ya29.test"),
       subscribeSession: vi.fn(() => () => {}),
