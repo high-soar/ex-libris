@@ -6,6 +6,8 @@ export interface GoogleAccountSectionProps {
   readonly email: string | null;
   readonly errorMessage: string | null;
   readonly isSyncing?: boolean;
+  readonly isAuthorizingAppDataScope?: boolean;
+  readonly isBackBlocked?: boolean;
   readonly onSignIn: () => void;
   readonly onSignOut: () => void;
 }
@@ -64,6 +66,8 @@ export function GoogleAccountSection({
   email,
   errorMessage,
   isSyncing = false,
+  isAuthorizingAppDataScope = false,
+  isBackBlocked = false,
   onSignIn,
   onSignOut,
 }: GoogleAccountSectionProps): ReactNode {
@@ -99,8 +103,12 @@ export function GoogleAccountSection({
         <code className="rounded bg-slate-800 px-1.5 py-0.5 font-mono text-indigo-300">
           drive.readonly
         </code>
-        ）のみを使用し、Google Drive 上の .zip / .cbz
-        ファイルを端末へ事前保存せずに直接ストリーミング閲覧します。
+        ）で Google Drive 上の .zip / .cbz
+        ファイルを直接ストリーミング閲覧し、クラウドバックアップではアプリ専用領域スコープ（
+        <code className="rounded bg-slate-800 px-1.5 py-0.5 font-mono text-indigo-300">
+          drive.appdata
+        </code>
+        ）のみを使用します。
       </p>
 
       {isConnectedOrSigningOut ? (
@@ -127,7 +135,12 @@ export function GoogleAccountSection({
             <button
               type="button"
               data-testid="google-signout-button"
-              disabled={isSigningOut || isSyncing}
+              disabled={
+                isSigningOut ||
+                isSyncing ||
+                isAuthorizingAppDataScope ||
+                isBackBlocked
+              }
               onClick={onSignOut}
               className="inline-flex shrink-0 items-center gap-2 touch-manipulation rounded-lg border border-slate-700 bg-slate-800 px-3.5 py-2 text-xs font-medium text-slate-200 transition-colors hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-50 sm:text-sm"
             >

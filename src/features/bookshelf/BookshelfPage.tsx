@@ -505,6 +505,7 @@ export function BookshelfPage({
     coverExtractionScheduler,
     metadataRequestController,
     metadataEnrichmentScheduler,
+    cloudBackupScheduler,
   } = useServices();
   const { navigate, setBackBlocked } = useRouter();
   const openLocalFile = useLocalReaderSessionStore(
@@ -2078,6 +2079,7 @@ export function BookshelfPage({
       setBookmarkErrorMessage(null);
       try {
         await bookmarksRepo.softDeleteBookmark(bookmarkId);
+        cloudBackupScheduler.notifyDataChanged();
         if (isMountedRef.current) {
           setRawBookmarks((prev) =>
             prev.filter((bookmark) => bookmark.id !== bookmarkId),
@@ -2100,7 +2102,7 @@ export function BookshelfPage({
         }
       }
     },
-    [bookmarksRepo],
+    [bookmarksRepo, cloudBackupScheduler],
   );
 
   const handleOpenSearch = useCallback(() => {
@@ -2322,12 +2324,18 @@ export function BookshelfPage({
         async () => {
           setCollectionErrorMessage(null);
           await collectionsRepo.createManualCollection(name);
+          cloudBackupScheduler.notifyDataChanged();
           await refreshCollectionsState();
         },
         setCollectionErrorMessage,
         "手動コレクションの作成に失敗しました",
       ),
-    [collectionsRepo, refreshCollectionsState, runCollectionMutation],
+    [
+      cloudBackupScheduler,
+      collectionsRepo,
+      refreshCollectionsState,
+      runCollectionMutation,
+    ],
   );
 
   const handleRenameCollection = useCallback(
@@ -2336,12 +2344,18 @@ export function BookshelfPage({
         async () => {
           setCollectionErrorMessage(null);
           await collectionsRepo.renameCollection(id, name);
+          cloudBackupScheduler.notifyDataChanged();
           await refreshCollectionsState();
         },
         setCollectionErrorMessage,
         "コレクション名の変更に失敗しました",
       ),
-    [collectionsRepo, refreshCollectionsState, runCollectionMutation],
+    [
+      cloudBackupScheduler,
+      collectionsRepo,
+      refreshCollectionsState,
+      runCollectionMutation,
+    ],
   );
 
   const handleMoveCollectionOrder = useCallback(
@@ -2350,12 +2364,18 @@ export function BookshelfPage({
         async () => {
           setCollectionErrorMessage(null);
           await collectionsRepo.moveCollectionOrder(id, direction);
+          cloudBackupScheduler.notifyDataChanged();
           await refreshCollectionsState();
         },
         setCollectionErrorMessage,
         "コレクションの並び替えに失敗しました",
       ),
-    [collectionsRepo, refreshCollectionsState, runCollectionMutation],
+    [
+      cloudBackupScheduler,
+      collectionsRepo,
+      refreshCollectionsState,
+      runCollectionMutation,
+    ],
   );
 
   const handleDeleteCollection = useCallback(
@@ -2364,6 +2384,7 @@ export function BookshelfPage({
         async () => {
           setCollectionErrorMessage(null);
           await collectionsRepo.softDeleteCollection(id);
+          cloudBackupScheduler.notifyDataChanged();
           await refreshCollectionsState();
           if (isMountedRef.current && activeSelectedCollectionId === id) {
             setSnapshotSelectedCollectionId(undefined);
@@ -2375,6 +2396,7 @@ export function BookshelfPage({
       ),
     [
       activeSelectedCollectionId,
+      cloudBackupScheduler,
       collectionsRepo,
       refreshCollectionsState,
       runCollectionMutation,
@@ -2391,6 +2413,7 @@ export function BookshelfPage({
             name,
             activeSearchDraftFilter,
           );
+          cloudBackupScheduler.notifyDataChanged();
           await refreshCollectionsState();
           if (isMountedRef.current) {
             setIsSearchModalOpen(false);
@@ -2401,6 +2424,7 @@ export function BookshelfPage({
       ),
     [
       activeSearchDraftFilter,
+      cloudBackupScheduler,
       collectionsRepo,
       refreshCollectionsState,
       runCollectionMutation,
@@ -2416,6 +2440,7 @@ export function BookshelfPage({
             editingSmartCollection!.id,
             editingSmartCriteria,
           );
+          cloudBackupScheduler.notifyDataChanged();
           await refreshCollectionsState();
           if (isMountedRef.current) {
             setIsSearchModalOpen(false);
@@ -2426,6 +2451,7 @@ export function BookshelfPage({
         "スマートコレクションの条件更新に失敗しました",
       ),
     [
+      cloudBackupScheduler,
       collectionsRepo,
       editingSmartCollection,
       editingSmartCriteria,

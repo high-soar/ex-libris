@@ -36,8 +36,10 @@ import type {
   CoverExtractionScheduler,
   CoverExtractionVolumeUpdateEvent,
 } from "../../engine/cover/types";
+import type { CloudBackupScheduler } from "../../providers/sync/types";
 import { RouterProvider } from "../../shared/router/RouterProvider";
 import { useRouter } from "../../shared/router/routerContext";
+import { INITIAL_CLOUD_BACKUP_SNAPSHOT } from "../../shared/sync/cloudBackupStateStore";
 import {
   INITIAL_COVER_EXTRACTION_SNAPSHOT,
   resetCoverExtractionState,
@@ -488,6 +490,7 @@ function TestServiceProvider({ children, ...props }: ServiceProviderProps) {
     driveSyncEngine: DriveSyncEngine;
     coverExtractionScheduler: CoverExtractionScheduler;
     metadataEnrichmentScheduler: MetadataEnrichmentScheduler;
+    cloudBackupScheduler: CloudBackupScheduler;
   } | null>(null);
   if (defaultsRef.current === null) {
     defaultsRef.current = {
@@ -502,6 +505,19 @@ function TestServiceProvider({ children, ...props }: ServiceProviderProps) {
       driveSyncEngine: createMockDriveSyncEngine(),
       coverExtractionScheduler: createMockCoverExtractionScheduler(),
       metadataEnrichmentScheduler: createMockMetadataEnrichmentScheduler(),
+      cloudBackupScheduler: {
+        getSnapshot: vi.fn(() => INITIAL_CLOUD_BACKUP_SNAPSHOT),
+        subscribeProgress: vi.fn(() => () => undefined),
+        pause: vi.fn(),
+        resume: vi.fn(),
+        requestAutoBackup: vi.fn(),
+        notifyDataChanged: vi.fn(),
+        runManualBackup: vi.fn(async () => ({
+          status: "skipped-disabled" as const,
+        })),
+        dispose: vi.fn(),
+        resetForTest: vi.fn(async () => undefined),
+      },
     };
   }
   const defaults = defaultsRef.current;
@@ -527,6 +543,9 @@ function TestServiceProvider({ children, ...props }: ServiceProviderProps) {
       metadataEnrichmentScheduler={
         props.metadataEnrichmentScheduler ??
         defaults.metadataEnrichmentScheduler
+      }
+      cloudBackupScheduler={
+        props.cloudBackupScheduler ?? defaults.cloudBackupScheduler
       }
       {...props}
     >
@@ -9353,6 +9372,161 @@ describe("BookshelfPage", () => {
         pendingVolumeIds: ["vol-race-2"],
       }),
     );
+
+    unmount();
+  });
+
+  it("しおり削除およびコレクション編集6操作の成功時にcloudBackupScheduler.notifyDataChanged()を通知すること (AC-BK-08)", async () => {
+    const notifyDataChanged = vi.fn();
+    const cloudBackupScheduler: CloudBackupScheduler = {
+      getSnapshot: vi.fn(() => INITIAL_CLOUD_BACKUP_SNAPSHOT),
+      subscribeProgress: vi.fn(() => () => undefined),
+      pause: vi.fn(),
+      resume: vi.fn(),
+      requestAutoBackup: vi.fn(),
+      notifyDataChanged,
+      runManualBackup: vi.fn(async () => ({
+        status: "skipped-disabled" as const,
+      })),
+      dispose: vi.fn(),
+      resetForTest: vi.fn(async () => undefined),
+    };
+    const root1: DriveSyncRootRecord = {
+      folderId: "root-1",
+      folderName: "館1",
+      displayName: null,
+      iconPreset: "manga",
+      themePreset: "amber",
+      enabled: 1,
+      metadataFetchEnabled: 1,
+      isSecret: 0,
+      addedAt: 1,
+      updatedAt: 1,
+      deletedAt: null,
+    };
+    const series1 = createSampleSeriesRecord({
+      id: "series-1",
+      title: "作品A",
+    });
+    const vol1 = createSampleVolumeRecord({
+      id: "vol-1",
+      seriesId: "series-1",
+      rootFolderId: "root-1",
+    });
+    const manualCol = {
+      id: "col-manual",
+      name: "手動棚",
+      kind: "manual" as const,
+      smartFilterJson: null,
+      sortOrder: 0,
+      createdAt: 1,
+      updatedAt: 1,
+      deletedAt: null,
+    };
+    const smartCol = {
+      id: "col-smart",
+      name: "スマート棚",
+      kind: "smart" as const,
+      smartFilterJson: JSON.stringify({
+        version: 1,
+        criteria: {
+          query: "作品",
+          rootFolderId: null,
+          readStatus: "all",
+          tags: [],
+        },
+      }),
+      sortOrder: 1,
+      createdAt: 1,
+      updatedAt: 1,
+      deletedAt: null,
+    };
+    const { unmount } = render(
+      <TestServiceProvider
+        driveSyncRootsRepo={createMockDriveSyncRootsRepo({
+          listActive: vi.fn(async () => [root1]),
+        })}
+        seriesRepo={createMockSeriesRepo({
+          listActive: vi.fn(async () => [series1]),
+        })}
+        volumesRepo={createMockVolumesRepo({
+          listVisibleByEnabledRoots: vi.fn(async () => [vol1]),
+        })}
+        bookmarksRepo={createMockBookmarksRepo({
+          listActive: vi.fn(async () => [
+            {
+              id: "bm-1",
+              volumeId: "vol-1",
+              pageIndex: 2,
+              note: "メモ",
+              createdAt: 1,
+              updatedAt: 1,
+              deletedAt: null,
+            },
+          ]),
+          softDeleteBookmark: vi.fn(async () => true),
+        })}
+        collectionsRepo={createMockCollectionsRepo({
+          listActiveCollections: vi.fn(async () => [manualCol, smartCol]),
+          createManualCollection: vi.fn(async () => manualCol),
+          renameCollection: vi.fn(async () => manualCol),
+          moveCollectionOrder: vi.fn(async () => true),
+          softDeleteCollection: vi.fn(async () => true),
+          createSmartCollection: vi.fn(async () => smartCol),
+          updateSmartCollectionFilter: vi.fn(async () => smartCol),
+        })}
+        cloudBackupScheduler={cloudBackupScheduler}
+      >
+        <RouterProvider initialPath="/">
+          <BookshelfPage
+            initialDriveSetupState={{ kind: "ready" }}
+            initialRecentHistory={[]}
+          />
+        </RouterProvider>
+      </TestServiceProvider>,
+    );
+
+    await act(async () => {
+      await flushMicrotasks();
+    });
+
+    await act(async () => {
+      await getLatestBookmarkShelfProps().onDeleteBookmark("bm-1");
+    });
+    expect(notifyDataChanged).toHaveBeenCalledTimes(1);
+
+    act(() => {
+      getLatestWingGateListProps().onSelectWing("root-1");
+    });
+    act(() => {
+      getLatestKineticStageProps().onOpenManageCollections();
+    });
+    await act(async () => {
+      await getLatestCollectionManagerProps().onCreateManual("新棚");
+      await getLatestCollectionManagerProps().onRename("col-manual", "改名");
+      await getLatestCollectionManagerProps().onMoveOrder("col-manual", "down");
+      await getLatestCollectionManagerProps().onDelete("col-manual");
+    });
+    expect(notifyDataChanged).toHaveBeenCalledTimes(5);
+
+    act(() => {
+      getLatestHeaderProps().onOpenSearch?.();
+    });
+    await act(async () => {
+      await getLatestSearchModalProps().onSaveAsSmartCollection?.("新スマート");
+    });
+    expect(notifyDataChanged).toHaveBeenCalledTimes(6);
+
+    act(() => {
+      getLatestKineticStageProps().onOpenManageCollections();
+    });
+    act(() => {
+      getLatestCollectionManagerProps().onEditSmartFilter("col-smart");
+    });
+    await act(async () => {
+      await getLatestSearchModalProps().onUpdateSmartCollection?.();
+    });
+    expect(notifyDataChanged).toHaveBeenCalledTimes(7);
 
     unmount();
   });

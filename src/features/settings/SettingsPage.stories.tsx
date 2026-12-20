@@ -6,6 +6,7 @@ import type {
 } from "../../diagnostics/types";
 import { NoopCoverExtractionScheduler } from "../../engine/cover/CoverExtractionSchedulerCore";
 import { NoopMetadataEnrichmentScheduler } from "../../providers/metadata/MetadataEnrichmentSchedulerCore";
+import { NoopCloudBackupScheduler } from "../../providers/sync/CloudBackupSchedulerCore";
 import { RouterProvider } from "../../shared/router/RouterProvider";
 import { APP_NAME, APP_VERSION } from "../../shared/constants/app";
 import { DEFAULT_CUSTOM_TAP_GRID } from "../../shared/reader/tapZone";
@@ -15,6 +16,7 @@ import { SettingsPage } from "./SettingsPage";
 const STORY_COVER_SCHEDULER = new NoopCoverExtractionScheduler();
 const STORY_METADATA_ENRICHMENT_SCHEDULER =
   new NoopMetadataEnrichmentScheduler();
+const STORY_CLOUD_BACKUP_SCHEDULER = new NoopCloudBackupScheduler();
 
 const FIXED_REPORT_TIME = new Date("2026-11-23T00:05:00.000Z");
 
@@ -148,6 +150,7 @@ const meta: Meta<typeof SettingsPage> = {
       <ServiceProvider
         coverExtractionScheduler={STORY_COVER_SCHEDULER}
         metadataEnrichmentScheduler={STORY_METADATA_ENRICHMENT_SCHEDULER}
+        cloudBackupScheduler={STORY_CLOUD_BACKUP_SCHEDULER}
       >
         <RouterProvider initialPath="/settings">
           <Story />
@@ -203,6 +206,7 @@ export const ConnectedWithRoots: Story = {
       authState: {
         status: "connected",
         email: "reader@example.com",
+        hasAppDataScope: true,
       },
       syncRoots: SAMPLE_SYNC_ROOTS,
       syncState: {
@@ -257,6 +261,26 @@ export const ConnectedWithRoots: Story = {
         errorCode: null,
         lastCheckedAt: Date.UTC(2026, 10, 25, 12, 30, 0),
       },
+      cloudBackupState: {
+        phase: "completed",
+        lastSuccess: {
+          at: Date.UTC(2026, 10, 25, 12, 30, 0),
+          kind: "manual",
+          byteSize: 49_152,
+          counts: {
+            roots: 2,
+            series: 12,
+            volumes: 48,
+            progress: 36,
+            collections: 4,
+            seriesCollections: 15,
+            bookmarks: 7,
+          },
+        },
+        autoBackupEnabled: true,
+        includeSecretWings: true,
+        feedbackMessage: "手動バックアップを Google Drive に保存しました。",
+      },
       diagnosticEntries: FIXED_DIAGNOSTIC_ENTRIES,
       copyStatus: "copied",
     },
@@ -272,6 +296,7 @@ export const Syncing: Story = {
       authState: {
         status: "connected",
         email: "reader@example.com",
+        hasAppDataScope: true,
       },
       syncRoots: SAMPLE_SYNC_ROOTS,
       syncState: {
@@ -294,6 +319,7 @@ export const FolderPickerOpen: Story = {
       authState: {
         status: "connected",
         email: "reader@example.com",
+        hasAppDataScope: true,
       },
       syncRoots: SAMPLE_SYNC_ROOTS,
       diagnosticEntries: FIXED_DIAGNOSTIC_ENTRIES,
@@ -348,6 +374,7 @@ export const WingSettingsEditing: Story = {
       authState: {
         status: "connected",
         email: "reader@example.com",
+        hasAppDataScope: true,
       },
       syncRoots: SAMPLE_SYNC_ROOTS,
       editingWingFolderId: SAMPLE_SYNC_ROOTS[0].folderId,
@@ -366,6 +393,7 @@ export const WithSecretWingVisible: Story = {
       authState: {
         status: "connected",
         email: "reader@example.com",
+        hasAppDataScope: true,
       },
       syncRoots: [
         SAMPLE_SYNC_ROOTS[0],
@@ -399,6 +427,7 @@ export const ReaderDefaultSettingsConfigured: Story = {
       authState: {
         status: "connected",
         email: "reader@example.com",
+        hasAppDataScope: true,
       },
       syncRoots: SAMPLE_SYNC_ROOTS,
       readerDefaultSettingsState: {
@@ -438,6 +467,7 @@ export const StorageCacheClearModalOpen: Story = {
       authState: {
         status: "connected",
         email: "reader@example.com",
+        hasAppDataScope: true,
       },
       syncRoots: SAMPLE_SYNC_ROOTS,
       storageDiagnosticsState: {
@@ -473,6 +503,7 @@ export const StorageDatabaseError: Story = {
       authState: {
         status: "connected",
         email: "reader@example.com",
+        hasAppDataScope: true,
       },
       syncRoots: [],
       storageDiagnosticsState: {

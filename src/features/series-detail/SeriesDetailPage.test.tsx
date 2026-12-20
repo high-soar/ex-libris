@@ -34,10 +34,12 @@ import type {
   MetadataEnrichmentSeriesUpdateEvent,
   MetadataProviderClient,
 } from "../../providers/metadata/types";
+import type { CloudBackupScheduler } from "../../providers/sync/types";
 import {
   RouterContext,
   type RouterContextValue,
 } from "../../shared/router/routerContext";
+import { INITIAL_CLOUD_BACKUP_SNAPSHOT } from "../../shared/sync/cloudBackupStateStore";
 import { INITIAL_COVER_EXTRACTION_SNAPSHOT } from "../../shared/sync/coverExtractionStateStore";
 import {
   resetDriveSyncState,
@@ -396,6 +398,19 @@ function createMockServices(
     anilistMetadataClient: createMockMetadataProviderClient("anilist"),
     googleBooksMetadataClient: createMockMetadataProviderClient("google-books"),
     metadataEnrichmentScheduler: createMockMetadataEnrichmentScheduler(),
+    cloudBackupScheduler: {
+      getSnapshot: vi.fn(() => INITIAL_CLOUD_BACKUP_SNAPSHOT),
+      subscribeProgress: vi.fn(() => () => undefined),
+      pause: vi.fn(),
+      resume: vi.fn(),
+      requestAutoBackup: vi.fn(),
+      notifyDataChanged: vi.fn(),
+      runManualBackup: vi.fn(async () => ({
+        status: "skipped-disabled" as const,
+      })),
+      dispose: vi.fn(),
+      resetForTest: vi.fn(async () => undefined),
+    } satisfies CloudBackupScheduler,
     ...overrides,
   } as unknown as ServiceContextValue;
 }
@@ -4646,6 +4661,178 @@ describe("SeriesDetailPage", () => {
       readerOrigin: "series-detail",
       seriesId: "series-1",
     });
+
+    unmount();
+  });
+
+  it("書誌編集・候補適用・ロック・代表表紙・表紙設定・作品別プリセット解除・コレクション作成/所属保存の成功時にcloudBackupScheduler.notifyDataChanged()を通知すること (AC-BK-08)", async () => {
+    const router = createMockRouter();
+    const notifyDataChanged = vi.fn();
+    const series = createSeries({
+      representativeVolumeId: null,
+      readerPresetJson: JSON.stringify({
+        version: 2,
+        readingDirection: "ltr",
+        spreadMode: "single",
+        splitSpreadPages: false,
+        autoCrop: false,
+        shader: {
+          sharpness: 0.2,
+          whitePoint: 0.98,
+          blackPoint: 0.02,
+          gamma: 1.0,
+        },
+      }),
+    });
+    const vol1 = createVolume({ id: "vol-1", volumeNumber: 1 });
+    const services = createMockServices({
+      seriesRepo: createMockSeriesRepository({
+        getById: vi.fn(async () => series),
+        applyMetadataCandidate: vi.fn(async () => series),
+        updateManualMetadata: vi.fn(async () => series),
+        setMetadataLocked: vi.fn(async () => ({
+          ...series,
+          metadataLocked: true,
+        })),
+        setRepresentativeVolumeId: vi.fn(async () => ({
+          ...series,
+          representativeVolumeId: "vol-1",
+        })),
+        setReaderPreset: vi.fn(async () => ({
+          ...series,
+          readerPresetJson: null,
+        })),
+      }),
+      volumesRepo: createMockVolumesRepository({
+        listBySeriesId: vi.fn(async () => [vol1]),
+        updateCoverSettings: vi.fn(async () => [vol1]),
+      }),
+      collectionsRepo: createMockCollectionsRepository({
+        createManualCollection: vi.fn(async () => ({
+          id: "col-new",
+          name: "新規棚",
+          kind: "manual" as const,
+          smartFilterJson: null,
+          sortOrder: 0,
+          createdAt: 1,
+          updatedAt: 1,
+          deletedAt: null,
+        })),
+        setSeriesCollections: vi.fn(async () => ["col-new"]),
+      }),
+      cloudBackupScheduler: {
+        getSnapshot: vi.fn(() => INITIAL_CLOUD_BACKUP_SNAPSHOT),
+        subscribeProgress: vi.fn(() => () => undefined),
+        pause: vi.fn(),
+        resume: vi.fn(),
+        requestAutoBackup: vi.fn(),
+        notifyDataChanged,
+        runManualBackup: vi.fn(async () => ({
+          status: "skipped-disabled" as const,
+        })),
+        dispose: vi.fn(),
+        resetForTest: vi.fn(async () => undefined),
+      },
+    });
+
+    const { unmount } = render(
+      <ServiceContext.Provider value={services}>
+        <RouterContext.Provider value={router}>
+          <SeriesDetailPage seriesId="series-1" />
+        </RouterContext.Provider>
+      </ServiceContext.Provider>,
+    );
+
+    await waitFor(() => {
+      expect(summarySpy).toHaveBeenCalled();
+    });
+
+    // 1. 表紙設定 + 代表表紙
+    act(() => {
+      volumeListSpy.mock.calls.at(-1)![0].onOpenVolumeCoverSettings?.("vol-1");
+    });
+    await act(async () => {
+      await coverSettingsModalSpy.mock.calls.at(-1)![0].onSubmit({
+        coverCropMode: "left-half",
+        coverPageIndex: 1,
+        applyToSeries: false,
+        setAsRepresentative: true,
+      });
+    });
+    expect(notifyDataChanged).toHaveBeenCalledTimes(2);
+
+    // 2. 手動コレクション作成 + 所属保存
+    act(() => {
+      summarySpy.mock.calls.at(-1)![0].onOpenCollections?.();
+    });
+    await act(async () => {
+      await collectionsModalSpy.mock.calls
+        .at(-1)![0]
+        .onQuickCreateManualCollection("新規棚");
+    });
+    expect(notifyDataChanged).toHaveBeenCalledTimes(3);
+    await act(async () => {
+      await collectionsModalSpy.mock.calls.at(-1)![0].onSave(["col-new"]);
+    });
+    expect(notifyDataChanged).toHaveBeenCalledTimes(4);
+
+    // 3. 書誌候補適用
+    act(() => {
+      summarySpy.mock.calls.at(-1)![0].onOpenMetadataSearch();
+    });
+    await act(async () => {
+      searchModalSpy.mock.calls.at(-1)![0].onApplyCandidate({
+        groupKey: "candidate-1",
+        title: "候補タイトル",
+        titleReading: "こうほたいとる",
+        authors: ["著者A"],
+        publisher: "出版社",
+        label: "",
+        tags: [],
+        synopsis: "",
+        publicationStatus: "unknown",
+        knownTotalVolumes: null,
+        externalIds: {},
+        sources: ["ndl"],
+      } satisfies MergedMetadataCandidate);
+      await Promise.resolve();
+    });
+    expect(notifyDataChanged).toHaveBeenCalledTimes(5);
+
+    // 4. 手動編集
+    act(() => {
+      summarySpy.mock.calls.at(-1)![0].onOpenMetadataEdit();
+    });
+    await act(async () => {
+      editModalSpy.mock.calls.at(-1)![0].onSubmit({
+        title: "手動タイトル",
+        titleReading: "しゅどうたいとる",
+        authors: [],
+        publisher: "",
+        label: "",
+        tags: [],
+        synopsis: "",
+        publicationStatus: "unknown",
+        knownTotalVolumes: null,
+        metadataLocked: true,
+      });
+      await Promise.resolve();
+    });
+    expect(notifyDataChanged).toHaveBeenCalledTimes(6);
+
+    // 5. 書誌ロック切替
+    await act(async () => {
+      summarySpy.mock.calls.at(-1)![0].onToggleMetadataLock();
+      await Promise.resolve();
+    });
+    expect(notifyDataChanged).toHaveBeenCalledTimes(7);
+
+    // 6. 作品別プリセット解除
+    await act(async () => {
+      summarySpy.mock.calls.at(-1)![0].onResetReaderPreset?.();
+      await Promise.resolve();
+    });
+    expect(notifyDataChanged).toHaveBeenCalledTimes(8);
 
     unmount();
   });

@@ -31,6 +31,7 @@ import * as BookshelfPageModule from "./features/bookshelf/BookshelfPage";
 import * as ReaderPageModule from "./features/reader/ReaderPage";
 import { MetadataRequestController } from "./providers/metadata/metadataRequestController";
 import type { MetadataEnrichmentScheduler } from "./providers/metadata/types";
+import type { CloudBackupScheduler } from "./providers/sync/types";
 import * as SeriesDetailPageModule from "./features/series-detail/SeriesDetailPage";
 import * as SettingsPageModule from "./features/settings/SettingsPage";
 import {
@@ -1821,5 +1822,107 @@ describe("App", () => {
         Reflect.deleteProperty(navigator, "storage");
       }
     }
+  });
+
+  it("AppShellのuseLayoutEffectでcloudBackupSchedulerのpause/resume('reader')とreader-volume離脱時のみreader-exitが発火すること (TR-02a, TR-02b, TR-04, TR-06, TR-07, TR-08, TR-10)", () => {
+    const events: string[] = [];
+    const cloudBackupScheduler: CloudBackupScheduler = {
+      getSnapshot: vi.fn(() => ({
+        phase: "idle" as const,
+        activeKind: null,
+        pauseReasons: [],
+        lastSuccessAt: null,
+        lastSuccessKind: null,
+        lastSuccessByteSize: null,
+        lastSuccessCounts: null,
+        errorCode: null,
+        errorMessage: null,
+      })),
+      subscribeProgress: vi.fn(() => () => {}),
+      pause: vi.fn((reason) => {
+        events.push(`backup-pause:${reason}`);
+      }),
+      resume: vi.fn((reason) => {
+        events.push(`backup-resume:${reason}`);
+      }),
+      requestAutoBackup: vi.fn((trigger) => {
+        events.push(`backup-auto:${trigger}`);
+      }),
+      notifyDataChanged: vi.fn(),
+      runManualBackup: vi.fn(async () => ({
+        status: "skipped-disabled" as const,
+      })),
+      dispose: vi.fn(),
+      resetForTest: vi.fn(async () => {}),
+    };
+
+    let triggerNavigate: ((to: string) => void) | null = null;
+    let triggerReplace: ((to: string) => void) | null = null;
+    const CaptureRouter = () => {
+      const router = useRouter();
+      triggerNavigate = router.navigate;
+      triggerReplace = router.replace;
+      return null as unknown as ReactElement;
+    };
+    bookshelfSpy.mockImplementation(CaptureRouter);
+    seriesDetailSpy.mockImplementation(CaptureRouter);
+    readerSpy.mockImplementation(() => {
+      const router = useRouter();
+      triggerNavigate = router.navigate;
+      triggerReplace = router.replace;
+      useEffect(() => {
+        events.push("reader-effect");
+      }, []);
+      return null;
+    });
+
+    // 1. 初期マウント / では reader-exit を誤発火しない
+    const { unmount } = render(
+      <App initialPath="/" cloudBackupScheduler={cloudBackupScheduler} />,
+    );
+    expect(events).toContain("backup-resume:reader");
+    expect(events).not.toContain("backup-pause:reader");
+    expect(events).not.toContain("backup-auto:reader-exit");
+
+    // 2. / -> /read/volume/v-1（useEffect より先に pause("reader")）
+    events.length = 0;
+    act(() => {
+      triggerNavigate?.("/read/volume/v-1");
+    });
+    expect(events.indexOf("backup-pause:reader")).toBeGreaterThanOrEqual(0);
+    expect(events.indexOf("reader-effect")).toBeGreaterThan(
+      events.indexOf("backup-pause:reader"),
+    );
+    expect(events).not.toContain("backup-auto:reader-exit");
+
+    // 3. TR-06: /read/volume/v-1 -> /read/volume/v-2 は route.name 不変で一時停止継続・reader-exit 非発火
+    events.length = 0;
+    act(() => {
+      triggerReplace?.("/read/volume/v-2");
+    });
+    expect(events).toContain("reader-effect");
+    expect(events).not.toContain("backup-resume:reader");
+    expect(events).not.toContain("backup-auto:reader-exit");
+
+    // 4. TR-07: /read/volume/v-2 -> /series/s-1 で resume("reader") + requestAutoBackup("reader-exit")
+    events.length = 0;
+    act(() => {
+      triggerNavigate?.("/series/s-1");
+    });
+    expect(events).toEqual(["backup-resume:reader", "backup-auto:reader-exit"]);
+
+    // 5. /series/s-1 -> /read/local -> / では resume("reader") のみで reader-exit 非発火
+    events.length = 0;
+    act(() => {
+      triggerNavigate?.("/read/local");
+    });
+    expect(events).toContain("backup-pause:reader");
+    events.length = 0;
+    act(() => {
+      triggerNavigate?.("/");
+    });
+    expect(events).toEqual(["backup-resume:reader"]);
+
+    unmount();
   });
 });

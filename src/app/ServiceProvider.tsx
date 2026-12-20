@@ -52,7 +52,20 @@ import type {
   MetadataEnrichmentScheduler,
   MetadataProviderClient,
 } from "../providers/metadata/types";
+import { CloudBackupSchedulerCore } from "../providers/sync/CloudBackupSchedulerCore";
+import { readRawBackupSourceFromDatabase } from "../providers/sync/backupFormat";
+import { GoogleDriveAppDataClient } from "../providers/sync/googleDriveAppDataClient";
+import { MockDriveAppDataClient } from "../providers/sync/mockDriveAppDataClient";
+import type {
+  CloudBackupScheduler,
+  DriveAppDataClient,
+} from "../providers/sync/types";
 import { resetSecretModeState } from "../shared/bookshelf/secretModeStore";
+import { APP_VERSION } from "../shared/constants/app";
+import {
+  resetCloudBackupState,
+  useCloudBackupStateStore,
+} from "../shared/sync/cloudBackupStateStore";
 import {
   resetCoverExtractionState,
   useCoverExtractionStateStore,
@@ -67,11 +80,18 @@ import {
 } from "../shared/sync/metadataEnrichmentStateStore";
 import { db, resetTestDb } from "../storage/db";
 import { attachDatabaseLifecycleGuards } from "../storage/dbLifecycle";
-import { resetStorageHealthState } from "../storage/storageHealthStore";
+import {
+  getStorageHealthSnapshot,
+  resetStorageHealthState,
+} from "../storage/storageHealthStore";
 import {
   DexieBookmarksRepository,
   type BookmarksRepository,
 } from "../storage/repositories/bookmarksRepository";
+import {
+  DexieCloudBackupSettingsRepository,
+  type CloudBackupSettingsRepository,
+} from "../storage/repositories/cloudBackupSettingsRepository";
 import {
   DexieCollectionsRepository,
   type CollectionsRepository,
@@ -142,6 +162,9 @@ export interface ServiceProviderProps {
   readonly anilistMetadataClient?: MetadataProviderClient;
   readonly googleBooksMetadataClient?: MetadataProviderClient;
   readonly metadataEnrichmentScheduler?: MetadataEnrichmentScheduler;
+  readonly cloudBackupSettingsRepo?: CloudBackupSettingsRepository;
+  readonly driveAppDataClient?: DriveAppDataClient;
+  readonly cloudBackupScheduler?: CloudBackupScheduler;
 }
 
 export interface ResetTestDbExposureOptions {
@@ -160,6 +183,7 @@ interface GlobalServicesBuildParams {
   readonly appBridge: AppBridge;
   readonly volumeKeyBridge: VolumeKeyBridge;
   readonly mockVolumeKeyBridge?: MockVolumeKeyBridge;
+  readonly googleAuthBridge: GoogleAuthBridge;
   readonly mockGoogleAuthAdapter?: MockGoogleAuthAdapter;
   readonly mockDriveFolderClient?: MockDriveFolderClient;
   readonly driveSyncEngine: DriveSyncEngine;
@@ -174,6 +198,9 @@ interface GlobalServicesBuildParams {
   readonly metadataRequestController: MetadataRequestController;
   readonly googleBooksMetadataClient: MetadataProviderClient;
   readonly metadataEnrichmentScheduler: MetadataEnrichmentScheduler;
+  readonly cloudBackupSettingsRepo: CloudBackupSettingsRepository;
+  readonly mockDriveAppDataClient?: MockDriveAppDataClient;
+  readonly cloudBackupScheduler: CloudBackupScheduler;
 }
 
 const TEST_MOCK_AUTH_STORAGE_KEY = "exLibris:test:mockGoogleAuthSession";
@@ -181,6 +208,7 @@ const TEST_COVER_EXTRACTION_AUTO_RUN_KEY =
   "exLibris:test:coverExtractionAutoRun";
 const TEST_METADATA_ENRICHMENT_AUTO_RUN_KEY =
   "exLibris:test:metadataEnrichmentAutoRun";
+const TEST_CLOUD_BACKUP_AUTO_RUN_KEY = "exLibris:test:cloudBackupAutoRun";
 
 interface PersistedMockGoogleAuthSession {
   readonly email: string;
@@ -296,6 +324,40 @@ function createTestAutoRunToggle(
   };
 }
 
+function createTestCloudBackupAutoRunToggle(
+  scheduler: CloudBackupScheduler,
+): (enabled: boolean) => void {
+  return (enabled: boolean) => {
+    writeTestAutoRunFlag(TEST_CLOUD_BACKUP_AUTO_RUN_KEY, enabled);
+    if (enabled) {
+      scheduler.resume("test-harness");
+      scheduler.requestAutoBackup("app-resume");
+    } else {
+      scheduler.pause("test-harness");
+    }
+  };
+}
+
+function syncCloudBackupAuthPause(
+  scheduler: CloudBackupScheduler,
+  session: GoogleAuthSession | null,
+  requestOnReady: boolean,
+): void {
+  if (session === null) {
+    scheduler.pause("unauthenticated");
+    return;
+  }
+  scheduler.resume("unauthenticated");
+  if (!session.hasAppDataScope) {
+    scheduler.pause("missing-scope");
+    return;
+  }
+  scheduler.resume("missing-scope");
+  if (requestOnReady) {
+    scheduler.requestAutoBackup("app-resume");
+  }
+}
+
 function buildGlobalServicesState(
   params: GlobalServicesBuildParams,
 ): ExLibrisServicesState {
@@ -317,15 +379,19 @@ function buildGlobalServicesState(
       writePersistedMockAuthSession(null);
       writeTestAutoRunFlag(TEST_COVER_EXTRACTION_AUTO_RUN_KEY, false);
       writeTestAutoRunFlag(TEST_METADATA_ENRICHMENT_AUTO_RUN_KEY, false);
+      writeTestAutoRunFlag(TEST_CLOUD_BACKUP_AUTO_RUN_KEY, false);
       await params.coverExtractionScheduler.resetForTest();
       await params.metadataEnrichmentScheduler.resetForTest();
+      await params.cloudBackupScheduler.resetForTest();
       if (isWebDriverEnvironment()) {
         params.coverExtractionScheduler.pause("test-harness");
         params.metadataEnrichmentScheduler.pause("test-harness");
+        params.cloudBackupScheduler.pause("test-harness");
       }
       params.metadataRequestController.resetForTest();
       resetCoverExtractionState();
       resetMetadataEnrichmentState();
+      resetCloudBackupState();
       resetBookshelfUiState();
       resetDriveSyncState();
       resetSecretModeState();
@@ -336,6 +402,12 @@ function buildGlobalServicesState(
       params.mockDriveFolderClient?.reset();
       params.mockDriveSyncClient?.reset();
       params.mockMetadataHttpClient?.reset();
+      params.mockDriveAppDataClient?.reset();
+      syncCloudBackupAuthPause(
+        params.cloudBackupScheduler,
+        params.googleAuthBridge.getCachedSession(),
+        false,
+      );
       await resetTestDb();
     },
     ...(params.mockGoogleAuthAdapter !== undefined
@@ -367,6 +439,14 @@ function buildGlobalServicesState(
     setTestMetadataEnrichmentAutoRun: createTestAutoRunToggle(
       TEST_METADATA_ENRICHMENT_AUTO_RUN_KEY,
       params.metadataEnrichmentScheduler,
+    ),
+    cloudBackupSettingsRepo: params.cloudBackupSettingsRepo,
+    ...(params.mockDriveAppDataClient !== undefined
+      ? { mockDriveAppDataClient: params.mockDriveAppDataClient }
+      : {}),
+    cloudBackupScheduler: params.cloudBackupScheduler,
+    setTestCloudBackupAutoRun: createTestCloudBackupAutoRunToggle(
+      params.cloudBackupScheduler,
     ),
   };
 }
@@ -539,6 +619,41 @@ function createDefaultMetadataEnrichmentScheduler(params: {
   return scheduler;
 }
 
+function createDefaultCloudBackupSettingsRepo(): CloudBackupSettingsRepository {
+  return new DexieCloudBackupSettingsRepository(db);
+}
+
+function createDefaultDriveAppDataClient(
+  authBridge: GoogleAuthBridge,
+): DriveAppDataClient {
+  return Capacitor.isNativePlatform()
+    ? new GoogleDriveAppDataClient({ authBridge })
+    : new MockDriveAppDataClient();
+}
+
+function createDefaultCloudBackupScheduler(params: {
+  readonly driveAppDataClient: DriveAppDataClient;
+  readonly cloudBackupSettingsRepo: CloudBackupSettingsRepository;
+}): CloudBackupScheduler {
+  const scheduler = new CloudBackupSchedulerCore({
+    driveAppDataClient: params.driveAppDataClient,
+    cloudBackupSettingsRepo: params.cloudBackupSettingsRepo,
+    readBackupSource: () => readRawBackupSourceFromDatabase(db),
+    getStorageHealth: () => getStorageHealthSnapshot(),
+    appVersion: APP_VERSION,
+  });
+
+  if (
+    !Capacitor.isNativePlatform() &&
+    isWebDriverEnvironment() &&
+    !readTestAutoRunFlag(TEST_CLOUD_BACKUP_AUTO_RUN_KEY)
+  ) {
+    scheduler.pause("test-harness");
+  }
+
+  return scheduler;
+}
+
 function useStableService<T>(
   provided: T | undefined,
   createDefault: () => T,
@@ -683,6 +798,9 @@ export function ServiceProvider({
   anilistMetadataClient,
   googleBooksMetadataClient,
   metadataEnrichmentScheduler,
+  cloudBackupSettingsRepo,
+  driveAppDataClient,
+  cloudBackupScheduler,
 }: ServiceProviderProps) {
   attachDatabaseLifecycleGuards({ database: db });
 
@@ -981,11 +1099,126 @@ export function ServiceProvider({
 
   useBackgroundSchedulerResync(resolvedMetadataEnrichmentScheduler);
 
+  const resolvedCloudBackupSettingsRepo = useStableService(
+    cloudBackupSettingsRepo,
+    createDefaultCloudBackupSettingsRepo,
+  );
+  const createDefaultBackupClient = useCallback(
+    () => createDefaultDriveAppDataClient(resolvedGoogleAuthBridge),
+    [resolvedGoogleAuthBridge],
+  );
+  const resolvedDriveAppDataClient = useStableService(
+    driveAppDataClient,
+    createDefaultBackupClient,
+  );
+  const resolvedMockDriveAppDataClient =
+    resolvedDriveAppDataClient instanceof MockDriveAppDataClient
+      ? resolvedDriveAppDataClient
+      : undefined;
+  const createDefaultBackupScheduler = useCallback(
+    () =>
+      createDefaultCloudBackupScheduler({
+        driveAppDataClient: resolvedDriveAppDataClient,
+        cloudBackupSettingsRepo: resolvedCloudBackupSettingsRepo,
+      }),
+    [resolvedDriveAppDataClient, resolvedCloudBackupSettingsRepo],
+  );
+  const resolvedCloudBackupScheduler = useOwnedScheduler(
+    cloudBackupScheduler,
+    createDefaultBackupScheduler,
+  );
+
+  useEffect(() => {
+    const applySnapshot = useCloudBackupStateStore.getState().applySnapshot;
+    applySnapshot(resolvedCloudBackupScheduler.getSnapshot());
+    return resolvedCloudBackupScheduler.subscribeProgress(applySnapshot);
+  }, [resolvedCloudBackupScheduler]);
+
+  useEffect(() => {
+    let active = true;
+    const applyAuthSession = (session: GoogleAuthSession | null): void => {
+      syncCloudBackupAuthPause(resolvedCloudBackupScheduler, session, true);
+    };
+
+    const cached = resolvedGoogleAuthBridge.getCachedSession();
+    if (cached !== null) {
+      applyAuthSession(cached);
+    } else {
+      resolvedCloudBackupScheduler.pause("unauthenticated");
+      void resolvedGoogleAuthBridge
+        .getSession()
+        .then((session) => {
+          if (!active) {
+            return;
+          }
+          applyAuthSession(session);
+        })
+        .catch(() => {
+          if (!active) {
+            return;
+          }
+          resolvedCloudBackupScheduler.pause("unauthenticated");
+        });
+    }
+
+    const unsubscribe =
+      resolvedGoogleAuthBridge.subscribeSession(applyAuthSession);
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, [resolvedGoogleAuthBridge, resolvedCloudBackupScheduler]);
+
+  useEffect(() => {
+    const initialState = useDriveSyncStateStore.getState();
+    let prevPhase = initialState.phase;
+    let prevCompletedSyncCount = initialState.completedSyncCount;
+    if (prevPhase === "syncing") {
+      resolvedCloudBackupScheduler.pause("drive-sync");
+    }
+    return useDriveSyncStateStore.subscribe((state) => {
+      const nextPhase = state.phase;
+      const nextCompletedCount = state.completedSyncCount;
+      const wasSyncing = prevPhase === "syncing";
+      prevPhase = nextPhase;
+      const completedIncreased = nextCompletedCount > prevCompletedSyncCount;
+      prevCompletedSyncCount = nextCompletedCount;
+
+      if (nextPhase === "syncing") {
+        resolvedCloudBackupScheduler.pause("drive-sync");
+      } else if (wasSyncing) {
+        resolvedCloudBackupScheduler.resume("drive-sync");
+      }
+      if (completedIncreased && state.lastResult?.mode !== "skipped-no-roots") {
+        resolvedCloudBackupScheduler.requestAutoBackup("drive-sync-completed");
+      }
+    });
+  }, [resolvedCloudBackupScheduler]);
+
+  useEffect(() => {
+    const handleOnline = (): void => {
+      resolvedCloudBackupScheduler.requestAutoBackup("app-resume");
+    };
+    const handleVisibilityChange = (): void => {
+      if (document.visibilityState !== "visible") {
+        return;
+      }
+      resolvedCloudBackupScheduler.requestAutoBackup("app-resume");
+    };
+    window.addEventListener("online", handleOnline);
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    return () => {
+      window.removeEventListener("online", handleOnline);
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+    };
+  }, [resolvedCloudBackupScheduler]);
+
   useEffect(() => {
     window.__exLibrisServices = buildGlobalServicesState({
       appBridge: resolvedAppBridge,
       volumeKeyBridge: resolvedVolumeKeyBridge,
       mockVolumeKeyBridge: resolvedMockVolumeKeyBridge,
+      googleAuthBridge: resolvedGoogleAuthBridge,
       mockGoogleAuthAdapter: resolvedMockGoogleAuthAdapter,
       mockDriveFolderClient: resolvedMockDriveFolderClient,
       driveSyncEngine: resolvedDriveSyncEngine,
@@ -1000,11 +1233,15 @@ export function ServiceProvider({
       metadataRequestController: resolvedMetadataRequestController,
       googleBooksMetadataClient: resolvedGoogleBooksMetadataClient,
       metadataEnrichmentScheduler: resolvedMetadataEnrichmentScheduler,
+      cloudBackupSettingsRepo: resolvedCloudBackupSettingsRepo,
+      mockDriveAppDataClient: resolvedMockDriveAppDataClient,
+      cloudBackupScheduler: resolvedCloudBackupScheduler,
     });
   }, [
     resolvedAppBridge,
     resolvedVolumeKeyBridge,
     resolvedMockVolumeKeyBridge,
+    resolvedGoogleAuthBridge,
     resolvedMockGoogleAuthAdapter,
     resolvedMockDriveFolderClient,
     resolvedDriveSyncEngine,
@@ -1019,6 +1256,9 @@ export function ServiceProvider({
     resolvedMetadataRequestController,
     resolvedGoogleBooksMetadataClient,
     resolvedMetadataEnrichmentScheduler,
+    resolvedCloudBackupSettingsRepo,
+    resolvedMockDriveAppDataClient,
+    resolvedCloudBackupScheduler,
   ]);
 
   useEffect(() => {
@@ -1067,6 +1307,9 @@ export function ServiceProvider({
       anilistMetadataClient: resolvedAnilistMetadataClient,
       googleBooksMetadataClient: resolvedGoogleBooksMetadataClient,
       metadataEnrichmentScheduler: resolvedMetadataEnrichmentScheduler,
+      cloudBackupSettingsRepo: resolvedCloudBackupSettingsRepo,
+      driveAppDataClient: resolvedDriveAppDataClient,
+      cloudBackupScheduler: resolvedCloudBackupScheduler,
     }),
     [
       resolvedAppBridge,
@@ -1093,6 +1336,9 @@ export function ServiceProvider({
       resolvedAnilistMetadataClient,
       resolvedGoogleBooksMetadataClient,
       resolvedMetadataEnrichmentScheduler,
+      resolvedCloudBackupSettingsRepo,
+      resolvedDriveAppDataClient,
+      resolvedCloudBackupScheduler,
     ],
   );
 

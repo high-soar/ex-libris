@@ -1,0 +1,398 @@
+import type { ReactNode } from "react";
+import type {
+  CloudBackupCounts,
+  CloudBackupKind,
+  CloudBackupUiPhase,
+} from "../../providers/sync/types";
+import type { DriveSyncUiPhase } from "../../shared/sync/driveSyncStateStore";
+import type { StorageHealthKind } from "../../storage/storageHealthStore";
+import {
+  formatByteSize,
+  formatSyncTimestamp,
+} from "../bookshelf/bookshelfViewModel";
+import type { GoogleAccountAuthStatus } from "./types";
+
+export interface CloudBackupLastSuccessSummary {
+  readonly at: number;
+  readonly kind: CloudBackupKind;
+  readonly byteSize: number;
+  readonly counts: CloudBackupCounts;
+}
+
+export interface CloudBackupSectionProps {
+  readonly authStatus: GoogleAccountAuthStatus;
+  readonly hasAppDataScope: boolean;
+  readonly healthKind: StorageHealthKind;
+  readonly activeRootCount: number;
+  readonly activeSeriesCount: number;
+  readonly secretRootCount: number;
+  readonly syncPhase: DriveSyncUiPhase;
+  readonly backupPhase: CloudBackupUiPhase;
+  readonly lastSuccess: CloudBackupLastSuccessSummary | null;
+  readonly autoBackupEnabled: boolean;
+  readonly includeSecretWings: boolean;
+  readonly isLoadingSettings?: boolean;
+  readonly isSavingSettings: boolean;
+  readonly isAuthorizingAppDataScope: boolean;
+  readonly isRunningManualBackup: boolean;
+  readonly isClearingStorageCache: boolean;
+  readonly isBackBlocked: boolean;
+  readonly feedbackMessage: string | null;
+  readonly errorMessage: string | null;
+  readonly onAuthorizeAppDataScope: () => void;
+  readonly onToggleAutoBackup: (nextEnabled: boolean) => void;
+  readonly onToggleIncludeSecretWings: (nextEnabled: boolean) => void;
+  readonly onRunManualBackup: () => void;
+}
+
+interface BackupBadgeConfig {
+  readonly label: string;
+  readonly className: string;
+}
+
+const BADGE_UNLINKED: BackupBadgeConfig = {
+  label: "未連携",
+  className: "border border-slate-600/60 bg-slate-800 text-slate-300",
+};
+
+const BADGE_SCOPE_REQUIRED: BackupBadgeConfig = {
+  label: "権限未許可",
+  className: "border border-amber-500/40 bg-amber-500/20 text-amber-200",
+};
+
+const BADGE_STORAGE_UNHEALTHY: BackupBadgeConfig = {
+  label: "DB障害のため停止",
+  className: "border border-rose-500/40 bg-rose-950/60 text-rose-300",
+};
+
+const BADGE_EMPTY_DB: BackupBadgeConfig = {
+  label: "空DB（スキップ）",
+  className: "border border-amber-500/40 bg-amber-500/20 text-amber-200",
+};
+
+const BADGE_RUNNING: BackupBadgeConfig = {
+  label: "バックアップ中",
+  className: "border border-indigo-400/40 bg-indigo-500/20 text-indigo-200",
+};
+
+const BADGE_ERROR: BackupBadgeConfig = {
+  label: "エラー",
+  className: "border border-rose-500/40 bg-rose-950/60 text-rose-300",
+};
+
+const BADGE_SAVED: BackupBadgeConfig = {
+  label: "保存済み",
+  className: "border border-emerald-500/40 bg-emerald-500/20 text-emerald-300",
+};
+
+const BADGE_IDLE: BackupBadgeConfig = {
+  label: "待機中",
+  className: "border border-slate-600/60 bg-slate-800 text-slate-300",
+};
+
+function resolveBackupStatusBadge(params: {
+  readonly authStatus: GoogleAccountAuthStatus;
+  readonly hasAppDataScope: boolean;
+  readonly healthKind: StorageHealthKind;
+  readonly isEmptyDb: boolean;
+  readonly backupPhase: CloudBackupUiPhase;
+  readonly hasLastSuccess: boolean;
+}): BackupBadgeConfig {
+  if (params.authStatus !== "connected") {
+    return BADGE_UNLINKED;
+  }
+  if (!params.hasAppDataScope) {
+    return BADGE_SCOPE_REQUIRED;
+  }
+  if (params.healthKind !== "healthy") {
+    return BADGE_STORAGE_UNHEALTHY;
+  }
+  if (params.isEmptyDb) {
+    return BADGE_EMPTY_DB;
+  }
+  if (params.backupPhase === "running") {
+    return BADGE_RUNNING;
+  }
+  if (params.backupPhase === "error") {
+    return BADGE_ERROR;
+  }
+  if (params.hasLastSuccess) {
+    return BADGE_SAVED;
+  }
+  return BADGE_IDLE;
+}
+
+function BackupSpinner(): ReactNode {
+  return (
+    <svg
+      data-testid="settings-backup-spinner"
+      aria-hidden="true"
+      className="h-3.5 w-3.5 animate-spin"
+      viewBox="0 0 24 24"
+      fill="none"
+    >
+      <circle
+        className="opacity-25"
+        cx="12"
+        cy="12"
+        r="10"
+        stroke="currentColor"
+        strokeWidth="4"
+      />
+      <path
+        className="opacity-75"
+        fill="currentColor"
+        d="M4 12a8 8 0 018-8v4a4 4 0 00-4 4H4z"
+      />
+    </svg>
+  );
+}
+
+export function CloudBackupSection({
+  authStatus,
+  hasAppDataScope,
+  healthKind,
+  activeRootCount,
+  activeSeriesCount,
+  secretRootCount,
+  syncPhase,
+  backupPhase,
+  lastSuccess,
+  autoBackupEnabled,
+  includeSecretWings,
+  isLoadingSettings = false,
+  isSavingSettings,
+  isAuthorizingAppDataScope,
+  isRunningManualBackup,
+  isClearingStorageCache,
+  isBackBlocked,
+  feedbackMessage,
+  errorMessage,
+  onAuthorizeAppDataScope,
+  onToggleAutoBackup,
+  onToggleIncludeSecretWings,
+  onRunManualBackup,
+}: CloudBackupSectionProps): ReactNode {
+  const isEmptyDb = activeRootCount === 0 && activeSeriesCount === 0;
+  const isSyncing = syncPhase === "syncing";
+  const badge = resolveBackupStatusBadge({
+    authStatus,
+    hasAppDataScope,
+    healthKind,
+    isEmptyDb,
+    backupPhase,
+    hasLastSuccess: lastSuccess !== null,
+  });
+  const isShowingRunningBadge = badge === BADGE_RUNNING;
+
+  const showAuthorizePrompt = authStatus === "connected" && !hasAppDataScope;
+  const isAuthorizeDisabled =
+    isAuthorizingAppDataScope ||
+    isSyncing ||
+    isRunningManualBackup ||
+    isClearingStorageCache ||
+    isBackBlocked;
+
+  const isToggleDisabled =
+    isSyncing ||
+    isLoadingSettings ||
+    isSavingSettings ||
+    isRunningManualBackup ||
+    isClearingStorageCache ||
+    isBackBlocked;
+
+  const showSecretToggle = secretRootCount >= 1;
+  const canRunManualBackup =
+    authStatus === "connected" &&
+    hasAppDataScope &&
+    !isSyncing &&
+    !isBackBlocked &&
+    backupPhase !== "running" &&
+    !isClearingStorageCache &&
+    healthKind === "healthy" &&
+    !isEmptyDb;
+
+  const hasFeedback = feedbackMessage !== null && feedbackMessage.length > 0;
+  const hasError = errorMessage !== null && errorMessage.length > 0;
+
+  return (
+    <section
+      data-testid="cloud-backup-section"
+      aria-labelledby="cloud-backup-heading"
+      className="rounded-2xl border border-slate-800 bg-slate-900 p-5 shadow-lg sm:p-6"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h2
+          id="cloud-backup-heading"
+          className="text-base font-bold text-white sm:text-lg"
+        >
+          クラウドバックアップ
+        </h2>
+        <span
+          data-testid="settings-backup-status-badge"
+          className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-medium ${badge.className}`}
+        >
+          {isShowingRunningBadge && <BackupSpinner />}
+          <span>{badge.label}</span>
+        </span>
+      </div>
+
+      <p className="mt-2 text-xs leading-relaxed text-slate-400 sm:text-sm">
+        Google Drive のアプリ専用隠し領域（
+        <code className="rounded bg-slate-800 px-1.5 py-0.5 font-mono text-indigo-300">
+          appDataFolder
+        </code>
+        ）へ書誌・進捗・棚・しおり・リーダー設定を圧縮保存します（API
+        キー・表紙キャッシュ・ローカル履歴は除外）。
+      </p>
+
+      {showAuthorizePrompt && (
+        <div className="mt-4 rounded-xl border border-amber-500/40 bg-amber-950/40 px-4 py-3 text-xs leading-relaxed text-amber-200">
+          <p>
+            バックアップ保存には追加権限（
+            <code className="rounded bg-amber-950/80 px-1 py-0.5 font-mono text-amber-100">
+              drive.appdata
+            </code>
+            ）の許可が必要です。許可しない場合でも既存の閲覧・同期は維持されます。
+          </p>
+          <button
+            type="button"
+            data-testid="settings-backup-authorize-button"
+            disabled={isAuthorizeDisabled}
+            onClick={onAuthorizeAppDataScope}
+            className="mt-3 inline-flex items-center justify-center touch-manipulation rounded-lg border border-amber-400/60 bg-amber-500/20 px-3.5 py-2 text-xs font-semibold text-amber-100 transition-colors hover:bg-amber-500/30 disabled:cursor-not-allowed disabled:opacity-40 sm:text-sm"
+          >
+            {isAuthorizingAppDataScope
+              ? "権限を確認中..."
+              : "バックアップ権限を許可"}
+          </button>
+        </div>
+      )}
+
+      <div
+        data-testid="settings-backup-last-summary"
+        className="mt-4 rounded-xl border border-slate-800 bg-slate-950/60 px-4 py-3 text-xs"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="text-slate-400">最新バックアップ</span>
+          {lastSuccess === null ? (
+            <span className="font-medium text-slate-300">未実行</span>
+          ) : (
+            <span className="font-medium text-slate-100">
+              {formatSyncTimestamp(lastSuccess.at)}（
+              {lastSuccess.kind === "manual" ? "手動" : "自動"} /{" "}
+              {formatByteSize(lastSuccess.byteSize)}）
+            </span>
+          )}
+        </div>
+
+        {lastSuccess !== null && (
+          <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-slate-800/80 pt-2 text-slate-200">
+            <span>登録フォルダ {lastSuccess.counts.roots} 件</span>
+            <span>作品 {lastSuccess.counts.series} 件</span>
+            <span>巻 {lastSuccess.counts.volumes} 冊</span>
+            <span>進捗 {lastSuccess.counts.progress} 件</span>
+            <span>棚 {lastSuccess.counts.collections} 件</span>
+            <span>棚所属 {lastSuccess.counts.seriesCollections} 件</span>
+            <span>しおり {lastSuccess.counts.bookmarks} 件</span>
+          </div>
+        )}
+      </div>
+
+      <div className="mt-4 space-y-2.5">
+        <div className="flex flex-col gap-3 rounded-xl border border-slate-800 bg-slate-950/40 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+          <div className="min-w-0 flex-1">
+            <p className="text-xs font-semibold text-slate-100 sm:text-sm">
+              自動バックアップ
+            </p>
+            <p className="mt-0.5 text-[11px] leading-relaxed text-slate-400">
+              Drive
+              同期完了・リーダー離脱・設定や書誌の編集・復帰時に差分がある場合のみ最小
+              15 分間隔で保存します（自動最新 3 世代＋手動最新 2 世代）。
+            </p>
+          </div>
+          <button
+            type="button"
+            data-testid="settings-backup-auto-toggle"
+            aria-pressed={autoBackupEnabled}
+            disabled={isToggleDisabled}
+            onClick={() => onToggleAutoBackup(!autoBackupEnabled)}
+            className={`shrink-0 self-start touch-manipulation rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-40 sm:self-center ${
+              autoBackupEnabled
+                ? "border-emerald-500/40 bg-emerald-500/20 text-emerald-200 hover:bg-emerald-500/30"
+                : "border-slate-700 bg-slate-800 text-slate-300 hover:bg-slate-700"
+            }`}
+          >
+            {autoBackupEnabled
+              ? "自動バックアップ: ON"
+              : "自動バックアップ: OFF"}
+          </button>
+        </div>
+
+        {showSecretToggle && (
+          <div className="flex flex-col gap-3 rounded-xl border border-violet-500/30 bg-violet-950/30 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+            <div className="min-w-0 flex-1">
+              <p className="text-xs font-semibold text-violet-100 sm:text-sm">
+                シークレット館を含める
+              </p>
+              <p className="mt-0.5 text-[11px] leading-relaxed text-violet-200/80">
+                OFF
+                にすると、シークレット館のルート・所属巻・関連進捗/しおり・専用シリーズ・シークレット館スマート棚をバックアップ対象から除外します。
+              </p>
+            </div>
+            <button
+              type="button"
+              data-testid="settings-backup-include-secret-toggle"
+              aria-pressed={includeSecretWings}
+              disabled={isToggleDisabled}
+              onClick={() => onToggleIncludeSecretWings(!includeSecretWings)}
+              className={`shrink-0 self-start touch-manipulation rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-40 sm:self-center ${
+                includeSecretWings
+                  ? "border-violet-400/60 bg-violet-500/30 text-violet-100 hover:bg-violet-500/40"
+                  : "border-slate-700 bg-slate-800 text-slate-200 hover:bg-slate-700"
+              }`}
+            >
+              {includeSecretWings
+                ? "シークレット館を含める: ON"
+                : "シークレット館を含める: OFF"}
+            </button>
+          </div>
+        )}
+      </div>
+
+      <div className="mt-4 flex flex-col gap-2.5 sm:flex-row">
+        <button
+          type="button"
+          data-testid="settings-backup-run-now-button"
+          disabled={!canRunManualBackup}
+          onClick={onRunManualBackup}
+          className="inline-flex flex-1 items-center justify-center gap-2 touch-manipulation rounded-lg bg-indigo-500 px-4 py-2 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-indigo-400 disabled:cursor-not-allowed disabled:opacity-40 sm:text-sm"
+        >
+          {backupPhase === "running" || isRunningManualBackup
+            ? "バックアップ中..."
+            : "今すぐバックアップ"}
+        </button>
+      </div>
+
+      {hasFeedback && (
+        <p
+          role="status"
+          data-testid="cloud-backup-feedback"
+          className="mt-3 rounded-lg border border-emerald-500/40 bg-emerald-950/50 px-3 py-2 text-xs font-medium text-emerald-300"
+        >
+          {feedbackMessage}
+        </p>
+      )}
+
+      {hasError && (
+        <p
+          role="alert"
+          data-testid="cloud-backup-error"
+          className="mt-3 rounded-lg border border-rose-500/40 bg-rose-950/50 px-3 py-2 text-xs font-medium text-rose-300"
+        >
+          {errorMessage}
+        </p>
+      )}
+    </section>
+  );
+}

@@ -25,6 +25,7 @@ import type {
   DriveFolderMetadata,
 } from "../../providers/gdrive/types";
 import type { MetadataEnrichmentProgressSnapshot } from "../../providers/metadata/types";
+import { getCloudBackupErrorMessage } from "../../providers/sync/cloudBackupErrors";
 import { hasAnySecretRoot } from "../../shared/bookshelf/secretIsolation";
 import { useSecretModeStore } from "../../shared/bookshelf/secretModeStore";
 import {
@@ -40,6 +41,7 @@ import type {
   ReaderInputSettings,
 } from "../../shared/reader/types";
 import { useRouter } from "../../shared/router/routerContext";
+import { useCloudBackupStateStore } from "../../shared/sync/cloudBackupStateStore";
 import {
   INITIAL_COVER_EXTRACTION_SNAPSHOT,
   useCoverExtractionStateStore,
@@ -63,6 +65,10 @@ import type {
 import { DEFAULT_SHADER_CORRECTION_PARAMS } from "../../webgl/shaderParams";
 import type { ReaderSettings } from "../../webgl/types";
 import { AppInfoSection } from "./AppInfoSection";
+import {
+  type CloudBackupLastSuccessSummary,
+  CloudBackupSection,
+} from "./CloudBackupSection";
 import { CoverExtractionSection } from "./CoverExtractionSection";
 import { DiagnosticsSection } from "./DiagnosticsSection";
 import { DriveFolderPickerModal } from "./DriveFolderPickerModal";
@@ -167,6 +173,8 @@ export function SettingsPage({
     metadataEnrichmentScheduler,
     metadataSettingsRepo,
     readerSettingsRepo,
+    cloudBackupSettingsRepo,
+    cloudBackupScheduler,
     seriesRepo,
     volumesRepo,
     zipIndexCacheRepo,
@@ -263,6 +271,20 @@ export function SettingsPage({
     (state) => state.lastCheckedAt,
   );
 
+  const storeBackupPhase = useCloudBackupStateStore((state) => state.phase);
+  const storeBackupLastSuccessAt = useCloudBackupStateStore(
+    (state) => state.lastSuccessAt,
+  );
+  const storeBackupLastSuccessKind = useCloudBackupStateStore(
+    (state) => state.lastSuccessKind,
+  );
+  const storeBackupLastSuccessByteSize = useCloudBackupStateStore(
+    (state) => state.lastSuccessByteSize,
+  );
+  const storeBackupLastSuccessCounts = useCloudBackupStateStore(
+    (state) => state.lastSuccessCounts,
+  );
+
   const storeIsSecretVisible = useSecretModeStore(
     (state) => state.isSecretVisible,
   );
@@ -284,6 +306,12 @@ export function SettingsPage({
       return initialSnapshot.authState.email;
     }
     return googleAuthBridge.getCachedSession()?.email ?? null;
+  });
+  const [hasAppDataScope, setHasAppDataScope] = useState<boolean>(() => {
+    if (initialSnapshot !== undefined) {
+      return initialSnapshot.authState.hasAppDataScope ?? false;
+    }
+    return googleAuthBridge.getCachedSession()?.hasAppDataScope ?? false;
   });
   const [authErrorMessage, setAuthErrorMessage] = useState<string | null>(
     initialSnapshot?.authState.errorMessage ?? null,
@@ -409,6 +437,37 @@ export function SettingsPage({
     useState<string | null>(
       initialSnapshot?.storageDiagnosticsState?.errorMessage ?? null,
     );
+  const [autoBackupEnabled, setAutoBackupEnabled] = useState<boolean>(
+    initialSnapshot?.cloudBackupState?.autoBackupEnabled ?? true,
+  );
+  const [includeSecretWings, setIncludeSecretWings] = useState<boolean>(
+    initialSnapshot?.cloudBackupState?.includeSecretWings ?? true,
+  );
+  const [hydratedBackupLastSuccess, setHydratedBackupLastSuccess] =
+    useState<CloudBackupLastSuccessSummary | null>(null);
+  const [isLoadingCloudBackupSettings, setIsLoadingCloudBackupSettings] =
+    useState<boolean>(
+      initialSnapshot !== undefined
+        ? (initialSnapshot.cloudBackupState?.isLoadingSettings ?? false)
+        : true,
+    );
+  const [isSavingCloudBackupSettings, setIsSavingCloudBackupSettings] =
+    useState<boolean>(
+      initialSnapshot?.cloudBackupState?.isSavingSettings ?? false,
+    );
+  const [isAuthorizingAppDataScope, setIsAuthorizingAppDataScope] =
+    useState<boolean>(
+      initialSnapshot?.cloudBackupState?.isAuthorizingAppDataScope ?? false,
+    );
+  const [isRunningManualBackup, setIsRunningManualBackup] = useState<boolean>(
+    initialSnapshot?.cloudBackupState?.isRunningManualBackup ?? false,
+  );
+  const [cloudBackupFeedbackMessage, setCloudBackupFeedbackMessage] = useState<
+    string | null
+  >(initialSnapshot?.cloudBackupState?.feedbackMessage ?? null);
+  const [cloudBackupErrorMessage, setCloudBackupErrorMessage] = useState<
+    string | null
+  >(initialSnapshot?.cloudBackupState?.errorMessage ?? null);
 
   const hasSnapshot = initialSnapshot !== undefined;
   const effectiveIsSecretVisible = hasSnapshot
@@ -470,9 +529,30 @@ export function SettingsPage({
         errorCode: storeStorageErrorCode,
         lastCheckedAt: storeStorageLastCheckedAt,
       };
+  const storeBackupLastSuccess: CloudBackupLastSuccessSummary | null =
+    storeBackupLastSuccessAt !== null &&
+    storeBackupLastSuccessKind !== null &&
+    storeBackupLastSuccessByteSize !== null &&
+    storeBackupLastSuccessCounts !== null
+      ? {
+          at: storeBackupLastSuccessAt,
+          kind: storeBackupLastSuccessKind,
+          byteSize: storeBackupLastSuccessByteSize,
+          counts: storeBackupLastSuccessCounts,
+        }
+      : null;
+  const effectiveBackupPhase = hasSnapshot
+    ? (initialSnapshot.cloudBackupState?.phase ?? "idle")
+    : storeBackupPhase;
+  const effectiveBackupLastSuccess = hasSnapshot
+    ? (initialSnapshot.cloudBackupState?.lastSuccess ?? null)
+    : (storeBackupLastSuccess ?? hydratedBackupLastSuccess);
   const isSyncing = effectiveSyncPhase === "syncing";
   const enabledRootCount = syncRoots.filter(
     (root) => root.enabled === 1,
+  ).length;
+  const secretRootCount = syncRoots.filter(
+    (root) => root.isSecret === 1,
   ).length;
 
   const isAuthBusy =
@@ -484,10 +564,13 @@ export function SettingsPage({
     isMutatingSyncRoot;
   const isBackBlocked =
     isAuthBusy ||
+    isAuthorizingAppDataScope ||
     isSavingSyncRoot ||
     isSavingMetadataSettings ||
     isSavingReaderSettings ||
-    isClearingStorageCache;
+    isClearingStorageCache ||
+    isRunningManualBackup ||
+    isSavingCloudBackupSettings;
 
   const isMountedRef = useRef<boolean>(true);
   const authFlowEpochRef = useRef<number>(0);
@@ -510,6 +593,10 @@ export function SettingsPage({
 
   const isAuthBusyRef = useRef<boolean>(isAuthBusy);
   isAuthBusyRef.current = isAuthBusy;
+  const isAuthorizingAppDataScopeRef = useRef<boolean>(
+    isAuthorizingAppDataScope,
+  );
+  isAuthorizingAppDataScopeRef.current = isAuthorizingAppDataScope;
   const isSyncingRef = useRef<boolean>(isSyncing);
   isSyncingRef.current = isSyncing;
   const isSavingSyncRootRef = useRef<boolean>(isSavingSyncRoot);
@@ -526,6 +613,34 @@ export function SettingsPage({
   isLoadingStorageDiagnosticsRef.current = isLoadingStorageDiagnostics;
   const isClearingStorageCacheRef = useRef<boolean>(isClearingStorageCache);
   isClearingStorageCacheRef.current = isClearingStorageCache;
+  const isLoadingCloudBackupSettingsRef = useRef<boolean>(
+    isLoadingCloudBackupSettings,
+  );
+  isLoadingCloudBackupSettingsRef.current = isLoadingCloudBackupSettings;
+  const isSavingCloudBackupSettingsRef = useRef<boolean>(
+    isSavingCloudBackupSettings,
+  );
+  isSavingCloudBackupSettingsRef.current = isSavingCloudBackupSettings;
+  const isRunningManualBackupRef = useRef<boolean>(isRunningManualBackup);
+  isRunningManualBackupRef.current = isRunningManualBackup;
+  const autoBackupEnabledRef = useRef<boolean>(autoBackupEnabled);
+  autoBackupEnabledRef.current = autoBackupEnabled;
+  const includeSecretWingsRef = useRef<boolean>(includeSecretWings);
+  includeSecretWingsRef.current = includeSecretWings;
+  const hasAppDataScopeRef = useRef<boolean>(hasAppDataScope);
+  hasAppDataScopeRef.current = hasAppDataScope;
+  const effectiveBackupPhaseRef = useRef(effectiveBackupPhase);
+  effectiveBackupPhaseRef.current = effectiveBackupPhase;
+  const effectiveStorageHealthKindRef = useRef(
+    effectiveStorageDiagnosticsSnapshot.healthKind,
+  );
+  effectiveStorageHealthKindRef.current =
+    effectiveStorageDiagnosticsSnapshot.healthKind;
+  const effectiveStorageCountsRef = useRef(
+    effectiveStorageDiagnosticsSnapshot.counts,
+  );
+  effectiveStorageCountsRef.current =
+    effectiveStorageDiagnosticsSnapshot.counts;
   const isBackBlockedRef = useRef<boolean>(isBackBlocked);
   isBackBlockedRef.current = isBackBlocked;
 
@@ -629,6 +744,7 @@ export function SettingsPage({
     setStorageDiagnosticsErrorMessage(null);
 
     coverExtractionScheduler.pause("storage-maintenance");
+    cloudBackupScheduler.pause("storage-maintenance");
     let clearResult: {
       readonly clearedCoverCount: number;
       readonly clearedZipCount: number;
@@ -682,6 +798,7 @@ export function SettingsPage({
       }
     } finally {
       coverExtractionScheduler.resume("storage-maintenance");
+      cloudBackupScheduler.resume("storage-maintenance");
       if (isMountedRef.current) {
         isClearingStorageCacheRef.current = false;
         setIsClearingStorageCache(false);
@@ -689,6 +806,7 @@ export function SettingsPage({
       }
     }
   }, [
+    cloudBackupScheduler,
     coverExtractionScheduler,
     driveSyncRootsRepo,
     logger,
@@ -729,15 +847,17 @@ export function SettingsPage({
     const mountAuthEpoch = authFlowEpochRef.current;
 
     const unsubscribe = googleAuthBridge.subscribeSession((nextSession) => {
-      if (isAuthBusyRef.current) {
+      if (isAuthBusyRef.current || isAuthorizingAppDataScopeRef.current) {
         return;
       }
       if (nextSession === null) {
         setAuthStatus("unlinked");
         setAuthEmail(null);
+        setHasAppDataScope(false);
       } else {
         setAuthStatus("connected");
         setAuthEmail(nextSession.email);
+        setHasAppDataScope(nextSession.hasAppDataScope);
         setAuthErrorMessage(null);
       }
       syncDiagnosticsFromLogger();
@@ -753,6 +873,7 @@ export function SettingsPage({
           if (session !== null) {
             setAuthStatus("connected");
             setAuthEmail(session.email);
+            setHasAppDataScope(session.hasAppDataScope);
             setAuthErrorMessage(null);
           }
           syncDiagnosticsFromLogger();
@@ -857,6 +978,50 @@ export function SettingsPage({
         finishReaderSettingsLoading();
       });
 
+    const finishCloudBackupSettingsLoading = () => {
+      isLoadingCloudBackupSettingsRef.current = false;
+      setIsLoadingCloudBackupSettings(false);
+    };
+    isLoadingCloudBackupSettingsRef.current = true;
+    setIsLoadingCloudBackupSettings(true);
+    void cloudBackupSettingsRepo
+      .getSettings()
+      .then((settings) => {
+        if (!isActive) {
+          return;
+        }
+        setAutoBackupEnabled(settings.autoBackupEnabled);
+        setIncludeSecretWings(settings.includeSecretWings);
+        if (
+          settings.lastSuccessAt !== null &&
+          settings.lastSuccessKind !== null &&
+          settings.lastSuccessByteSize !== null &&
+          settings.lastSuccessCounts !== null
+        ) {
+          setHydratedBackupLastSuccess({
+            at: settings.lastSuccessAt,
+            kind: settings.lastSuccessKind,
+            byteSize: settings.lastSuccessByteSize,
+            counts: settings.lastSuccessCounts,
+          });
+        }
+        finishCloudBackupSettingsLoading();
+      })
+      .catch((error: unknown) => {
+        if (!isActive) {
+          return;
+        }
+        reportSettingsWarning(
+          logger,
+          "バックアップ設定の読み込みに失敗しました",
+          error,
+          setCloudBackupErrorMessage,
+          "バックアップ設定の読み込みに失敗しました。",
+        );
+        syncDiagnosticsFromLogger();
+        finishCloudBackupSettingsLoading();
+      });
+
     void runStorageDiagnosticsRefresh();
 
     return () => {
@@ -864,6 +1029,7 @@ export function SettingsPage({
       unsubscribe();
     };
   }, [
+    cloudBackupSettingsRepo,
     driveSyncMetaRepo,
     driveSyncRootsRepo,
     googleAuthBridge,
@@ -948,6 +1114,7 @@ export function SettingsPage({
       }
       setAuthStatus("connected");
       setAuthEmail(session.email);
+      setHasAppDataScope(session.hasAppDataScope);
       setAuthErrorMessage(null);
     } catch (error: unknown) {
       if (!isMountedRef.current) {
@@ -961,6 +1128,7 @@ export function SettingsPage({
         logger.info("oauth", "Google アカウント連携がキャンセルされました");
         setAuthStatus("unlinked");
         setAuthEmail(null);
+        setHasAppDataScope(false);
         setAuthErrorMessage(null);
       } else {
         logger.error(
@@ -970,6 +1138,7 @@ export function SettingsPage({
         );
         setAuthStatus("unlinked");
         setAuthEmail(null);
+        setHasAppDataScope(false);
         setAuthErrorMessage(formatAuthErrorMessage(authError));
       }
     } finally {
@@ -981,7 +1150,12 @@ export function SettingsPage({
   }, [googleAuthBridge, logger, syncDiagnosticsFromLogger]);
 
   const handleSignOut = useCallback(async () => {
-    if (isAuthBusyRef.current || isSyncingRef.current) {
+    if (
+      isAuthBusyRef.current ||
+      isAuthorizingAppDataScopeRef.current ||
+      isSyncingRef.current ||
+      isBackBlockedRef.current
+    ) {
       return;
     }
     isAuthBusyRef.current = true;
@@ -996,6 +1170,7 @@ export function SettingsPage({
       }
       setAuthStatus("unlinked");
       setAuthEmail(null);
+      setHasAppDataScope(false);
       setAuthErrorMessage(null);
     } catch (error: unknown) {
       if (!isMountedRef.current) {
@@ -1014,9 +1189,11 @@ export function SettingsPage({
       if (latestSession === null) {
         setAuthStatus("unlinked");
         setAuthEmail(null);
+        setHasAppDataScope(false);
       } else {
         setAuthStatus("connected");
         setAuthEmail(latestSession.email);
+        setHasAppDataScope(latestSession.hasAppDataScope);
       }
       setAuthErrorMessage(authError.message);
     } finally {
@@ -1041,7 +1218,9 @@ export function SettingsPage({
     () =>
       isSyncingRef.current ||
       isSavingSyncRootRef.current ||
-      isClearingStorageCacheRef.current,
+      isClearingStorageCacheRef.current ||
+      isRunningManualBackupRef.current ||
+      isAuthorizingAppDataScopeRef.current,
     [],
   );
 
@@ -1093,6 +1272,7 @@ export function SettingsPage({
       setSyncRoots(nextRoots);
       setFolderInput("");
       syncBackgroundQueues();
+      cloudBackupScheduler.notifyDataChanged();
       void runStorageDiagnosticsRefresh();
     } catch (error: unknown) {
       if (!isMountedRef.current || isAbortError(error)) {
@@ -1115,6 +1295,7 @@ export function SettingsPage({
       }
     }
   }, [
+    cloudBackupScheduler,
     driveFolderClient,
     driveSyncRootsRepo,
     isRootMutationBlocked,
@@ -1154,6 +1335,7 @@ export function SettingsPage({
         }
         setSyncRoots(nextRoots);
         syncBackgroundQueues();
+        cloudBackupScheduler.notifyDataChanged();
       } catch (error: unknown) {
         if (!isMountedRef.current) {
           return;
@@ -1176,6 +1358,7 @@ export function SettingsPage({
       }
     },
     [
+      cloudBackupScheduler,
       driveSyncRootsRepo,
       isRootMutationBlocked,
       logger,
@@ -1214,6 +1397,7 @@ export function SettingsPage({
         }
         setSyncRoots(nextRoots);
         void metadataEnrichmentScheduler.syncQueue();
+        cloudBackupScheduler.notifyDataChanged();
       } catch (error: unknown) {
         if (!isMountedRef.current) {
           return;
@@ -1236,6 +1420,7 @@ export function SettingsPage({
       }
     },
     [
+      cloudBackupScheduler,
       driveSyncRootsRepo,
       isRootMutationBlocked,
       logger,
@@ -1293,6 +1478,7 @@ export function SettingsPage({
         }
         setSyncRoots(nextRoots);
         void metadataEnrichmentScheduler.syncQueue();
+        cloudBackupScheduler.notifyDataChanged();
         if (!hasAnySecretRoot(nextRoots)) {
           hideSecretMode();
         }
@@ -1318,6 +1504,7 @@ export function SettingsPage({
       }
     },
     [
+      cloudBackupScheduler,
       driveSyncRootsRepo,
       hideSecretMode,
       isRootMutationBlocked,
@@ -1388,6 +1575,7 @@ export function SettingsPage({
         }
         setSyncRoots(nextRoots);
         setEditingWingFolderId(null);
+        cloudBackupScheduler.notifyDataChanged();
       } catch (error: unknown) {
         if (!isMountedRef.current) {
           return;
@@ -1408,6 +1596,7 @@ export function SettingsPage({
       }
     },
     [
+      cloudBackupScheduler,
       driveSyncRootsRepo,
       isRootMutationBlocked,
       logger,
@@ -1431,6 +1620,7 @@ export function SettingsPage({
       try {
         await driveSyncRootsRepo.removeRoot(folderId);
         coverExtractionScheduler.pause("storage-maintenance");
+        cloudBackupScheduler.pause("storage-maintenance");
         try {
           try {
             await volumesRepo.clearCoverBlobsByRootFolderId(folderId);
@@ -1451,7 +1641,9 @@ export function SettingsPage({
           });
         } finally {
           coverExtractionScheduler.resume("storage-maintenance");
+          cloudBackupScheduler.resume("storage-maintenance");
         }
+        cloudBackupScheduler.notifyDataChanged();
         if (!isMountedRef.current) {
           return;
         }
@@ -1484,6 +1676,7 @@ export function SettingsPage({
       }
     },
     [
+      cloudBackupScheduler,
       coverExtractionScheduler,
       driveSyncRootsRepo,
       hideSecretMode,
@@ -1640,6 +1833,7 @@ export function SettingsPage({
         }
         setSyncRoots(nextRoots);
         syncBackgroundQueues();
+        cloudBackupScheduler.notifyDataChanged();
         void runStorageDiagnosticsRefresh();
         pickerEpochRef.current += 1;
         pickerAbortRef.current?.abort();
@@ -1667,6 +1861,7 @@ export function SettingsPage({
       }
     },
     [
+      cloudBackupScheduler,
       driveSyncRootsRepo,
       logger,
       runStorageDiagnosticsRefresh,
@@ -1882,6 +2077,7 @@ export function SettingsPage({
       setReaderInputSettings(normalizeReaderInputSettings(saved.input));
       setReaderSettingsFeedbackMessage("リーダー既定設定を保存しました。");
       logger.info("settings", "リーダー既定設定を保存しました");
+      cloudBackupScheduler.notifyDataChanged();
     } catch (error: unknown) {
       if (!isMountedRef.current) {
         return;
@@ -1900,7 +2096,249 @@ export function SettingsPage({
         syncDiagnosticsFromLogger();
       }
     }
-  }, [logger, readerSettingsRepo, syncDiagnosticsFromLogger]);
+  }, [
+    cloudBackupScheduler,
+    logger,
+    readerSettingsRepo,
+    syncDiagnosticsFromLogger,
+  ]);
+
+  const handleAuthorizeAppDataScope = useCallback(async () => {
+    if (
+      isAuthBusyRef.current ||
+      isAuthorizingAppDataScopeRef.current ||
+      isSyncingRef.current ||
+      isRunningManualBackupRef.current ||
+      isClearingStorageCacheRef.current ||
+      isBackBlockedRef.current ||
+      authStatusRef.current !== "connected"
+    ) {
+      return;
+    }
+    isAuthorizingAppDataScopeRef.current = true;
+    isBackBlockedRef.current = true;
+    setIsAuthorizingAppDataScope(true);
+    setCloudBackupFeedbackMessage(null);
+    setCloudBackupErrorMessage(null);
+
+    try {
+      const session = await googleAuthBridge.authorizeAppDataScope();
+      if (!isMountedRef.current) {
+        return;
+      }
+      setAuthStatus("connected");
+      setAuthEmail(session.email);
+      setHasAppDataScope(session.hasAppDataScope);
+      if (session.hasAppDataScope) {
+        setCloudBackupFeedbackMessage("バックアップ権限を許可しました。");
+        logger.info("oauth", "Google drive.appdata 権限を許可しました");
+      } else {
+        setCloudBackupFeedbackMessage(
+          "バックアップ権限は許可されませんでした。既存の閲覧・同期は継続できます。",
+        );
+        logger.info("oauth", "Google drive.appdata 権限は許可されませんでした");
+      }
+    } catch (error: unknown) {
+      if (!isMountedRef.current) {
+        return;
+      }
+      const authError = toGoogleAuthError(
+        error,
+        "バックアップ権限の許可に失敗しました",
+      );
+      if (authError.code === "AUTH_CANCELLED") {
+        logger.info("oauth", "Google drive.appdata 認可がキャンセルされました");
+      } else {
+        logger.warn(
+          "oauth",
+          "Google drive.appdata 権限の許可に失敗しました",
+          authError.message,
+        );
+        setCloudBackupErrorMessage(formatAuthErrorMessage(authError));
+      }
+      const latestSession = googleAuthBridge.getCachedSession();
+      if (latestSession === null) {
+        setAuthStatus("unlinked");
+        setAuthEmail(null);
+        setHasAppDataScope(false);
+      } else {
+        setAuthStatus("connected");
+        setAuthEmail(latestSession.email);
+        setHasAppDataScope(latestSession.hasAppDataScope);
+      }
+    } finally {
+      if (isMountedRef.current) {
+        isAuthorizingAppDataScopeRef.current = false;
+        setIsAuthorizingAppDataScope(false);
+        syncDiagnosticsFromLogger();
+      }
+    }
+  }, [googleAuthBridge, logger, syncDiagnosticsFromLogger]);
+
+  const persistCloudBackupToggle = useCallback(
+    async (
+      nextEnabled: boolean,
+      options: {
+        readonly previous: boolean;
+        readonly applyOptimistic: (value: boolean) => void;
+        readonly save: (value: boolean) => Promise<void>;
+        readonly logMessage: string;
+        readonly notifyOnSuccess: boolean;
+      },
+    ) => {
+      if (
+        isSyncingRef.current ||
+        isLoadingCloudBackupSettingsRef.current ||
+        isSavingCloudBackupSettingsRef.current ||
+        isRunningManualBackupRef.current ||
+        isClearingStorageCacheRef.current ||
+        isBackBlockedRef.current
+      ) {
+        return;
+      }
+      isSavingCloudBackupSettingsRef.current = true;
+      isBackBlockedRef.current = true;
+      setIsSavingCloudBackupSettings(true);
+      setCloudBackupFeedbackMessage(null);
+      setCloudBackupErrorMessage(null);
+      options.applyOptimistic(nextEnabled);
+
+      try {
+        await options.save(nextEnabled);
+        if (!isMountedRef.current) {
+          return;
+        }
+        if (options.notifyOnSuccess) {
+          cloudBackupScheduler.notifyDataChanged();
+        }
+      } catch (error: unknown) {
+        if (!isMountedRef.current) {
+          return;
+        }
+        options.applyOptimistic(options.previous);
+        reportSettingsWarning(
+          logger,
+          options.logMessage,
+          error,
+          setCloudBackupErrorMessage,
+          "バックアップ設定の保存に失敗しました。",
+        );
+      } finally {
+        if (isMountedRef.current) {
+          isSavingCloudBackupSettingsRef.current = false;
+          setIsSavingCloudBackupSettings(false);
+          syncDiagnosticsFromLogger();
+        }
+      }
+    },
+    [cloudBackupScheduler, logger, syncDiagnosticsFromLogger],
+  );
+
+  const handleToggleAutoBackup = useCallback(
+    (nextEnabled: boolean) => {
+      void persistCloudBackupToggle(nextEnabled, {
+        previous: autoBackupEnabledRef.current,
+        applyOptimistic: (value) => {
+          autoBackupEnabledRef.current = value;
+          setAutoBackupEnabled(value);
+        },
+        save: async (value) => {
+          const saved =
+            await cloudBackupSettingsRepo.setAutoBackupEnabled(value);
+          if (isMountedRef.current) {
+            setAutoBackupEnabled(saved.autoBackupEnabled);
+            setIncludeSecretWings(saved.includeSecretWings);
+          }
+        },
+        logMessage: "自動バックアップ設定の保存に失敗しました",
+        notifyOnSuccess: nextEnabled,
+      });
+    },
+    [cloudBackupSettingsRepo, persistCloudBackupToggle],
+  );
+
+  const handleToggleIncludeSecretWings = useCallback(
+    (nextEnabled: boolean) => {
+      void persistCloudBackupToggle(nextEnabled, {
+        previous: includeSecretWingsRef.current,
+        applyOptimistic: (value) => {
+          includeSecretWingsRef.current = value;
+          setIncludeSecretWings(value);
+        },
+        save: async (value) => {
+          const saved =
+            await cloudBackupSettingsRepo.setIncludeSecretWings(value);
+          if (isMountedRef.current) {
+            setAutoBackupEnabled(saved.autoBackupEnabled);
+            setIncludeSecretWings(saved.includeSecretWings);
+          }
+        },
+        logMessage: "シークレット館包含設定の保存に失敗しました",
+        notifyOnSuccess: true,
+      });
+    },
+    [cloudBackupSettingsRepo, persistCloudBackupToggle],
+  );
+
+  const handleRunManualBackup = useCallback(async () => {
+    const counts = effectiveStorageCountsRef.current;
+    if (
+      authStatusRef.current !== "connected" ||
+      !hasAppDataScopeRef.current ||
+      isSyncingRef.current ||
+      isBackBlockedRef.current ||
+      isRunningManualBackupRef.current ||
+      isClearingStorageCacheRef.current ||
+      effectiveBackupPhaseRef.current === "running" ||
+      effectiveStorageHealthKindRef.current !== "healthy" ||
+      (counts.activeRootCount === 0 && counts.activeSeriesCount === 0)
+    ) {
+      return;
+    }
+    isRunningManualBackupRef.current = true;
+    isBackBlockedRef.current = true;
+    setIsRunningManualBackup(true);
+    setCloudBackupFeedbackMessage(null);
+    setCloudBackupErrorMessage(null);
+
+    try {
+      const result = await cloudBackupScheduler.runManualBackup();
+      if (!isMountedRef.current) {
+        return;
+      }
+      if (result.status === "uploaded") {
+        setCloudBackupFeedbackMessage(
+          "手動バックアップを Google Drive に保存しました。",
+        );
+        if (result.metadata !== undefined) {
+          setHydratedBackupLastSuccess({
+            at: result.metadata.createdAt,
+            kind: result.metadata.kind,
+            byteSize: result.metadata.byteSize,
+            counts: result.metadata.counts,
+          });
+        }
+      } else if (result.status === "skipped-empty-db") {
+        setCloudBackupErrorMessage(
+          getCloudBackupErrorMessage("EMPTY_DB_SKIPPED"),
+        );
+      } else if (result.status === "skipped-unhealthy") {
+        setCloudBackupErrorMessage(
+          getCloudBackupErrorMessage("STORAGE_UNHEALTHY"),
+        );
+      } else if (result.status === "error") {
+        setCloudBackupErrorMessage(
+          getCloudBackupErrorMessage(result.errorCode ?? "NETWORK_ERROR"),
+        );
+      }
+    } finally {
+      if (isMountedRef.current) {
+        isRunningManualBackupRef.current = false;
+        setIsRunningManualBackup(false);
+        syncDiagnosticsFromLogger();
+      }
+    }
+  }, [cloudBackupScheduler, syncDiagnosticsFromLogger]);
 
   const handleCopyDiagnostics = useCallback(async () => {
     const report = logger.formatReport();
@@ -1944,6 +2382,8 @@ export function SettingsPage({
             email={authEmail}
             errorMessage={authErrorMessage}
             isSyncing={isSyncing}
+            isAuthorizingAppDataScope={isAuthorizingAppDataScope}
+            isBackBlocked={isBackBlocked}
             onSignIn={handleSignIn}
             onSignOut={handleSignOut}
           />
@@ -1955,6 +2395,8 @@ export function SettingsPage({
             isSyncing={isSyncing}
             isSavingSyncRoot={isSavingSyncRoot}
             isClearingStorageCache={isClearingStorageCache}
+            isRunningManualBackup={isRunningManualBackup}
+            isAuthorizingAppDataScope={isAuthorizingAppDataScope}
             isSecretVisible={effectiveIsSecretVisible}
             editingWingFolderId={editingWingFolderId}
             errorMessage={syncRootsErrorMessage}
@@ -2030,6 +2472,39 @@ export function SettingsPage({
             clearCacheButtonRef={clearStorageCacheButtonRef}
             onRefresh={handleRefreshStorageDiagnostics}
             onOpenClearCacheModal={handleOpenStorageCacheClearModal}
+          />
+          <CloudBackupSection
+            authStatus={authStatus}
+            hasAppDataScope={hasAppDataScope}
+            healthKind={effectiveStorageDiagnosticsSnapshot.healthKind}
+            activeRootCount={
+              effectiveStorageDiagnosticsSnapshot.counts.activeRootCount
+            }
+            activeSeriesCount={
+              effectiveStorageDiagnosticsSnapshot.counts.activeSeriesCount
+            }
+            secretRootCount={secretRootCount}
+            syncPhase={effectiveSyncPhase}
+            backupPhase={effectiveBackupPhase}
+            lastSuccess={effectiveBackupLastSuccess}
+            autoBackupEnabled={autoBackupEnabled}
+            includeSecretWings={includeSecretWings}
+            isLoadingSettings={isLoadingCloudBackupSettings}
+            isSavingSettings={isSavingCloudBackupSettings}
+            isAuthorizingAppDataScope={isAuthorizingAppDataScope}
+            isRunningManualBackup={isRunningManualBackup}
+            isClearingStorageCache={isClearingStorageCache}
+            isBackBlocked={isBackBlocked}
+            feedbackMessage={cloudBackupFeedbackMessage}
+            errorMessage={cloudBackupErrorMessage}
+            onAuthorizeAppDataScope={() => {
+              void handleAuthorizeAppDataScope();
+            }}
+            onToggleAutoBackup={handleToggleAutoBackup}
+            onToggleIncludeSecretWings={handleToggleIncludeSecretWings}
+            onRunManualBackup={() => {
+              void handleRunManualBackup();
+            }}
           />
           <DiagnosticsSection
             entries={diagnosticEntries}

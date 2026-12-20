@@ -36,12 +36,18 @@ import type {
   DriveSyncEngine,
 } from "../../providers/gdrive/types";
 import type { MetadataEnrichmentScheduler } from "../../providers/metadata/types";
+import type { CloudBackupScheduler } from "../../providers/sync/types";
 import {
   resetSecretModeState,
   useSecretModeStore,
 } from "../../shared/bookshelf/secretModeStore";
 import { RouterProvider } from "../../shared/router/RouterProvider";
 import { useRouter } from "../../shared/router/routerContext";
+import {
+  INITIAL_CLOUD_BACKUP_SNAPSHOT,
+  resetCloudBackupState,
+  useCloudBackupStateStore,
+} from "../../shared/sync/cloudBackupStateStore";
 import {
   INITIAL_COVER_EXTRACTION_SNAPSHOT,
   resetCoverExtractionState,
@@ -62,6 +68,7 @@ import type {
   ReaderInputSettings,
 } from "../../shared/reader/types";
 import { resetTestDb } from "../../storage/db";
+import type { CloudBackupSettingsRepository } from "../../storage/repositories/cloudBackupSettingsRepository";
 import type { DriveSyncMetaRepository } from "../../storage/repositories/driveSyncMetaRepository";
 import type { DriveSyncRootsRepository } from "../../storage/repositories/driveSyncRootsRepository";
 import type { MetadataSettingsRepository } from "../../storage/repositories/metadataSettingsRepository";
@@ -79,6 +86,7 @@ import type { DriveSyncRootRecord } from "../../storage/types";
 import { DEFAULT_SHADER_CORRECTION_PARAMS } from "../../webgl/shaderParams";
 import type { ReaderSettings } from "../../webgl/types";
 import * as AppInfoSectionModule from "./AppInfoSection";
+import * as CloudBackupSectionModule from "./CloudBackupSection";
 import * as CoverExtractionSectionModule from "./CoverExtractionSection";
 import * as DiagnosticsSectionModule from "./DiagnosticsSection";
 import * as DriveFolderPickerModalModule from "./DriveFolderPickerModal";
@@ -400,6 +408,63 @@ function createMockZipIndexCacheRepo(
   };
 }
 
+function createMockCloudBackupSettingsRepo(
+  overrides: Partial<CloudBackupSettingsRepository> = {},
+): CloudBackupSettingsRepository {
+  return {
+    getSettings: vi.fn(async () => ({
+      autoBackupEnabled: true,
+      includeSecretWings: true,
+      lastSuccessAt: null,
+      lastSuccessKind: null,
+      lastSuccessByteSize: null,
+      lastSuccessContentHash: null,
+      lastSuccessCounts: null,
+    })),
+    setAutoBackupEnabled: vi.fn(async (enabled) => ({
+      autoBackupEnabled: enabled,
+      includeSecretWings: true,
+      lastSuccessAt: null,
+      lastSuccessKind: null,
+      lastSuccessByteSize: null,
+      lastSuccessContentHash: null,
+      lastSuccessCounts: null,
+    })),
+    setIncludeSecretWings: vi.fn(async (enabled) => ({
+      autoBackupEnabled: true,
+      includeSecretWings: enabled,
+      lastSuccessAt: null,
+      lastSuccessKind: null,
+      lastSuccessByteSize: null,
+      lastSuccessContentHash: null,
+      lastSuccessCounts: null,
+    })),
+    recordBackupSuccess: vi.fn(async (input) => ({
+      autoBackupEnabled: true,
+      includeSecretWings: true,
+      ...input,
+    })),
+    ...overrides,
+  };
+}
+
+function createMockCloudBackupScheduler(
+  overrides: Partial<CloudBackupScheduler> = {},
+): CloudBackupScheduler {
+  return {
+    getSnapshot: vi.fn(() => INITIAL_CLOUD_BACKUP_SNAPSHOT),
+    subscribeProgress: vi.fn(() => () => undefined),
+    pause: vi.fn(),
+    resume: vi.fn(),
+    requestAutoBackup: vi.fn(),
+    notifyDataChanged: vi.fn(),
+    runManualBackup: vi.fn(async () => ({ status: "aborted" as const })),
+    dispose: vi.fn(),
+    resetForTest: vi.fn(async () => undefined),
+    ...overrides,
+  };
+}
+
 describe("SettingsPage", () => {
   const originalClipboardDescriptor = Object.getOwnPropertyDescriptor(
     navigator,
@@ -429,6 +494,9 @@ describe("SettingsPage", () => {
   let storageDiagnosticsSpy: MockInstance<
     typeof StorageDiagnosticsSectionModule.StorageDiagnosticsSection
   >;
+  let cloudBackupSpy: MockInstance<
+    typeof CloudBackupSectionModule.CloudBackupSection
+  >;
   let storageCacheClearModalSpy: MockInstance<
     typeof StorageCacheClearModalModule.StorageCacheClearModal
   >;
@@ -451,6 +519,7 @@ describe("SettingsPage", () => {
     resetMetadataEnrichmentState();
     resetSecretModeState();
     resetStorageHealthState();
+    resetCloudBackupState();
     window.history.replaceState(null, "", "/settings");
     refreshStorageDiagnosticsSpy = vi
       .spyOn(storagePersistenceModule, "refreshStorageDiagnostics")
@@ -484,6 +553,9 @@ describe("SettingsPage", () => {
     storageDiagnosticsSpy = vi
       .spyOn(StorageDiagnosticsSectionModule, "StorageDiagnosticsSection")
       .mockImplementation(() => null);
+    cloudBackupSpy = vi
+      .spyOn(CloudBackupSectionModule, "CloudBackupSection")
+      .mockImplementation(() => null);
     storageCacheClearModalSpy = vi
       .spyOn(StorageCacheClearModalModule, "StorageCacheClearModal")
       .mockImplementation(() => null);
@@ -506,6 +578,7 @@ describe("SettingsPage", () => {
     resetCoverExtractionState();
     resetMetadataEnrichmentState();
     resetStorageHealthState();
+    resetCloudBackupState();
     window.history.replaceState(null, "", originalUrl || "/");
     if (originalClipboardDescriptor) {
       Object.defineProperty(
@@ -573,6 +646,13 @@ describe("SettingsPage", () => {
       return call![0] as StorageDiagnosticsSectionModule.StorageDiagnosticsSectionProps;
     };
 
+  const getCloudBackupProps =
+    (): CloudBackupSectionModule.CloudBackupSectionProps => {
+      const call = cloudBackupSpy.mock.calls.at(-1);
+      expect(call).toBeDefined();
+      return call![0] as CloudBackupSectionModule.CloudBackupSectionProps;
+    };
+
   const getStorageCacheClearModalProps =
     (): StorageCacheClearModalModule.StorageCacheClearModalProps => {
       const call = storageCacheClearModalSpy.mock.calls.at(-1);
@@ -617,6 +697,8 @@ describe("SettingsPage", () => {
       readonly metadataEnrichmentScheduler?: MetadataEnrichmentScheduler;
       readonly metadataSettingsRepo?: MetadataSettingsRepository;
       readonly readerSettingsRepo?: ReaderSettingsRepository;
+      readonly cloudBackupSettingsRepo?: CloudBackupSettingsRepository;
+      readonly cloudBackupScheduler?: CloudBackupScheduler;
       readonly initialPath?: string;
       readonly routerProbe?: (blocked: boolean) => void;
     } = {},
@@ -652,6 +734,12 @@ describe("SettingsPage", () => {
         }
         readerSettingsRepo={
           deps.readerSettingsRepo ?? createMockReaderSettingsRepo()
+        }
+        cloudBackupSettingsRepo={
+          deps.cloudBackupSettingsRepo ?? createMockCloudBackupSettingsRepo()
+        }
+        cloudBackupScheduler={
+          deps.cloudBackupScheduler ?? createMockCloudBackupScheduler()
         }
       >
         <RouterProvider initialPath={deps.initialPath ?? "/settings"}>
@@ -5007,5 +5095,977 @@ describe("SettingsPage", () => {
       ]),
     );
     uSyncFail();
+  });
+
+  it("CloudBackupSectionをStorageDiagnosticsSection直下・DiagnosticsSection直上へ配置しStorybook初期スナップショットを正しく配線すること (AC-ST-19, AC-ST-20, AC-ST-21)", async () => {
+    const { unmount: u1 } = await renderAndFlush(<Unlinked />);
+    expect(storageDiagnosticsSpy.mock.invocationCallOrder.at(-1)!).toBeLessThan(
+      cloudBackupSpy.mock.invocationCallOrder.at(-1)!,
+    );
+    expect(cloudBackupSpy.mock.invocationCallOrder.at(-1)!).toBeLessThan(
+      diagnosticsSpy.mock.invocationCallOrder.at(-1)!,
+    );
+    expect(getCloudBackupProps()).toMatchObject({
+      authStatus: "unlinked",
+      hasAppDataScope: false,
+      autoBackupEnabled: true,
+      includeSecretWings: true,
+      isLoadingSettings: false,
+      isSavingSettings: false,
+      isAuthorizingAppDataScope: false,
+      isRunningManualBackup: false,
+      lastSuccess: null,
+      feedbackMessage: null,
+      errorMessage: null,
+    });
+    u1();
+
+    const { unmount: u2 } = await renderAndFlush(<ConnectedWithRoots />);
+    expect(getCloudBackupProps()).toMatchObject({
+      authStatus: "connected",
+      hasAppDataScope: true,
+      healthKind: "healthy",
+      activeRootCount: 2,
+      activeSeriesCount: 12,
+      secretRootCount: 0,
+      syncPhase: "completed",
+      backupPhase: "completed",
+      lastSuccess: {
+        at: Date.UTC(2026, 10, 25, 12, 30, 0),
+        kind: "manual",
+        byteSize: 49_152,
+        counts: {
+          roots: 2,
+          series: 12,
+          volumes: 48,
+          progress: 36,
+          collections: 4,
+          seriesCollections: 15,
+          bookmarks: 7,
+        },
+      },
+      autoBackupEnabled: true,
+      includeSecretWings: true,
+      feedbackMessage: "手動バックアップを Google Drive に保存しました。",
+      errorMessage: null,
+    });
+    u2();
+
+    const { unmount: u3 } = await renderAndFlush(<WithSecretWingVisible />);
+    expect(getCloudBackupProps().secretRootCount).toBe(1);
+    u3();
+  });
+
+  it("cloudBackupSettingsRepo水和・リロード時lastSuccess復元・store優先・水和失敗warn・読込中非ブロックを検証すること (AC-ST-20)", async () => {
+    const settingsDeferred = createDeferred<{
+      readonly autoBackupEnabled: boolean;
+      readonly includeSecretWings: boolean;
+      readonly lastSuccessAt: number | null;
+      readonly lastSuccessKind: "auto" | "manual" | null;
+      readonly lastSuccessByteSize: number | null;
+      readonly lastSuccessContentHash: string | null;
+      readonly lastSuccessCounts: {
+        readonly roots: number;
+        readonly series: number;
+        readonly volumes: number;
+        readonly progress: number;
+        readonly collections: number;
+        readonly seriesCollections: number;
+        readonly bookmarks: number;
+      } | null;
+    }>();
+    const { unmount: u1 } = await renderSettings({
+      cloudBackupSettingsRepo: createMockCloudBackupSettingsRepo({
+        getSettings: vi.fn(() => settingsDeferred.promise),
+      }),
+    });
+
+    // 読込中はトグル操作を抑止しつつ戻る操作はブロックしない
+    expect(getCloudBackupProps().isLoadingSettings).toBe(true);
+    expect(getHeaderProps().isBackBlocked).toBe(false);
+
+    const hydratedCounts = {
+      roots: 2,
+      series: 5,
+      volumes: 14,
+      progress: 9,
+      collections: 1,
+      seriesCollections: 3,
+      bookmarks: 2,
+    };
+    await act(async () => {
+      settingsDeferred.resolve({
+        autoBackupEnabled: false,
+        includeSecretWings: false,
+        lastSuccessAt: Date.UTC(2026, 10, 20, 9, 0, 0),
+        lastSuccessKind: "auto",
+        lastSuccessByteSize: 8_192,
+        lastSuccessContentHash: "a".repeat(64),
+        lastSuccessCounts: hydratedCounts,
+      });
+      await flushMicrotasks();
+    });
+
+    expect(getCloudBackupProps()).toMatchObject({
+      isLoadingSettings: false,
+      autoBackupEnabled: false,
+      includeSecretWings: false,
+      lastSuccess: {
+        at: Date.UTC(2026, 10, 20, 9, 0, 0),
+        kind: "auto",
+        byteSize: 8_192,
+        counts: hydratedCounts,
+      },
+    });
+
+    // ストア側に最新成功がある場合は水和値よりストア値を優先する
+    act(() => {
+      useCloudBackupStateStore.setState({
+        phase: "completed",
+        lastSuccessAt: Date.UTC(2026, 10, 25, 12, 30, 0),
+        lastSuccessKind: "manual",
+        lastSuccessByteSize: 16_384,
+        lastSuccessCounts: {
+          ...hydratedCounts,
+          volumes: 20,
+        },
+      });
+    });
+    expect(getCloudBackupProps().lastSuccess).toMatchObject({
+      at: Date.UTC(2026, 10, 25, 12, 30, 0),
+      kind: "manual",
+      byteSize: 16_384,
+      counts: { volumes: 20 },
+    });
+    u1();
+
+    // 水和失敗時は warn を記録しエラー表示・isLoadingSettings=false へ復帰する
+    const loggerFail = createDiagnosticLogger(20);
+    const { unmount: u2 } = await renderSettings(
+      {
+        cloudBackupSettingsRepo: createMockCloudBackupSettingsRepo({
+          getSettings: vi.fn(async () => {
+            throw new Error("backup settings read fail");
+          }),
+        }),
+      },
+      { logger: loggerFail },
+    );
+    expect(getCloudBackupProps().isLoadingSettings).toBe(false);
+    expect(getCloudBackupProps().errorMessage).toBe(
+      "バックアップ設定の読み込みに失敗しました。",
+    );
+    expect(loggerFail.getEntries()).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          level: "warn",
+          scope: "settings",
+        }),
+      ]),
+    );
+    u2();
+  });
+
+  it("drive.appdata増分認可の成功・キャンセル・失敗・排他ガードとhasAppDataScope同期を検証すること (AC-ST-19)", async () => {
+    const authDeferred = createDeferred<GoogleAuthSession>();
+    const authBridge = createMockGoogleAuthBridge({
+      getCachedSession: vi.fn(() => ({
+        email: "reader@example.com",
+        accessToken: "ya29.readonly",
+        expiresAt: Date.now() + 3_600_000,
+        hasAppDataScope: false,
+      })),
+      authorizeAppDataScope: vi.fn(() => authDeferred.promise),
+    });
+    const logger = createDiagnosticLogger(30);
+    let latestBackBlocked = false;
+
+    const { unmount: u1 } = await renderSettings(
+      {
+        authBridge,
+        routerProbe: (blocked) => {
+          latestBackBlocked = blocked;
+        },
+      },
+      { logger },
+    );
+    expect(getCloudBackupProps()).toMatchObject({
+      authStatus: "connected",
+      hasAppDataScope: false,
+    });
+
+    // 1. 増分認可実行中は isBackBlocked=true・ログアウト/ルート操作抑止・再入抑止
+    act(() => {
+      getCloudBackupProps().onAuthorizeAppDataScope();
+    });
+    expect(getCloudBackupProps().isAuthorizingAppDataScope).toBe(true);
+    expect(getHeaderProps().isBackBlocked).toBe(true);
+    expect(latestBackBlocked).toBe(true);
+    expect(getAccountProps().isAuthorizingAppDataScope).toBe(true);
+    expect(getAccountProps().isBackBlocked).toBe(true);
+    expect(getSyncRootsProps().isAuthorizingAppDataScope).toBe(true);
+
+    // 再入・ログアウト・subscribeSession 上書きをブロック
+    act(() => {
+      getCloudBackupProps().onAuthorizeAppDataScope();
+      void getAccountProps().onSignOut();
+      authBridge.emitSession(null);
+    });
+    expect(authBridge.authorizeAppDataScope).toHaveBeenCalledTimes(1);
+    expect(authBridge.signOut).not.toHaveBeenCalled();
+
+    // 成功で hasAppDataScope=true へ遷移しブロック解除
+    await act(async () => {
+      authDeferred.resolve({
+        email: "reader@example.com",
+        accessToken: "ya29.with-appdata",
+        expiresAt: Date.now() + 3_600_000,
+        hasAppDataScope: true,
+      });
+      await flushMicrotasks();
+    });
+    expect(getCloudBackupProps()).toMatchObject({
+      authStatus: "connected",
+      hasAppDataScope: true,
+      isAuthorizingAppDataScope: false,
+      feedbackMessage: "バックアップ権限を許可しました。",
+      errorMessage: null,
+    });
+    expect(getHeaderProps().isBackBlocked).toBe(false);
+
+    // 2. subscribeSession 経由で hasAppDataScope=false / null が反映されること
+    act(() => {
+      authBridge.emitSession({
+        email: "reader@example.com",
+        accessToken: "ya29.limited",
+        expiresAt: Date.now() + 3_600_000,
+        hasAppDataScope: false,
+      });
+    });
+    expect(getCloudBackupProps().hasAppDataScope).toBe(false);
+
+    // 3. AUTH_CANCELLED 時は info ログのみで既存 drive.readonly セッションを維持し破壊的エラーを出さない
+    vi.mocked(authBridge.authorizeAppDataScope).mockRejectedValueOnce(
+      new GoogleAuthError("AUTH_CANCELLED", "cancelled"),
+    );
+    await act(async () => {
+      getCloudBackupProps().onAuthorizeAppDataScope();
+      await flushMicrotasks();
+    });
+    expect(getAccountProps().status).toBe("connected");
+    expect(getCloudBackupProps().hasAppDataScope).toBe(false);
+    expect(getCloudBackupProps().errorMessage).toBeNull();
+    expect(logger.getEntries()).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          level: "info",
+          scope: "oauth",
+        }),
+      ]),
+    );
+
+    // 3b. 個別スコープ同意で drive.appdata を見送った解決(hasAppDataScope: false)時は成功扱いせず非破壊案内・未許可ログへ分岐
+    vi.mocked(authBridge.authorizeAppDataScope).mockResolvedValueOnce({
+      email: "reader@example.com",
+      accessToken: "ya29.limited-again",
+      expiresAt: Date.now() + 3_600_000,
+      hasAppDataScope: false,
+    });
+    logger.clear();
+    await act(async () => {
+      getCloudBackupProps().onAuthorizeAppDataScope();
+      await flushMicrotasks();
+    });
+    expect(getAccountProps().status).toBe("connected");
+    expect(getCloudBackupProps()).toMatchObject({
+      hasAppDataScope: false,
+      feedbackMessage:
+        "バックアップ権限は許可されませんでした。既存の閲覧・同期は継続できます。",
+      errorMessage: null,
+    });
+    expect(logger.getEntries()).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          level: "info",
+          scope: "oauth",
+          message: "Google drive.appdata 権限は許可されませんでした",
+        }),
+      ]),
+    );
+    expect(logger.formatReport()).not.toContain(
+      "Google drive.appdata 権限を許可しました",
+    );
+
+    // 4. 非キャンセルエラー時は warn ログとエラー表示を出しつつキャッシュセッションへ再同期（別セッション更新・null失効）
+    vi.mocked(authBridge.getCachedSession).mockReturnValueOnce({
+      email: "other@example.com",
+      accessToken: "ya29.other",
+      expiresAt: Date.now() + 3_600_000,
+      hasAppDataScope: true,
+    });
+    vi.mocked(authBridge.authorizeAppDataScope).mockRejectedValueOnce(
+      new GoogleAuthError("AUTH_NETWORK_ERROR", "offline"),
+    );
+    await act(async () => {
+      getCloudBackupProps().onAuthorizeAppDataScope();
+      await flushMicrotasks();
+    });
+    expect(getAccountProps()).toMatchObject({
+      status: "connected",
+      email: "other@example.com",
+    });
+    expect(getCloudBackupProps().hasAppDataScope).toBe(true);
+    expect(getCloudBackupProps().errorMessage).toContain(
+      "Google アカウントとの通信に失敗しました",
+    );
+    expect(logger.getEntries()).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          level: "warn",
+          scope: "oauth",
+        }),
+      ]),
+    );
+
+    // 4b. 待機中失効・サインアウト（getCachedSession() === null）時は catch 節で unlinked へ再同期
+    vi.mocked(authBridge.getCachedSession).mockReturnValueOnce(null);
+    vi.mocked(authBridge.authorizeAppDataScope).mockRejectedValueOnce(
+      new GoogleAuthError("AUTH_REQUIRED", "expired"),
+    );
+    await act(async () => {
+      getCloudBackupProps().onAuthorizeAppDataScope();
+      await flushMicrotasks();
+    });
+    expect(getAccountProps()).toMatchObject({
+      status: "unlinked",
+      email: null,
+    });
+    expect(getCloudBackupProps().hasAppDataScope).toBe(false);
+
+    // 5. signIn で再連携後に signOut で hasAppDataScope=false へ戻り、未連携時は authorize 抑止
+    await act(async () => {
+      await getAccountProps().onSignIn();
+      await flushMicrotasks();
+    });
+    expect(getCloudBackupProps().hasAppDataScope).toBe(true);
+    await act(async () => {
+      await getAccountProps().onSignOut();
+      await flushMicrotasks();
+    });
+    expect(getCloudBackupProps().hasAppDataScope).toBe(false);
+    vi.mocked(authBridge.authorizeAppDataScope).mockClear();
+    act(() => {
+      getCloudBackupProps().onAuthorizeAppDataScope();
+    });
+    expect(authBridge.authorizeAppDataScope).not.toHaveBeenCalled();
+
+    // 6. signIn 成功で session.hasAppDataScope を反映
+    await act(async () => {
+      await getAccountProps().onSignIn();
+      await flushMicrotasks();
+    });
+    expect(getCloudBackupProps().hasAppDataScope).toBe(true);
+    u1();
+  });
+
+  it("自動バックアップ／シークレット館包含トグルの保存・notifyDataChanged・失敗ロールバック・未連携操作可を検証すること (AC-ST-20)", async () => {
+    const backupScheduler = createMockCloudBackupScheduler();
+    const saveAutoDeferred = createDeferred<{
+      readonly autoBackupEnabled: boolean;
+      readonly includeSecretWings: boolean;
+      readonly lastSuccessAt: null;
+      readonly lastSuccessKind: null;
+      readonly lastSuccessByteSize: null;
+      readonly lastSuccessContentHash: null;
+      readonly lastSuccessCounts: null;
+    }>();
+    const backupRepo = createMockCloudBackupSettingsRepo({
+      setAutoBackupEnabled: vi.fn(() => saveAutoDeferred.promise),
+      setIncludeSecretWings: vi.fn(async (enabled) => ({
+        autoBackupEnabled: false,
+        includeSecretWings: enabled,
+        lastSuccessAt: null,
+        lastSuccessKind: null,
+        lastSuccessByteSize: null,
+        lastSuccessContentHash: null,
+        lastSuccessCounts: null,
+      })),
+    });
+
+    const { unmount } = await renderSettings({
+      cloudBackupSettingsRepo: backupRepo,
+      cloudBackupScheduler: backupScheduler,
+    });
+
+    // 未連携時も切替可能。保存中は isBackBlocked=true
+    act(() => {
+      getCloudBackupProps().onToggleAutoBackup(false);
+    });
+    expect(getCloudBackupProps().isSavingSettings).toBe(true);
+    expect(getHeaderProps().isBackBlocked).toBe(true);
+
+    // 保存中の二重切替・他トグルを抑止
+    act(() => {
+      getCloudBackupProps().onToggleAutoBackup(true);
+      getCloudBackupProps().onToggleIncludeSecretWings(false);
+    });
+    expect(backupRepo.setAutoBackupEnabled).toHaveBeenCalledTimes(1);
+    expect(backupRepo.setIncludeSecretWings).not.toHaveBeenCalled();
+
+    await act(async () => {
+      saveAutoDeferred.resolve({
+        autoBackupEnabled: false,
+        includeSecretWings: true,
+        lastSuccessAt: null,
+        lastSuccessKind: null,
+        lastSuccessByteSize: null,
+        lastSuccessContentHash: null,
+        lastSuccessCounts: null,
+      });
+      await flushMicrotasks();
+    });
+    expect(getCloudBackupProps().autoBackupEnabled).toBe(false);
+    expect(getCloudBackupProps().isSavingSettings).toBe(false);
+    expect(getHeaderProps().isBackBlocked).toBe(false);
+    // autoBackupEnabled=false 時は不要な notifyDataChanged() を呼ばない
+    expect(backupScheduler.notifyDataChanged).not.toHaveBeenCalled();
+
+    // シークレット館を含めるトグル成功時は通知する
+    await act(async () => {
+      getCloudBackupProps().onToggleIncludeSecretWings(false);
+      await flushMicrotasks();
+    });
+    expect(getCloudBackupProps().includeSecretWings).toBe(false);
+    expect(backupScheduler.notifyDataChanged).toHaveBeenCalledTimes(1);
+
+    // autoBackupEnabled=true への復帰時は通知する
+    vi.mocked(backupRepo.setAutoBackupEnabled).mockResolvedValueOnce({
+      autoBackupEnabled: true,
+      includeSecretWings: false,
+      lastSuccessAt: null,
+      lastSuccessKind: null,
+      lastSuccessByteSize: null,
+      lastSuccessContentHash: null,
+      lastSuccessCounts: null,
+    });
+    await act(async () => {
+      getCloudBackupProps().onToggleAutoBackup(true);
+      await flushMicrotasks();
+    });
+    expect(getCloudBackupProps().autoBackupEnabled).toBe(true);
+    expect(backupScheduler.notifyDataChanged).toHaveBeenCalledTimes(2);
+
+    // 保存失敗時は直前状態へロールバックしエラー表示
+    vi.mocked(backupRepo.setIncludeSecretWings).mockRejectedValueOnce(
+      new Error("save secret pref failed"),
+    );
+    await act(async () => {
+      getCloudBackupProps().onToggleIncludeSecretWings(true);
+      await flushMicrotasks();
+    });
+    expect(getCloudBackupProps().includeSecretWings).toBe(false);
+    expect(getCloudBackupProps().errorMessage).toBe(
+      "バックアップ設定の保存に失敗しました。",
+    );
+    unmount();
+  });
+
+  it("手動バックアップの成功・空DB中立文言・異常DB・エラー・aborted・排他ガードを検証すること (AC-ST-21)", async () => {
+    const manualDeferred = createDeferred<{
+      readonly status:
+        | "uploaded"
+        | "skipped-empty-db"
+        | "skipped-unhealthy"
+        | "aborted"
+        | "error";
+      readonly metadata?: {
+        readonly fileId: string;
+        readonly name: string;
+        readonly kind: "manual";
+        readonly schemaVersion: 1;
+        readonly appVersion: string;
+        readonly createdAt: number;
+        readonly byteSize: number;
+        readonly contentHash: string;
+        readonly counts: {
+          readonly roots: number;
+          readonly series: number;
+          readonly volumes: number;
+          readonly progress: number;
+          readonly collections: number;
+          readonly seriesCollections: number;
+          readonly bookmarks: number;
+        };
+      };
+      readonly errorCode?:
+        "EMPTY_DB_SKIPPED" | "STORAGE_UNHEALTHY" | "NETWORK_ERROR";
+    }>();
+    const backupScheduler = createMockCloudBackupScheduler({
+      runManualBackup: vi.fn(() => manualDeferred.promise),
+    });
+    const authBridge = createMockGoogleAuthBridge({
+      getCachedSession: vi.fn(() => ({
+        email: "reader@example.com",
+        accessToken: "ya29.full",
+        expiresAt: Date.now() + 3_600_000,
+        hasAppDataScope: true,
+      })),
+    });
+    useStorageHealthStore.setState({
+      phase: "ready",
+      healthKind: "healthy",
+      counts: {
+        activeRootCount: 1,
+        activeSeriesCount: 2,
+        activeVolumeCount: 4,
+        cachedCoverCount: 0,
+        zipIndexCacheCount: 0,
+      },
+    });
+
+    const { unmount } = await renderSettings({
+      authBridge,
+      cloudBackupScheduler: backupScheduler,
+    });
+
+    act(() => {
+      getCloudBackupProps().onRunManualBackup();
+    });
+    expect(getCloudBackupProps().isRunningManualBackup).toBe(true);
+    expect(getHeaderProps().isBackBlocked).toBe(true);
+    expect(getAccountProps().isBackBlocked).toBe(true);
+    expect(getSyncRootsProps().isRunningManualBackup).toBe(true);
+
+    // 実行中の再入・ルート変更・ログアウトを抑止
+    act(() => {
+      getCloudBackupProps().onRunManualBackup();
+      void getAccountProps().onSignOut();
+      void getSyncRootsProps().onAddFolderByInput();
+    });
+    expect(backupScheduler.runManualBackup).toHaveBeenCalledTimes(1);
+    expect(authBridge.signOut).not.toHaveBeenCalled();
+
+    const uploadedMeta = {
+      fileId: "file-1",
+      name: "ex-libris-backup-manual.json.gz",
+      kind: "manual" as const,
+      schemaVersion: 1 as const,
+      appVersion: "0.6.0",
+      createdAt: Date.UTC(2026, 10, 25, 13, 0, 0),
+      byteSize: 12_345,
+      contentHash: "b".repeat(64),
+      counts: {
+        roots: 1,
+        series: 2,
+        volumes: 4,
+        progress: 3,
+        collections: 1,
+        seriesCollections: 2,
+        bookmarks: 1,
+      },
+    };
+    await act(async () => {
+      manualDeferred.resolve({ status: "uploaded", metadata: uploadedMeta });
+      await flushMicrotasks();
+    });
+    expect(getCloudBackupProps()).toMatchObject({
+      isRunningManualBackup: false,
+      feedbackMessage: "手動バックアップを Google Drive に保存しました。",
+      errorMessage: null,
+      lastSuccess: {
+        at: uploadedMeta.createdAt,
+        kind: "manual",
+        byteSize: 12_345,
+        counts: uploadedMeta.counts,
+      },
+    });
+    expect(getHeaderProps().isBackBlocked).toBe(false);
+
+    // skipped-empty-db -> 中立文言
+    vi.mocked(backupScheduler.runManualBackup).mockResolvedValueOnce({
+      status: "skipped-empty-db",
+      errorCode: "EMPTY_DB_SKIPPED",
+    });
+    await act(async () => {
+      getCloudBackupProps().onRunManualBackup();
+      await flushMicrotasks();
+    });
+    expect(getCloudBackupProps().errorMessage).toBe(
+      "バックアップ対象データがありません",
+    );
+    expect(getCloudBackupProps().feedbackMessage).toBeNull();
+
+    // skipped-unhealthy
+    vi.mocked(backupScheduler.runManualBackup).mockResolvedValueOnce({
+      status: "skipped-unhealthy",
+      errorCode: "STORAGE_UNHEALTHY",
+    });
+    await act(async () => {
+      getCloudBackupProps().onRunManualBackup();
+      await flushMicrotasks();
+    });
+    expect(getCloudBackupProps().errorMessage).toBe(
+      "ローカルデータベースの状態を確認できないためバックアップを中断しました",
+    );
+
+    // error
+    vi.mocked(backupScheduler.runManualBackup).mockResolvedValueOnce({
+      status: "error",
+      errorCode: "NETWORK_ERROR",
+    });
+    await act(async () => {
+      getCloudBackupProps().onRunManualBackup();
+      await flushMicrotasks();
+    });
+    expect(getCloudBackupProps().errorMessage).toContain("通信");
+
+    // aborted -> 非エラー
+    vi.mocked(backupScheduler.runManualBackup).mockResolvedValueOnce({
+      status: "aborted",
+    });
+    await act(async () => {
+      getCloudBackupProps().onRunManualBackup();
+      await flushMicrotasks();
+    });
+    expect(getCloudBackupProps().errorMessage).toBeNull();
+    expect(getCloudBackupProps().feedbackMessage).toBeNull();
+    unmount();
+  });
+
+  it("removeRoot・キャッシュクリアでcloudBackupScheduler.pause/resume('storage-maintenance')を対で呼び、全8箇所のnotifyDataChangedを通知すること (AC-ST-18, AC-BK-08)", async () => {
+    const events: string[] = [];
+    const rootA = createSampleRoot({ folderId: "folder-bk-a" });
+    let activeRoots: DriveSyncRootRecord[] = [rootA];
+    const notifyDataChanged = vi.fn(() => {
+      events.push("backup:notifyDataChanged");
+    });
+    const backupScheduler = createMockCloudBackupScheduler({
+      pause: vi.fn((reason) => {
+        events.push(`backup:pause:${reason}`);
+      }),
+      resume: vi.fn((reason) => {
+        events.push(`backup:resume:${reason}`);
+      }),
+      notifyDataChanged,
+    });
+    const authBridge = createMockGoogleAuthBridge({
+      getCachedSession: vi.fn(() => ({
+        email: "reader@example.com",
+        accessToken: "ya29.full",
+        expiresAt: Date.now() + 3_600_000,
+        hasAppDataScope: true,
+      })),
+    });
+    const syncRootsRepo = createMockSyncRootsRepo({
+      listActive: vi.fn(async () => [...activeRoots]),
+      upsertRoot: vi.fn(async (input) => {
+        const added = createSampleRoot({
+          folderId: input.folderId,
+          folderName: input.folderName,
+        });
+        activeRoots = [...activeRoots, added];
+        return added;
+      }),
+      removeRoot: vi.fn(async (folderId) => {
+        events.push(`removeRoot:${folderId}`);
+        activeRoots = activeRoots.filter((r) => r.folderId !== folderId);
+      }),
+    });
+    const clearDeferred = createDeferred<number>();
+    const volumesRepo = createMockVolumesRepo({
+      clearAllCoverBlobs: vi.fn(() => {
+        events.push("clearAllCoverBlobs");
+        return clearDeferred.promise;
+      }),
+    });
+
+    const { unmount } = await renderSettings({
+      authBridge,
+      syncRootsRepo,
+      volumesRepo,
+      cloudBackupScheduler: backupScheduler,
+      folderClient: createMockDriveFolderClient({
+        listChildFolders: vi.fn(async () => ({
+          folders: [{ id: "picked-folder-1", name: "Picked" }],
+          nextPageToken: null,
+        })),
+      }),
+    });
+
+    // 1. handleAddFolderByInput (upsertRoot)
+    act(() => {
+      getSyncRootsProps().onChangeFolderInput("folder-added-1");
+    });
+    await act(async () => {
+      await getSyncRootsProps().onAddFolderByInput();
+      await flushMicrotasks();
+    });
+    expect(notifyDataChanged).toHaveBeenCalledTimes(1);
+
+    // 2. savePickedFolder (upsertRoot)
+    await act(async () => {
+      getSyncRootsProps().onOpenFolderPicker();
+      await flushMicrotasks();
+    });
+    await act(async () => {
+      getPickerProps().onSelectFolder({
+        id: "picked-folder-1",
+        name: "Picked",
+      });
+      await flushMicrotasks();
+    });
+    expect(notifyDataChanged).toHaveBeenCalledTimes(2);
+
+    // 3. handleToggleRootEnabled
+    await act(async () => {
+      await getSyncRootsProps().onToggleRootEnabled("folder-bk-a", false);
+      await flushMicrotasks();
+    });
+    expect(notifyDataChanged).toHaveBeenCalledTimes(3);
+
+    // 4. handleToggleRootMetadataFetch
+    await act(async () => {
+      await getSyncRootsProps().onToggleRootMetadataFetch("folder-bk-a", false);
+      await flushMicrotasks();
+    });
+    expect(notifyDataChanged).toHaveBeenCalledTimes(4);
+
+    // 5. handleToggleRootSecret
+    await act(async () => {
+      await getSyncRootsProps().onToggleRootSecret?.("folder-bk-a", true);
+      await flushMicrotasks();
+    });
+    expect(notifyDataChanged).toHaveBeenCalledTimes(5);
+
+    // 6. handleUpdateWingSettings
+    await act(async () => {
+      await getSyncRootsProps().onSaveWingSettings?.("folder-bk-a", {
+        displayName: "テスト館",
+        iconPreset: "manga",
+        themePreset: "amber",
+      });
+      await flushMicrotasks();
+    });
+    expect(notifyDataChanged).toHaveBeenCalledTimes(6);
+
+    // 7. handleSaveReaderDefaultSettings
+    await act(async () => {
+      getReaderDefaultSettingsProps().onSave();
+      await flushMicrotasks();
+    });
+    expect(notifyDataChanged).toHaveBeenCalledTimes(7);
+
+    // 8. handleRemoveRoot -> pause("storage-maintenance") -> resume("storage-maintenance") -> notifyDataChanged()
+    events.length = 0;
+    await act(async () => {
+      await getSyncRootsProps().onRemoveRoot("folder-bk-a");
+      await flushMicrotasks();
+    });
+    expect(events).toEqual([
+      "removeRoot:folder-bk-a",
+      "backup:pause:storage-maintenance",
+      "backup:resume:storage-maintenance",
+      "backup:notifyDataChanged",
+    ]);
+    expect(notifyDataChanged).toHaveBeenCalledTimes(8);
+
+    // 9. handleConfirmClearStorageCache 待機中アンマウントでも finally で無条件 resume("storage-maintenance")
+    events.length = 0;
+    act(() => {
+      getStorageDiagnosticsProps().onOpenClearCacheModal();
+    });
+    act(() => {
+      getStorageCacheClearModalProps().onConfirm();
+    });
+    expect(events).toEqual([
+      "backup:pause:storage-maintenance",
+      "clearAllCoverBlobs",
+    ]);
+    unmount();
+    await act(async () => {
+      clearDeferred.resolve(2);
+      await flushMicrotasks();
+    });
+    expect(events).toContain("backup:resume:storage-maintenance");
+  });
+
+  it("クラウドバックアップ非同期処理中のアンマウント安全性と空DB抑止・errorCode省略フォールバックを検証すること (AC-ST-19, AC-ST-20, AC-ST-21)", async () => {
+    // 1. getSettings() reject 待機中にアンマウントされても安全に破棄されること
+    const settingsRejectDeferred = createDeferred<never>();
+    const { unmount: uSettingsReject } = await renderSettings({
+      cloudBackupSettingsRepo: createMockCloudBackupSettingsRepo({
+        getSettings: vi.fn(() => settingsRejectDeferred.promise),
+      }),
+    });
+    uSettingsReject();
+    await act(async () => {
+      settingsRejectDeferred.reject(new Error("late read error"));
+      await flushMicrotasks();
+    });
+
+    // 2. authorizeAppDataScope の resolve / reject 待機中アンマウント
+    const authResolveDeferred = createDeferred<GoogleAuthSession>();
+    const { unmount: uAuthResolve } = await renderSettings({
+      authBridge: createMockGoogleAuthBridge({
+        getCachedSession: vi.fn(() => ({
+          email: "reader@example.com",
+          accessToken: "ya29.readonly",
+          expiresAt: Date.now() + 3_600_000,
+          hasAppDataScope: false,
+        })),
+        authorizeAppDataScope: vi.fn(() => authResolveDeferred.promise),
+      }),
+    });
+    act(() => {
+      getCloudBackupProps().onAuthorizeAppDataScope();
+    });
+    uAuthResolve();
+    await act(async () => {
+      authResolveDeferred.resolve({
+        email: "reader@example.com",
+        accessToken: "ya29.full",
+        expiresAt: Date.now() + 3_600_000,
+        hasAppDataScope: true,
+      });
+      await flushMicrotasks();
+    });
+
+    const authRejectDeferred = createDeferred<never>();
+    const { unmount: uAuthReject } = await renderSettings({
+      authBridge: createMockGoogleAuthBridge({
+        getCachedSession: vi.fn(() => ({
+          email: "reader@example.com",
+          accessToken: "ya29.readonly",
+          expiresAt: Date.now() + 3_600_000,
+          hasAppDataScope: false,
+        })),
+        authorizeAppDataScope: vi.fn(() => authRejectDeferred.promise),
+      }),
+    });
+    act(() => {
+      getCloudBackupProps().onAuthorizeAppDataScope();
+    });
+    uAuthReject();
+    await act(async () => {
+      authRejectDeferred.reject(new Error("late auth error"));
+      await flushMicrotasks();
+    });
+
+    // 3. persistCloudBackupToggle の resolve / reject 待機中アンマウント
+    const toggleResolveDeferred = createDeferred<{
+      readonly autoBackupEnabled: boolean;
+      readonly includeSecretWings: boolean;
+      readonly lastSuccessAt: null;
+      readonly lastSuccessKind: null;
+      readonly lastSuccessByteSize: null;
+      readonly lastSuccessContentHash: null;
+      readonly lastSuccessCounts: null;
+    }>();
+    const { unmount: uToggleResolve } = await renderSettings({
+      cloudBackupSettingsRepo: createMockCloudBackupSettingsRepo({
+        setAutoBackupEnabled: vi.fn(() => toggleResolveDeferred.promise),
+      }),
+    });
+    act(() => {
+      getCloudBackupProps().onToggleAutoBackup(false);
+    });
+    uToggleResolve();
+    await act(async () => {
+      toggleResolveDeferred.resolve({
+        autoBackupEnabled: false,
+        includeSecretWings: true,
+        lastSuccessAt: null,
+        lastSuccessKind: null,
+        lastSuccessByteSize: null,
+        lastSuccessContentHash: null,
+        lastSuccessCounts: null,
+      });
+      await flushMicrotasks();
+    });
+
+    const toggleRejectDeferred = createDeferred<never>();
+    const { unmount: uToggleReject } = await renderSettings({
+      cloudBackupSettingsRepo: createMockCloudBackupSettingsRepo({
+        setIncludeSecretWings: vi.fn(() => toggleRejectDeferred.promise),
+      }),
+    });
+    act(() => {
+      getCloudBackupProps().onToggleIncludeSecretWings(false);
+    });
+    uToggleReject();
+    await act(async () => {
+      toggleRejectDeferred.reject(new Error("late save error"));
+      await flushMicrotasks();
+    });
+
+    // 4. 空 DB 時の手動バックアップ抑止、errorCode 省略時フォールバック、待機中アンマウント
+    const authFullBridge = createMockGoogleAuthBridge({
+      getCachedSession: vi.fn(() => ({
+        email: "reader@example.com",
+        accessToken: "ya29.full",
+        expiresAt: Date.now() + 3_600_000,
+        hasAppDataScope: true,
+      })),
+    });
+    useStorageHealthStore.setState({
+      phase: "ready",
+      healthKind: "healthy",
+      counts: {
+        activeRootCount: 0,
+        activeSeriesCount: 0,
+        activeVolumeCount: 0,
+        cachedCoverCount: 0,
+        zipIndexCacheCount: 0,
+      },
+    });
+    const emptyGuardScheduler = createMockCloudBackupScheduler();
+    const { unmount: uEmptyGuard } = await renderSettings({
+      authBridge: authFullBridge,
+      cloudBackupScheduler: emptyGuardScheduler,
+    });
+    act(() => {
+      getCloudBackupProps().onRunManualBackup();
+    });
+    expect(emptyGuardScheduler.runManualBackup).not.toHaveBeenCalled();
+    uEmptyGuard();
+
+    useStorageHealthStore.setState({
+      phase: "ready",
+      healthKind: "healthy",
+      counts: {
+        activeRootCount: 0,
+        activeSeriesCount: 1,
+        activeVolumeCount: 1,
+        cachedCoverCount: 0,
+        zipIndexCacheCount: 0,
+      },
+    });
+    const manualUnmountDeferred = createDeferred<{
+      readonly status: "aborted";
+    }>();
+    const errorNoCodeScheduler = createMockCloudBackupScheduler({
+      runManualBackup: vi
+        .fn()
+        .mockResolvedValueOnce({ status: "error" })
+        .mockImplementationOnce(() => manualUnmountDeferred.promise),
+    });
+    const { unmount: uManual } = await renderSettings({
+      authBridge: authFullBridge,
+      cloudBackupScheduler: errorNoCodeScheduler,
+    });
+    await act(async () => {
+      getCloudBackupProps().onRunManualBackup();
+      await flushMicrotasks();
+    });
+    expect(getCloudBackupProps().errorMessage).toContain("通信");
+
+    act(() => {
+      getCloudBackupProps().onRunManualBackup();
+    });
+    uManual();
+    await act(async () => {
+      manualUnmountDeferred.resolve({ status: "aborted" });
+      await flushMicrotasks();
+    });
   });
 });

@@ -2,6 +2,7 @@ import type { Meta, StoryObj } from "@storybook/react";
 import { ServiceProvider } from "../../app/ServiceProvider";
 import { NoopCoverExtractionScheduler } from "../../engine/cover/CoverExtractionSchedulerCore";
 import { NoopMetadataEnrichmentScheduler } from "../../providers/metadata/MetadataEnrichmentSchedulerCore";
+import { NoopCloudBackupScheduler } from "../../providers/sync/CloudBackupSchedulerCore";
 import type { MergedMetadataCandidate } from "../../providers/metadata/types";
 import { serializeReaderSettingsV2 } from "../../shared/reader/readerSettings";
 import { RouterProvider } from "../../shared/router/RouterProvider";
@@ -16,6 +17,7 @@ import { SeriesDetailPage } from "./SeriesDetailPage";
 const STORY_COVER_SCHEDULER = new NoopCoverExtractionScheduler();
 const STORY_METADATA_ENRICHMENT_SCHEDULER =
   new NoopMetadataEnrichmentScheduler();
+const STORY_CLOUD_BACKUP_SCHEDULER = new NoopCloudBackupScheduler();
 
 const SAMPLE_MANUAL_COLLECTIONS: readonly CollectionRecord[] = [
   {
@@ -194,6 +196,7 @@ const meta: Meta<typeof SeriesDetailPage> = {
       <ServiceProvider
         coverExtractionScheduler={STORY_COVER_SCHEDULER}
         metadataEnrichmentScheduler={STORY_METADATA_ENRICHMENT_SCHEDULER}
+        cloudBackupScheduler={STORY_CLOUD_BACKUP_SCHEDULER}
       >
         <RouterProvider initialPath="/series/series-dungeon">
           <Story />

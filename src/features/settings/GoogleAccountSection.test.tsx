@@ -21,6 +21,7 @@ describe("GoogleAccountSection", () => {
       "未連携",
     );
     expect(section).toHaveTextContent("drive.readonly");
+    expect(section).toHaveTextContent("drive.appdata");
 
     const signInButton = screen.getByTestId("google-signin-button");
     expect(signInButton).toHaveTextContent("Google でログイン");
@@ -163,6 +164,43 @@ describe("GoogleAccountSection", () => {
     const signOutButton = screen.getByTestId("google-signout-button");
     expect(signOutButton).toBeDisabled();
     await user.click(signOutButton);
+    expect(onSignOut).not.toHaveBeenCalled();
+  });
+
+  it("増分認可中(isAuthorizingAppDataScope=true)またはisBackBlocked=trueのときログアウトボタンをdisabledで排他保護すること (AC-ST-19)", async () => {
+    const user = userEvent.setup();
+    const onSignOut = vi.fn();
+
+    const { rerender } = render(
+      <GoogleAccountSection
+        status="connected"
+        email="reader@example.com"
+        errorMessage={null}
+        isAuthorizingAppDataScope={true}
+        onSignIn={vi.fn()}
+        onSignOut={onSignOut}
+      />,
+    );
+
+    const signOutBtn1 = screen.getByTestId("google-signout-button");
+    expect(signOutBtn1).toBeDisabled();
+    await user.click(signOutBtn1);
+    expect(onSignOut).not.toHaveBeenCalled();
+
+    rerender(
+      <GoogleAccountSection
+        status="connected"
+        email="reader@example.com"
+        errorMessage={null}
+        isBackBlocked={true}
+        onSignIn={vi.fn()}
+        onSignOut={onSignOut}
+      />,
+    );
+
+    const signOutBtn2 = screen.getByTestId("google-signout-button");
+    expect(signOutBtn2).toBeDisabled();
+    await user.click(signOutBtn2);
     expect(onSignOut).not.toHaveBeenCalled();
   });
 });

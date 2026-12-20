@@ -56,7 +56,20 @@ import type {
   MetadataEnrichmentScheduler,
   MetadataProviderClient,
 } from "../providers/metadata/types";
+import { CloudBackupSchedulerCore } from "../providers/sync/CloudBackupSchedulerCore";
+import { GoogleDriveAppDataClient } from "../providers/sync/googleDriveAppDataClient";
+import { MockDriveAppDataClient } from "../providers/sync/mockDriveAppDataClient";
+import type {
+  CloudBackupProgressSnapshot,
+  CloudBackupScheduler,
+  DriveAppDataClient,
+} from "../providers/sync/types";
 import { useSecretModeStore } from "../shared/bookshelf/secretModeStore";
+import {
+  INITIAL_CLOUD_BACKUP_SNAPSHOT,
+  resetCloudBackupState,
+  useCloudBackupStateStore,
+} from "../shared/sync/cloudBackupStateStore";
 import {
   resetCoverExtractionState,
   useCoverExtractionStateStore,
@@ -81,6 +94,10 @@ import {
   DexieBookmarksRepository,
   type BookmarksRepository,
 } from "../storage/repositories/bookmarksRepository";
+import {
+  DexieCloudBackupSettingsRepository,
+  type CloudBackupSettingsRepository,
+} from "../storage/repositories/cloudBackupSettingsRepository";
 import {
   DexieCollectionsRepository,
   type CollectionsRepository,
@@ -145,6 +162,7 @@ describe("ServiceProvider", () => {
     diagnosticLogger.clear();
     resetCoverExtractionState();
     resetMetadataEnrichmentState();
+    resetCloudBackupState();
     resetDriveSyncState();
     resetStorageHealthState();
     window.sessionStorage.clear();
@@ -157,6 +175,7 @@ describe("ServiceProvider", () => {
     vi.restoreAllMocks();
     resetCoverExtractionState();
     resetMetadataEnrichmentState();
+    resetCloudBackupState();
     resetDriveSyncState();
     resetStorageHealthState();
     window.sessionStorage.clear();
@@ -245,6 +264,15 @@ describe("ServiceProvider", () => {
     expect(captured[0]?.metadataEnrichmentScheduler).toBeInstanceOf(
       MetadataEnrichmentSchedulerCore,
     );
+    expect(captured[0]?.cloudBackupSettingsRepo).toBeInstanceOf(
+      DexieCloudBackupSettingsRepository,
+    );
+    expect(captured[0]?.driveAppDataClient).toBeInstanceOf(
+      MockDriveAppDataClient,
+    );
+    expect(captured[0]?.cloudBackupScheduler).toBeInstanceOf(
+      CloudBackupSchedulerCore,
+    );
     expect(window.__exLibrisServices).toEqual({
       isReady: true,
       appBridge: captured[0]?.appBridge,
@@ -267,6 +295,10 @@ describe("ServiceProvider", () => {
       setTestCoverExtractionAutoRun: expect.any(Function),
       metadataEnrichmentScheduler: captured[0]?.metadataEnrichmentScheduler,
       setTestMetadataEnrichmentAutoRun: expect.any(Function),
+      cloudBackupSettingsRepo: captured[0]?.cloudBackupSettingsRepo,
+      mockDriveAppDataClient: captured[0]?.driveAppDataClient,
+      cloudBackupScheduler: captured[0]?.cloudBackupScheduler,
+      setTestCloudBackupAutoRun: expect.any(Function),
     });
 
     // 再レンダー時も同一のサービスインスタンスを維持すること
@@ -440,12 +472,21 @@ describe("ServiceProvider", () => {
     expect("setTestCoverExtractionAutoRun" in window.__exLibrisServices!).toBe(
       false,
     );
+    expect(capturedServices?.driveAppDataClient).toBeInstanceOf(
+      GoogleDriveAppDataClient,
+    );
     expect("metadataEnrichmentScheduler" in window.__exLibrisServices!).toBe(
       false,
     );
     expect(
       "setTestMetadataEnrichmentAutoRun" in window.__exLibrisServices!,
     ).toBe(false);
+    expect("cloudBackupSettingsRepo" in window.__exLibrisServices!).toBe(false);
+    expect("mockDriveAppDataClient" in window.__exLibrisServices!).toBe(false);
+    expect("cloudBackupScheduler" in window.__exLibrisServices!).toBe(false);
+    expect("setTestCloudBackupAutoRun" in window.__exLibrisServices!).toBe(
+      false,
+    );
   });
 
   it("DI props指定時は注入された各種Bridge・Repository・Clientを使用・更新しモック非該当時はグローバル公開しないこと", () => {
@@ -851,6 +892,10 @@ describe("ServiceProvider", () => {
       setTestCoverExtractionAutoRun: expect.any(Function),
       metadataEnrichmentScheduler: customEnrichmentScheduler1,
       setTestMetadataEnrichmentAutoRun: expect.any(Function),
+      cloudBackupSettingsRepo: captured[0]?.cloudBackupSettingsRepo,
+      mockDriveAppDataClient: captured[0]?.driveAppDataClient,
+      cloudBackupScheduler: captured[0]?.cloudBackupScheduler,
+      setTestCloudBackupAutoRun: expect.any(Function),
     });
     expect("mockVolumeKeyBridge" in window.__exLibrisServices!).toBe(false);
     expect("mockGoogleAuthAdapter" in window.__exLibrisServices!).toBe(false);
@@ -922,6 +967,10 @@ describe("ServiceProvider", () => {
       setTestCoverExtractionAutoRun: expect.any(Function),
       metadataEnrichmentScheduler: customEnrichmentScheduler2,
       setTestMetadataEnrichmentAutoRun: expect.any(Function),
+      cloudBackupSettingsRepo: captured[1]?.cloudBackupSettingsRepo,
+      mockDriveAppDataClient: captured[1]?.driveAppDataClient,
+      cloudBackupScheduler: captured[1]?.cloudBackupScheduler,
+      setTestCloudBackupAutoRun: expect.any(Function),
     });
     expect("mockGoogleAuthAdapter" in window.__exLibrisServices!).toBe(false);
 
@@ -1703,8 +1752,14 @@ describe("ServiceProvider", () => {
       expiresAt: Date.now() + 3_600_000,
       hasAppDataScope: true,
     };
-    let authListener: ((session: GoogleAuthSession | null) => void) | null =
-      null;
+    const authListeners = new Set<
+      (session: GoogleAuthSession | null) => void
+    >();
+    const emitAuth = (session: GoogleAuthSession | null) => {
+      for (const listener of [...authListeners]) {
+        listener(session);
+      }
+    };
     let resolveInitialSession!: (session: GoogleAuthSession | null) => void;
     const initialSessionPromise = new Promise<GoogleAuthSession | null>(
       (resolve) => {
@@ -1719,9 +1774,9 @@ describe("ServiceProvider", () => {
       signOut: vi.fn(async () => {}),
       getValidAccessToken: vi.fn(async () => sessionA.accessToken),
       subscribeSession: vi.fn((listener) => {
-        authListener = listener;
+        authListeners.add(listener);
         return () => {
-          authListener = null;
+          authListeners.delete(listener);
         };
       }),
     };
@@ -1791,18 +1846,18 @@ describe("ServiceProvider", () => {
 
     // subscribeSession によるログアウト/再ログイン
     act(() => {
-      authListener?.(null);
+      emitAuth(null);
     });
     expect(scheduler.pause).toHaveBeenLastCalledWith("unauthenticated");
     act(() => {
-      authListener?.(sessionA);
+      emitAuth(sessionA);
     });
     expect(scheduler.resume).toHaveBeenLastCalledWith("unauthenticated");
     expect(scheduler.syncQueue).toHaveBeenCalledTimes(3);
 
     unmount();
     expect(progressListener).toBeNull();
-    expect(authListener).toBeNull();
+    expect(authListeners.size).toBe(0);
 
     // 4. getSession() が null 解決・失敗・アンマウント後解決のケース
     resetDriveSyncState();
@@ -2582,5 +2637,372 @@ describe("ServiceProvider", () => {
     await window.__exLibrisServices!.resetTestDb!();
 
     expect(getStorageHealthSnapshot()).toEqual(INITIAL_STORAGE_HEALTH_SNAPSHOT);
+  });
+
+  it("cloudBackupSchedulerのDI・所有dispose・store購読・auth遷移・drive-sync遷移(error/idle含む無条件resume・skipped-no-roots除外)・online/visibilitychange・WebDriver専用トグル・resetTestDbが契約どおり動作すること (AC-BK-08, AC-BK-11)", async () => {
+    const createMockBackupScheduler = () => {
+      const progressListeners = new Set<
+        (snapshot: CloudBackupProgressSnapshot) => void
+      >();
+      let snapshot: CloudBackupProgressSnapshot = {
+        ...INITIAL_CLOUD_BACKUP_SNAPSHOT,
+      };
+      const scheduler: CloudBackupScheduler = {
+        getSnapshot: vi.fn(() => snapshot),
+        subscribeProgress: vi.fn((listener) => {
+          progressListeners.add(listener);
+          return () => {
+            progressListeners.delete(listener);
+          };
+        }),
+        pause: vi.fn(),
+        resume: vi.fn(),
+        requestAutoBackup: vi.fn(),
+        notifyDataChanged: vi.fn(),
+        runManualBackup: vi.fn(async () => ({
+          status: "skipped-disabled" as const,
+        })),
+        dispose: vi.fn(),
+        resetForTest: vi.fn(async () => {}),
+      };
+      return {
+        scheduler,
+        emitSnapshot: (next: CloudBackupProgressSnapshot) => {
+          snapshot = next;
+          for (const listener of [...progressListeners]) {
+            listener(next);
+          }
+        },
+      };
+    };
+
+    const backupMock = createMockBackupScheduler();
+    const customSettingsRepo: CloudBackupSettingsRepository = {
+      getSettings: vi.fn(async () => ({
+        autoBackupEnabled: true,
+        includeSecretWings: true,
+        lastSuccessAt: null,
+        lastSuccessKind: null,
+        lastSuccessByteSize: null,
+        lastSuccessContentHash: null,
+        lastSuccessCounts: null,
+      })),
+      setAutoBackupEnabled: vi.fn(async (enabled) => ({
+        autoBackupEnabled: enabled,
+        includeSecretWings: true,
+        lastSuccessAt: null,
+        lastSuccessKind: null,
+        lastSuccessByteSize: null,
+        lastSuccessContentHash: null,
+        lastSuccessCounts: null,
+      })),
+      setIncludeSecretWings: vi.fn(async (enabled) => ({
+        autoBackupEnabled: true,
+        includeSecretWings: enabled,
+        lastSuccessAt: null,
+        lastSuccessKind: null,
+        lastSuccessByteSize: null,
+        lastSuccessContentHash: null,
+        lastSuccessCounts: null,
+      })),
+      recordBackupSuccess: vi.fn(async (input) => ({
+        autoBackupEnabled: true,
+        includeSecretWings: true,
+        ...input,
+      })),
+    };
+    const customClient: DriveAppDataClient = {
+      listBackups: vi.fn(async () => []),
+      uploadBackup: vi.fn(),
+      deleteBackup: vi.fn(async () => {}),
+    };
+    const mockAuthAdapter = new MockGoogleAuthAdapter();
+    const authBridge = new GoogleAuthTokenManager(mockAuthAdapter);
+
+    // 1. 初期状態 drive-sync="syncing" でマウント時に pause("drive-sync")、auth null で pause("unauthenticated")
+    useDriveSyncStateStore.setState({
+      phase: "syncing",
+      activeMode: "incremental",
+      lastSyncedAt: null,
+      lastResult: null,
+      errorMessage: null,
+      completedSyncCount: 0,
+    });
+
+    const originalVisibility = Object.getOwnPropertyDescriptor(
+      document,
+      "visibilityState",
+    );
+    const originalWebDriver = Object.getOwnPropertyDescriptor(
+      navigator,
+      "webdriver",
+    );
+    Object.defineProperty(navigator, "webdriver", {
+      configurable: true,
+      get: () => true,
+    });
+    const captured: ServiceContextValue[] = [];
+    const { unmount } = render(
+      <ServiceProvider
+        googleAuthBridge={authBridge}
+        cloudBackupSettingsRepo={customSettingsRepo}
+        driveAppDataClient={customClient}
+        cloudBackupScheduler={backupMock.scheduler}
+      >
+        <ServicesProbe onCapture={(s) => captured.push(s)} />
+      </ServiceProvider>,
+    );
+
+    expect(captured[0]?.cloudBackupSettingsRepo).toBe(customSettingsRepo);
+    expect(captured[0]?.driveAppDataClient).toBe(customClient);
+    expect(captured[0]?.cloudBackupScheduler).toBe(backupMock.scheduler);
+    expect("mockDriveAppDataClient" in window.__exLibrisServices!).toBe(false);
+    expect(backupMock.scheduler.pause).toHaveBeenCalledWith("drive-sync");
+    expect(backupMock.scheduler.pause).toHaveBeenCalledWith("unauthenticated");
+
+    // 2. store 購読反映
+    act(() => {
+      backupMock.emitSnapshot({
+        ...INITIAL_CLOUD_BACKUP_SNAPSHOT,
+        phase: "running",
+        activeKind: "manual",
+      });
+    });
+    expect(useCloudBackupStateStore.getState().phase).toBe("running");
+    expect(useCloudBackupStateStore.getState().activeKind).toBe("manual");
+
+    // 3. auth 遷移: hasAppDataScope=false -> resume("unauthenticated") + pause("missing-scope")
+    vi.mocked(backupMock.scheduler.pause).mockClear();
+    vi.mocked(backupMock.scheduler.resume).mockClear();
+    vi.mocked(backupMock.scheduler.requestAutoBackup).mockClear();
+    mockAuthAdapter.setAppDataScopeGranted(false);
+    mockAuthAdapter.seedLinkedSession({
+      email: "reader@example.com",
+      accessToken: "ya29.limited",
+    });
+    await act(async () => {
+      await authBridge.getSession();
+    });
+    expect(backupMock.scheduler.resume).toHaveBeenCalledWith("unauthenticated");
+    expect(backupMock.scheduler.pause).toHaveBeenCalledWith("missing-scope");
+    expect(backupMock.scheduler.requestAutoBackup).not.toHaveBeenCalled();
+
+    // hasAppDataScope=true -> 両解除 + requestAutoBackup("app-resume")
+    vi.mocked(backupMock.scheduler.resume).mockClear();
+    vi.mocked(backupMock.scheduler.requestAutoBackup).mockClear();
+    await act(async () => {
+      await authBridge.authorizeAppDataScope();
+    });
+    expect(backupMock.scheduler.resume).toHaveBeenCalledWith("unauthenticated");
+    expect(backupMock.scheduler.resume).toHaveBeenCalledWith("missing-scope");
+    expect(backupMock.scheduler.requestAutoBackup).toHaveBeenCalledWith(
+      "app-resume",
+    );
+
+    // 4. drive-sync 遷移: completed (skipped-no-roots) -> resume のみ / completed (incremental) -> resume + drive-sync-completed / error & idle -> 無条件 resume のみ
+    vi.mocked(backupMock.scheduler.resume).mockClear();
+    vi.mocked(backupMock.scheduler.requestAutoBackup).mockClear();
+    act(() => {
+      useDriveSyncStateStore.setState({
+        phase: "completed",
+        completedSyncCount: 1,
+        lastResult: {
+          mode: "skipped-no-roots",
+          scannedRoots: 0,
+          upsertedVolumes: 0,
+          trashedVolumes: 0,
+          invalidatedZipCaches: 0,
+          syncedAt: 1,
+        },
+      });
+    });
+    expect(backupMock.scheduler.resume).toHaveBeenCalledWith("drive-sync");
+    expect(backupMock.scheduler.requestAutoBackup).not.toHaveBeenCalled();
+
+    vi.mocked(backupMock.scheduler.resume).mockClear();
+    vi.mocked(backupMock.scheduler.requestAutoBackup).mockClear();
+    act(() => {
+      useDriveSyncStateStore.setState({ phase: "syncing" });
+      useDriveSyncStateStore.setState({
+        phase: "completed",
+        completedSyncCount: 2,
+        lastResult: {
+          mode: "incremental",
+          scannedRoots: 1,
+          upsertedVolumes: 1,
+          trashedVolumes: 0,
+          invalidatedZipCaches: 0,
+          syncedAt: 2,
+        },
+      });
+    });
+    expect(backupMock.scheduler.resume).toHaveBeenCalledWith("drive-sync");
+    expect(backupMock.scheduler.requestAutoBackup).toHaveBeenCalledWith(
+      "drive-sync-completed",
+    );
+
+    vi.mocked(backupMock.scheduler.resume).mockClear();
+    vi.mocked(backupMock.scheduler.requestAutoBackup).mockClear();
+    act(() => {
+      useDriveSyncStateStore.setState({ phase: "syncing" });
+      useDriveSyncStateStore.setState({ phase: "error", errorMessage: "boom" });
+    });
+    expect(backupMock.scheduler.resume).toHaveBeenCalledWith("drive-sync");
+    expect(backupMock.scheduler.requestAutoBackup).not.toHaveBeenCalled();
+
+    vi.mocked(backupMock.scheduler.resume).mockClear();
+    act(() => {
+      useDriveSyncStateStore.setState({ phase: "syncing" });
+      useDriveSyncStateStore.setState({ phase: "idle" });
+    });
+    expect(backupMock.scheduler.resume).toHaveBeenCalledWith("drive-sync");
+
+    // 5. online / visibilitychange (visible のみ app-resume)
+    vi.mocked(backupMock.scheduler.requestAutoBackup).mockClear();
+    window.dispatchEvent(new Event("online"));
+    expect(backupMock.scheduler.requestAutoBackup).toHaveBeenCalledTimes(1);
+    expect(backupMock.scheduler.requestAutoBackup).toHaveBeenLastCalledWith(
+      "app-resume",
+    );
+    Object.defineProperty(document, "visibilityState", {
+      configurable: true,
+      get: () => "hidden",
+    });
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(backupMock.scheduler.requestAutoBackup).toHaveBeenCalledTimes(1);
+    Object.defineProperty(document, "visibilityState", {
+      configurable: true,
+      get: () => "visible",
+    });
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(backupMock.scheduler.requestAutoBackup).toHaveBeenCalledTimes(2);
+
+    // 6. WebDriver 専用 setTestCloudBackupAutoRun（requestAutoBackup("app-resume") を呼び syncQueue を使わない）
+    vi.mocked(backupMock.scheduler.pause).mockClear();
+    vi.mocked(backupMock.scheduler.resume).mockClear();
+    vi.mocked(backupMock.scheduler.requestAutoBackup).mockClear();
+    window.__exLibrisServices!.setTestCloudBackupAutoRun!(true);
+    expect(
+      window.sessionStorage.getItem("exLibris:test:cloudBackupAutoRun"),
+    ).toBe("1");
+    expect(backupMock.scheduler.resume).toHaveBeenCalledWith("test-harness");
+    expect(backupMock.scheduler.requestAutoBackup).toHaveBeenCalledWith(
+      "app-resume",
+    );
+
+    window.__exLibrisServices!.setTestCloudBackupAutoRun!(false);
+    expect(
+      window.sessionStorage.getItem("exLibris:test:cloudBackupAutoRun"),
+    ).toBeNull();
+    expect(backupMock.scheduler.pause).toHaveBeenCalledWith("test-harness");
+
+    // 7. resetTestDb() でフラグ・ストア・scheduler resetForTest・WebDriver test-harness 再pause・auth pauseReasons 再付与
+    await act(async () => {
+      await authBridge.signOut();
+    });
+    mockAuthAdapter.setAppDataScopeGranted(false);
+    mockAuthAdapter.seedLinkedSession({
+      email: "reader@example.com",
+      accessToken: "ya29.limited-reset",
+    });
+    await act(async () => {
+      await authBridge.getSession();
+    });
+    window.sessionStorage.setItem("exLibris:test:cloudBackupAutoRun", "1");
+    vi.mocked(backupMock.scheduler.pause).mockClear();
+    vi.mocked(backupMock.scheduler.resume).mockClear();
+    vi.mocked(backupMock.scheduler.requestAutoBackup).mockClear();
+    await window.__exLibrisServices!.resetTestDb!();
+    expect(
+      window.sessionStorage.getItem("exLibris:test:cloudBackupAutoRun"),
+    ).toBeNull();
+    expect(backupMock.scheduler.resetForTest).toHaveBeenCalledTimes(1);
+    expect(backupMock.scheduler.pause).toHaveBeenCalledWith("test-harness");
+    expect(backupMock.scheduler.pause).toHaveBeenCalledWith("missing-scope");
+    expect(backupMock.scheduler.requestAutoBackup).not.toHaveBeenCalled();
+    expect(useCloudBackupStateStore.getState()).toMatchObject(
+      INITIAL_CLOUD_BACKUP_SNAPSHOT,
+    );
+
+    // full scope 保持時も resetTestDb() では requestAutoBackup を自動発火しないこと
+    await act(async () => {
+      await authBridge.authorizeAppDataScope();
+    });
+    vi.mocked(backupMock.scheduler.resume).mockClear();
+    vi.mocked(backupMock.scheduler.requestAutoBackup).mockClear();
+    await window.__exLibrisServices!.resetTestDb!();
+    expect(backupMock.scheduler.resume).toHaveBeenCalledWith("unauthenticated");
+    expect(backupMock.scheduler.resume).toHaveBeenCalledWith("missing-scope");
+    expect(backupMock.scheduler.requestAutoBackup).not.toHaveBeenCalled();
+
+    // 未連携(null)時は resetTestDb() 後に pause("unauthenticated") を再付与すること
+    await act(async () => {
+      await authBridge.signOut();
+    });
+    vi.mocked(backupMock.scheduler.pause).mockClear();
+    await window.__exLibrisServices!.resetTestDb!();
+    expect(backupMock.scheduler.pause).toHaveBeenCalledWith("test-harness");
+    expect(backupMock.scheduler.pause).toHaveBeenCalledWith("unauthenticated");
+
+    unmount();
+    expect(backupMock.scheduler.dispose).not.toHaveBeenCalled();
+
+    // 8. デフォルト生成 scheduler は WebDriver 既定で test-harness pause、アンマウント時に dispose、getSession 失敗で unauthenticated pause
+    const failingAuthBridge = {
+      getCachedSession: vi.fn(() => null),
+      getSession: vi.fn(async () => {
+        throw new Error("auth failed");
+      }),
+      signIn: vi.fn(),
+      authorizeAppDataScope: vi.fn(),
+      signOut: vi.fn(),
+      getValidAccessToken: vi.fn(),
+      subscribeSession: vi.fn(() => () => {}),
+    } as unknown as GoogleAuthBridge;
+    const defaultCaptured: ServiceContextValue[] = [];
+    const { unmount: unmountDefault } = render(
+      <ServiceProvider googleAuthBridge={failingAuthBridge}>
+        <ServicesProbe onCapture={(s) => defaultCaptured.push(s)} />
+      </ServiceProvider>,
+    );
+    expect(
+      defaultCaptured[0]?.cloudBackupScheduler.getSnapshot().pauseReasons,
+    ).toContain("test-harness");
+    expect(
+      defaultCaptured[0]?.cloudBackupScheduler.getSnapshot().pauseReasons,
+    ).toContain("unauthenticated");
+    const ownedDisposeSpy = vi.spyOn(
+      defaultCaptured[0]!.cloudBackupScheduler,
+      "dispose",
+    );
+    const mockClient = defaultCaptured[0]!
+      .driveAppDataClient as MockDriveAppDataClient;
+    const mockClientResetSpy = vi.spyOn(mockClient, "reset");
+    useStorageHealthStore.setState({
+      phase: "ready",
+      healthKind: "healthy",
+    });
+    const emptyManualResult =
+      await defaultCaptured[0]!.cloudBackupScheduler.runManualBackup();
+    expect(emptyManualResult).toEqual({
+      status: "skipped-empty-db",
+      errorCode: "EMPTY_DB_SKIPPED",
+    });
+    await window.__exLibrisServices!.resetTestDb!();
+    expect(mockClientResetSpy).toHaveBeenCalledTimes(1);
+    unmountDefault();
+    expect(ownedDisposeSpy).toHaveBeenCalledTimes(1);
+
+    if (originalVisibility) {
+      Object.defineProperty(document, "visibilityState", originalVisibility);
+    } else {
+      delete (document as unknown as { visibilityState?: unknown })
+        .visibilityState;
+    }
+    if (originalWebDriver) {
+      Object.defineProperty(navigator, "webdriver", originalWebDriver);
+    } else {
+      delete (navigator as unknown as { webdriver?: unknown }).webdriver;
+    }
   });
 });

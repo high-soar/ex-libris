@@ -12,6 +12,7 @@ import type { DiagnosticLogger } from "./diagnostics/types";
 import type { CoverExtractionScheduler } from "./engine/cover/types";
 import type { MetadataRequestController } from "./providers/metadata/metadataRequestController";
 import type { MetadataEnrichmentScheduler } from "./providers/metadata/types";
+import type { CloudBackupScheduler } from "./providers/sync/types";
 import {
   BookshelfPage,
   type BookshelfPageInitialSnapshot,
@@ -42,6 +43,7 @@ export interface AppProps {
   readonly coverExtractionScheduler?: CoverExtractionScheduler;
   readonly metadataRequestController?: MetadataRequestController;
   readonly metadataEnrichmentScheduler?: MetadataEnrichmentScheduler;
+  readonly cloudBackupScheduler?: CloudBackupScheduler;
   readonly initialDriveSetupState?: DriveSetupBannerState;
   readonly initialBookshelfSnapshot?: BookshelfPageInitialSnapshot;
   readonly initialSeriesDetailSnapshot?: SeriesDetailPageInitialSnapshot;
@@ -70,6 +72,7 @@ function AppShell({
     coverExtractionScheduler,
     metadataRequestController,
     metadataEnrichmentScheduler,
+    cloudBackupScheduler,
     driveSyncRootsRepo,
     seriesRepo,
   } = useServices();
@@ -81,6 +84,7 @@ function AppShell({
   const settingsModalBackRef = useRef<(() => void) | null>(null);
   const routeNameRef = useRef(route.name);
   routeNameRef.current = route.name;
+  const prevRouteNameRef = useRef<typeof route.name | null>(null);
   const isBackBlockedRef = useRef(isBackBlocked);
   isBackBlockedRef.current = isBackBlocked;
   const backRef = useRef(back);
@@ -92,16 +96,24 @@ function AppShell({
   }, []);
 
   useLayoutEffect(() => {
+    const prevRouteName = prevRouteNameRef.current;
+    prevRouteNameRef.current = route.name;
     if (route.name === "reader-local" || route.name === "reader-volume") {
       coverExtractionScheduler.pause("reader");
       metadataRequestController.pause("reader");
       metadataEnrichmentScheduler.pause("reader");
+      cloudBackupScheduler.pause("reader");
       return;
     }
     coverExtractionScheduler.resume("reader");
     metadataRequestController.resume("reader");
     metadataEnrichmentScheduler.resume("reader");
+    cloudBackupScheduler.resume("reader");
+    if (prevRouteName === "reader-volume") {
+      cloudBackupScheduler.requestAutoBackup("reader-exit");
+    }
   }, [
+    cloudBackupScheduler,
     coverExtractionScheduler,
     metadataEnrichmentScheduler,
     metadataRequestController,
@@ -375,6 +387,7 @@ export function App({
   coverExtractionScheduler,
   metadataRequestController,
   metadataEnrichmentScheduler,
+  cloudBackupScheduler,
   initialDriveSetupState,
   initialBookshelfSnapshot,
   initialSeriesDetailSnapshot,
@@ -389,6 +402,7 @@ export function App({
       coverExtractionScheduler={coverExtractionScheduler}
       metadataRequestController={metadataRequestController}
       metadataEnrichmentScheduler={metadataEnrichmentScheduler}
+      cloudBackupScheduler={cloudBackupScheduler}
     >
       <RouterProvider initialPath={initialPath}>
         <AppShell

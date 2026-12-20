@@ -31,6 +31,8 @@ export interface DriveSyncRootsSectionProps {
   readonly isSyncing?: boolean;
   readonly isSavingSyncRoot?: boolean;
   readonly isClearingStorageCache?: boolean;
+  readonly isRunningManualBackup?: boolean;
+  readonly isAuthorizingAppDataScope?: boolean;
   readonly isSecretVisible?: boolean;
   readonly editingWingFolderId?: string | null;
   readonly errorMessage: string | null;
@@ -456,6 +458,8 @@ export function DriveSyncRootsSection({
   isSyncing = false,
   isSavingSyncRoot = false,
   isClearingStorageCache = false,
+  isRunningManualBackup = false,
+  isAuthorizingAppDataScope = false,
   isSecretVisible = false,
   editingWingFolderId = null,
   errorMessage,
@@ -487,10 +491,13 @@ export function DriveSyncRootsSection({
   }, [roots]);
 
   const isSavingAny = isSubmitting || isSavingSyncRoot;
-  const isRowActionsDisabled =
-    isSyncing || isSavingAny || isClearingStorageCache;
-  const isAdditionDisabled =
-    !isConnected || isSavingAny || isSyncing || isClearingStorageCache;
+  const isExternalBusy =
+    isSyncing ||
+    isClearingStorageCache ||
+    isRunningManualBackup ||
+    isAuthorizingAppDataScope;
+  const isRowActionsDisabled = isSavingAny || isExternalBusy;
+  const isAdditionDisabled = !isConnected || isSavingAny || isExternalBusy;
   const isSubmitDisabled =
     isAdditionDisabled || folderInput.trim().length === 0;
   const activeWingValidationError =
