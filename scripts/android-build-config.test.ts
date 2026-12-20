@@ -549,7 +549,34 @@ describe("Android build, Capacitor & Remote Agent governance invariants", () => 
       /public void authorizeAppDataScope\(PluginCall call\)\s*\{([\s\S]*?)\n\s{4}\}/,
     );
     expect(authorizeAppDataMatch).not.toBeNull();
+    expect(authorizeAppDataMatch![1]).toContain(
+      "startInteractiveAuthorization(call, AUTH_KIND_APPDATA_SCOPE);",
+    );
     expect(authorizeAppDataMatch![1]).not.toContain("clearAuthPreferences");
+
+    const interactiveMethodMatch = pluginSource.match(
+      /private void startInteractiveAuthorization\([\s\S]*?\n\s{4}\}/,
+    );
+    expect(interactiveMethodMatch).not.toBeNull();
+    expect(interactiveMethodMatch![0]).not.toContain("clearAuthPreferences");
+    expect(interactiveMethodMatch![0]).toMatch(
+      /resolveEmailAndReply\([\s\S]*?isAppDataScope,/,
+    );
+    expect(interactiveMethodMatch![0]).toContain(
+      "saveAuthPreferences(resolvedEmail, isAppDataScope);",
+    );
+
+    const activityResultMatch = pluginSource.match(
+      /private void handleAuthorizationActivityResult\([\s\S]*?\n\s{4}\}/,
+    );
+    expect(activityResultMatch).not.toBeNull();
+    expect(activityResultMatch![0]).not.toContain("clearAuthPreferences");
+    expect(activityResultMatch![0]).toMatch(
+      /resolveEmailAndReply\([\s\S]*?isAppDataScope,/,
+    );
+    expect(activityResultMatch![0]).toContain(
+      "saveAuthPreferences(resolvedEmail, isAppDataScope);",
+    );
 
     // restoreSession の 2スコープ -> drive.readonly 透過フォールバック & 世代不一致時 unlinked 解決
     const restoreMethodMatch = pluginSource.match(
