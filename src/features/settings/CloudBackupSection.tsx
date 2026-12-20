@@ -1,7 +1,8 @@
-import type { ReactNode } from "react";
+import type { ReactNode, RefObject } from "react";
 import type {
   CloudBackupCounts,
   CloudBackupKind,
+  CloudBackupMetadata,
   CloudBackupUiPhase,
 } from "../../providers/sync/types";
 import type { DriveSyncUiPhase } from "../../shared/sync/driveSyncStateStore";
@@ -37,12 +38,20 @@ export interface CloudBackupSectionProps {
   readonly isRunningManualBackup: boolean;
   readonly isClearingStorageCache: boolean;
   readonly isBackBlocked: boolean;
+  readonly backupList: readonly CloudBackupMetadata[];
+  readonly isLoadingBackupList: boolean;
+  readonly backupListErrorMessage: string | null;
+  readonly isRestoringBackup: boolean;
+  readonly sectionRef?: RefObject<HTMLElement | null>;
+  readonly refreshBackupListButtonRef?: RefObject<HTMLButtonElement | null>;
   readonly feedbackMessage: string | null;
   readonly errorMessage: string | null;
   readonly onAuthorizeAppDataScope: () => void;
   readonly onToggleAutoBackup: (nextEnabled: boolean) => void;
   readonly onToggleIncludeSecretWings: (nextEnabled: boolean) => void;
   readonly onRunManualBackup: () => void;
+  readonly onRefreshBackupList: () => void;
+  readonly onSelectRestoreBackup: (metadata: CloudBackupMetadata) => void;
 }
 
 interface BackupBadgeConfig {

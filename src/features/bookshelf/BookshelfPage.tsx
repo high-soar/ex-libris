@@ -18,6 +18,7 @@ import type {
   CoverExtractionVolumeUpdateEvent,
 } from "../../engine/cover/types";
 import type { DriveSyncResult } from "../../providers/gdrive/types";
+import type { CloudBackupMetadata } from "../../providers/sync/types";
 import {
   EMPTY_BOOKSHELF_FILTER_CRITERIA,
   type BookshelfFilterCriteria,
@@ -146,6 +147,12 @@ export interface BookshelfStorageHealthSnapshotState {
   readonly errorCode: string | null;
 }
 
+export interface BookshelfCloudBackupRecoverySnapshotState {
+  readonly latestBackup: CloudBackupMetadata | null;
+  readonly backupCount: number;
+  readonly dismissed?: boolean;
+}
+
 export interface BookshelfPageInitialSnapshot {
   readonly driveSetupState: DriveSetupBannerState;
   readonly initialViewMode?: BookshelfViewMode;
@@ -173,6 +180,7 @@ export interface BookshelfPageInitialSnapshot {
   readonly syncErrorMessage?: string | null;
   readonly coverExtractionState?: CoverExtractionProgressSnapshot;
   readonly storageHealthState?: BookshelfStorageHealthSnapshotState;
+  readonly cloudBackupRecoveryState?: BookshelfCloudBackupRecoverySnapshotState;
   readonly recentHistory?: readonly LocalReadingHistoryItem[];
   readonly errorMessage?: string | null;
   readonly isDragActive?: boolean;

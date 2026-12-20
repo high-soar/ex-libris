@@ -1,5 +1,5 @@
 import { composeStories } from "@storybook/react";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -16,6 +16,9 @@ const {
   Running,
   StorageUnhealthy,
   ErrorWithSecretExcluded,
+  EmptyWhileLinkedWithBackups,
+  LoadingBackupList,
+  RestoringBackup,
 } = composeStories(stories);
 
 function createBaseProps(
@@ -39,12 +42,18 @@ function createBaseProps(
     isRunningManualBackup: false,
     isClearingStorageCache: false,
     isBackBlocked: false,
+    backupList: [],
+    isLoadingBackupList: false,
+    backupListErrorMessage: null,
+    isRestoringBackup: false,
     feedbackMessage: null,
     errorMessage: null,
     onAuthorizeAppDataScope: vi.fn(),
     onToggleAutoBackup: vi.fn(),
     onToggleIncludeSecretWings: vi.fn(),
     onRunManualBackup: vi.fn(),
+    onRefreshBackupList: vi.fn(),
+    onSelectRestoreBackup: vi.fn(),
     ...overrides,
   };
 }
@@ -379,5 +388,168 @@ describe("CloudBackupSection", () => {
     expect(
       screen.getByTestId("settings-backup-status-badge"),
     ).toHaveTextContent("待機中");
+  });
+
+  it("EmptyWhileLinkedWithBackupsストーリーで未知バージョン警告・非活性と対応バージョンの復元活性・シークレット非表示・一覧更新を検証すること (AC-ST-22)", async () => {
+    const user = userEvent.setup();
+    const onRefreshBackupList = vi.fn();
+    const onSelectRestoreBackup = vi.fn();
+
+    render(
+      <EmptyWhileLinkedWithBackups
+        onRefreshBackupList={onRefreshBackupList}
+        onSelectRestoreBackup={onSelectRestoreBackup}
+      />,
+    );
+
+    expect(
+      screen.getByTestId("settings-backup-status-badge"),
+    ).toHaveTextContent("空DB（スキップ）");
+    expect(screen.getByTestId("settings-backup-run-now-button")).toBeDisabled();
+
+    const panel = screen.getByTestId("settings-backup-list-panel");
+    expect(panel).toBeInTheDocument();
+    expect(panel).not.toHaveTextContent("削除");
+    expect(panel).not.toHaveTextContent("includesSecretWings");
+    expect(panel).not.toHaveTextContent("シークレット");
+
+    const refreshButton = screen.getByTestId(
+      "settings-backup-refresh-list-button",
+    );
+    expect(refreshButton).toBeEnabled();
+    await user.click(refreshButton);
+    expect(onRefreshBackupList).toHaveBeenCalledTimes(1);
+
+    const items = screen.getAllByTestId("settings-backup-list-item");
+    expect(items).toHaveLength(3);
+
+    expect(items[0]).toHaveAttribute("data-backup-id", "bk-future-1");
+    expect(
+      within(items[0]).getByTestId("settings-backup-unsupported-badge"),
+    ).toHaveTextContent("未対応バージョン（v2）");
+    expect(
+      within(items[0]).getByTestId("settings-backup-restore-button"),
+    ).toBeDisabled();
+
+    expect(items[1]).toHaveAttribute("data-backup-id", "bk-manual-1");
+    expect(items[1]).toHaveTextContent("手動");
+    expect(items[1]).toHaveTextContent("2026/11/25 21:30");
+    expect(items[1]).toHaveTextContent("v0.7.0");
+    expect(items[1]).toHaveTextContent("24.0 KB");
+    expect(items[1]).toHaveTextContent("登録フォルダ 2 件");
+    expect(items[1]).toHaveTextContent("作品 12 件");
+    expect(items[1]).toHaveTextContent("巻 48 冊");
+    expect(items[1]).toHaveTextContent("進捗 24 件");
+    expect(items[1]).toHaveTextContent("棚 3 件");
+    expect(items[1]).toHaveTextContent("棚所属 15 件");
+    expect(items[1]).toHaveTextContent("しおり 7 件");
+
+    const restoreButton = within(items[1]).getByTestId(
+      "settings-backup-restore-button",
+    );
+    expect(restoreButton).toBeEnabled();
+    await user.click(restoreButton);
+    expect(onSelectRestoreBackup).toHaveBeenCalledTimes(1);
+    expect(onSelectRestoreBackup).toHaveBeenCalledWith(
+      expect.objectContaining({ fileId: "bk-manual-1" }),
+    );
+  });
+
+  it("LoadingBackupList・一覧エラー・空一覧およびRestoringBackupストーリーとバッジ優先順を検証すること (AC-ST-22, AC-ST-23)", () => {
+    const { rerender } = render(<LoadingBackupList />);
+    expect(
+      screen.getByTestId("settings-backup-list-loading"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByTestId("settings-backup-refresh-list-button"),
+    ).toBeDisabled();
+
+    rerender(<RestoringBackup />);
+    expect(
+      screen.getByTestId("settings-backup-status-badge"),
+    ).toHaveTextContent("復元中");
+    expect(screen.getByTestId("settings-backup-spinner")).toBeInTheDocument();
+    expect(screen.getByTestId("settings-backup-auto-toggle")).toBeDisabled();
+    expect(
+      screen.getByTestId("settings-backup-include-secret-toggle"),
+    ).toBeDisabled();
+    expect(screen.getByTestId("settings-backup-run-now-button")).toBeDisabled();
+    expect(
+      screen.getByTestId("settings-backup-refresh-list-button"),
+    ).toBeDisabled();
+    for (const button of screen.getAllByTestId(
+      "settings-backup-restore-button",
+    )) {
+      expect(button).toBeDisabled();
+    }
+
+    rerender(<Unlinked />);
+    expect(screen.getByTestId("settings-backup-list-empty")).toHaveTextContent(
+      "保存済みバックアップはまだありません",
+    );
+    expect(
+      screen.getByTestId("settings-backup-refresh-list-button"),
+    ).toBeDisabled();
+
+    rerender(<ErrorWithSecretExcluded />);
+    expect(screen.getByTestId("settings-backup-list-error")).toHaveAttribute(
+      "role",
+      "alert",
+    );
+
+    rerender(<StorageUnhealthy />);
+    expect(
+      screen.getByTestId("settings-backup-status-badge"),
+    ).toHaveTextContent("DB障害のため停止");
+    for (const button of screen.getAllByTestId(
+      "settings-backup-restore-button",
+    )) {
+      expect(button).toBeDisabled();
+    }
+
+    rerender(
+      <CloudBackupSection
+        {...createBaseProps({
+          healthKind: "migration-error",
+          backupList: [
+            {
+              fileId: "bk-mig",
+              name: "bk.json.gz",
+              kind: "auto",
+              schemaVersion: 1,
+              appVersion: "0.7.0",
+              createdAt: Date.UTC(2026, 10, 25, 12, 30, 0),
+              byteSize: 1024,
+              contentHash: "a".repeat(64),
+              counts: {
+                roots: 1,
+                series: 1,
+                volumes: 1,
+                progress: 0,
+                collections: 0,
+                seriesCollections: 0,
+                bookmarks: 0,
+              },
+            },
+          ],
+        })}
+      />,
+    );
+    expect(
+      screen.getByTestId("settings-backup-status-badge"),
+    ).toHaveTextContent("DB障害のため停止");
+    expect(screen.getByTestId("settings-backup-restore-button")).toBeDisabled();
+
+    rerender(
+      <CloudBackupSection
+        {...createBaseProps({
+          hasAppDataScope: false,
+          isRestoringBackup: true,
+        })}
+      />,
+    );
+    expect(
+      screen.getByTestId("settings-backup-authorize-button"),
+    ).toBeDisabled();
   });
 });

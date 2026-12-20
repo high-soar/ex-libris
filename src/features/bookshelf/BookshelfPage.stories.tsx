@@ -818,3 +818,41 @@ export const StorageMigrationError: Story = {
     },
   },
 };
+
+/** 連携済み空DBで appDataFolder にバックアップが見つかったときの復旧誘導バナー表示状態 */
+export const CloudBackupRecoveryBannerVisible: Story = {
+  name: "クラウドバックアップ復旧誘導バナー表示",
+  args: {
+    initialSnapshot: {
+      driveSetupState: { kind: "no-roots", email: "reader@example.com" },
+      seriesItems: [],
+      recentHistory: [],
+      storageHealthState: {
+        healthKind: "empty-while-linked",
+        errorCode: null,
+      },
+      cloudBackupRecoveryState: {
+        latestBackup: {
+          fileId: "bk-recovery-1",
+          name: "ex-libris-backup-manual-1764073800000-a1b2c3d4.json.gz",
+          kind: "manual",
+          schemaVersion: 1,
+          appVersion: "0.7.0",
+          createdAt: Date.UTC(2026, 10, 25, 12, 30, 0),
+          byteSize: 49_152,
+          contentHash: "a".repeat(64),
+          counts: {
+            roots: 2,
+            series: 12,
+            volumes: 48,
+            progress: 36,
+            collections: 4,
+            seriesCollections: 15,
+            bookmarks: 7,
+          },
+        },
+        backupCount: 2,
+      },
+    },
+  },
+};

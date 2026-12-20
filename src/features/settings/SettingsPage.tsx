@@ -2495,6 +2495,10 @@ export function SettingsPage({
             isRunningManualBackup={isRunningManualBackup}
             isClearingStorageCache={isClearingStorageCache}
             isBackBlocked={isBackBlocked}
+            backupList={[]}
+            isLoadingBackupList={false}
+            backupListErrorMessage={null}
+            isRestoringBackup={false}
             feedbackMessage={cloudBackupFeedbackMessage}
             errorMessage={cloudBackupErrorMessage}
             onAuthorizeAppDataScope={() => {
@@ -2505,6 +2509,8 @@ export function SettingsPage({
             onRunManualBackup={() => {
               void handleRunManualBackup();
             }}
+            onRefreshBackupList={() => undefined}
+            onSelectRestoreBackup={() => undefined}
           />
           <DiagnosticsSection
             entries={diagnosticEntries}
