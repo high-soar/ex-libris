@@ -1,14 +1,6 @@
 import { parseSmartFilterJson } from "../../shared/bookshelf/collectionFilterCodec";
-import {
-  WING_DISPLAY_NAME_MAX_LENGTH,
-  isWingIconPreset,
-  isWingThemePreset,
-} from "../../shared/bookshelf/wingTheme";
 import type { ExLibrisDatabase } from "../../storage/db";
-import {
-  BOOKMARK_NOTE_MAX_LENGTH,
-  isValidBookmarkRecord,
-} from "../../storage/repositories/bookmarksRepository";
+import { isValidBookmarkRecord } from "../../storage/repositories/bookmarksRepository";
 import {
   isValidCollectionRecord,
   isValidSeriesCollectionRecord,
@@ -58,6 +50,12 @@ const FORBIDDEN_JSON_KEYS: ReadonlySet<string> = new Set([
   "prototype",
 ]);
 const EXTERNAL_ID_KEYS = ["ndlId", "anilistId", "googleBooksId"] as const;
+const VALID_COVER_CROP_MODES: ReadonlySet<string> = new Set<CoverCropMode>([
+  "auto",
+  "full",
+  "left-half",
+  "right-half",
+]);
 
 export interface RawBackupSourceData {
   readonly driveSyncRoots: readonly DriveSyncRootRecord[];
@@ -99,37 +97,12 @@ function isNonEmptyString(value: unknown): value is string {
   return typeof value === "string" && value.trim().length > 0;
 }
 
-function isStringArray(value: unknown): value is string[] {
-  return (
-    Array.isArray(value) && value.every((item) => typeof item === "string")
-  );
-}
-
-function isNullableFiniteNumber(value: unknown): value is number | null {
-  return value === null || Number.isFinite(value);
-}
-
 function isBinaryFlag(value: unknown): value is 0 | 1 {
   return value === 0 || value === 1;
 }
 
-function isCoverCropMode(value: unknown): value is CoverCropMode {
-  return (
-    value === "auto" ||
-    value === "full" ||
-    value === "left-half" ||
-    value === "right-half"
-  );
-}
-
 function compareStringsAsc(a: string, b: string): number {
-  if (a < b) {
-    return -1;
-  }
-  if (a > b) {
-    return 1;
-  }
-  return 0;
+  return a < b ? -1 : a > b ? 1 : 0;
 }
 
 function throwPayloadInvalid(message: string, cause?: unknown): never {
@@ -138,6 +111,22 @@ function throwPayloadInvalid(message: string, cause?: unknown): never {
     message,
     cause !== undefined ? { cause } : undefined,
   );
+}
+
+function assertPlainObjectWithKeys(
+  raw: unknown,
+  requiredKeys: readonly string[],
+  label: string,
+): Record<string, unknown> {
+  if (!isPlainObject(raw)) {
+    throwPayloadInvalid(`Invalid ${label}`);
+  }
+  for (const key of requiredKeys) {
+    if (!hasOwn(raw, key)) {
+      throwPayloadInvalid(`Missing ${label}.${key}`);
+    }
+  }
+  return raw;
 }
 
 function isValidVolumeReadingProgress(record: ReadingProgressRecord): boolean {
@@ -584,38 +573,122 @@ export async function buildBackupPayload(
   };
 }
 
+const ROOT_REQUIRED_KEYS = [
+  "folderId",
+  "folderName",
+  "displayName",
+  "iconPreset",
+  "themePreset",
+  "enabled",
+  "metadataFetchEnabled",
+  "isSecret",
+  "addedAt",
+  "updatedAt",
+  "deletedAt",
+] as const;
+
+const SERIES_REQUIRED_KEYS = [
+  "id",
+  "title",
+  "titleReading",
+  "authors",
+  "publisher",
+  "label",
+  "tags",
+  "synopsis",
+  "publicationStatus",
+  "knownTotalVolumes",
+  "externalIds",
+  "metadataStatus",
+  "sourceTitleKeys",
+  "metadataLocked",
+  "representativeVolumeId",
+  "readerPresetJson",
+  "lastReadAt",
+  "addedAt",
+  "updatedAt",
+  "deletedAt",
+] as const;
+
+const VOLUME_REQUIRED_KEYS = [
+  "id",
+  "seriesId",
+  "volumeNumber",
+  "volumeLabel",
+  "rawFileName",
+  "driveFileId",
+  "parentFolderId",
+  "rootFolderId",
+  "fileSize",
+  "md5Checksum",
+  "driveModifiedTime",
+  "coverCropMode",
+  "coverPageIndex",
+  "isTrashed",
+  "addedAt",
+  "updatedAt",
+] as const;
+
+const PROGRESS_REQUIRED_KEYS = [
+  "targetKey",
+  "volumeId",
+  "currentPageIndex",
+  "totalPageCount",
+  "readStatus",
+  "spreadPageOffset",
+  "lastReadAt",
+  "updatedAt",
+] as const;
+
+const COLLECTION_REQUIRED_KEYS = [
+  "id",
+  "name",
+  "kind",
+  "smartFilterJson",
+  "sortOrder",
+  "createdAt",
+  "updatedAt",
+  "deletedAt",
+] as const;
+
+const SERIES_COLLECTION_REQUIRED_KEYS = [
+  "id",
+  "collectionId",
+  "seriesId",
+  "addedAt",
+  "updatedAt",
+  "deletedAt",
+] as const;
+
+const BOOKMARK_REQUIRED_KEYS = [
+  "id",
+  "volumeId",
+  "pageIndex",
+  "note",
+  "createdAt",
+  "updatedAt",
+  "deletedAt",
+] as const;
+
+const DATA_REQUIRED_KEYS = [
+  "driveSyncRoots",
+  "series",
+  "volumes",
+  "readingProgress",
+  "collections",
+  "seriesCollections",
+  "bookmarks",
+  "defaultReaderSettingsJson",
+] as const;
+
 function parseRootEntry(raw: unknown): DriveSyncRootRecord {
-  if (!isPlainObject(raw)) {
-    throwPayloadInvalid("Invalid driveSyncRoots entry");
-  }
-  const requiredKeys = [
-    "folderId",
-    "folderName",
-    "displayName",
-    "iconPreset",
-    "themePreset",
-    "enabled",
-    "metadataFetchEnabled",
-    "isSecret",
-    "addedAt",
-    "updatedAt",
-    "deletedAt",
-  ] as const;
-  for (const key of requiredKeys) {
-    if (!hasOwn(raw, key)) {
-      throwPayloadInvalid(`Missing driveSyncRoots.${key}`);
-    }
-  }
-  const candidate = raw as unknown as DriveSyncRootRecord;
-  if (
-    !isValidDriveSyncRootRecord(candidate) ||
-    !isWingIconPreset(raw.iconPreset) ||
-    !isWingThemePreset(raw.themePreset) ||
-    (raw.displayName !== null &&
-      (typeof raw.displayName !== "string" ||
-        raw.displayName.trim().length === 0 ||
-        raw.displayName.trim().length > WING_DISPLAY_NAME_MAX_LENGTH))
-  ) {
+  const obj = assertPlainObjectWithKeys(
+    raw,
+    ROOT_REQUIRED_KEYS,
+    "driveSyncRoots",
+  );
+  const candidate = obj as unknown as DriveSyncRootRecord;
+  if (!isValidDriveSyncRootRecord(candidate)) {
     throwPayloadInvalid("Invalid driveSyncRoots field value");
   }
   return projectRootForBackup(candidate);
@@ -627,7 +700,7 @@ function parseExternalIds(raw: unknown): SeriesExternalIds {
   }
   const result: SeriesExternalIds = {};
   for (const key of EXTERNAL_ID_KEYS) {
-    if (!hasOwn(raw, key) || raw[key] === undefined) {
+    if (!hasOwn(raw, key)) {
       continue;
     }
     if (typeof raw[key] !== "string") {
@@ -639,77 +712,18 @@ function parseExternalIds(raw: unknown): SeriesExternalIds {
 }
 
 function parseSeriesEntry(raw: unknown): SeriesRecord {
-  if (!isPlainObject(raw)) {
-    throwPayloadInvalid("Invalid series entry");
-  }
-  const requiredKeys = [
-    "id",
-    "title",
-    "titleReading",
-    "authors",
-    "publisher",
-    "label",
-    "tags",
-    "synopsis",
-    "publicationStatus",
-    "knownTotalVolumes",
-    "externalIds",
-    "metadataStatus",
-    "sourceTitleKeys",
-    "metadataLocked",
-    "representativeVolumeId",
-    "readerPresetJson",
-    "lastReadAt",
-    "addedAt",
-    "updatedAt",
-    "deletedAt",
-  ] as const;
-  for (const key of requiredKeys) {
-    if (!hasOwn(raw, key)) {
-      throwPayloadInvalid(`Missing series.${key}`);
-    }
-  }
-  const externalIds = parseExternalIds(raw.externalIds);
-  const candidate = raw as unknown as SeriesRecord;
-  if (
-    !isValidSeriesRecord(candidate) ||
-    !isStringArray(raw.authors) ||
-    !isStringArray(raw.tags) ||
-    !isStringArray(raw.sourceTitleKeys)
-  ) {
+  const obj = assertPlainObjectWithKeys(raw, SERIES_REQUIRED_KEYS, "series");
+  const externalIds = parseExternalIds(obj.externalIds);
+  const candidate = obj as unknown as SeriesRecord;
+  if (!isValidSeriesRecord(candidate)) {
     throwPayloadInvalid("Invalid series field value");
   }
   return projectSeriesForBackup({ ...candidate, externalIds });
 }
 
 function parseVolumeEntry(raw: unknown): CloudBackupVolumeRecord {
-  if (!isPlainObject(raw)) {
-    throwPayloadInvalid("Invalid volumes entry");
-  }
-  const requiredKeys = [
-    "id",
-    "seriesId",
-    "volumeNumber",
-    "volumeLabel",
-    "rawFileName",
-    "driveFileId",
-    "parentFolderId",
-    "rootFolderId",
-    "fileSize",
-    "md5Checksum",
-    "driveModifiedTime",
-    "coverCropMode",
-    "coverPageIndex",
-    "isTrashed",
-    "addedAt",
-    "updatedAt",
-  ] as const;
-  for (const key of requiredKeys) {
-    if (!hasOwn(raw, key)) {
-      throwPayloadInvalid(`Missing volumes.${key}`);
-    }
-  }
-  const candidate = raw as unknown as CloudBackupVolumeRecord;
+  const obj = assertPlainObjectWithKeys(raw, VOLUME_REQUIRED_KEYS, "volumes");
+  const candidate = obj as unknown as CloudBackupVolumeRecord;
   if (
     !isNonEmptyString(candidate.id) ||
     !isNonEmptyString(candidate.seriesId) ||
@@ -731,7 +745,7 @@ function parseVolumeEntry(raw: unknown): CloudBackupVolumeRecord {
       candidate.md5Checksum === null || isNonEmptyString(candidate.md5Checksum)
     ) ||
     !Number.isFinite(candidate.driveModifiedTime) ||
-    !isCoverCropMode(candidate.coverCropMode) ||
+    !VALID_COVER_CROP_MODES.has(candidate.coverCropMode) ||
     !Number.isSafeInteger(candidate.coverPageIndex) ||
     candidate.coverPageIndex < 0 ||
     !isBinaryFlag(candidate.isTrashed) ||
@@ -744,25 +758,12 @@ function parseVolumeEntry(raw: unknown): CloudBackupVolumeRecord {
 }
 
 function parseReadingProgressEntry(raw: unknown): ReadingProgressRecord {
-  if (!isPlainObject(raw)) {
-    throwPayloadInvalid("Invalid readingProgress entry");
-  }
-  const requiredKeys = [
-    "targetKey",
-    "volumeId",
-    "currentPageIndex",
-    "totalPageCount",
-    "readStatus",
-    "spreadPageOffset",
-    "lastReadAt",
-    "updatedAt",
-  ] as const;
-  for (const key of requiredKeys) {
-    if (!hasOwn(raw, key)) {
-      throwPayloadInvalid(`Missing readingProgress.${key}`);
-    }
-  }
-  const candidate = raw as unknown as ReadingProgressRecord;
+  const obj = assertPlainObjectWithKeys(
+    raw,
+    PROGRESS_REQUIRED_KEYS,
+    "readingProgress",
+  );
+  const candidate = obj as unknown as ReadingProgressRecord;
   if (!isValidVolumeReadingProgress(candidate)) {
     throwPayloadInvalid("Invalid readingProgress field value");
   }
@@ -770,25 +771,12 @@ function parseReadingProgressEntry(raw: unknown): ReadingProgressRecord {
 }
 
 function parseCollectionEntry(raw: unknown): CollectionRecord {
-  if (!isPlainObject(raw)) {
-    throwPayloadInvalid("Invalid collections entry");
-  }
-  const requiredKeys = [
-    "id",
-    "name",
-    "kind",
-    "smartFilterJson",
-    "sortOrder",
-    "createdAt",
-    "updatedAt",
-    "deletedAt",
-  ] as const;
-  for (const key of requiredKeys) {
-    if (!hasOwn(raw, key)) {
-      throwPayloadInvalid(`Missing collections.${key}`);
-    }
-  }
-  const candidate = raw as unknown as CollectionRecord;
+  const obj = assertPlainObjectWithKeys(
+    raw,
+    COLLECTION_REQUIRED_KEYS,
+    "collections",
+  );
+  const candidate = obj as unknown as CollectionRecord;
   if (!isValidCollectionRecord(candidate)) {
     throwPayloadInvalid("Invalid collections field value");
   }
@@ -796,23 +784,12 @@ function parseCollectionEntry(raw: unknown): CollectionRecord {
 }
 
 function parseSeriesCollectionEntry(raw: unknown): SeriesCollectionRecord {
-  if (!isPlainObject(raw)) {
-    throwPayloadInvalid("Invalid seriesCollections entry");
-  }
-  const requiredKeys = [
-    "id",
-    "collectionId",
-    "seriesId",
-    "addedAt",
-    "updatedAt",
-    "deletedAt",
-  ] as const;
-  for (const key of requiredKeys) {
-    if (!hasOwn(raw, key)) {
-      throwPayloadInvalid(`Missing seriesCollections.${key}`);
-    }
-  }
-  const candidate = raw as unknown as SeriesCollectionRecord;
+  const obj = assertPlainObjectWithKeys(
+    raw,
+    SERIES_COLLECTION_REQUIRED_KEYS,
+    "seriesCollections",
+  );
+  const candidate = obj as unknown as SeriesCollectionRecord;
   if (!isValidSeriesCollectionRecord(candidate)) {
     throwPayloadInvalid("Invalid seriesCollections field value");
   }
@@ -820,29 +797,13 @@ function parseSeriesCollectionEntry(raw: unknown): SeriesCollectionRecord {
 }
 
 function parseBookmarkEntry(raw: unknown): BookmarkRecord {
-  if (!isPlainObject(raw)) {
-    throwPayloadInvalid("Invalid bookmarks entry");
-  }
-  const requiredKeys = [
-    "id",
-    "volumeId",
-    "pageIndex",
-    "note",
-    "createdAt",
-    "updatedAt",
-    "deletedAt",
-  ] as const;
-  for (const key of requiredKeys) {
-    if (!hasOwn(raw, key)) {
-      throwPayloadInvalid(`Missing bookmarks.${key}`);
-    }
-  }
-  const candidate = raw as unknown as BookmarkRecord;
-  if (
-    !isValidBookmarkRecord(candidate) ||
-    candidate.note.length > BOOKMARK_NOTE_MAX_LENGTH ||
-    !isNullableFiniteNumber(candidate.deletedAt)
-  ) {
+  const obj = assertPlainObjectWithKeys(
+    raw,
+    BOOKMARK_REQUIRED_KEYS,
+    "bookmarks",
+  );
+  const candidate = obj as unknown as BookmarkRecord;
+  if (!isValidBookmarkRecord(candidate)) {
     throwPayloadInvalid("Invalid bookmarks field value");
   }
   return projectBookmarkForBackup(candidate);
@@ -935,26 +896,11 @@ export function parseBackupEnvelope(rawJson: string): CloudBackupPayloadV1 {
     throwPayloadInvalid("Invalid backup contentHash");
   }
 
-  if (!hasOwn(parsed, "data") || !isPlainObject(parsed.data)) {
-    throwPayloadInvalid("Invalid backup data object");
-  }
-
-  const rawData = parsed.data;
-  const requiredDataKeys = [
-    "driveSyncRoots",
-    "series",
-    "volumes",
-    "readingProgress",
-    "collections",
-    "seriesCollections",
-    "bookmarks",
-    "defaultReaderSettingsJson",
-  ] as const;
-  for (const key of requiredDataKeys) {
-    if (!hasOwn(rawData, key)) {
-      throwPayloadInvalid(`Missing backup data.${key}`);
-    }
-  }
+  const rawData = assertPlainObjectWithKeys(
+    hasOwn(parsed, "data") ? parsed.data : undefined,
+    DATA_REQUIRED_KEYS,
+    "data",
+  );
 
   const rawDefaultReaderSettings = rawData.defaultReaderSettingsJson;
   if (

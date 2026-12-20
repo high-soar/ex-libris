@@ -753,6 +753,9 @@ describe("backupFormat", () => {
       "PAYLOAD_INVALID",
     );
     expectCode(JSON.stringify({ ...valid, data: null }), "PAYLOAD_INVALID");
+    const withoutData = { ...valid } as Record<string, unknown>;
+    delete withoutData.data;
+    expectCode(JSON.stringify(withoutData), "PAYLOAD_INVALID");
     expectCode(
       JSON.stringify({
         ...valid,
@@ -824,6 +827,26 @@ describe("backupFormat", () => {
         ...valid,
         data: {
           ...valid.data,
+          series: [{ ...makeSeries(), publicationStatus: "invalid" }],
+        },
+      }),
+      "PAYLOAD_INVALID",
+    );
+    const parsedEmptyExtIds = parseBackupEnvelope(
+      JSON.stringify({
+        ...valid,
+        data: {
+          ...valid.data,
+          series: [{ ...makeSeries(), externalIds: {} }],
+        },
+      }),
+    );
+    expect(parsedEmptyExtIds.data.series[0]?.externalIds).toEqual({});
+    expectCode(
+      JSON.stringify({
+        ...valid,
+        data: {
+          ...valid.data,
           volumes: [{ ...projectVolumeForBackup(makeVolume()), isTrashed: 2 }],
         },
       }),
@@ -861,5 +884,35 @@ describe("backupFormat", () => {
       }),
       "PAYLOAD_INVALID",
     );
+    expectCode(
+      JSON.stringify({
+        ...valid,
+        data: {
+          ...valid.data,
+          bookmarks: [null],
+        },
+      }),
+      "PAYLOAD_INVALID",
+    );
+    expectCode(
+      JSON.stringify({
+        ...valid,
+        data: {
+          ...valid.data,
+          bookmarks: [{ id: "bm-incomplete" }],
+        },
+      }),
+      "PAYLOAD_INVALID",
+    );
+
+    // 同一キー比較の決定的安定性（compareStringsAsc === 0 分岐含む）
+    const dupNormalized = normalizeBackupData({
+      ...valid.data,
+      driveSyncRoots: [
+        makeRoot({ folderId: "dup" }),
+        makeRoot({ folderId: "dup" }),
+      ],
+    });
+    expect(dupNormalized.driveSyncRoots).toHaveLength(2);
   });
 });

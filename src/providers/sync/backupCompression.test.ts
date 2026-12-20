@@ -117,7 +117,7 @@ describe("backupCompression", () => {
     await expect(
       decompressBackupBytes(bombGzip, {
         maxDecompressedBytes: 64 * 1024,
-        fallbackChunkSize: 64,
+        fallbackChunkSize: 4096,
       }),
     ).rejects.toSatisfy(
       (err: unknown) =>
