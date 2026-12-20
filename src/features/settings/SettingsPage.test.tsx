@@ -5625,7 +5625,9 @@ describe("SettingsPage", () => {
       getCloudBackupProps().onRunManualBackup();
       await flushMicrotasks();
     });
-    expect(getCloudBackupProps().errorMessage).toContain("DB");
+    expect(getCloudBackupProps().errorMessage).toBe(
+      "ローカルデータベースの状態を確認できないためバックアップを中断しました",
+    );
 
     // error
     vi.mocked(backupScheduler.runManualBackup).mockResolvedValueOnce({
@@ -5806,5 +5808,185 @@ describe("SettingsPage", () => {
       await flushMicrotasks();
     });
     expect(events).toContain("backup:resume:storage-maintenance");
+  });
+
+  it("クラウドバックアップ非同期処理中のアンマウント安全性と空DB抑止・errorCode省略フォールバックを検証すること (AC-ST-19, AC-ST-20, AC-ST-21)", async () => {
+    // 1. getSettings() reject 待機中にアンマウントされても安全に破棄されること
+    const settingsRejectDeferred = createDeferred<never>();
+    const { unmount: uSettingsReject } = await renderSettings({
+      cloudBackupSettingsRepo: createMockCloudBackupSettingsRepo({
+        getSettings: vi.fn(() => settingsRejectDeferred.promise),
+      }),
+    });
+    uSettingsReject();
+    await act(async () => {
+      settingsRejectDeferred.reject(new Error("late read error"));
+      await flushMicrotasks();
+    });
+
+    // 2. authorizeAppDataScope の resolve / reject 待機中アンマウント
+    const authResolveDeferred = createDeferred<GoogleAuthSession>();
+    const { unmount: uAuthResolve } = await renderSettings({
+      authBridge: createMockGoogleAuthBridge({
+        getCachedSession: vi.fn(() => ({
+          email: "reader@example.com",
+          accessToken: "ya29.readonly",
+          expiresAt: Date.now() + 3_600_000,
+          hasAppDataScope: false,
+        })),
+        authorizeAppDataScope: vi.fn(() => authResolveDeferred.promise),
+      }),
+    });
+    act(() => {
+      getCloudBackupProps().onAuthorizeAppDataScope();
+    });
+    uAuthResolve();
+    await act(async () => {
+      authResolveDeferred.resolve({
+        email: "reader@example.com",
+        accessToken: "ya29.full",
+        expiresAt: Date.now() + 3_600_000,
+        hasAppDataScope: true,
+      });
+      await flushMicrotasks();
+    });
+
+    const authRejectDeferred = createDeferred<never>();
+    const { unmount: uAuthReject } = await renderSettings({
+      authBridge: createMockGoogleAuthBridge({
+        getCachedSession: vi.fn(() => ({
+          email: "reader@example.com",
+          accessToken: "ya29.readonly",
+          expiresAt: Date.now() + 3_600_000,
+          hasAppDataScope: false,
+        })),
+        authorizeAppDataScope: vi.fn(() => authRejectDeferred.promise),
+      }),
+    });
+    act(() => {
+      getCloudBackupProps().onAuthorizeAppDataScope();
+    });
+    uAuthReject();
+    await act(async () => {
+      authRejectDeferred.reject(new Error("late auth error"));
+      await flushMicrotasks();
+    });
+
+    // 3. persistCloudBackupToggle の resolve / reject 待機中アンマウント
+    const toggleResolveDeferred = createDeferred<{
+      readonly autoBackupEnabled: boolean;
+      readonly includeSecretWings: boolean;
+      readonly lastSuccessAt: null;
+      readonly lastSuccessKind: null;
+      readonly lastSuccessByteSize: null;
+      readonly lastSuccessContentHash: null;
+      readonly lastSuccessCounts: null;
+    }>();
+    const { unmount: uToggleResolve } = await renderSettings({
+      cloudBackupSettingsRepo: createMockCloudBackupSettingsRepo({
+        setAutoBackupEnabled: vi.fn(() => toggleResolveDeferred.promise),
+      }),
+    });
+    act(() => {
+      getCloudBackupProps().onToggleAutoBackup(false);
+    });
+    uToggleResolve();
+    await act(async () => {
+      toggleResolveDeferred.resolve({
+        autoBackupEnabled: false,
+        includeSecretWings: true,
+        lastSuccessAt: null,
+        lastSuccessKind: null,
+        lastSuccessByteSize: null,
+        lastSuccessContentHash: null,
+        lastSuccessCounts: null,
+      });
+      await flushMicrotasks();
+    });
+
+    const toggleRejectDeferred = createDeferred<never>();
+    const { unmount: uToggleReject } = await renderSettings({
+      cloudBackupSettingsRepo: createMockCloudBackupSettingsRepo({
+        setIncludeSecretWings: vi.fn(() => toggleRejectDeferred.promise),
+      }),
+    });
+    act(() => {
+      getCloudBackupProps().onToggleIncludeSecretWings(false);
+    });
+    uToggleReject();
+    await act(async () => {
+      toggleRejectDeferred.reject(new Error("late save error"));
+      await flushMicrotasks();
+    });
+
+    // 4. 空 DB 時の手動バックアップ抑止、errorCode 省略時フォールバック、待機中アンマウント
+    const authFullBridge = createMockGoogleAuthBridge({
+      getCachedSession: vi.fn(() => ({
+        email: "reader@example.com",
+        accessToken: "ya29.full",
+        expiresAt: Date.now() + 3_600_000,
+        hasAppDataScope: true,
+      })),
+    });
+    useStorageHealthStore.setState({
+      phase: "ready",
+      healthKind: "healthy",
+      counts: {
+        activeRootCount: 0,
+        activeSeriesCount: 0,
+        activeVolumeCount: 0,
+        cachedCoverCount: 0,
+        zipIndexCacheCount: 0,
+      },
+    });
+    const emptyGuardScheduler = createMockCloudBackupScheduler();
+    const { unmount: uEmptyGuard } = await renderSettings({
+      authBridge: authFullBridge,
+      cloudBackupScheduler: emptyGuardScheduler,
+    });
+    act(() => {
+      getCloudBackupProps().onRunManualBackup();
+    });
+    expect(emptyGuardScheduler.runManualBackup).not.toHaveBeenCalled();
+    uEmptyGuard();
+
+    useStorageHealthStore.setState({
+      phase: "ready",
+      healthKind: "healthy",
+      counts: {
+        activeRootCount: 0,
+        activeSeriesCount: 1,
+        activeVolumeCount: 1,
+        cachedCoverCount: 0,
+        zipIndexCacheCount: 0,
+      },
+    });
+    const manualUnmountDeferred = createDeferred<{
+      readonly status: "aborted";
+    }>();
+    const errorNoCodeScheduler = createMockCloudBackupScheduler({
+      runManualBackup: vi
+        .fn()
+        .mockResolvedValueOnce({ status: "error" })
+        .mockImplementationOnce(() => manualUnmountDeferred.promise),
+    });
+    const { unmount: uManual } = await renderSettings({
+      authBridge: authFullBridge,
+      cloudBackupScheduler: errorNoCodeScheduler,
+    });
+    await act(async () => {
+      getCloudBackupProps().onRunManualBackup();
+      await flushMicrotasks();
+    });
+    expect(getCloudBackupProps().errorMessage).toContain("通信");
+
+    act(() => {
+      getCloudBackupProps().onRunManualBackup();
+    });
+    uManual();
+    await act(async () => {
+      manualUnmountDeferred.resolve({ status: "aborted" });
+      await flushMicrotasks();
+    });
   });
 });
