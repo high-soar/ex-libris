@@ -2,7 +2,7 @@
 type: spec-feature
 title: "ストレージ連携・設定画面仕様書（SCR-04: Settings）"
 description: "SCR-04（/settings）のGoogleアカウント連携、マンガ保管ルートフォルダ管理（ルート別書誌連携ON/OFF・シークレット館・館メタ設定インライン編集対応）、手動Drive差分同期・強制フルスキャン実行UI、表紙WebP抽出キュー進捗・エラー再試行UI、公開書誌API設定・書誌自動補完進捗/再照会UI、リーダー既定設定＆3×3カスタムタップ領域・Android音量ボタンめくり設定、ストレージ保護・診断＆手動キャッシュクリアUI、クラウドバックアップ（drive.appdata 増分認可・手動/自動スナップショット・シークレット館除外切替）、診断ログ閲覧/コピー/クリア、およびTR-03/TR-09・戻る優先度1/2/4仕様の正本"
-status: "Review (#300)"
+status: "Approved"
 updated: "2026-12-20"
 tags:
   [
@@ -89,6 +89,7 @@ related_tests:
   - test/it/reader-tap-volume-key.spec.ts
   - test/it/reader-tr06-bookmarks-undo.spec.ts
   - test/it/storage-protection-diagnostics.spec.ts
+  - test/it/cloud-backup.spec.ts
 ---
 
 # ストレージ連携・設定画面仕様書（`SCR-04`: Settings）
