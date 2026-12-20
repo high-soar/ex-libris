@@ -55,4 +55,86 @@ describe("cloudBackupStateStore", () => {
     });
     expect(useCloudBackupStateStore.getState().lastSuccessCounts).toBeNull();
   });
+
+  it("復旧バナー状態（setRecoveryProbeResult防御コピー・dismissRecoveryBanner・clearRecoveryState・resetCloudBackupState）を正しく管理すること", () => {
+    const counts = {
+      roots: 2,
+      series: 3,
+      volumes: 4,
+      progress: 5,
+      collections: 1,
+      seriesCollections: 1,
+      bookmarks: 2,
+    };
+    const latest = {
+      fileId: "bk-1",
+      name: "ex-libris-backup-manual-1000-abcdef12.json.gz",
+      kind: "manual" as const,
+      schemaVersion: 1,
+      appVersion: "0.7.0",
+      createdAt: 1000,
+      byteSize: 256,
+      contentHash: "a".repeat(64),
+      counts,
+    };
+
+    expect(useCloudBackupStateStore.getState().recoveryCheckKey).toBeNull();
+    expect(useCloudBackupStateStore.getState().recoveryLatestBackup).toBeNull();
+    expect(useCloudBackupStateStore.getState().recoveryBackupCount).toBe(0);
+    expect(useCloudBackupStateStore.getState().recoveryDismissed).toBe(false);
+
+    useCloudBackupStateStore.getState().setRecoveryProbeResult({
+      checkKey: "session-a",
+      latestBackup: latest,
+      backupCount: 3,
+    });
+    counts.roots = 999;
+
+    const afterProbe = useCloudBackupStateStore.getState();
+    expect(afterProbe.recoveryCheckKey).toBe("session-a");
+    expect(afterProbe.recoveryBackupCount).toBe(3);
+    expect(afterProbe.recoveryDismissed).toBe(false);
+    expect(afterProbe.recoveryLatestBackup).not.toBe(latest);
+    expect(afterProbe.recoveryLatestBackup?.counts).not.toBe(counts);
+    expect(afterProbe.recoveryLatestBackup?.counts.roots).toBe(2);
+
+    // 同一 checkKey 再プローブでは非表示状態を維持
+    useCloudBackupStateStore.getState().dismissRecoveryBanner();
+    expect(useCloudBackupStateStore.getState().recoveryDismissed).toBe(true);
+    useCloudBackupStateStore.getState().setRecoveryProbeResult({
+      checkKey: "session-a",
+      latestBackup: null,
+      backupCount: 0,
+    });
+    expect(useCloudBackupStateStore.getState().recoveryLatestBackup).toBeNull();
+    expect(useCloudBackupStateStore.getState().recoveryBackupCount).toBe(0);
+    expect(useCloudBackupStateStore.getState().recoveryDismissed).toBe(true);
+
+    // 異なる checkKey では非表示状態を解除
+    useCloudBackupStateStore.getState().setRecoveryProbeResult({
+      checkKey: "session-b",
+      latestBackup: latest,
+      backupCount: 1,
+    });
+    expect(useCloudBackupStateStore.getState().recoveryDismissed).toBe(false);
+
+    useCloudBackupStateStore.getState().clearRecoveryState();
+    expect(useCloudBackupStateStore.getState().recoveryCheckKey).toBeNull();
+    expect(useCloudBackupStateStore.getState().recoveryLatestBackup).toBeNull();
+    expect(useCloudBackupStateStore.getState().recoveryBackupCount).toBe(0);
+    expect(useCloudBackupStateStore.getState().recoveryDismissed).toBe(false);
+
+    // resetCloudBackupState() でも初期化されること
+    useCloudBackupStateStore.getState().setRecoveryProbeResult({
+      checkKey: "session-c",
+      latestBackup: latest,
+      backupCount: 2,
+    });
+    useCloudBackupStateStore.getState().dismissRecoveryBanner();
+    resetCloudBackupState();
+    expect(useCloudBackupStateStore.getState().recoveryCheckKey).toBeNull();
+    expect(useCloudBackupStateStore.getState().recoveryLatestBackup).toBeNull();
+    expect(useCloudBackupStateStore.getState().recoveryBackupCount).toBe(0);
+    expect(useCloudBackupStateStore.getState().recoveryDismissed).toBe(false);
+  });
 });

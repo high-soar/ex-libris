@@ -104,6 +104,15 @@ export class MockDriveAppDataClient implements DriveAppDataClient {
     return cloneMetadata(metadata);
   }
 
+  async downloadBackup(
+    _fileId: string,
+    _signal?: AbortSignal,
+  ): Promise<Uint8Array> {
+    void _fileId;
+    void _signal;
+    throw new Error("not implemented");
+  }
+
   async deleteBackup(fileId: string, signal?: AbortSignal): Promise<void> {
     throwIfAborted(signal);
     this.consumeError("delete");
@@ -120,6 +129,10 @@ export class MockDriveAppDataClient implements DriveAppDataClient {
 
   queueNextUploadError(error: Error): void {
     this.nextUploadError = error;
+  }
+
+  queueNextDownloadError(_error: Error): void {
+    void _error;
   }
 
   queueNextDeleteError(error: Error): void {

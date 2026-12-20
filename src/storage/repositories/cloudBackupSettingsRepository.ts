@@ -3,12 +3,15 @@ import type { DiagnosticLogger } from "../../diagnostics/types";
 import type {
   CloudBackupCounts,
   CloudBackupKind,
+  RecordBackupSuccessInput,
 } from "../../providers/sync/types";
 import { ExLibrisDatabase, db } from "../db";
 import {
   type StorageCorruptionReason,
   logStorageCorruption,
 } from "../storageDiagnostics";
+
+export type { RecordBackupSuccessInput };
 
 export const CLOUD_BACKUP_SETTINGS_META_KEY = "cloudBackupSettingsJson";
 export const CLOUD_BACKUP_SETTINGS_SCHEMA_VERSION = 1;
@@ -32,14 +35,6 @@ export interface CloudBackupSettings {
   readonly lastSuccessByteSize: number | null;
   readonly lastSuccessContentHash: string | null;
   readonly lastSuccessCounts: CloudBackupCounts | null;
-}
-
-export interface RecordBackupSuccessInput {
-  readonly lastSuccessAt: number;
-  readonly lastSuccessKind: CloudBackupKind;
-  readonly lastSuccessByteSize: number;
-  readonly lastSuccessContentHash: string;
-  readonly lastSuccessCounts: CloudBackupCounts;
 }
 
 export const DEFAULT_CLOUD_BACKUP_SETTINGS: CloudBackupSettings = {

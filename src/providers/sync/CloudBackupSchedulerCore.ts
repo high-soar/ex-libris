@@ -30,6 +30,7 @@ import {
   type CloudBackupRunResult,
   type CloudBackupScheduler,
   type DriveAppDataClient,
+  type RecordBackupSuccessInput,
 } from "./types";
 
 export {
@@ -273,6 +274,15 @@ export class CloudBackupSchedulerCore implements CloudBackupScheduler {
     this.disposed = false;
     this.snapshot = cloneSnapshot(INITIAL_SNAPSHOT);
     this.emitSnapshot();
+  }
+
+  async waitForIdle(): Promise<void> {
+    return undefined;
+  }
+
+  async applyRestoredBaseline(_input: RecordBackupSuccessInput): Promise<void> {
+    void _input;
+    return undefined;
   }
 
   private clearScheduledTimer(): void {
@@ -780,6 +790,15 @@ export class NoopCloudBackupScheduler implements CloudBackupScheduler {
   dispose(): void {}
 
   async resetForTest(): Promise<void> {
+    return undefined;
+  }
+
+  async waitForIdle(): Promise<void> {
+    return undefined;
+  }
+
+  async applyRestoredBaseline(_input: RecordBackupSuccessInput): Promise<void> {
+    void _input;
     return undefined;
   }
 }

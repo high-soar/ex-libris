@@ -17,6 +17,7 @@ const ALL_ERROR_CODES: readonly CloudBackupErrorCode[] = [
   "EMPTY_DB_SKIPPED",
   "STORAGE_UNHEALTHY",
   "AUTH_CANCELLED",
+  "RESTORE_FAILED",
 ];
 
 describe("cloudBackupErrors", () => {
@@ -49,5 +50,9 @@ describe("cloudBackupErrors", () => {
     const emptyMessage = getCloudBackupErrorMessage("EMPTY_DB_SKIPPED");
     expect(emptyMessage).toBe("バックアップ対象データがありません");
     expect(emptyMessage).not.toMatch(/シークレット|secret/i);
+
+    expect(getCloudBackupErrorMessage("RESTORE_FAILED")).toBe(
+      "バックアップの復元に失敗しました（既存データは保持されています）",
+    );
   });
 });

@@ -461,6 +461,8 @@ function createMockCloudBackupScheduler(
     runManualBackup: vi.fn(async () => ({ status: "aborted" as const })),
     dispose: vi.fn(),
     resetForTest: vi.fn(async () => undefined),
+    waitForIdle: vi.fn(async () => undefined),
+    applyRestoredBaseline: vi.fn(async () => undefined),
     ...overrides,
   };
 }

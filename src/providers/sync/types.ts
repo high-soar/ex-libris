@@ -32,7 +32,8 @@ export type CloudBackupErrorCode =
   | "UNSUPPORTED_SCHEMA"
   | "EMPTY_DB_SKIPPED"
   | "STORAGE_UNHEALTHY"
-  | "AUTH_CANCELLED";
+  | "AUTH_CANCELLED"
+  | "RESTORE_FAILED";
 
 /** payload.data 各配列の実格納件数（Tombstone 込み・appProperties と 1 対 1 一致） */
 export interface CloudBackupCounts {
@@ -43,6 +44,14 @@ export interface CloudBackupCounts {
   readonly collections: number;
   readonly seriesCollections: number;
   readonly bookmarks: number;
+}
+
+export interface RecordBackupSuccessInput {
+  readonly lastSuccessAt: number;
+  readonly lastSuccessKind: CloudBackupKind;
+  readonly lastSuccessByteSize: number;
+  readonly lastSuccessContentHash: string;
+  readonly lastSuccessCounts: CloudBackupCounts;
 }
 
 export interface CloudBackupVolumeRecord {
@@ -109,12 +118,24 @@ export interface UploadBackupInput {
   readonly counts: CloudBackupCounts;
 }
 
+export interface CloudBackupRestoreResult {
+  readonly counts: CloudBackupCounts;
+  readonly schemaVersion: typeof BACKUP_SCHEMA_VERSION;
+  readonly appVersion: string;
+  readonly kind: CloudBackupKind;
+  readonly createdAt: number;
+  readonly byteSize: number;
+  readonly contentHash: string;
+  readonly durationMs: number;
+}
+
 export interface DriveAppDataClient {
   listBackups(signal?: AbortSignal): Promise<readonly CloudBackupMetadata[]>;
   uploadBackup(
     input: UploadBackupInput,
     signal?: AbortSignal,
   ): Promise<CloudBackupMetadata>;
+  downloadBackup(fileId: string, signal?: AbortSignal): Promise<Uint8Array>;
   deleteBackup(fileId: string, signal?: AbortSignal): Promise<void>;
 }
 
@@ -170,4 +191,8 @@ export interface CloudBackupScheduler {
   runManualBackup(): Promise<CloudBackupRunResult>;
   dispose(): void;
   resetForTest(): Promise<void>;
+  /** 進行中の自動/手動バックアップジョブの完了・中断収束を待機する（#301 復元前排他用） */
+  waitForIdle(): Promise<void>;
+  /** 復元成功時に重複自動バックアップ抑止ベースラインを永続化・保留タイマー/ダーティフラグをクリアする（#301） */
+  applyRestoredBaseline(input: RecordBackupSuccessInput): Promise<void>;
 }

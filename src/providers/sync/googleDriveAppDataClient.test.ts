@@ -800,4 +800,264 @@ describe("GoogleDriveAppDataClient", () => {
       vi.useRealTimers();
     }
   });
+
+  it("downloadBackupが?alt=media取得・URLエンコード・404→NOT_FOUND・Content-Length/ストリーム逐次20MiB上限遮断・body===nullフォールバックを満たすこと (AC-BK-06)", async () => {
+    const cancelSpy = vi.fn().mockResolvedValue(undefined);
+    const overflowContentLengthStream = new ReadableStream<Uint8Array>({
+      start() {},
+      cancel: cancelSpy,
+    });
+    const streamCancelSpy = vi.fn().mockResolvedValue(undefined);
+    const chunkA = new Uint8Array([1, 2, 3, 4]);
+    const chunkB = new Uint8Array([5, 6, 7]);
+    const normalStream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(chunkA);
+        controller.enqueue(chunkB);
+        controller.close();
+      },
+    });
+    let overflowChunkCount = 0;
+    const overflowStream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (overflowChunkCount === 0) {
+          overflowChunkCount += 1;
+          controller.enqueue(new Uint8Array(BACKUP_MAX_COMPRESSED_BYTES));
+        } else {
+          controller.enqueue(new Uint8Array([0x01]));
+          controller.close();
+        }
+      },
+      cancel: streamCancelSpy,
+    });
+
+    const nullBodyValid = {
+      ok: true,
+      status: 200,
+      headers: new Headers({ "content-length": "not-an-int" }),
+      body: null,
+      arrayBuffer: vi
+        .fn()
+        .mockResolvedValue(new Uint8Array([9, 8, 7]).buffer.slice(0)),
+    } as unknown as Response;
+
+    const nullBodyOverflow = {
+      ok: true,
+      status: 200,
+      headers: new Headers(),
+      body: null,
+      arrayBuffer: vi
+        .fn()
+        .mockResolvedValue(
+          new Uint8Array(BACKUP_MAX_COMPRESSED_BYTES + 1).buffer,
+        ),
+    } as unknown as Response;
+
+    const fetchFn = vi
+      .fn<typeof fetch>()
+      // 1. 正常マルチチャンクストリーム（Content-Length 上限以内）
+      .mockResolvedValueOnce(
+        new Response(normalStream, {
+          status: 200,
+          headers: { "content-length": "7" },
+        }),
+      )
+      // 2. 404 Not Found -> NOT_FOUND
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            error: { message: "File not found", errors: [] },
+          }),
+          { status: 404 },
+        ),
+      )
+      // 3. Content-Length 超過 -> 即キャンセル & PAYLOAD_INVALID
+      .mockResolvedValueOnce(
+        new Response(overflowContentLengthStream, {
+          status: 200,
+          headers: {
+            "content-length": String(BACKUP_MAX_COMPRESSED_BYTES + 1),
+          },
+        }),
+      )
+      // 4. ストリーム逐次超過 -> reader.cancel() & PAYLOAD_INVALID
+      .mockResolvedValueOnce(new Response(overflowStream, { status: 200 }))
+      // 5. body === null かつ非整数 Content-Length -> arrayBuffer フォールバック成功
+      .mockResolvedValueOnce(nullBodyValid)
+      // 6. body === null 上限超過 -> PAYLOAD_INVALID
+      .mockResolvedValueOnce(nullBodyOverflow);
+
+    const logger = createDiagnosticLogger(20);
+    const client = new GoogleDriveAppDataClient({
+      authBridge: makeAuthBridge(),
+      fetchFn,
+      logger,
+    });
+
+    const bytes = await client.downloadBackup("file/with spaces");
+    expect(bytes).toEqual(new Uint8Array([1, 2, 3, 4, 5, 6, 7]));
+    expect(fetchFn).toHaveBeenNthCalledWith(
+      1,
+      "https://www.googleapis.com/drive/v3/files/file%2Fwith%20spaces?alt=media",
+      expect.objectContaining({ method: "GET" }),
+    );
+
+    await expect(client.downloadBackup("missing-id")).rejects.toSatisfy(
+      (err: unknown) =>
+        err instanceof CloudBackupError && err.code === "NOT_FOUND",
+    );
+
+    await expect(client.downloadBackup("too-big-header")).rejects.toSatisfy(
+      (err: unknown) =>
+        err instanceof CloudBackupError && err.code === "PAYLOAD_INVALID",
+    );
+    expect(cancelSpy).toHaveBeenCalledTimes(1);
+
+    await expect(client.downloadBackup("too-big-stream")).rejects.toSatisfy(
+      (err: unknown) =>
+        err instanceof CloudBackupError && err.code === "PAYLOAD_INVALID",
+    );
+    expect(streamCancelSpy).toHaveBeenCalledTimes(1);
+
+    expect(await client.downloadBackup("null-body-ok")).toEqual(
+      new Uint8Array([9, 8, 7]),
+    );
+    await expect(client.downloadBackup("null-body-big")).rejects.toSatisfy(
+      (err: unknown) =>
+        err instanceof CloudBackupError && err.code === "PAYLOAD_INVALID",
+    );
+  });
+
+  it("downloadBackupが401更新1回リトライ・403 SCOPE_REQUIRED非リトライ・429/5xxバックオフ・AbortError非ログ再送出・通信障害ラップを行うこと (AC-BK-06)", async () => {
+    const logger = createDiagnosticLogger(50);
+    const authBridge = makeAuthBridge({
+      getValidAccessToken: vi
+        .fn()
+        .mockResolvedValueOnce("ya29.old-token")
+        .mockResolvedValueOnce("ya29.refreshed-token")
+        .mockResolvedValue("ya29.refreshed-token"),
+    });
+    const sleepFn = vi.fn().mockResolvedValue(undefined);
+
+    const streamErrorReader = new ReadableStream<Uint8Array>({
+      pull() {
+        throw new Error("socket closed");
+      },
+    });
+    const streamAbortCancel = vi.fn().mockResolvedValue(undefined);
+    const streamAbortReader = new ReadableStream<Uint8Array>({
+      pull() {
+        throw new DOMException("Aborted", "AbortError");
+      },
+      cancel: streamAbortCancel,
+    });
+    const nullBodyAbort = {
+      ok: true,
+      status: 200,
+      headers: new Headers(),
+      body: null,
+      arrayBuffer: vi
+        .fn()
+        .mockRejectedValue(new DOMException("Aborted", "AbortError")),
+    } as unknown as Response;
+    const nullBodyErr = {
+      ok: true,
+      status: 200,
+      headers: new Headers(),
+      body: null,
+      arrayBuffer: vi.fn().mockRejectedValue(new Error("read error")),
+    } as unknown as Response;
+
+    const fetchFn = vi
+      .fn<typeof fetch>()
+      // 401 -> refresh -> 200
+      .mockResolvedValueOnce(new Response("", { status: 401 }))
+      .mockResolvedValueOnce(
+        new Response(new Uint8Array([42]), { status: 200 }),
+      )
+      // 403 insufficientPermissions -> SCOPE_REQUIRED 非リトライ
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            error: {
+              message: "Insufficient permissions",
+              errors: [{ reason: "insufficientPermissions" }],
+            },
+          }),
+          { status: 403 },
+        ),
+      )
+      // 429 -> 500 -> 200
+      .mockResolvedValueOnce(new Response("", { status: 429 }))
+      .mockResolvedValueOnce(new Response("", { status: 500 }))
+      .mockResolvedValueOnce(
+        new Response(new Uint8Array([77]), { status: 200 }),
+      )
+      // stream error -> NETWORK_ERROR
+      .mockResolvedValueOnce(new Response(streamErrorReader, { status: 200 }))
+      // stream AbortError -> rethrow
+      .mockResolvedValueOnce(new Response(streamAbortReader, { status: 200 }))
+      // body===null AbortError -> rethrow
+      .mockResolvedValueOnce(nullBodyAbort)
+      // body===null Error -> NETWORK_ERROR
+      .mockResolvedValueOnce(nullBodyErr);
+
+    const client = new GoogleDriveAppDataClient({
+      authBridge,
+      fetchFn,
+      logger,
+      sleepFn,
+    });
+
+    expect(await client.downloadBackup("bk-retry")).toEqual(
+      new Uint8Array([42]),
+    );
+    expect(authBridge.getValidAccessToken).toHaveBeenNthCalledWith(2, {
+      forceRefresh: true,
+      failedToken: "ya29.old-token",
+    });
+
+    await expect(client.downloadBackup("bk-scope")).rejects.toSatisfy(
+      (err: unknown) =>
+        err instanceof CloudBackupError && err.code === "SCOPE_REQUIRED",
+    );
+    expect(sleepFn).not.toHaveBeenCalled();
+
+    expect(await client.downloadBackup("bk-backoff")).toEqual(
+      new Uint8Array([77]),
+    );
+    expect(sleepFn).toHaveBeenNthCalledWith(1, 500, undefined);
+    expect(sleepFn).toHaveBeenNthCalledWith(2, 1000, undefined);
+
+    const warnErrorBeforeStream = logger.getEntries().length;
+    await expect(client.downloadBackup("bk-stream-err")).rejects.toSatisfy(
+      (err: unknown) =>
+        err instanceof CloudBackupError && err.code === "NETWORK_ERROR",
+    );
+    expect(logger.getEntries().length).toBeGreaterThan(warnErrorBeforeStream);
+
+    const logCountBeforeAbort = logger.getEntries().length;
+    await expect(
+      client.downloadBackup("bk-stream-abort"),
+    ).rejects.toMatchObject({ name: "AbortError" });
+    await expect(
+      client.downloadBackup("bk-null-body-abort"),
+    ).rejects.toMatchObject({ name: "AbortError" });
+    expect(logger.getEntries().length).toBe(logCountBeforeAbort);
+
+    await expect(client.downloadBackup("bk-null-body-err")).rejects.toSatisfy(
+      (err: unknown) =>
+        err instanceof CloudBackupError && err.code === "NETWORK_ERROR",
+    );
+
+    // 事前 Abort 済み signal
+    const preAborted = new AbortController();
+    preAborted.abort();
+    await expect(
+      client.downloadBackup("bk-pre-abort", preAborted.signal),
+    ).rejects.toMatchObject({ name: "AbortError" });
+
+    // ログに Bearer トークンが一切出力されないこと
+    expect(JSON.stringify(logger.getEntries())).not.toMatch(/ya29\./);
+  });
 });

@@ -308,6 +308,7 @@ describe("serviceContext", () => {
       driveAppDataClient: {
         listBackups: vi.fn(async () => []),
         uploadBackup: vi.fn(),
+        downloadBackup: vi.fn(async () => new Uint8Array()),
         deleteBackup: vi.fn(async () => {}),
       },
       cloudBackupScheduler: {
@@ -332,6 +333,8 @@ describe("serviceContext", () => {
         })),
         dispose: vi.fn(),
         resetForTest: vi.fn(async () => {}),
+        waitForIdle: vi.fn(async () => {}),
+        applyRestoredBaseline: vi.fn(async () => {}),
       },
     };
 

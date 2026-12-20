@@ -616,6 +616,15 @@ export class GoogleDriveAppDataClient implements DriveAppDataClient {
     return metadata;
   }
 
+  async downloadBackup(
+    _fileId: string,
+    _signal?: AbortSignal,
+  ): Promise<Uint8Array> {
+    void _fileId;
+    void _signal;
+    throw new Error("not implemented");
+  }
+
   async deleteBackup(fileId: string, signal?: AbortSignal): Promise<void> {
     const url = `${DRIVE_FILES_DELETE_BASE_URL}/${encodeURIComponent(fileId)}`;
     const response = await this.requestWithAuthAndRetry(
