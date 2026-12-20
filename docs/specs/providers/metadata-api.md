@@ -382,7 +382,7 @@ export interface MergedMetadataSearchResult {
 
 ```ts
 export type MetadataEnrichmentPauseReason =
-  "reader" | "drive-sync" | "test-harness";
+  "reader" | "drive-sync" | "storage-maintenance" | "test-harness";
 
 export type MetadataEnrichmentPhase = "idle" | "running" | "paused" | "backoff";
 
