@@ -955,4 +955,55 @@ describe("DriveSyncRootsSection", () => {
       within(editor).getByTestId("cancel-wing-settings-button"),
     ).toBeDisabled();
   });
+
+  it("isRunningManualBackup=trueまたはisAuthorizingAppDataScope=trueのときフォルダ追加・全ルート行アクション・展開中館設定編集パネルがすべてdisabledになること (AC-ST-19, AC-ST-21)", () => {
+    const cases = [
+      { isRunningManualBackup: true, isAuthorizingAppDataScope: false },
+      { isRunningManualBackup: false, isAuthorizingAppDataScope: true },
+    ] as const;
+
+    for (const flags of cases) {
+      const { unmount } = render(
+        <EditingWingSettings
+          folderInput="folder-id-123"
+          isRunningManualBackup={flags.isRunningManualBackup}
+          isAuthorizingAppDataScope={flags.isAuthorizingAppDataScope}
+        />,
+      );
+
+      expect(screen.getByTestId("open-folder-picker-button")).toBeDisabled();
+      expect(screen.getByTestId("folder-input")).toBeDisabled();
+      expect(screen.getByTestId("add-folder-by-input-button")).toBeDisabled();
+
+      for (const row of screen.getAllByTestId("sync-root-item")) {
+        expect(
+          within(row).getByTestId("edit-wing-settings-button"),
+        ).toBeDisabled();
+        expect(
+          within(row).getByTestId("toggle-sync-root-button"),
+        ).toBeDisabled();
+        expect(
+          within(row).getByTestId("toggle-metadata-fetch-button"),
+        ).toBeDisabled();
+        expect(
+          within(row).getByTestId("toggle-secret-root-button"),
+        ).toBeDisabled();
+        expect(
+          within(row).getByTestId("remove-sync-root-button"),
+        ).toBeDisabled();
+      }
+
+      const editor = screen.getByTestId("wing-settings-editor");
+      expect(
+        within(editor).getByTestId("wing-display-name-input"),
+      ).toBeDisabled();
+      expect(
+        within(editor).getByTestId("save-wing-settings-button"),
+      ).toBeDisabled();
+      expect(
+        within(editor).getByTestId("cancel-wing-settings-button"),
+      ).toBeDisabled();
+      unmount();
+    }
+  });
 });

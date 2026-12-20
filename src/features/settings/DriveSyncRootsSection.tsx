@@ -31,6 +31,8 @@ export interface DriveSyncRootsSectionProps {
   readonly isSyncing?: boolean;
   readonly isSavingSyncRoot?: boolean;
   readonly isClearingStorageCache?: boolean;
+  readonly isRunningManualBackup?: boolean;
+  readonly isAuthorizingAppDataScope?: boolean;
   readonly isSecretVisible?: boolean;
   readonly editingWingFolderId?: string | null;
   readonly errorMessage: string | null;

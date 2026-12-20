@@ -10,9 +10,11 @@ import type {
 } from "../../shared/sync/driveSyncStateStore";
 import type { StorageHealthSnapshot } from "../../storage/storageHealthStore";
 import type { DriveSyncRootRecord } from "../../storage/types";
+import type { CloudBackupUiPhase } from "../../providers/sync/types";
 import type { MetadataEnrichmentProgressSnapshot } from "../../providers/metadata/types";
 import type { ReaderInputSettings } from "../../shared/reader/types";
 import type { ReaderSettings } from "../../webgl/types";
+import type { CloudBackupLastSuccessSummary } from "./CloudBackupSection";
 
 export type GoogleAccountAuthStatus =
   "unlinked" | "signing-in" | "signing-out" | "connected";
@@ -27,6 +29,7 @@ export interface DriveFolderBreadcrumbItem {
 export interface SettingsAuthSnapshotState {
   readonly status: GoogleAccountAuthStatus;
   readonly email: string | null;
+  readonly hasAppDataScope?: boolean;
   readonly errorMessage?: string | null;
 }
 
@@ -73,6 +76,19 @@ export interface SettingsStorageDiagnosticsSnapshotState extends StorageHealthSn
   readonly errorMessage?: string | null;
 }
 
+export interface SettingsCloudBackupSnapshotState {
+  readonly phase?: CloudBackupUiPhase;
+  readonly lastSuccess?: CloudBackupLastSuccessSummary | null;
+  readonly autoBackupEnabled?: boolean;
+  readonly includeSecretWings?: boolean;
+  readonly isLoadingSettings?: boolean;
+  readonly isSavingSettings?: boolean;
+  readonly isAuthorizingAppDataScope?: boolean;
+  readonly isRunningManualBackup?: boolean;
+  readonly feedbackMessage?: string | null;
+  readonly errorMessage?: string | null;
+}
+
 export interface SettingsPageInitialSnapshot {
   readonly authState: SettingsAuthSnapshotState;
   readonly syncRoots: readonly DriveSyncRootRecord[];
@@ -82,6 +98,7 @@ export interface SettingsPageInitialSnapshot {
   readonly metadataSettingsState?: SettingsMetadataSnapshotState;
   readonly readerDefaultSettingsState?: SettingsReaderDefaultSnapshotState;
   readonly storageDiagnosticsState?: SettingsStorageDiagnosticsSnapshotState;
+  readonly cloudBackupState?: SettingsCloudBackupSnapshotState;
   readonly diagnosticEntries?: readonly DiagnosticEntry[];
   readonly copyStatus?: DiagnosticsCopyStatus;
   readonly folderInput?: string;

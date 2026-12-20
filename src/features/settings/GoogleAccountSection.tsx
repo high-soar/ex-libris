@@ -6,6 +6,8 @@ export interface GoogleAccountSectionProps {
   readonly email: string | null;
   readonly errorMessage: string | null;
   readonly isSyncing?: boolean;
+  readonly isAuthorizingAppDataScope?: boolean;
+  readonly isBackBlocked?: boolean;
   readonly onSignIn: () => void;
   readonly onSignOut: () => void;
 }
