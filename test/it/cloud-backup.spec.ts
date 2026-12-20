@@ -299,6 +299,7 @@ function assertNonSecretAppPropertiesEquivalent(
   expect(metadata.byteSize).toBeGreaterThan(0);
 
   // GoogleDriveAppDataClient が multipart/related へ積む非機密 13 キー appProperties と 1 対 1 整合
+  // （実 REST multipart/related ワイヤ形式は googleDriveAppDataClient.test.ts で担保）
   const appProperties: Record<string, string> = {
     exLibrisType: "backup",
     schemaVersion: String(metadata.schemaVersion),
@@ -1393,6 +1394,14 @@ test.describe("SCN-19: Google Drive appDataFolder クラウドバックアップ
     const auto1Id = (await listMockBackups(page))[0]!.metadata.fileId;
     expect((await listMockBackups(page))[0]!.metadata.kind).toBe("auto");
 
+    const extractBackupCompletedLines = (report: string): string[] =>
+      report
+        .split("\n")
+        .filter(
+          (line) =>
+            line.includes("[backup]") && line.includes("Backup completed"),
+        );
+
     // 3. 15 分経過後・無変更時の重複 contentHash スキップ（通信・アップロード数不変）
     await page.clock.fastForward(15 * 60 * 1_000);
     await page.evaluate(() => {
@@ -1403,6 +1412,10 @@ test.describe("SCN-19: Google Drive appDataFolder クラウドバックアップ
       .poll(() => copyDiagnosticsReportOnSettings(page))
       .toContain("reason=skipped-unchanged");
     expect(await listMockBackups(page)).toHaveLength(1);
+    const completedAfterAuto1 = extractBackupCompletedLines(
+      await copyDiagnosticsReportOnSettings(page),
+    );
+    expect(completedAfterAuto1).toHaveLength(1);
 
     // 4. Drive 同期完了契機（auto #2）
     await page.evaluate(
@@ -1429,7 +1442,14 @@ test.describe("SCN-19: Google Drive appDataFolder クラウドバックアップ
     );
     await page.clock.fastForward(5_500);
     await expect.poll(async () => (await listMockBackups(page)).length).toBe(2);
-    expect(await copyDiagnosticsReportOnSettings(page)).toContain(
+    const afterAuto2 = await listMockBackups(page);
+    const auto2Id = afterAuto2.find((b) => b.metadata.fileId !== auto1Id)!
+      .metadata.fileId;
+    const completedAfterAuto2 = extractBackupCompletedLines(
+      await copyDiagnosticsReportOnSettings(page),
+    );
+    expect(completedAfterAuto2).toHaveLength(completedAfterAuto1.length + 1);
+    expect(completedAfterAuto2[completedAfterAuto2.length - 1]).toContain(
       "trigger=drive-sync-completed",
     );
 
@@ -1441,7 +1461,11 @@ test.describe("SCN-19: Google Drive appDataFolder クラウドバックアップ
     await expect(page.getByTestId("wing-settings-editor")).toHaveCount(0);
     await page.clock.fastForward(5_500);
     await expect.poll(async () => (await listMockBackups(page)).length).toBe(3);
-    expect(await copyDiagnosticsReportOnSettings(page)).toContain(
+    const completedAfterAuto3 = extractBackupCompletedLines(
+      await copyDiagnosticsReportOnSettings(page),
+    );
+    expect(completedAfterAuto3).toHaveLength(completedAfterAuto2.length + 1);
+    expect(completedAfterAuto3[completedAfterAuto3.length - 1]).toContain(
       "trigger=data-changed",
     );
 
@@ -1483,9 +1507,16 @@ test.describe("SCN-19: Google Drive appDataFolder クラウドバックアップ
     await expect(page).toHaveURL(/\/$/);
 
     await page.clock.fastForward(15 * 60 * 1_000 + 5_500);
-    expect(await listMockBackups(page)).toHaveLength(3);
+    const afterLocalExit = await listMockBackups(page);
+    expect(afterLocalExit).toHaveLength(3);
+    expect(afterLocalExit.some((b) => b.metadata.fileId === auto1Id)).toBe(
+      true,
+    );
+    expect(afterLocalExit.some((b) => b.metadata.fileId === auto2Id)).toBe(
+      true,
+    );
 
-    // 7. reader-volume 離脱で自動バックアップ発火（auto #4 → 最古 auto #1 をローテーション削除し 3 世代維持）
+    // 7. reader-volume 離脱で自動バックアップ発火（auto #4 → 最古 auto #1 のみ削除し auto #2 残存・3 世代維持）
     await enterWingFromEntrance(page, "mock-folder-manga");
     await quickReadFromShelfTile(
       page,
@@ -1515,12 +1546,17 @@ test.describe("SCN-19: Google Drive appDataFolder クラウドバックアップ
     const afterAuto4 = await listMockBackups(page);
     expect(afterAuto4).toHaveLength(3);
     expect(afterAuto4.every((b) => b.metadata.kind === "auto")).toBe(true);
+    expect(afterAuto4.some((b) => b.metadata.fileId === auto2Id)).toBe(true);
     const keptAutoIds = afterAuto4.map((b) => b.metadata.fileId);
 
     // 8. 手動バックアップ 3 回実行 → 手動最新 2 世代 + 自動最新 3 世代（計 5 件）の別枠ローテーション
     await page.getByTestId("header-settings-button").click();
     await expect(page).toHaveURL(/\/settings$/);
-    expect(await copyDiagnosticsReportOnSettings(page)).toContain(
+    const completedAfterAuto4 = extractBackupCompletedLines(
+      await copyDiagnosticsReportOnSettings(page),
+    );
+    expect(completedAfterAuto4).toHaveLength(completedAfterAuto3.length + 1);
+    expect(completedAfterAuto4[completedAfterAuto4.length - 1]).toContain(
       "trigger=reader-exit",
     );
 
@@ -1528,15 +1564,29 @@ test.describe("SCN-19: Google Drive appDataFolder クラウドバックアップ
     for (let i = 0; i < 3; i += 1) {
       await page.clock.fastForward(1_000);
       await page.getByTestId("settings-backup-run-now-button").click();
+      let createdManualId: string | null = null;
+      await expect
+        .poll(async () => {
+          const current = await listMockBackups(page);
+          const newestManual = current.find(
+            (b) =>
+              b.metadata.kind === "manual" &&
+              !manualIds.includes(b.metadata.fileId),
+          );
+          if (newestManual) {
+            createdManualId = newestManual.metadata.fileId;
+            return createdManualId;
+          }
+          return null;
+        })
+        .not.toBeNull();
       await expect(page.getByTestId("cloud-backup-feedback")).toHaveText(
         "手動バックアップを Google Drive に保存しました。",
       );
-      const current = await listMockBackups(page);
-      const newestManual = current.find((b) => b.metadata.kind === "manual");
-      if (!newestManual) {
+      if (!createdManualId) {
         throw new Error(`Manual backup #${i + 1} missing`);
       }
-      manualIds.push(newestManual.metadata.fileId);
+      manualIds.push(createdManualId);
     }
 
     const rotatedBackups = await listMockBackups(page);
