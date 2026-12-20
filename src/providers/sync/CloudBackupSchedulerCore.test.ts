@@ -17,6 +17,7 @@ import {
   BACKUP_AUTO_MIN_INTERVAL_MS,
   BACKUP_MANUAL_KEEP_COUNT,
   CloudBackupSchedulerCore,
+  NoopCloudBackupScheduler,
 } from "./CloudBackupSchedulerCore";
 import {
   decompressAndParseBackup,
@@ -1188,5 +1189,32 @@ describe("CloudBackupSchedulerCore", () => {
     expect(uploadSpyAfterSkip).not.toHaveBeenCalled();
     skipDigestSpy.mockRestore();
     skipScheduler.dispose();
+  });
+
+  it("NoopCloudBackupSchedulerの全メソッドが安全に動作すること", async () => {
+    const noop = new NoopCloudBackupScheduler();
+    expect(noop.getSnapshot()).toEqual({
+      phase: "idle",
+      activeKind: null,
+      pauseReasons: [],
+      lastSuccessAt: null,
+      lastSuccessKind: null,
+      lastSuccessByteSize: null,
+      lastSuccessCounts: null,
+      errorCode: null,
+      errorMessage: null,
+    });
+    const unsubscribe = noop.subscribeProgress(() => {});
+    expect(typeof unsubscribe).toBe("function");
+    unsubscribe();
+    noop.pause("reader");
+    noop.resume("reader");
+    noop.requestAutoBackup("data-changed");
+    noop.notifyDataChanged();
+    expect(await noop.runManualBackup()).toEqual({
+      status: "skipped-disabled",
+    });
+    await expect(noop.resetForTest()).resolves.toBeUndefined();
+    noop.dispose();
   });
 });

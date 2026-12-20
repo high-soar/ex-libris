@@ -52,6 +52,12 @@ import type {
   MetadataEnrichmentScheduler,
   MetadataProviderClient,
 } from "../providers/metadata/types";
+import { NoopCloudBackupScheduler } from "../providers/sync/CloudBackupSchedulerCore";
+import { MockDriveAppDataClient } from "../providers/sync/mockDriveAppDataClient";
+import type {
+  CloudBackupScheduler,
+  DriveAppDataClient,
+} from "../providers/sync/types";
 import { resetSecretModeState } from "../shared/bookshelf/secretModeStore";
 import {
   resetCoverExtractionState,
@@ -72,6 +78,10 @@ import {
   DexieBookmarksRepository,
   type BookmarksRepository,
 } from "../storage/repositories/bookmarksRepository";
+import {
+  DexieCloudBackupSettingsRepository,
+  type CloudBackupSettingsRepository,
+} from "../storage/repositories/cloudBackupSettingsRepository";
 import {
   DexieCollectionsRepository,
   type CollectionsRepository,
@@ -142,6 +152,9 @@ export interface ServiceProviderProps {
   readonly anilistMetadataClient?: MetadataProviderClient;
   readonly googleBooksMetadataClient?: MetadataProviderClient;
   readonly metadataEnrichmentScheduler?: MetadataEnrichmentScheduler;
+  readonly cloudBackupSettingsRepo?: CloudBackupSettingsRepository;
+  readonly driveAppDataClient?: DriveAppDataClient;
+  readonly cloudBackupScheduler?: CloudBackupScheduler;
 }
 
 export interface ResetTestDbExposureOptions {
@@ -683,6 +696,9 @@ export function ServiceProvider({
   anilistMetadataClient,
   googleBooksMetadataClient,
   metadataEnrichmentScheduler,
+  cloudBackupSettingsRepo,
+  driveAppDataClient,
+  cloudBackupScheduler,
 }: ServiceProviderProps) {
   attachDatabaseLifecycleGuards({ database: db });
 
@@ -981,6 +997,19 @@ export function ServiceProvider({
 
   useBackgroundSchedulerResync(resolvedMetadataEnrichmentScheduler);
 
+  const resolvedCloudBackupSettingsRepo = useStableService(
+    cloudBackupSettingsRepo,
+    () => new DexieCloudBackupSettingsRepository(db),
+  );
+  const resolvedDriveAppDataClient = useStableService(
+    driveAppDataClient,
+    () => new MockDriveAppDataClient(),
+  );
+  const resolvedCloudBackupScheduler = useStableService(
+    cloudBackupScheduler,
+    () => new NoopCloudBackupScheduler(),
+  );
+
   useEffect(() => {
     window.__exLibrisServices = buildGlobalServicesState({
       appBridge: resolvedAppBridge,
@@ -1067,6 +1096,9 @@ export function ServiceProvider({
       anilistMetadataClient: resolvedAnilistMetadataClient,
       googleBooksMetadataClient: resolvedGoogleBooksMetadataClient,
       metadataEnrichmentScheduler: resolvedMetadataEnrichmentScheduler,
+      cloudBackupSettingsRepo: resolvedCloudBackupSettingsRepo,
+      driveAppDataClient: resolvedDriveAppDataClient,
+      cloudBackupScheduler: resolvedCloudBackupScheduler,
     }),
     [
       resolvedAppBridge,
@@ -1093,6 +1125,9 @@ export function ServiceProvider({
       resolvedAnilistMetadataClient,
       resolvedGoogleBooksMetadataClient,
       resolvedMetadataEnrichmentScheduler,
+      resolvedCloudBackupSettingsRepo,
+      resolvedDriveAppDataClient,
+      resolvedCloudBackupScheduler,
     ],
   );
 

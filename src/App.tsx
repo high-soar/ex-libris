@@ -12,6 +12,7 @@ import type { DiagnosticLogger } from "./diagnostics/types";
 import type { CoverExtractionScheduler } from "./engine/cover/types";
 import type { MetadataRequestController } from "./providers/metadata/metadataRequestController";
 import type { MetadataEnrichmentScheduler } from "./providers/metadata/types";
+import type { CloudBackupScheduler } from "./providers/sync/types";
 import {
   BookshelfPage,
   type BookshelfPageInitialSnapshot,
@@ -42,6 +43,7 @@ export interface AppProps {
   readonly coverExtractionScheduler?: CoverExtractionScheduler;
   readonly metadataRequestController?: MetadataRequestController;
   readonly metadataEnrichmentScheduler?: MetadataEnrichmentScheduler;
+  readonly cloudBackupScheduler?: CloudBackupScheduler;
   readonly initialDriveSetupState?: DriveSetupBannerState;
   readonly initialBookshelfSnapshot?: BookshelfPageInitialSnapshot;
   readonly initialSeriesDetailSnapshot?: SeriesDetailPageInitialSnapshot;
@@ -375,6 +377,7 @@ export function App({
   coverExtractionScheduler,
   metadataRequestController,
   metadataEnrichmentScheduler,
+  cloudBackupScheduler,
   initialDriveSetupState,
   initialBookshelfSnapshot,
   initialSeriesDetailSnapshot,
@@ -389,6 +392,7 @@ export function App({
       coverExtractionScheduler={coverExtractionScheduler}
       metadataRequestController={metadataRequestController}
       metadataEnrichmentScheduler={metadataEnrichmentScheduler}
+      cloudBackupScheduler={cloudBackupScheduler}
     >
       <RouterProvider initialPath={initialPath}>
         <AppShell

@@ -14,7 +14,10 @@ import type {
   MetadataEnrichmentScheduler,
   MetadataProviderClient,
 } from "./providers/metadata/types";
+import type { MockDriveAppDataClient } from "./providers/sync/mockDriveAppDataClient";
+import type { CloudBackupScheduler } from "./providers/sync/types";
 import type { BookmarksRepository } from "./storage/repositories/bookmarksRepository";
+import type { CloudBackupSettingsRepository } from "./storage/repositories/cloudBackupSettingsRepository";
 import type { CollectionsRepository } from "./storage/repositories/collectionsRepository";
 import type { DriveSyncMetaRepository } from "./storage/repositories/driveSyncMetaRepository";
 import type { SeriesRepository } from "./storage/repositories/seriesRepository";
@@ -61,6 +64,14 @@ export interface ExLibrisServicesState {
   readonly metadataEnrichmentScheduler?: MetadataEnrichmentScheduler;
   /** 非ネイティブかつ DEV / test / WebDriver 環境でのみ公開される書誌自動補完自動実行トグル */
   readonly setTestMetadataEnrichmentAutoRun?: (enabled: boolean) => void;
+  /** 非ネイティブかつ DEV / test / WebDriver 環境でのみ公開されるクラウドバックアップ設定 Repository */
+  readonly cloudBackupSettingsRepo?: CloudBackupSettingsRepository;
+  /** 非ネイティブかつ DEV / test / WebDriver 環境でのみ公開される appDataFolder モッククライアント */
+  readonly mockDriveAppDataClient?: MockDriveAppDataClient;
+  /** 非ネイティブかつ DEV / test / WebDriver 環境でのみ公開されるクラウドバックアップスケジューラ */
+  readonly cloudBackupScheduler?: CloudBackupScheduler;
+  /** 非ネイティブかつ DEV / test / WebDriver 環境でのみ公開されるクラウドバックアップ自動実行トグル */
+  readonly setTestCloudBackupAutoRun?: (enabled: boolean) => void;
 }
 
 declare global {

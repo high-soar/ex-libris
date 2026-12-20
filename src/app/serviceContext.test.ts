@@ -271,6 +271,68 @@ describe("serviceContext", () => {
       anilistMetadataClient,
       googleBooksMetadataClient,
       metadataEnrichmentScheduler,
+      cloudBackupSettingsRepo: {
+        getSettings: vi.fn(async () => ({
+          autoBackupEnabled: true,
+          includeSecretWings: true,
+          lastSuccessAt: null,
+          lastSuccessKind: null,
+          lastSuccessByteSize: null,
+          lastSuccessContentHash: null,
+          lastSuccessCounts: null,
+        })),
+        setAutoBackupEnabled: vi.fn(async (enabled) => ({
+          autoBackupEnabled: enabled,
+          includeSecretWings: true,
+          lastSuccessAt: null,
+          lastSuccessKind: null,
+          lastSuccessByteSize: null,
+          lastSuccessContentHash: null,
+          lastSuccessCounts: null,
+        })),
+        setIncludeSecretWings: vi.fn(async (enabled) => ({
+          autoBackupEnabled: true,
+          includeSecretWings: enabled,
+          lastSuccessAt: null,
+          lastSuccessKind: null,
+          lastSuccessByteSize: null,
+          lastSuccessContentHash: null,
+          lastSuccessCounts: null,
+        })),
+        recordBackupSuccess: vi.fn(async (input) => ({
+          autoBackupEnabled: true,
+          includeSecretWings: true,
+          ...input,
+        })),
+      },
+      driveAppDataClient: {
+        listBackups: vi.fn(async () => []),
+        uploadBackup: vi.fn(),
+        deleteBackup: vi.fn(async () => {}),
+      },
+      cloudBackupScheduler: {
+        getSnapshot: vi.fn(() => ({
+          phase: "idle" as const,
+          activeKind: null,
+          pauseReasons: [],
+          lastSuccessAt: null,
+          lastSuccessKind: null,
+          lastSuccessByteSize: null,
+          lastSuccessCounts: null,
+          errorCode: null,
+          errorMessage: null,
+        })),
+        subscribeProgress: vi.fn(() => () => {}),
+        pause: vi.fn(),
+        resume: vi.fn(),
+        requestAutoBackup: vi.fn(),
+        notifyDataChanged: vi.fn(),
+        runManualBackup: vi.fn(async () => ({
+          status: "skipped-disabled" as const,
+        })),
+        dispose: vi.fn(),
+        resetForTest: vi.fn(async () => {}),
+      },
     };
 
     const wrapper = ({ children }: { children: ReactNode }) =>

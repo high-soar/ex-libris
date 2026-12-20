@@ -14,7 +14,12 @@ import type {
   MetadataEnrichmentScheduler,
   MetadataProviderClient,
 } from "../providers/metadata/types";
+import type {
+  CloudBackupScheduler,
+  DriveAppDataClient,
+} from "../providers/sync/types";
 import type { BookmarksRepository } from "../storage/repositories/bookmarksRepository";
+import type { CloudBackupSettingsRepository } from "../storage/repositories/cloudBackupSettingsRepository";
 import type { CollectionsRepository } from "../storage/repositories/collectionsRepository";
 import type { DriveSyncMetaRepository } from "../storage/repositories/driveSyncMetaRepository";
 import type { DriveSyncRootsRepository } from "../storage/repositories/driveSyncRootsRepository";
@@ -51,6 +56,9 @@ export interface ServiceContextValue {
   readonly anilistMetadataClient: MetadataProviderClient;
   readonly googleBooksMetadataClient: MetadataProviderClient;
   readonly metadataEnrichmentScheduler: MetadataEnrichmentScheduler;
+  readonly cloudBackupSettingsRepo: CloudBackupSettingsRepository;
+  readonly driveAppDataClient: DriveAppDataClient;
+  readonly cloudBackupScheduler: CloudBackupScheduler;
 }
 
 export const ServiceContext = createContext<ServiceContextValue | null>(null);

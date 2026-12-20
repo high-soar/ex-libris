@@ -746,3 +746,40 @@ export class CloudBackupSchedulerCore implements CloudBackupScheduler {
     }
   }
 }
+
+export class NoopCloudBackupScheduler implements CloudBackupScheduler {
+  getSnapshot(): CloudBackupProgressSnapshot {
+    return cloneSnapshot(INITIAL_SNAPSHOT);
+  }
+
+  subscribeProgress(
+    _listener: (snapshot: CloudBackupProgressSnapshot) => void,
+  ): () => void {
+    void _listener;
+    return () => undefined;
+  }
+
+  pause(_reason: CloudBackupPauseReason): void {
+    void _reason;
+  }
+
+  resume(_reason: CloudBackupPauseReason): void {
+    void _reason;
+  }
+
+  requestAutoBackup(_trigger: CloudBackupAutoTrigger): void {
+    void _trigger;
+  }
+
+  notifyDataChanged(): void {}
+
+  async runManualBackup(): Promise<CloudBackupRunResult> {
+    return { status: "skipped-disabled" };
+  }
+
+  dispose(): void {}
+
+  async resetForTest(): Promise<void> {
+    return undefined;
+  }
+}

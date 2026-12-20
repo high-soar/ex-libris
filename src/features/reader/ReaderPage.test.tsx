@@ -44,6 +44,7 @@ import type {
   ZipPageEntry,
 } from "../../engine/types";
 import { ZipArchiveError } from "../../engine/zip/errors";
+import { NoopCloudBackupScheduler } from "../../providers/sync/CloudBackupSchedulerCore";
 import { buildReaderVolumePath } from "../../shared/router/routeMatcher";
 import { RouterProvider } from "../../shared/router/RouterProvider";
 import {
@@ -5533,6 +5534,7 @@ describe("ReaderPage", () => {
       bookmarksRepo: createMockBookmarksRepo(),
       appBridge: new MockAppBridge(),
       volumeKeyBridge: new MockVolumeKeyBridge(),
+      cloudBackupScheduler: new NoopCloudBackupScheduler(),
     } as unknown as ServiceContextValue;
 
     const router: RouterContextValue = {
@@ -5682,6 +5684,7 @@ describe("ReaderPage", () => {
         bookmarksRepo: createMockBookmarksRepo(),
         appBridge: new MockAppBridge(),
         volumeKeyBridge: new MockVolumeKeyBridge(),
+        cloudBackupScheduler: new NoopCloudBackupScheduler(),
         ...serviceOverrides,
       } as unknown as ServiceContextValue;
 
@@ -5924,6 +5927,7 @@ describe("ReaderPage", () => {
         bookmarksRepo: createMockBookmarksRepo(),
         appBridge: new MockAppBridge(),
         volumeKeyBridge: new MockVolumeKeyBridge(),
+        cloudBackupScheduler: new NoopCloudBackupScheduler(),
       }) as unknown as ServiceContextValue;
 
     const router: RouterContextValue = {
@@ -6233,6 +6237,7 @@ describe("ReaderPage", () => {
         bookmarksRepo: createMockBookmarksRepo(),
         appBridge: new MockAppBridge(),
         volumeKeyBridge: new MockVolumeKeyBridge(),
+        cloudBackupScheduler: new NoopCloudBackupScheduler(),
         ...overrides,
       } as unknown as ServiceContextValue;
       const rendered = render(
@@ -6469,6 +6474,7 @@ describe("ReaderPage", () => {
       bookmarksRepo: createMockBookmarksRepo(),
       appBridge: new MockAppBridge(),
       volumeKeyBridge: new MockVolumeKeyBridge(),
+      cloudBackupScheduler: new NoopCloudBackupScheduler(),
     } as unknown as ServiceContextValue;
 
     const { unmount: unmount1 } = render(
@@ -6714,6 +6720,7 @@ describe("ReaderPage", () => {
       bookmarksRepo: createMockBookmarksRepo(),
       appBridge: new MockAppBridge(),
       volumeKeyBridge: new MockVolumeKeyBridge(),
+      cloudBackupScheduler: new NoopCloudBackupScheduler(),
     } as unknown as ServiceContextValue;
 
     const { unmount: unmount1 } = render(
@@ -6942,6 +6949,7 @@ describe("ReaderPage", () => {
         bookmarksRepo: createMockBookmarksRepo(),
         appBridge: new MockAppBridge(),
         volumeKeyBridge: new MockVolumeKeyBridge(),
+        cloudBackupScheduler: new NoopCloudBackupScheduler(),
       } as unknown as ServiceContextValue;
       const router: RouterContextValue = {
         currentPath: "/read/volume/vol-preset-1",
@@ -7652,6 +7660,7 @@ describe("ReaderPage", () => {
         bookmarksRepo: createMockBookmarksRepo(),
         appBridge: new MockAppBridge(),
         volumeKeyBridge: new MockVolumeKeyBridge(),
+        cloudBackupScheduler: new NoopCloudBackupScheduler(),
       } as unknown as ServiceContextValue;
       const router: RouterContextValue = {
         currentPath: "/read/volume/vol-parallel-1",
@@ -8730,6 +8739,7 @@ describe("ReaderPage", () => {
         bookmarksRepo: createMockBookmarksRepo(),
         appBridge: new MockAppBridge(),
         volumeKeyBridge: new MockVolumeKeyBridge(),
+        cloudBackupScheduler: new NoopCloudBackupScheduler(),
       } as unknown as ServiceContextValue;
       const setBackBlocked = vi.fn();
       const exitReader = vi.fn();
@@ -10604,6 +10614,7 @@ describe("ReaderPage", () => {
       bookmarksRepo: createMockBookmarksRepo(),
       appBridge: new MockAppBridge(),
       volumeKeyBridge: new MockVolumeKeyBridge(),
+      cloudBackupScheduler: new NoopCloudBackupScheduler(),
     } as unknown as ServiceContextValue;
     const driveRouter: RouterContextValue = {
       currentPath: "/read/volume/vol-bundle-1",
@@ -10861,6 +10872,7 @@ describe("ReaderPage", () => {
       bookmarksRepo: createMockBookmarksRepo(),
       appBridge: new MockAppBridge(),
       volumeKeyBridge: new MockVolumeKeyBridge(),
+      cloudBackupScheduler: new NoopCloudBackupScheduler(),
     } as unknown as ServiceContextValue;
     const driveRouter: RouterContextValue = {
       currentPath: "/read/volume/vol-input-1",
@@ -11351,6 +11363,7 @@ describe("ReaderPage", () => {
       bookmarksRepo: createMockBookmarksRepo(),
       appBridge: new MockAppBridge(),
       volumeKeyBridge: new MockVolumeKeyBridge(),
+      cloudBackupScheduler: new NoopCloudBackupScheduler(),
     } as unknown as ServiceContextValue;
     const driveRouter: RouterContextValue = {
       currentPath: "/read/volume/vol-preval-1",
@@ -12041,6 +12054,7 @@ describe("ReaderPage", () => {
         },
         appBridge: new MockAppBridge(),
         volumeKeyBridge: new MockVolumeKeyBridge(),
+        cloudBackupScheduler: new NoopCloudBackupScheduler(),
       } as unknown as ServiceContextValue;
 
       const makeRouter = (targetVolumeId: string): RouterContextValue => ({
@@ -13206,6 +13220,7 @@ describe("ReaderPage", () => {
         },
         appBridge: new MockAppBridge(),
         volumeKeyBridge: new MockVolumeKeyBridge(),
+        cloudBackupScheduler: new NoopCloudBackupScheduler(),
       } as unknown as ServiceContextValue;
 
       function RealRouterHost() {
@@ -13324,5 +13339,188 @@ describe("ReaderPage", () => {
       expect(session.handle.dispose).toHaveBeenCalledTimes(1);
       unmount();
     });
+  });
+
+  it("しおり作成/更新/削除・操作設定保存・既定設定保存・作品別プリセット保存/解除の成功時にcloudBackupScheduler.notifyDataChanged()を通知すること (AC-BK-08)", async () => {
+    const notifyDataChanged = vi.fn();
+    const savedBookmark = {
+      id: "bm-notify-1",
+      volumeId: "vol-2",
+      pageIndex: 0,
+      note: "通知テスト",
+      createdAt: 100,
+      updatedAt: 100,
+      deletedAt: null,
+    };
+    const authSession: GoogleAuthSession = {
+      email: "reader@example.com",
+      accessToken: "ya29.token",
+      expiresAt: Date.now() + 3_600_000,
+      hasAppDataScope: true,
+    };
+    const activeRoot = {
+      folderId: "root-1",
+      folderName: "Comics",
+      displayName: null,
+      iconPreset: "manga" as const,
+      themePreset: "amber" as const,
+      enabled: 1 as const,
+      metadataFetchEnabled: 1 as const,
+      isSecret: 0 as const,
+      addedAt: 1,
+      updatedAt: 1,
+      deletedAt: null,
+    };
+    const defaultSeries = {
+      id: "series-1",
+      title: "テスト作品",
+      titleReading: "てすとさくひん",
+      authors: [],
+      publisher: "",
+      label: "",
+      tags: [],
+      synopsis: "",
+      publicationStatus: "unknown" as const,
+      knownTotalVolumes: null,
+      externalIds: {},
+      metadataStatus: "resolved" as const,
+      sourceTitleKeys: ["てすとさくひん"],
+      metadataLocked: false,
+      representativeVolumeId: null,
+      readerPresetJson: null,
+      lastReadAt: null,
+      addedAt: 1,
+      updatedAt: 1,
+      deletedAt: null,
+    };
+    const vol = {
+      id: "vol-2",
+      seriesId: "series-1",
+      volumeNumber: 2,
+      volumeLabel: "第02巻",
+      rawFileName: "test_02.zip",
+      driveFileId: "drive-vol-2",
+      parentFolderId: "root-1",
+      rootFolderId: "root-1",
+      fileSize: 100,
+      md5Checksum: null,
+      driveModifiedTime: 1,
+      coverBlob: null,
+      coverStatus: "pending" as const,
+      coverCropMode: "auto" as const,
+      coverPageIndex: 0,
+      coverUpdatedAt: null,
+      isTrashed: 0 as const,
+      addedAt: 1,
+      updatedAt: 1,
+    };
+    const session = createMockCoordinatorSession();
+    const services = {
+      createCoordinatorSession: vi.fn(() => session.handle),
+      zipIndexCacheRepo: createMockZipIndexCacheRepo(),
+      readingProgressRepo: createMockReadingProgressRepo(),
+      readerSettingsRepo: createMockReaderSettingsRepo(),
+      bookmarksRepo: createMockBookmarksRepo({
+        upsertBookmark: vi.fn(async () => savedBookmark),
+        softDeleteBookmark: vi.fn(async () => true),
+      }),
+      volumesRepo: {
+        getById: vi.fn().mockResolvedValue(vol),
+        listBySeriesId: vi.fn().mockResolvedValue([vol]),
+      },
+      seriesRepo: {
+        getById: vi.fn().mockResolvedValue(defaultSeries),
+        updateLastReadAt: vi.fn().mockResolvedValue(defaultSeries),
+        setReaderPreset: vi.fn().mockResolvedValue(defaultSeries),
+      },
+      driveSyncRootsRepo: {
+        listActive: vi.fn().mockResolvedValue([activeRoot]),
+      },
+      googleAuthBridge: {
+        getCachedSession: vi.fn().mockReturnValue(authSession),
+        getSession: vi.fn().mockResolvedValue(authSession),
+      },
+      appBridge: new MockAppBridge(),
+      volumeKeyBridge: new MockVolumeKeyBridge(),
+      cloudBackupScheduler: {
+        ...new NoopCloudBackupScheduler(),
+        notifyDataChanged,
+      },
+    } as unknown as ServiceContextValue;
+
+    const router: RouterContextValue = {
+      currentPath: "/read/volume/vol-2",
+      route: {
+        name: "reader-volume",
+        path: "/read/volume/vol-2",
+        volumeId: "vol-2",
+      },
+      readerOriginState: {
+        readerOrigin: "bookshelf",
+        seriesId: "series-1",
+        canGoBackFrom: "/",
+      },
+      navigate: vi.fn(),
+      replace: vi.fn(),
+      back: vi.fn(),
+      exitReader: vi.fn(),
+      isBackBlocked: false,
+      setBackBlocked: vi.fn(),
+    };
+
+    const { unmount } = render(
+      <ServiceContext.Provider value={services}>
+        <RouterContext.Provider value={router}>
+          <ReaderPage />
+        </RouterContext.Provider>
+      </ServiceContext.Provider>,
+    );
+
+    await waitFor(() => {
+      expect(getLatestCanvasProps().slots.length).toBeGreaterThan(0);
+    });
+
+    // 1. しおり保存・削除
+    act(() => {
+      getLatestHudProps().onOpenBookmarkSheet?.();
+    });
+    await act(async () => {
+      getLatestBookmarkSheetProps().onSaveBookmark("通知テスト");
+      await flushMicrotasks();
+    });
+    expect(notifyDataChanged).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      getLatestBookmarkSheetProps().onDeleteBookmark("bm-notify-1");
+      await flushMicrotasks();
+    });
+    expect(notifyDataChanged).toHaveBeenCalledTimes(2);
+
+    // 2. 操作設定・既定設定・作品別プリセット保存/解除
+    act(() => {
+      getLatestHudProps().onOpenShaderSheet?.();
+    });
+    await act(async () => {
+      getLatestShaderSheetProps().onSelectTapPreset?.("right-handed");
+      await flushMicrotasks();
+    });
+    expect(notifyDataChanged).toHaveBeenCalledTimes(3);
+
+    await act(async () => {
+      await getLatestShaderSheetProps().onSaveDefault();
+    });
+    expect(notifyDataChanged).toHaveBeenCalledTimes(4);
+
+    await act(async () => {
+      await getLatestShaderSheetProps().onSaveSeriesPreset?.();
+    });
+    expect(notifyDataChanged).toHaveBeenCalledTimes(5);
+
+    await act(async () => {
+      await getLatestShaderSheetProps().onClearSeriesPreset?.();
+    });
+    expect(notifyDataChanged).toHaveBeenCalledTimes(6);
+
+    unmount();
   });
 });
