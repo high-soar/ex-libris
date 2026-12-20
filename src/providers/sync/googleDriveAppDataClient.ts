@@ -30,7 +30,7 @@ const DRIVE_FILES_LIST_URL =
   "https://www.googleapis.com/drive/v3/files?spaces=appDataFolder&pageSize=100&orderBy=createdTime%20desc&q=trashed%3Dfalse&fields=nextPageToken,files(id,name,size,createdTime,modifiedTime,appProperties)";
 const DRIVE_FILES_UPLOAD_URL =
   "https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name,size,createdTime,modifiedTime,appProperties";
-const DRIVE_FILES_DELETE_BASE_URL = "https://www.googleapis.com/drive/v3/files";
+const DRIVE_FILES_BASE_URL = "https://www.googleapis.com/drive/v3/files";
 
 const DEFAULT_MAX_RETRIES = 3;
 const DEFAULT_BASE_BACKOFF_MS = 500;
@@ -88,6 +88,37 @@ function cancelResponseBody(response: Response): void {
   if (response.body !== null) {
     void response.body.cancel().catch(() => undefined);
   }
+}
+
+function concatByteChunks(
+  chunks: readonly Uint8Array[],
+  totalBytes: number,
+): Uint8Array {
+  const merged = new Uint8Array(totalBytes);
+  let offset = 0;
+  for (const chunk of chunks) {
+    merged.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return merged;
+}
+
+function rethrowOrWrapDownloadError(
+  error: unknown,
+  logger: DiagnosticLogger,
+  message: string,
+  signal?: AbortSignal,
+): never {
+  throwIfAborted(signal);
+  if (isAbortError(error)) {
+    throw error;
+  }
+  logger.error("backup", message, "errorCode=NETWORK_ERROR");
+  throw new CloudBackupError(
+    "NETWORK_ERROR",
+    getCloudBackupErrorMessage("NETWORK_ERROR"),
+    { cause: error },
+  );
 }
 
 function parseNonNegativeSafeIntString(value: unknown): number | null {
@@ -620,7 +651,7 @@ export class GoogleDriveAppDataClient implements DriveAppDataClient {
     fileId: string,
     signal?: AbortSignal,
   ): Promise<Uint8Array> {
-    const url = `${DRIVE_FILES_DELETE_BASE_URL}/${encodeURIComponent(fileId)}?alt=media`;
+    const url = `${DRIVE_FILES_BASE_URL}/${encodeURIComponent(fileId)}?alt=media`;
     const response = await this.requestWithAuthAndRetry(
       url,
       { method: "GET" },
@@ -647,19 +678,11 @@ export class GoogleDriveAppDataClient implements DriveAppDataClient {
       try {
         buffer = await response.arrayBuffer();
       } catch (error) {
-        throwIfAborted(signal);
-        if (isAbortError(error)) {
-          throw error;
-        }
-        this.logger.error(
-          "backup",
+        rethrowOrWrapDownloadError(
+          error,
+          this.logger,
           "Drive appDataFolder download failed",
-          "errorCode=NETWORK_ERROR",
-        );
-        throw new CloudBackupError(
-          "NETWORK_ERROR",
-          getCloudBackupErrorMessage("NETWORK_ERROR"),
-          { cause: error },
+          signal,
         );
       }
       if (buffer.byteLength > BACKUP_MAX_COMPRESSED_BYTES) {
@@ -696,33 +719,19 @@ export class GoogleDriveAppDataClient implements DriveAppDataClient {
         throw error;
       }
       await reader.cancel().catch(() => undefined);
-      throwIfAborted(signal);
-      if (isAbortError(error)) {
-        throw error;
-      }
-      this.logger.error(
-        "backup",
+      rethrowOrWrapDownloadError(
+        error,
+        this.logger,
         "Drive appDataFolder download stream failed",
-        "errorCode=NETWORK_ERROR",
-      );
-      throw new CloudBackupError(
-        "NETWORK_ERROR",
-        getCloudBackupErrorMessage("NETWORK_ERROR"),
-        { cause: error },
+        signal,
       );
     }
 
-    const merged = new Uint8Array(totalBytes);
-    let offset = 0;
-    for (const chunk of chunks) {
-      merged.set(chunk, offset);
-      offset += chunk.byteLength;
-    }
-    return merged;
+    return concatByteChunks(chunks, totalBytes);
   }
 
   async deleteBackup(fileId: string, signal?: AbortSignal): Promise<void> {
-    const url = `${DRIVE_FILES_DELETE_BASE_URL}/${encodeURIComponent(fileId)}`;
+    const url = `${DRIVE_FILES_BASE_URL}/${encodeURIComponent(fileId)}`;
     const response = await this.requestWithAuthAndRetry(
       url,
       { method: "DELETE" },
