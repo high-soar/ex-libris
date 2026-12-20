@@ -64,9 +64,27 @@ describe("MockDriveAppDataClient", () => {
       },
       new Uint8Array([7, 8, 9]),
     );
-    expect((await client.listBackups())[0]?.fileId).toBe("seeded-1");
+    client.seedBackup(
+      {
+        ...first,
+        fileId: "seeded-2",
+        createdAt: 5000,
+      },
+      new Uint8Array([7, 8, 9]),
+    );
+    client.seedBackup(
+      {
+        ...first,
+        fileId: "seeded-0",
+        createdAt: 5000,
+      },
+      new Uint8Array([7, 8, 9]),
+    );
+    expect((await client.listBackups())[0]?.fileId).toBe("seeded-2");
 
     await client.deleteBackup("seeded-1");
+    await client.deleteBackup("seeded-2");
+    await client.deleteBackup("seeded-0");
     await expect(client.deleteBackup("not-found")).resolves.toBeUndefined();
     expect(client.getRawBytes("seeded-1")).toBeNull();
 

@@ -613,4 +613,172 @@ describe("GoogleDriveAppDataClient", () => {
     expect(report).not.toContain("isSecret");
     expect(report).not.toContain("includesSecretWings");
   });
+
+  it("既定fetch・sleep(完了/中断)・boundary生成・非オブジェクトlist応答・JSON解析中Abort・不正exLibrisTypeを適切に扱うこと", async () => {
+    vi.useFakeTimers();
+    try {
+      const globalFetchSpy = vi
+        .spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(
+          new Response(JSON.stringify({ files: [] }), { status: 200 }),
+        )
+        .mockResolvedValueOnce(
+          new Response(JSON.stringify(makeDriveFileJson({ id: "u-def" })), {
+            status: 200,
+          }),
+        )
+        .mockResolvedValueOnce(new Response("", { status: 429 }))
+        .mockResolvedValueOnce(
+          new Response(JSON.stringify({ files: [] }), { status: 200 }),
+        )
+        .mockResolvedValueOnce(new Response("", { status: 429 }));
+
+      const defaultClient = new GoogleDriveAppDataClient({
+        authBridge: makeAuthBridge(),
+      });
+      expect(await defaultClient.listBackups()).toEqual([]);
+      expect((await defaultClient.uploadBackup(makeUploadInput())).fileId).toBe(
+        "u-def",
+      );
+
+      // defaultSleep 正常完了による 429 リトライ成功 (signal あり)
+      const activeSignal = new AbortController().signal;
+      const retryPromise = defaultClient.listBackups(activeSignal);
+      await vi.advanceTimersByTimeAsync(500);
+      expect(await retryPromise).toEqual([]);
+
+      // defaultSleep 中の AbortSignal 発火
+      const sleepAbort = new AbortController();
+      const abortRetryPromise = defaultClient.listBackups(sleepAbort.signal);
+      abortRetryPromise.catch(() => undefined);
+      await vi.advanceTimersByTimeAsync(100);
+      sleepAbort.abort();
+      await expect(abortRetryPromise).rejects.toMatchObject({
+        name: "AbortError",
+      });
+
+      // 非オブジェクト list 応答 / 非 string size / unsafe integer size / 非 backup exLibrisType / tie-break 全分岐
+      const weirdClient = new GoogleDriveAppDataClient({
+        authBridge: makeAuthBridge(),
+        fetchFn: vi
+          .fn()
+          .mockResolvedValueOnce(
+            new Response(JSON.stringify("not-object"), { status: 200 }),
+          )
+          .mockResolvedValueOnce(
+            new Response(JSON.stringify({ id: "x", appProperties: {} }), {
+              status: 200,
+            }),
+          )
+          .mockResolvedValueOnce(
+            new Response(
+              JSON.stringify(makeDriveFileJson({ id: "num-size", size: 123 })),
+              { status: 200 },
+            ),
+          )
+          .mockResolvedValueOnce(
+            new Response(
+              JSON.stringify(
+                makeDriveFileJson({
+                  id: "unsafe-size",
+                  size: "99999999999999999999",
+                }),
+              ),
+              { status: 200 },
+            ),
+          )
+          .mockResolvedValueOnce(
+            new Response(
+              JSON.stringify({
+                files: [
+                  makeDriveFileJson({
+                    id: "dup-a",
+                    appProperties: {
+                      ...(makeDriveFileJson().appProperties as Record<
+                        string,
+                        string
+                      >),
+                      createdAt: "100",
+                    },
+                  }),
+                  makeDriveFileJson({
+                    id: "dup-b",
+                    appProperties: {
+                      ...(makeDriveFileJson().appProperties as Record<
+                        string,
+                        string
+                      >),
+                      createdAt: "100",
+                    },
+                  }),
+                  makeDriveFileJson({
+                    id: "dup-a",
+                    appProperties: {
+                      ...(makeDriveFileJson().appProperties as Record<
+                        string,
+                        string
+                      >),
+                      createdAt: "100",
+                    },
+                  }),
+                ],
+              }),
+              { status: 200 },
+            ),
+          ),
+      });
+      await expect(weirdClient.listBackups()).rejects.toMatchObject({
+        code: "NETWORK_ERROR",
+      });
+      await expect(
+        weirdClient.uploadBackup(makeUploadInput()),
+      ).rejects.toMatchObject({ code: "NETWORK_ERROR" });
+      await expect(
+        weirdClient.uploadBackup(makeUploadInput()),
+      ).rejects.toMatchObject({ code: "NETWORK_ERROR" });
+      await expect(
+        weirdClient.uploadBackup(makeUploadInput()),
+      ).rejects.toMatchObject({ code: "NETWORK_ERROR" });
+      expect((await weirdClient.listBackups()).map((b) => b.fileId)).toEqual([
+        "dup-b",
+        "dup-a",
+        "dup-a",
+      ]);
+
+      // response.json() 中の AbortError 再送出 (成功応答 & エラー応答)
+      const abortResponse = {
+        ok: true,
+        status: 200,
+        body: null,
+        json: vi
+          .fn()
+          .mockRejectedValue(new DOMException("Aborted", "AbortError")),
+      } as unknown as Response;
+      const abortErrorResponse = {
+        ok: false,
+        status: 500,
+        body: null,
+        json: vi
+          .fn()
+          .mockRejectedValue(new DOMException("Aborted", "AbortError")),
+      } as unknown as Response;
+      const abortJsonClient = new GoogleDriveAppDataClient({
+        authBridge: makeAuthBridge(),
+        fetchFn: vi
+          .fn()
+          .mockResolvedValueOnce(abortResponse)
+          .mockResolvedValueOnce(abortErrorResponse),
+      });
+      await expect(abortJsonClient.listBackups()).rejects.toMatchObject({
+        name: "AbortError",
+      });
+      await expect(abortJsonClient.listBackups()).rejects.toMatchObject({
+        name: "AbortError",
+      });
+
+      expect(globalFetchSpy).toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

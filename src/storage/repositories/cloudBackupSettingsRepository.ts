@@ -84,9 +84,6 @@ function cloneSettings(settings: CloudBackupSettings): CloudBackupSettings {
 }
 
 function parseCounts(raw: unknown): CloudBackupCounts | null {
-  if (raw === null) {
-    return null;
-  }
   if (!isPlainObject(raw)) {
     return null;
   }

@@ -160,6 +160,26 @@ describe("DexieCloudBackupSettingsRepository", () => {
         expectedReason: "invalid-schema",
       },
       {
+        value: JSON.stringify({
+          version: 1,
+          autoBackupEnabled: true,
+          includeSecretWings: true,
+          lastSuccessAt: null,
+          lastSuccessKind: null,
+          lastSuccessByteSize: null,
+          lastSuccessContentHash: null,
+          lastSuccessCounts: "not-object",
+        }),
+        expectedReason: "invalid-schema",
+      },
+      {
+        value: JSON.stringify({
+          version: 1,
+          includeSecretWings: true,
+        }),
+        expectedReason: "invalid-schema",
+      },
+      {
         value: '{"__proto__":{"x":1}}',
         expectedReason: "invalid-schema",
       },

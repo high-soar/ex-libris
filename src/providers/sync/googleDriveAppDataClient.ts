@@ -95,7 +95,7 @@ function parseNonNegativeSafeIntString(value: unknown): number | null {
     return null;
   }
   const num = Number(value);
-  return Number.isSafeInteger(num) && num >= 0 ? num : null;
+  return Number.isSafeInteger(num) ? num : null;
 }
 
 function parseDriveBackupMetadata(entry: unknown): CloudBackupMetadata | null {

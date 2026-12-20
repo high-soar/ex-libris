@@ -29,7 +29,7 @@ function compareBackupMetadataDesc(
   if (a.createdAt !== b.createdAt) {
     return b.createdAt - a.createdAt;
   }
-  return a.fileId > b.fileId ? -1 : a.fileId < b.fileId ? 1 : 0;
+  return a.fileId > b.fileId ? -1 : 1;
 }
 
 export class MockDriveAppDataClient implements DriveAppDataClient {

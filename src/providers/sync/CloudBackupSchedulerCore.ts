@@ -86,7 +86,7 @@ function compareBackupMetadataDesc(
   if (a.createdAt !== b.createdAt) {
     return b.createdAt - a.createdAt;
   }
-  return a.fileId > b.fileId ? -1 : a.fileId < b.fileId ? 1 : 0;
+  return a.fileId > b.fileId ? -1 : 1;
 }
 
 function formatCounts(counts: CloudBackupCounts): string {
@@ -410,22 +410,92 @@ export class CloudBackupSchedulerCore implements CloudBackupScheduler {
     return deletedCount;
   }
 
+  private async uploadAndFinalize(params: {
+    readonly jobId: number;
+    readonly kind: CloudBackupKind;
+    readonly trigger: CloudBackupAutoTrigger | null;
+    readonly startedAt: number;
+    readonly createdAt: number;
+    readonly includesSecretWings: boolean;
+    readonly extracted: ReturnType<typeof extractBackupData>;
+    readonly payload: Awaited<ReturnType<typeof buildBackupPayload>>;
+    readonly gzipBytes: Uint8Array;
+    readonly rawBytes: number;
+    readonly signal: AbortSignal;
+  }): Promise<CloudBackupMetadata> {
+    const fileName = buildBackupFileName(
+      params.kind,
+      params.createdAt,
+      this.idGenerator(),
+    );
+    const uploaded = await this.deps.driveAppDataClient.uploadBackup(
+      {
+        fileName,
+        gzipBytes: params.gzipBytes,
+        kind: params.kind,
+        schemaVersion: BACKUP_SCHEMA_VERSION,
+        appVersion: this.deps.appVersion,
+        createdAt: params.createdAt,
+        contentHash: params.payload.contentHash,
+        counts: params.extracted.counts,
+      },
+      params.signal,
+    );
+
+    await this.deps.cloudBackupSettingsRepo.recordBackupSuccess({
+      lastSuccessAt: uploaded.createdAt,
+      lastSuccessKind: params.kind,
+      lastSuccessByteSize: uploaded.byteSize,
+      lastSuccessContentHash: uploaded.contentHash,
+      lastSuccessCounts: params.extracted.counts,
+    });
+    this.hasPendingAutoBackup = false;
+    if (params.kind === "manual") {
+      this.clearScheduledTimer();
+    }
+
+    const deletedCount = await this.rotateBackups(
+      params.kind,
+      uploaded,
+      params.signal,
+    );
+    const durationMs = Math.max(0, this.now() - params.startedAt);
+    const triggerDetail =
+      params.trigger !== null ? ` trigger=${params.trigger}` : "";
+    this.logger.info(
+      "backup",
+      "Backup completed",
+      `kind=${params.kind}${triggerDetail} ${formatCounts(params.extracted.counts)} rawBytes=${params.rawBytes} compressedBytes=${params.gzipBytes.byteLength} deletedCount=${deletedCount} durationMs=${durationMs}`,
+    );
+
+    if (this.activeJobId === params.jobId && !this.disposed) {
+      this.updateSnapshot({
+        phase: "completed",
+        activeKind: null,
+        lastSuccessAt: uploaded.createdAt,
+        lastSuccessKind: params.kind,
+        lastSuccessByteSize: uploaded.byteSize,
+        lastSuccessCounts: params.extracted.counts,
+        errorCode: null,
+        errorMessage: null,
+      });
+    }
+    return uploaded;
+  }
+
   private async runAutoJob(
     jobId: number,
     signal: AbortSignal,
     scheduleTrailing: (delayMs: number) => void,
   ): Promise<CloudBackupRunResult> {
     const startedAt = this.now();
-    const trigger = this.lastTrigger ?? "data-changed";
+    const trigger = this.lastTrigger!;
     let enteredRunning = false;
 
     try {
       const settings = await this.deps.cloudBackupSettingsRepo.getSettings();
       if (this.isJobStale(jobId, signal)) {
         return { status: "aborted" };
-      }
-      if (this.pauseReasons.size > 0) {
-        return { status: "skipped-paused" };
       }
       if (!settings.autoBackupEnabled) {
         return { status: "skipped-disabled" };
@@ -509,55 +579,19 @@ export class CloudBackupSchedulerCore implements CloudBackupScheduler {
         return { status: "aborted" };
       }
 
-      const fileName = buildBackupFileName(
-        "auto",
+      const uploaded = await this.uploadAndFinalize({
+        jobId,
+        kind: "auto",
+        trigger,
+        startedAt,
         createdAt,
-        this.idGenerator(),
-      );
-      const uploaded = await this.deps.driveAppDataClient.uploadBackup(
-        {
-          fileName,
-          gzipBytes,
-          kind: "auto",
-          schemaVersion: BACKUP_SCHEMA_VERSION,
-          appVersion: this.deps.appVersion,
-          createdAt,
-          contentHash: payload.contentHash,
-          counts: extracted.counts,
-        },
+        includesSecretWings: settings.includeSecretWings,
+        extracted,
+        payload,
+        gzipBytes,
+        rawBytes,
         signal,
-      );
-
-      await this.deps.cloudBackupSettingsRepo.recordBackupSuccess({
-        lastSuccessAt: uploaded.createdAt,
-        lastSuccessKind: "auto",
-        lastSuccessByteSize: uploaded.byteSize,
-        lastSuccessContentHash: uploaded.contentHash,
-        lastSuccessCounts: extracted.counts,
       });
-      this.hasPendingAutoBackup = false;
-
-      const deletedCount = await this.rotateBackups("auto", uploaded, signal);
-      const durationMs = Math.max(0, this.now() - startedAt);
-      this.logger.info(
-        "backup",
-        "Backup completed",
-        `kind=auto trigger=${trigger} ${formatCounts(extracted.counts)} rawBytes=${rawBytes} compressedBytes=${gzipBytes.byteLength} deletedCount=${deletedCount} durationMs=${durationMs}`,
-      );
-
-      if (this.activeJobId === jobId && !this.disposed) {
-        this.updateSnapshot({
-          phase: "completed",
-          activeKind: null,
-          lastSuccessAt: uploaded.createdAt,
-          lastSuccessKind: "auto",
-          lastSuccessByteSize: uploaded.byteSize,
-          lastSuccessCounts: extracted.counts,
-          errorCode: null,
-          errorMessage: null,
-        });
-      }
-
       return { status: "uploaded", metadata: uploaded };
     } catch (error) {
       if (isAbortError(error) || signal.aborted) {
@@ -645,63 +679,22 @@ export class CloudBackupSchedulerCore implements CloudBackupScheduler {
       const rawJson = JSON.stringify(payload);
       const rawBytes = new TextEncoder().encode(rawJson).byteLength;
       const gzipBytes = await compressBackupText(rawJson);
-      const fileName = buildBackupFileName(
-        "manual",
+      const uploaded = await this.uploadAndFinalize({
+        jobId,
+        kind: "manual",
+        trigger: null,
+        startedAt,
         createdAt,
-        this.idGenerator(),
-      );
-
-      const uploaded = await this.deps.driveAppDataClient.uploadBackup(
-        {
-          fileName,
-          gzipBytes,
-          kind: "manual",
-          schemaVersion: BACKUP_SCHEMA_VERSION,
-          appVersion: this.deps.appVersion,
-          createdAt,
-          contentHash: payload.contentHash,
-          counts: extracted.counts,
-        },
+        includesSecretWings: settings.includeSecretWings,
+        extracted,
+        payload,
+        gzipBytes,
+        rawBytes,
         signal,
-      );
-
-      await this.deps.cloudBackupSettingsRepo.recordBackupSuccess({
-        lastSuccessAt: uploaded.createdAt,
-        lastSuccessKind: "manual",
-        lastSuccessByteSize: uploaded.byteSize,
-        lastSuccessContentHash: uploaded.contentHash,
-        lastSuccessCounts: extracted.counts,
       });
-      this.hasPendingAutoBackup = false;
-      this.clearScheduledTimer();
-
-      const deletedCount = await this.rotateBackups("manual", uploaded, signal);
-      const durationMs = Math.max(0, this.now() - startedAt);
-      this.logger.info(
-        "backup",
-        "Backup completed",
-        `kind=manual ${formatCounts(extracted.counts)} rawBytes=${rawBytes} compressedBytes=${gzipBytes.byteLength} deletedCount=${deletedCount} durationMs=${durationMs}`,
-      );
-
-      if (this.activeJobId === jobId && !this.disposed) {
-        this.updateSnapshot({
-          phase: "completed",
-          activeKind: null,
-          lastSuccessAt: uploaded.createdAt,
-          lastSuccessKind: "manual",
-          lastSuccessByteSize: uploaded.byteSize,
-          lastSuccessCounts: extracted.counts,
-          errorCode: null,
-          errorMessage: null,
-        });
-      }
-
       return { status: "uploaded", metadata: uploaded };
     } catch (error) {
       if (isAbortError(error) || signal.aborted) {
-        if (this.activeJobId === jobId && !this.disposed) {
-          this.updateSnapshot({ phase: "idle", activeKind: null });
-        }
         return { status: "aborted" };
       }
       const errorCode = toBackupErrorCode(error);

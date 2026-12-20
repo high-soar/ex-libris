@@ -46,5 +46,13 @@ describe("cloudBackupStateStore", () => {
     expect(reset.pauseReasons).toEqual([]);
     expect(reset.lastSuccessAt).toBeNull();
     expect(reset.lastSuccessCounts).toBeNull();
+
+    useCloudBackupStateStore.getState().applySnapshot({
+      ...INITIAL_CLOUD_BACKUP_SNAPSHOT,
+      phase: "error",
+      errorCode: "NETWORK_ERROR",
+      errorMessage: "error",
+    });
+    expect(useCloudBackupStateStore.getState().lastSuccessCounts).toBeNull();
   });
 });
