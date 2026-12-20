@@ -270,6 +270,7 @@ function createMockGoogleAuthBridge(
     getCachedSession: vi.fn(() => null),
     getSession: vi.fn(async () => null),
     signIn: vi.fn(),
+    authorizeAppDataScope: vi.fn(),
     signOut: vi.fn(async () => undefined),
     getValidAccessToken: vi.fn(async () => "ya29.mock"),
     subscribeSession: vi.fn((listener: AuthSessionListener) => {
@@ -1803,6 +1804,7 @@ describe("BookshelfPage", () => {
       email: "cached@example.com",
       accessToken: "ya29.cached",
       expiresAt: Date.now() + 3_600_000,
+      hasAppDataScope: true,
     };
 
     // 1. getCachedSession ヒット + countEnabled > 0 -> ready
@@ -1840,6 +1842,7 @@ describe("BookshelfPage", () => {
         email: "relinked@example.com",
         accessToken: "ya29.new",
         expiresAt: Date.now() + 3_600_000,
+        hasAppDataScope: true,
       });
       await flushMicrotasks();
     });
@@ -1924,6 +1927,7 @@ describe("BookshelfPage", () => {
       email: "late@example.com",
       accessToken: "ya29.late",
       expiresAt: Date.now() + 3_600_000,
+      hasAppDataScope: true,
     };
 
     // 1. getSession() 待機中に subscribeSession でサインアウト変化 -> 遅延 resolve / reject は無視
@@ -2163,6 +2167,7 @@ describe("BookshelfPage", () => {
         email: "reader@example.com",
         accessToken: "ya29.ok",
         expiresAt: Date.now() + 3_600_000,
+        hasAppDataScope: true,
       })),
     });
 

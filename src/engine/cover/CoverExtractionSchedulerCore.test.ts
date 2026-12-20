@@ -176,6 +176,7 @@ describe("CoverExtractionSchedulerCore", () => {
       email: "reader@example.com",
       accessToken: "ya29.token",
       expiresAt: Date.now() + 3_600_000,
+      hasAppDataScope: true,
     };
     return {
       driveSyncRootsRepo: new DexieDriveSyncRootsRepository(db),
@@ -606,6 +607,7 @@ describe("CoverExtractionSchedulerCore", () => {
       email: "user@example.com",
       accessToken: "ya29.recovered",
       expiresAt: Date.now() + 3_600_000,
+      hasAppDataScope: true,
     };
     await scheduler.syncQueue();
     const doneSnap = await waitForIdle(scheduler);

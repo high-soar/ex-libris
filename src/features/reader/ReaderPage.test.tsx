@@ -5468,6 +5468,7 @@ describe("ReaderPage", () => {
       email: "reader@example.com",
       accessToken: "token-1",
       expiresAt: Date.now() + 3_600_000,
+      hasAppDataScope: true,
     };
 
     const pendingPut = createDeferred<void>();
@@ -5891,6 +5892,7 @@ describe("ReaderPage", () => {
       email: "reader@example.com",
       accessToken: "token-2",
       expiresAt: Date.now() + 3_600_000,
+      hasAppDataScope: true,
     };
 
     const createDriveServices = (
@@ -6184,6 +6186,7 @@ describe("ReaderPage", () => {
       email: "reader@example.com",
       accessToken: "token-r",
       expiresAt: Date.now() + 3_600_000,
+      hasAppDataScope: true,
     };
     const router: RouterContextValue = {
       currentPath: "/read/volume/vol-race",
@@ -6416,6 +6419,7 @@ describe("ReaderPage", () => {
     const authSession: GoogleAuthSession = {
       accessToken: "token-secret",
       expiresAt: Date.now() + 60_000,
+      hasAppDataScope: true,
       email: "reader@example.com",
     };
 
@@ -6651,6 +6655,7 @@ describe("ReaderPage", () => {
     const authSession: GoogleAuthSession = {
       accessToken: "token-secret-race",
       expiresAt: Date.now() + 60_000,
+      hasAppDataScope: true,
       email: "reader@example.com",
     };
     const createRouter = (): RouterContextValue => ({
@@ -6905,6 +6910,7 @@ describe("ReaderPage", () => {
         email: "reader@example.com",
         accessToken: "token-preset",
         expiresAt: Date.now() + 60_000,
+        hasAppDataScope: true,
       };
       const session = options.mockSession ?? createMockCoordinatorSession();
       const setReaderPreset = vi.fn().mockResolvedValue(sampleSeries);
@@ -7588,6 +7594,7 @@ describe("ReaderPage", () => {
       email: "reader@example.com",
       accessToken: "token-parallel",
       expiresAt: Date.now() + 60_000,
+      hasAppDataScope: true,
     };
     const seriesPreset: ReaderSettings = {
       readingDirection: "ltr",
@@ -8675,6 +8682,7 @@ describe("ReaderPage", () => {
       email: "reader@example.com",
       accessToken: "token-sheet",
       expiresAt: Date.now() + 60_000,
+      hasAppDataScope: true,
     };
 
     const mountDriveReader = (
@@ -10514,6 +10522,7 @@ describe("ReaderPage", () => {
       accessToken: "bundle-token",
       email: "user@example.com",
       expiresAt: Date.now() + 60_000,
+      hasAppDataScope: true,
     };
     const driveVolume: VolumeRecord = {
       id: "vol-bundle-1",
@@ -10775,6 +10784,7 @@ describe("ReaderPage", () => {
       accessToken: "sheet-token",
       email: "user@example.com",
       expiresAt: Date.now() + 60_000,
+      hasAppDataScope: true,
     };
     const driveVolume: VolumeRecord = {
       id: "vol-input-1",
@@ -11267,6 +11277,7 @@ describe("ReaderPage", () => {
       accessToken: "preval-token",
       email: "user@example.com",
       expiresAt: Date.now() + 60_000,
+      hasAppDataScope: true,
     };
     const driveVolume: VolumeRecord = {
       id: "vol-preval-1",
@@ -11959,6 +11970,7 @@ describe("ReaderPage", () => {
       email: "reader@example.com",
       accessToken: "token-mk3",
       expiresAt: Date.now() + 3_600_000,
+      hasAppDataScope: true,
     };
 
     const mountDriveScene = (options?: {

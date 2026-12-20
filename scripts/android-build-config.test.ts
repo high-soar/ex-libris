@@ -455,7 +455,7 @@ describe("Android build, Capacitor & Remote Agent governance invariants", () => 
     expect(superOnCreateIdx).toBeGreaterThan(registerIdx);
   });
 
-  it("GoogleAuthPlugin.javaがCapacitor 7コール管理・drive.readonly単独・clearToken先行・@Nullableメール参照・障害時SharedPreferences保護・revoke POST・destroy解放を満たすこと (AC-GD-01)", () => {
+  it("GoogleAuthPlugin.javaがCapacitor 7コール管理・2スコープ/drive.readonlyフォールバック・authorizeAppDataScope・hasReadonlyScope必須検証・既存メール保護・clearToken先行・@Nullableメール参照・障害時SharedPreferences保護・revoke POST・destroy解放を満たすこと (AC-GD-01, AC-GD-15, AC-GD-16)", () => {
     const pluginPath = path.resolve(
       repoRoot,
       "android/app/src/main/java/com/highsoar/exlibris/GoogleAuthPlugin.java",
@@ -469,14 +469,29 @@ describe("Android build, Capacitor & Remote Agent governance invariants", () => 
       '@CapacitorPlugin(name = "GoogleAuthPlugin")',
     );
 
-    // スコープ: drive.readonly 単独
+    // スコープ: drive.readonly + drive.appdata 定数および切替ヘルパー
     expect(pluginSource).toContain(
-      '"https://www.googleapis.com/auth/drive.readonly"',
+      'DRIVE_READONLY_SCOPE = "https://www.googleapis.com/auth/drive.readonly"',
+    );
+    expect(pluginSource).toContain(
+      'DRIVE_APPDATA_SCOPE = "https://www.googleapis.com/auth/drive.appdata"',
+    );
+    expect(pluginSource).toContain(
+      "buildAuthorizationRequest(boolean includeAppDataScope)",
+    );
+    expect(pluginSource).toContain(
+      "Arrays.asList(new Scope(DRIVE_READONLY_SCOPE), new Scope(DRIVE_APPDATA_SCOPE))",
     );
     expect(pluginSource).toContain(
       "Collections.singletonList(new Scope(DRIVE_READONLY_SCOPE))",
     );
-    expect(pluginSource).not.toContain("drive.appdata");
+
+    // 個別スコープ検証（getGrantedScopes による hasReadonlyScope / hasAppDataScope 厳密判定）
+    expect(pluginSource).toContain("getGrantedScopes()");
+    expect(pluginSource).toContain("grantedScopes.contains(");
+    expect(pluginSource).toContain("DRIVE_READONLY_SCOPE");
+    expect(pluginSource).toContain("DRIVE_APPDATA_SCOPE");
+    expect(pluginSource).toContain('"hasAppDataScope"');
 
     // Capacitor 7 ActivityResult と非非推奨 saveCall/getSavedCall/releaseCall + 二重起動ガード
     expect(pluginSource).toContain(
@@ -487,7 +502,13 @@ describe("Android build, Capacitor & Remote Agent governance invariants", () => 
     expect(pluginSource).toContain("getBridge().getSavedCall(");
     expect(pluginSource).toContain("getBridge().releaseCall(");
     expect(pluginSource).not.toContain("freeSavedCall");
-    expect(pluginSource).toContain("pendingSignInCallId");
+    expect(pluginSource).toContain("pendingAuthCallId");
+    expect(pluginSource).toContain("pendingAuthKind");
+    expect(pluginSource).toContain("pendingAuthEpoch");
+    expect(pluginSource).toContain('"signIn"');
+    expect(pluginSource).toContain('"appDataScope"');
+    expect(pluginSource).not.toContain("pendingSignInCallId");
+    expect(pluginSource).not.toContain("pendingSignInEpoch");
 
     // hasResolution() 分岐と getAuthorizationResultFromIntent
     expect(pluginSource).toContain("hasResolution()");
@@ -499,13 +520,17 @@ describe("Android build, Capacitor & Remote Agent governance invariants", () => 
     expect(pluginSource).toContain("ClearTokenRequest.builder()");
     expect(pluginSource).toContain(".clearToken(");
 
-    // @Nullable 安全な toGoogleSignInAccount() 参照 + drive/v3/about 補完 + フォールバック
+    // @Nullable 安全な toGoogleSignInAccount() 参照 + drive/v3/about 補完 + フォールバック + 既存メール保護
     expect(pluginSource).toContain("toGoogleSignInAccount()");
     expect(pluginSource).not.toMatch(/toGoogleSignInAccount\(\)\s*\./);
     expect(pluginSource).toContain(
       "https://www.googleapis.com/drive/v3/about?fields=user(emailAddress)",
     );
     expect(pluginSource).toContain("Google Drive 連携済み");
+    expect(pluginSource).toContain("boolean preserveExistingEmail");
+    expect(pluginSource).toMatch(
+      /if\s*\(\s*!FALLBACK_EMAIL_LABEL\.equals\(email\)\s*\)\s*\{[\s\S]*?editor\.putString\(PREF_KEY_EMAIL,\s*email\);[\s\S]*?\}\s*else\s+if\s*\(\s*!preserveExistingEmail\s*\)\s*\{[\s\S]*?editor\.remove\(PREF_KEY_EMAIL\);/,
+    );
 
     // SharedPreferences 保護 & 一時的障害 AUTH_NETWORK_ERROR
     expect(pluginSource).toContain('"exlibris_google_auth"');
@@ -515,6 +540,42 @@ describe("Android build, Capacitor & Remote Agent governance invariants", () => 
     expect(pluginSource).toContain("CommonStatusCodes.INTERRUPTED");
     expect(pluginSource).toContain('"AUTH_NETWORK_ERROR"');
     expect(pluginSource).toContain('"AUTH_REQUIRED"');
+
+    // authorizeAppDataScope 増分認可メソッド契約（allowCachedPrefEmail = true・既存メール保持・エラー時 prefs 非消去）
+    expect(pluginSource).toMatch(
+      /@PluginMethod\s+public\s+void\s+authorizeAppDataScope\s*\(\s*PluginCall\s+call\s*\)/,
+    );
+    const authorizeAppDataMatch = pluginSource.match(
+      /public void authorizeAppDataScope\(PluginCall call\)\s*\{([\s\S]*?)\n\s{4}\}/,
+    );
+    expect(authorizeAppDataMatch).not.toBeNull();
+    expect(authorizeAppDataMatch![1]).not.toContain("clearAuthPreferences");
+
+    // restoreSession の 2スコープ -> drive.readonly 透過フォールバック & 世代不一致時 unlinked 解決
+    const restoreMethodMatch = pluginSource.match(
+      /public void restoreSession\(PluginCall call\)\s*\{([\s\S]*?)\n\s{4}\}/,
+    );
+    expect(restoreMethodMatch).not.toBeNull();
+    const restoreBody = restoreMethodMatch![1]!;
+    expect(restoreBody).toContain("buildAuthorizationRequest(true)");
+    expect(restoreBody).toContain("executeRestoreReadonlyFallback(");
+    expect(restoreBody).not.toContain("clearAuthPreferences();");
+    expect(pluginSource).toMatch(
+      /private\s+void\s+executeRestoreReadonlyFallback[\s\S]*?buildAuthorizationRequest\(false\)[\s\S]*?clearAuthPreferences\(\);/,
+    );
+    expect(
+      restoreBody.match(
+        /authEpoch\.get\(\)\s*!=\s*epochAtStart[\s\S]*?call\.resolve\(buildStatusResult\("unlinked"\)\)/g,
+      )?.length ?? 0,
+    ).toBeGreaterThanOrEqual(3);
+
+    // refreshAccessToken の 2スコープ -> drive.readonly 透過フォールバック
+    expect(pluginSource).toMatch(
+      /executeAuthorizeForRefresh[\s\S]*?buildAuthorizationRequest\(true\)[\s\S]*?executeRefreshReadonlyFallback\(/,
+    );
+    expect(pluginSource).toMatch(
+      /private\s+void\s+executeRefreshReadonlyFallback[\s\S]*?buildAuthorizationRequest\(false\)[\s\S]*?clearAuthPreferences\(\);/,
+    );
 
     // revoke POST フォームボディ送信（クエリ文字列露出禁止）
     expect(pluginSource).toContain("https://oauth2.googleapis.com/revoke");
@@ -528,37 +589,26 @@ describe("Android build, Capacitor & Remote Agent governance invariants", () => 
     expect(pluginSource).toContain("handleOnDestroy()");
     expect(pluginSource).toContain("shutdownNow()");
 
-    // authEpoch 世代競合時の PluginCall 確定解放・pendingSignInEpoch 契約（リーク・ハング・同意画面後発起動防止）
-    expect(pluginSource).toContain("pendingSignInEpoch");
+    // authEpoch 世代競合時の PluginCall 確定解放・pendingAuthEpoch 契約
     expect(pluginSource).toMatch(
-      /authorize\(buildAuthorizationRequest\(\)\)\s*\.addOnSuccessListener\(authResult\s*->\s*\{[\s\S]*?authEpoch\.get\(\)\s*!=\s*epochAtStart[\s\S]*?authorizationLauncher\.launch/,
+      /authorize\(buildAuthorizationRequest\(true\)\)\s*\.addOnSuccessListener\(authResult\s*->\s*\{[\s\S]*?authEpoch\.get\(\)\s*!=\s*epochAtStart[\s\S]*?authorizationLauncher\.launch/,
     );
     expect(pluginSource).toMatch(
-      /handleAuthorizationActivityResult[\s\S]*?epochAtStart\s*=\s*pendingSignInEpoch[\s\S]*?authEpoch\.get\(\)\s*!=\s*epochAtStart/,
+      /handleAuthorizationActivityResult[\s\S]*?epochAtStart\s*=\s*pendingAuthEpoch[\s\S]*?authEpoch\.get\(\)\s*!=\s*epochAtStart/,
     );
     expect(pluginSource).not.toContain("epochAtResult");
 
-    // restoreSession の世代不一致時は bare return せず unlinked で call を確定解決すること
-    const restoreMethodMatch = pluginSource.match(
-      /public void restoreSession\(PluginCall call\)\s*\{([\s\S]*?)\n\s{4}\}/,
+    // authorizeAppDataScope の hasReadonlyScope 未付与時は ERROR_AUTH_FAILED、signIn は ERROR_AUTH_REQUIRED
+    expect(pluginSource).toMatch(
+      /isAppDataScope\s*\?\s*ERROR_AUTH_FAILED\s*:\s*ERROR_AUTH_REQUIRED/,
     );
-    expect(restoreMethodMatch).not.toBeNull();
-    const restoreBody = restoreMethodMatch![1]!;
-    expect(restoreBody).not.toMatch(
-      /if\s*\(\s*isDestroyed\s*\|\|\s*authEpoch\.get\(\)\s*!=\s*epochAtStart\s*\)\s*\{\s*return;\s*\}/,
-    );
-    expect(
-      restoreBody.match(
-        /authEpoch\.get\(\)\s*!=\s*epochAtStart[\s\S]*?call\.resolve\(buildStatusResult\("unlinked"\)\)/g,
-      )?.length ?? 0,
-    ).toBeGreaterThanOrEqual(3);
 
-    // refreshAccessToken / executeAuthorizeForRefresh の失敗リスナーでも世代不一致時は ERROR_AUTH_REQUIRED で reject すること
+    // refreshAccessToken / executeAuthorizeForRefresh / fallback の失敗リスナーでも世代不一致時は ERROR_AUTH_REQUIRED で reject すること
     const refreshFailureMatches =
       pluginSource.match(
         /\.addOnFailureListener\(ex\s*->\s*\{[\s\S]*?authEpoch\.get\(\)\s*!=\s*epochAtStart[\s\S]*?ERROR_AUTH_REQUIRED[\s\S]*?\}\)/g,
       ) ?? [];
-    expect(refreshFailureMatches.length).toBeGreaterThanOrEqual(3);
+    expect(refreshFailureMatches.length).toBeGreaterThanOrEqual(4);
 
     // Activity 破棄競合時の RejectedExecutionException 保護と getContext() null ガード (R1-17)
     expect(pluginSource).toContain(

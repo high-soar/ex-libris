@@ -590,6 +590,7 @@ describe("ServiceProvider", () => {
       getCachedSession: vi.fn(() => null),
       getSession: vi.fn(async () => null),
       signIn: vi.fn(),
+      authorizeAppDataScope: vi.fn(),
       signOut: vi.fn(async () => {}),
       getValidAccessToken: vi.fn(async () => "ya29.custom-1"),
       subscribeSession: vi.fn(() => () => {}),
@@ -1170,7 +1171,91 @@ describe("ServiceProvider", () => {
     expect(restored).toMatchObject({
       email: "reader@example.com",
       accessToken: signedIn.accessToken,
+      hasAppDataScope: true,
     });
+
+    // 1b. hasAppDataScope: false の永続化・復元
+    window.sessionStorage.setItem(
+      "exLibris:test:mockGoogleAuthSession",
+      JSON.stringify({
+        email: "legacy-scope@example.com",
+        accessToken: "tok-readonly-only",
+        hasAppDataScope: false,
+      }),
+    );
+    const capturedReadonly: ServiceContextValue[] = [];
+    const { unmount: unmountReadonly } = render(
+      <ServiceProvider>
+        <ServicesProbe onCapture={(s) => capturedReadonly.push(s)} />
+      </ServiceProvider>,
+    );
+    expect(
+      await capturedReadonly[0]!.googleAuthBridge.getSession(),
+    ).toMatchObject({
+      email: "legacy-scope@example.com",
+      accessToken: "tok-readonly-only",
+      hasAppDataScope: false,
+    });
+    unmountReadonly();
+
+    // 1c. 旧フォーマット（hasAppDataScope 省略）および非 boolean 値は true へ後方互換補完
+    for (const compatPayload of [
+      { email: "compat@example.com", accessToken: "tok-compat" },
+      {
+        email: "compat-bad@example.com",
+        accessToken: "tok-compat-bad",
+        hasAppDataScope: "yes",
+      },
+    ]) {
+      window.sessionStorage.setItem(
+        "exLibris:test:mockGoogleAuthSession",
+        JSON.stringify(compatPayload),
+      );
+      const capturedCompat: ServiceContextValue[] = [];
+      const { unmount: unmountCompat } = render(
+        <ServiceProvider>
+          <ServicesProbe onCapture={(s) => capturedCompat.push(s)} />
+        </ServiceProvider>,
+      );
+      expect(
+        await capturedCompat[0]!.googleAuthBridge.getSession(),
+      ).toMatchObject({
+        email: compatPayload.email,
+        accessToken: compatPayload.accessToken,
+        hasAppDataScope: true,
+      });
+      unmountCompat();
+    }
+
+    // 1d. 増分認可のキャンセル/成功後も sessionStorage の hasAppDataScope が同期されること
+    window.sessionStorage.setItem(
+      "exLibris:test:mockGoogleAuthSession",
+      JSON.stringify({
+        email: "upgrade@example.com",
+        accessToken: "tok-before",
+        hasAppDataScope: false,
+      }),
+    );
+    const capturedUpgrade: ServiceContextValue[] = [];
+    const { unmount: unmountUpgrade } = render(
+      <ServiceProvider>
+        <ServicesProbe onCapture={(s) => capturedUpgrade.push(s)} />
+      </ServiceProvider>,
+    );
+    const upgraded =
+      await capturedUpgrade[0]!.googleAuthBridge.authorizeAppDataScope();
+    expect(upgraded.hasAppDataScope).toBe(true);
+    expect(
+      JSON.parse(
+        window.sessionStorage.getItem("exLibris:test:mockGoogleAuthSession") ??
+          "{}",
+      ),
+    ).toMatchObject({
+      email: "upgrade@example.com",
+      accessToken: upgraded.accessToken,
+      hasAppDataScope: true,
+    });
+    unmountUpgrade();
 
     // 2. resetTestDb() で DB・モックアダプタ・sessionStorage がまとめて初期化されること
     await db.syncMeta.put({ key: "authResetCheck", value: "1" });
@@ -1269,6 +1354,9 @@ describe("ServiceProvider", () => {
       getCachedSession: vi.fn(() => null),
       getSession: vi.fn(async () => null),
       signIn: vi.fn(async () => {
+        throw new Error("unused");
+      }),
+      authorizeAppDataScope: vi.fn(async () => {
         throw new Error("unused");
       }),
       signOut: vi.fn(async () => undefined),
@@ -1408,11 +1496,13 @@ describe("ServiceProvider", () => {
       email: "reader@example.com",
       accessToken: "ya29.cover-token",
       expiresAt: Date.now() + 3_600_000,
+      hasAppDataScope: true,
     };
     const createLinkedAuth = (): GoogleAuthBridge => ({
       getCachedSession: vi.fn(() => linkedSession),
       getSession: vi.fn(async () => linkedSession),
       signIn: vi.fn(async () => linkedSession),
+      authorizeAppDataScope: vi.fn(async () => linkedSession),
       signOut: vi.fn(async () => {}),
       getValidAccessToken: vi.fn(async () => linkedSession.accessToken),
       subscribeSession: vi.fn(() => () => {}),
@@ -1611,6 +1701,7 @@ describe("ServiceProvider", () => {
       email: "user@example.com",
       accessToken: "ya29.auth",
       expiresAt: Date.now() + 3_600_000,
+      hasAppDataScope: true,
     };
     let authListener: ((session: GoogleAuthSession | null) => void) | null =
       null;
@@ -1624,6 +1715,7 @@ describe("ServiceProvider", () => {
       getCachedSession: vi.fn(() => null),
       getSession: vi.fn(() => initialSessionPromise),
       signIn: vi.fn(async () => sessionA),
+      authorizeAppDataScope: vi.fn(async () => sessionA),
       signOut: vi.fn(async () => {}),
       getValidAccessToken: vi.fn(async () => sessionA.accessToken),
       subscribeSession: vi.fn((listener) => {

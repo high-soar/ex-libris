@@ -161,6 +161,13 @@ function createMockGoogleAuthBridge(
       email: "reader@example.com",
       accessToken: "ya29.signed-in",
       expiresAt: Date.now() + 3_600_000,
+      hasAppDataScope: true,
+    })),
+    authorizeAppDataScope: vi.fn(async () => ({
+      email: "reader@example.com",
+      accessToken: "ya29.signed-in",
+      expiresAt: Date.now() + 3_600_000,
+      hasAppDataScope: true,
     })),
     signOut: vi.fn(async () => undefined),
     getValidAccessToken: vi.fn(async () => "ya29.valid"),
@@ -750,6 +757,7 @@ describe("SettingsPage", () => {
       email: "cached@example.com",
       accessToken: "ya29.cached",
       expiresAt: Date.now() + 3_600_000,
+      hasAppDataScope: true,
     };
     const rootA = createSampleRoot({ folderId: "f-a", folderName: "Manga A" });
 
@@ -782,6 +790,7 @@ describe("SettingsPage", () => {
         email: "next@example.com",
         accessToken: "ya29.next",
         expiresAt: Date.now() + 3_600_000,
+        hasAppDataScope: true,
       });
     });
     expect(getAccountProps()).toMatchObject({
@@ -941,6 +950,7 @@ describe("SettingsPage", () => {
       email: "reader@example.com",
       accessToken: "ya29.secret-login-token",
       expiresAt: Date.now() + 3_600_000,
+      hasAppDataScope: true,
     };
     cachedSession = loggedInSession;
     await act(async () => {
@@ -1019,6 +1029,7 @@ describe("SettingsPage", () => {
       email: "reader@example.com",
       accessToken: "ya29.re",
       expiresAt: Date.now() + 3_600_000,
+      hasAppDataScope: true,
     });
     await act(async () => {
       await getAccountProps().onSignIn();
@@ -1029,6 +1040,7 @@ describe("SettingsPage", () => {
       email: "reader@example.com",
       accessToken: "ya29.still",
       expiresAt: Date.now() + 3_600_000,
+      hasAppDataScope: true,
     };
     vi.mocked(authBridge.signOut).mockRejectedValueOnce(
       new Error("signOut failed while cached"),
@@ -1095,6 +1107,7 @@ describe("SettingsPage", () => {
         email: "u@example.com",
         accessToken: "ya29.u",
         expiresAt: Date.now() + 3_600_000,
+        hasAppDataScope: true,
       })),
     });
     const pendingSignOut = createDeferred<void>();
@@ -1131,6 +1144,7 @@ describe("SettingsPage", () => {
       email: "reader@example.com",
       accessToken: "ya29.ok",
       expiresAt: Date.now() + 3_600_000,
+      hasAppDataScope: true,
     };
     let activeRoots: DriveSyncRootRecord[] = [];
     const syncRootsRepo = createMockSyncRootsRepo({
@@ -1531,6 +1545,7 @@ describe("SettingsPage", () => {
       email: "reader@example.com",
       accessToken: "ya29.ok",
       expiresAt: Date.now() + 3_600_000,
+      hasAppDataScope: true,
     };
     const authBridge = createMockGoogleAuthBridge({
       getCachedSession: vi.fn(() => session),
@@ -2048,6 +2063,7 @@ describe("SettingsPage", () => {
         email: "reader@example.com",
         accessToken: "ya29.ok",
         expiresAt: Date.now() + 3_600_000,
+        hasAppDataScope: true,
       })),
     });
     const syncRootsRepo = createMockSyncRootsRepo({
@@ -2170,6 +2186,7 @@ describe("SettingsPage", () => {
         email: "reader@example.com",
         accessToken: "ya29.ok",
         expiresAt: Date.now() + 3_600_000,
+        hasAppDataScope: true,
       })),
     });
     const syncRootsRepo = createMockSyncRootsRepo({
@@ -2779,6 +2796,7 @@ describe("SettingsPage", () => {
         email: "reader@example.com",
         accessToken: "ya29.ok",
         expiresAt: Date.now() + 3_600_000,
+        hasAppDataScope: true,
       })),
     });
     const syncRootsRepo = createMockSyncRootsRepo({
@@ -3193,6 +3211,7 @@ describe("SettingsPage", () => {
       email: "reader@example.com",
       accessToken: "ya29.ok",
       expiresAt: Date.now() + 3_600_000,
+      hasAppDataScope: true,
     };
     const rootA = createSampleRoot({
       folderId: "folder-a",
@@ -4203,6 +4222,7 @@ describe("SettingsPage", () => {
       email: "reader@example.com",
       accessToken: "ya29.ok",
       expiresAt: Date.now() + 3_600_000,
+      hasAppDataScope: true,
     };
     const authBridge = createMockGoogleAuthBridge({
       getCachedSession: vi.fn(() => connectedSession),

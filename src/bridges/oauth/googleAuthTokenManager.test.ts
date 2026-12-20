@@ -35,6 +35,12 @@ function createMockAdapter(
       accessToken: "ya29.sign-in-token",
       email: "reader@example.com",
     })),
+    authorizeAppDataScope: vi.fn(async () => ({
+      status: "connected" as const,
+      accessToken: "ya29.appdata-token",
+      email: "reader@example.com",
+      hasAppDataScope: true,
+    })),
     refreshAccessToken: vi.fn(async () => ({
       accessToken: "ya29.refreshed-token",
       email: "reader@example.com",
@@ -54,7 +60,7 @@ describe("GoogleAuthTokenManager", () => {
     await resetTestDb();
   });
 
-  it("有効期限・事前更新マージン定数を保持し、getCachedSessionと登録時非発火のsubscribeSessionを提供すること (AC-GD-03, AC-GD-04)", async () => {
+  it("有効期限・事前更新マージン定数を保持し、getCachedSessionと登録時非発火のsubscribeSessionを提供すること (AC-GD-03, AC-GD-04, AC-GD-17)", async () => {
     expect(TOKEN_DEFAULT_TTL_MS).toBe(3_600_000);
     expect(TOKEN_EARLY_REFRESH_MARGIN_MS).toBe(300_000);
 
@@ -73,12 +79,13 @@ describe("GoogleAuthTokenManager", () => {
     expect(await manager.getSession()).toBeNull();
     expect(listener).not.toHaveBeenCalled();
 
-    // サインイン成功時は期限 now + 3_600_000 を設定し購読通知すること
+    // サインイン成功時は期限 now + 3_600_000・hasAppDataScope 省略時 fail-closed(false) を設定し購読通知すること
     const session = await manager.signIn();
     expect(session).toEqual({
       email: "reader@example.com",
       accessToken: "ya29.sign-in-token",
       expiresAt: now + TOKEN_DEFAULT_TTL_MS,
+      hasAppDataScope: false,
     });
     expect(manager.getCachedSession()).toEqual(session);
     expect(listener).toHaveBeenCalledTimes(1);
@@ -94,6 +101,23 @@ describe("GoogleAuthTokenManager", () => {
       email: "reader@example.com",
       accessToken: "ya29.sign-in-token",
       expiresAt: now + TOKEN_DEFAULT_TTL_MS,
+      hasAppDataScope: false,
+    });
+
+    // 同一時刻・同一トークンでも hasAppDataScope のみ変化したら購読通知すること
+    vi.mocked(adapter.signIn).mockResolvedValueOnce({
+      status: "connected",
+      accessToken: "ya29.sign-in-token",
+      email: "reader@example.com",
+      hasAppDataScope: true,
+    });
+    await manager.signIn();
+    expect(listener).toHaveBeenCalledTimes(3);
+    expect(listener).toHaveBeenLastCalledWith({
+      email: "reader@example.com",
+      accessToken: "ya29.sign-in-token",
+      expiresAt: now + TOKEN_DEFAULT_TTL_MS,
+      hasAppDataScope: true,
     });
 
     // 同一状態での getSession() は restoreSession を追加呼び出ししない
@@ -104,11 +128,11 @@ describe("GoogleAuthTokenManager", () => {
     unsubscribe();
     unsubscribe();
     await manager.signOut();
-    expect(listener).toHaveBeenCalledTimes(2);
+    expect(listener).toHaveBeenCalledTimes(3);
     expect(manager.getCachedSession()).toBeNull();
   });
 
-  it("getSessionのSingle-Flight並列集約とAUTH_NETWORK_ERROR時の警告ログ＋null救済、非ネットワークエラー送出を正しく処理すること (AC-GD-03)", async () => {
+  it("getSessionのSingle-Flight並列集約とAUTH_NETWORK_ERROR時の警告ログ＋null救済、非ネットワークエラー送出を正しく処理すること (AC-GD-03, AC-GD-17)", async () => {
     const now = 5_000_000;
     const logger = createDiagnosticLogger(20);
     const restoreDeferred = createDeferred<GoogleAuthAdapterRestoreResult>();
@@ -129,12 +153,14 @@ describe("GoogleAuthTokenManager", () => {
       status: "connected",
       accessToken: "ya29.restored-1",
       email: "restored@example.com",
+      hasAppDataScope: true,
     });
     const [s1, s2] = await Promise.all([p1, p2]);
     expect(s1).toEqual({
       email: "restored@example.com",
       accessToken: "ya29.restored-1",
       expiresAt: now + TOKEN_DEFAULT_TTL_MS,
+      hasAppDataScope: true,
     });
     expect(s2).toEqual(s1);
 
@@ -173,7 +199,7 @@ describe("GoogleAuthTokenManager", () => {
     });
   });
 
-  it("残り有効期限5分境界・Single-Flight更新・並列時差401に対するfailedToken Compare-and-Refresh保護が動作すること (AC-GD-03)", async () => {
+  it("残り有効期限5分境界・Single-Flight更新・並列時差401に対するfailedToken Compare-and-Refresh保護が動作すること (AC-GD-03, AC-GD-17)", async () => {
     let now = 10_000_000;
     const refreshDeferred = createDeferred<GoogleAuthAdapterRefreshResult>();
     const refreshMock = vi
@@ -188,6 +214,7 @@ describe("GoogleAuthTokenManager", () => {
         status: "connected" as const,
         accessToken: "T0",
         email: "reader@example.com",
+        hasAppDataScope: true,
       })),
       refreshAccessToken: refreshMock,
     });
@@ -197,6 +224,7 @@ describe("GoogleAuthTokenManager", () => {
     manager.subscribeSession((s) => events.push(s));
 
     await manager.signIn();
+    expect(manager.getCachedSession()?.hasAppDataScope).toBe(true);
     // ちょうど残り 300_000ms (5分) はまだ有効でリフレッシュしない
     now += TOKEN_DEFAULT_TTL_MS - TOKEN_EARLY_REFRESH_MARGIN_MS;
     expect(await manager.getValidAccessToken()).toBe("T0");
@@ -218,8 +246,10 @@ describe("GoogleAuthTokenManager", () => {
 
     refreshDeferred.resolve({
       accessToken: "T1",
+      hasAppDataScope: true,
     });
     expect(await Promise.all([r1, r2, r3])).toEqual(["T1", "T1", "T1"]);
+    expect(manager.getCachedSession()?.hasAppDataScope).toBe(true);
 
     // 後発の時差 401 が旧トークン failedToken: "T0" 付きで到着しても Compare-and-Refresh で clearToken をスキップし T1 を即返却
     const late401Token = await manager.getValidAccessToken({
@@ -229,7 +259,7 @@ describe("GoogleAuthTokenManager", () => {
     expect(late401Token).toBe("T1");
     expect(refreshMock).toHaveBeenCalledTimes(1);
 
-    // 新トークン T1 自体に対する 401 (failedToken: "T1") の場合は実際にリフレッシュを実行
+    // 新トークン T1 自体に対する 401 (failedToken: "T1") の場合は実際にリフレッシュを実行（hasAppDataScope 省略時は fail-closed で false）
     const t2 = await manager.getValidAccessToken({
       forceRefresh: true,
       failedToken: "T1",
@@ -241,6 +271,7 @@ describe("GoogleAuthTokenManager", () => {
       clearCache: true,
     });
     expect(manager.getCachedSession()?.email).toBe("reader@example.com");
+    expect(manager.getCachedSession()?.hasAppDataScope).toBe(false);
     expect(events.map((s) => s?.accessToken ?? null)).toEqual([
       "T0",
       "T1",
@@ -251,6 +282,7 @@ describe("GoogleAuthTokenManager", () => {
     refreshMock.mockResolvedValueOnce({
       accessToken: "T3",
       expiresAt: now + TOKEN_DEFAULT_TTL_MS,
+      hasAppDataScope: true,
     });
     now += TOKEN_DEFAULT_TTL_MS - TOKEN_EARLY_REFRESH_MARGIN_MS + 1;
     expect(
@@ -260,6 +292,7 @@ describe("GoogleAuthTokenManager", () => {
       }),
     ).toBe("T3");
     expect(refreshMock).toHaveBeenCalledTimes(3);
+    expect(manager.getCachedSession()?.hasAppDataScope).toBe(true);
   });
 
   it("未復元状態からのgetValidAccessToken・AUTH_REQUIRED失効・AUTH_NETWORK_ERROR時のセッション維持を正しく処理すること (AC-GD-03)", async () => {
@@ -301,6 +334,7 @@ describe("GoogleAuthTokenManager", () => {
       now: () => now,
     });
     expect(await manager3.getValidAccessToken()).toBe("T-restored");
+    expect(manager3.getCachedSession()?.hasAppDataScope).toBe(false);
 
     const manager4 = new GoogleAuthTokenManager(restoreThenRefreshAdapter, {
       now: () => now,
@@ -472,5 +506,326 @@ describe("GoogleAuthTokenManager", () => {
       value: "v1",
     });
     expect(await db.readingProgress.get("vol:vol-1")).not.toBeNull();
+  });
+
+  it("authorizeAppDataScope() がキャンセル・エラー時に既存セッションを維持し、authEpoch割り込みを種別別エラーで破棄すること (AC-GD-16)", async () => {
+    const now = 40_000_000;
+    const baseSignIn: GoogleAuthAdapterSignInResult = {
+      status: "connected",
+      accessToken: "readonly-T0",
+      email: "reader@example.com",
+      hasAppDataScope: false,
+    };
+
+    const appDataMock = vi.fn<GoogleAuthAdapter["authorizeAppDataScope"]>();
+    const manager = new GoogleAuthTokenManager(
+      createMockAdapter({
+        signIn: vi.fn(async () => baseSignIn),
+        authorizeAppDataScope: appDataMock,
+      }),
+      { now: () => now },
+    );
+    const events: Array<GoogleAuthSession | null> = [];
+    manager.subscribeSession((s) => events.push(s));
+
+    await manager.signIn();
+    expect(manager.getCachedSession()?.hasAppDataScope).toBe(false);
+
+    // 1. cancelled -> AUTH_CANCELLED だが既存セッション維持
+    appDataMock.mockResolvedValueOnce({ status: "cancelled" });
+    await expect(manager.authorizeAppDataScope()).rejects.toMatchObject({
+      code: "AUTH_CANCELLED",
+    });
+    expect(manager.getCachedSession()).toEqual({
+      email: "reader@example.com",
+      accessToken: "readonly-T0",
+      expiresAt: now + TOKEN_DEFAULT_TTL_MS,
+      hasAppDataScope: false,
+    });
+
+    // 2. AUTH_NETWORK_ERROR -> 既存セッション維持
+    appDataMock.mockRejectedValueOnce(
+      new GoogleAuthError("AUTH_NETWORK_ERROR", "offline"),
+    );
+    await expect(manager.authorizeAppDataScope()).rejects.toMatchObject({
+      code: "AUTH_NETWORK_ERROR",
+    });
+    expect(manager.getCachedSession()?.accessToken).toBe("readonly-T0");
+
+    // 3. 成功かつ hasAppDataScope: undefined -> fail-closed で false を反映
+    appDataMock.mockResolvedValueOnce({
+      status: "connected",
+      accessToken: "appdata-omitted",
+      email: "reader@example.com",
+    });
+    expect(await manager.authorizeAppDataScope()).toMatchObject({
+      accessToken: "appdata-omitted",
+      hasAppDataScope: false,
+    });
+
+    // 4. 成功かつ hasAppDataScope: true -> 既存セッション更新 & 購読通知
+    appDataMock.mockResolvedValueOnce({
+      status: "connected",
+      accessToken: "appdata-T1",
+      email: "reader@example.com",
+      expiresAt: now + 7_200_000,
+      hasAppDataScope: true,
+    });
+    const upgraded = await manager.authorizeAppDataScope();
+    expect(upgraded).toEqual({
+      email: "reader@example.com",
+      accessToken: "appdata-T1",
+      expiresAt: now + 7_200_000,
+      hasAppDataScope: true,
+    });
+    expect(manager.getCachedSession()).toEqual(upgraded);
+    expect(events.at(-1)).toEqual(upgraded);
+
+    // 5. authorizeAppDataScope 待機中の signOut() 割り込み -> resolve / reject とも AUTH_REQUIRED
+    const deferredAfterSignOutResolve =
+      createDeferred<GoogleAuthAdapterSignInResult>();
+    appDataMock.mockImplementationOnce(
+      () => deferredAfterSignOutResolve.promise,
+    );
+    const pending1 = manager.authorizeAppDataScope();
+    await manager.signOut();
+    deferredAfterSignOutResolve.resolve({
+      status: "connected",
+      accessToken: "late-appdata",
+      email: "reader@example.com",
+      hasAppDataScope: true,
+    });
+    await expect(pending1).rejects.toMatchObject({ code: "AUTH_REQUIRED" });
+    expect(manager.getCachedSession()).toBeNull();
+
+    const deferredAfterSignOutReject =
+      createDeferred<GoogleAuthAdapterSignInResult>();
+    appDataMock.mockImplementationOnce(
+      () => deferredAfterSignOutReject.promise,
+    );
+    const pending2 = manager.authorizeAppDataScope();
+    await manager.signOut();
+    deferredAfterSignOutReject.reject(new Error("late failure"));
+    await expect(pending2).rejects.toMatchObject({ code: "AUTH_REQUIRED" });
+
+    // 6. authorizeAppDataScope 待機中の signIn() 割り込み -> AUTH_CANCELLED
+    const deferredAfterSignIn = createDeferred<GoogleAuthAdapterSignInResult>();
+    appDataMock.mockImplementationOnce(() => deferredAfterSignIn.promise);
+    const pending3 = manager.authorizeAppDataScope();
+    await manager.signIn();
+    deferredAfterSignIn.resolve({
+      status: "connected",
+      accessToken: "stale-appdata-after-signin",
+      email: "reader@example.com",
+      hasAppDataScope: true,
+    });
+    await expect(pending3).rejects.toMatchObject({ code: "AUTH_CANCELLED" });
+    expect(manager.getCachedSession()?.accessToken).toBe("readonly-T0");
+  });
+
+  it("authorizeAppDataScope() 成功時の sessionWriteEpoch 加算により先行 restore / refresh の遅延応答・遅延失敗でセッションを上書き・null化しないこと (AC-GD-16)", async () => {
+    const now = 50_000_000;
+
+    // 1. 先行 getSession() (restoreSession) 進行中に authorizeAppDataScope() 成功 -> 遅延 resolve(false) を破棄
+    const restoreDeferred1 = createDeferred<GoogleAuthAdapterRestoreResult>();
+    const manager1 = new GoogleAuthTokenManager(
+      createMockAdapter({
+        restoreSession: vi.fn(() => restoreDeferred1.promise),
+        authorizeAppDataScope: vi.fn(async () => ({
+          status: "connected" as const,
+          accessToken: "T-upgraded-1",
+          email: "reader@example.com",
+          hasAppDataScope: true,
+        })),
+      }),
+      { now: () => now },
+    );
+    const staleRestore1 = manager1.getSession();
+    const upgraded1 = await manager1.authorizeAppDataScope();
+    restoreDeferred1.resolve({
+      status: "connected",
+      accessToken: "T-stale-restore",
+      email: "reader@example.com",
+      hasAppDataScope: false,
+    });
+    expect(await staleRestore1).toEqual(upgraded1);
+    expect(manager1.getCachedSession()).toEqual(upgraded1);
+
+    // 2. 先行 getSession() 進行中に authorizeAppDataScope() 成功 -> 遅延 reject も破棄して最新セッションを返す
+    const restoreDeferred2 = createDeferred<GoogleAuthAdapterRestoreResult>();
+    const manager2 = new GoogleAuthTokenManager(
+      createMockAdapter({
+        restoreSession: vi.fn(() => restoreDeferred2.promise),
+        authorizeAppDataScope: vi.fn(async () => ({
+          status: "connected" as const,
+          accessToken: "T-upgraded-2",
+          email: "reader@example.com",
+          hasAppDataScope: true,
+        })),
+      }),
+      { now: () => now },
+    );
+    const staleRestore2 = manager2.getSession();
+    const upgraded2 = await manager2.authorizeAppDataScope();
+    restoreDeferred2.reject(new GoogleAuthError("AUTH_FAILED", "stale fail"));
+    expect(await staleRestore2).toEqual(upgraded2);
+    expect(manager2.getCachedSession()).toEqual(upgraded2);
+
+    // 3. 未復元 getValidAccessToken() の runRestore 進行中に authorizeAppDataScope() 成功 -> 最新トークンを返却
+    const restoreDeferred3 = createDeferred<GoogleAuthAdapterRestoreResult>();
+    const manager3 = new GoogleAuthTokenManager(
+      createMockAdapter({
+        restoreSession: vi.fn(() => restoreDeferred3.promise),
+        authorizeAppDataScope: vi.fn(async () => ({
+          status: "connected" as const,
+          accessToken: "T-upgraded-3",
+          email: "reader@example.com",
+          hasAppDataScope: true,
+        })),
+      }),
+      { now: () => now },
+    );
+    const staleTokenFromRestore = manager3.getValidAccessToken();
+    await manager3.authorizeAppDataScope();
+    restoreDeferred3.resolve({
+      status: "connected",
+      accessToken: "T-stale-3",
+      email: "reader@example.com",
+      hasAppDataScope: false,
+    });
+    expect(await staleTokenFromRestore).toBe("T-upgraded-3");
+    expect(manager3.getCachedSession()?.hasAppDataScope).toBe(true);
+
+    // 4. 先行 refreshAccessToken 進行中に authorizeAppDataScope() 成功 -> 遅延 resolve(false) を破棄
+    const refreshDeferred4 = createDeferred<GoogleAuthAdapterRefreshResult>();
+    const manager4 = new GoogleAuthTokenManager(
+      createMockAdapter({
+        signIn: vi.fn(async () => ({
+          status: "connected" as const,
+          accessToken: "T0",
+          email: "reader@example.com",
+          hasAppDataScope: false,
+        })),
+        refreshAccessToken: vi.fn(() => refreshDeferred4.promise),
+        authorizeAppDataScope: vi.fn(async () => ({
+          status: "connected" as const,
+          accessToken: "T-upgraded-4",
+          email: "reader@example.com",
+          hasAppDataScope: true,
+        })),
+      }),
+      { now: () => now },
+    );
+    await manager4.signIn();
+    const staleRefresh4 = manager4.getValidAccessToken({ forceRefresh: true });
+    await manager4.authorizeAppDataScope();
+    refreshDeferred4.resolve({
+      accessToken: "T-stale-refresh",
+      hasAppDataScope: false,
+    });
+    expect(await staleRefresh4).toBe("T-upgraded-4");
+    expect(manager4.getCachedSession()?.hasAppDataScope).toBe(true);
+
+    // 5. 先行 refreshAccessToken 進行中に authorizeAppDataScope() 成功 -> 遅延 AUTH_REQUIRED 失敗でもセッションを null 化せず最新トークンを返す
+    const refreshDeferred5 = createDeferred<GoogleAuthAdapterRefreshResult>();
+    const manager5 = new GoogleAuthTokenManager(
+      createMockAdapter({
+        signIn: vi.fn(async () => ({
+          status: "connected" as const,
+          accessToken: "T0",
+          email: "reader@example.com",
+          hasAppDataScope: false,
+        })),
+        refreshAccessToken: vi.fn(() => refreshDeferred5.promise),
+        authorizeAppDataScope: vi.fn(async () => ({
+          status: "connected" as const,
+          accessToken: "T-upgraded-5",
+          email: "reader@example.com",
+          hasAppDataScope: true,
+        })),
+      }),
+      { now: () => now },
+    );
+    await manager5.signIn();
+    const staleRefresh5 = manager5.getValidAccessToken({ forceRefresh: true });
+    await manager5.authorizeAppDataScope();
+    refreshDeferred5.reject(new GoogleAuthError("AUTH_REQUIRED", "stale 401"));
+    expect(await staleRefresh5).toBe("T-upgraded-5");
+    expect(manager5.getCachedSession()?.accessToken).toBe("T-upgraded-5");
+
+    // 6. 先行 refreshAccessToken 待機中に authorizeAppDataScope() 成功 → 後続 refresh が AUTH_REQUIRED で null 化した場合、先行遅延 resolve/reject は AUTH_REQUIRED で終了する
+    const staleDeferred6 = createDeferred<GoogleAuthAdapterRefreshResult>();
+    const refreshMock6 = vi
+      .fn<GoogleAuthAdapter["refreshAccessToken"]>()
+      .mockImplementationOnce(() => staleDeferred6.promise)
+      .mockRejectedValueOnce(new GoogleAuthError("AUTH_REQUIRED", "revoked"));
+    const manager6 = new GoogleAuthTokenManager(
+      createMockAdapter({
+        signIn: vi.fn(async () => ({
+          status: "connected" as const,
+          accessToken: "T0",
+          email: "reader@example.com",
+          hasAppDataScope: false,
+        })),
+        refreshAccessToken: refreshMock6,
+        authorizeAppDataScope: vi.fn(async () => ({
+          status: "connected" as const,
+          accessToken: "T-upgraded-6",
+          email: "reader@example.com",
+          hasAppDataScope: true,
+        })),
+      }),
+      { now: () => now },
+    );
+    await manager6.signIn();
+    const staleRefresh6 = manager6.getValidAccessToken({ forceRefresh: true });
+    await manager6.authorizeAppDataScope();
+    await expect(
+      manager6.getValidAccessToken({ forceRefresh: true }),
+    ).rejects.toMatchObject({ code: "AUTH_REQUIRED" });
+    staleDeferred6.resolve({
+      accessToken: "T-stale-6",
+      hasAppDataScope: false,
+    });
+    await expect(staleRefresh6).rejects.toMatchObject({
+      code: "AUTH_REQUIRED",
+    });
+    expect(manager6.getCachedSession()).toBeNull();
+
+    // 7. 同様に遅延 reject 時も session === null なら元のエラーを送出し、セッションは null のまま
+    const staleDeferred7 = createDeferred<GoogleAuthAdapterRefreshResult>();
+    const refreshMock7 = vi
+      .fn<GoogleAuthAdapter["refreshAccessToken"]>()
+      .mockImplementationOnce(() => staleDeferred7.promise)
+      .mockRejectedValueOnce(new GoogleAuthError("AUTH_REQUIRED", "revoked"));
+    const manager7 = new GoogleAuthTokenManager(
+      createMockAdapter({
+        signIn: vi.fn(async () => ({
+          status: "connected" as const,
+          accessToken: "T0",
+          email: "reader@example.com",
+          hasAppDataScope: false,
+        })),
+        refreshAccessToken: refreshMock7,
+        authorizeAppDataScope: vi.fn(async () => ({
+          status: "connected" as const,
+          accessToken: "T-upgraded-7",
+          email: "reader@example.com",
+          hasAppDataScope: true,
+        })),
+      }),
+      { now: () => now },
+    );
+    await manager7.signIn();
+    const staleRefresh7 = manager7.getValidAccessToken({ forceRefresh: true });
+    await manager7.authorizeAppDataScope();
+    await expect(
+      manager7.getValidAccessToken({ forceRefresh: true }),
+    ).rejects.toMatchObject({ code: "AUTH_REQUIRED" });
+    staleDeferred7.reject(new GoogleAuthError("AUTH_NETWORK_ERROR", "offline"));
+    await expect(staleRefresh7).rejects.toMatchObject({
+      code: "AUTH_NETWORK_ERROR",
+    });
+    expect(manager7.getCachedSession()).toBeNull();
   });
 });

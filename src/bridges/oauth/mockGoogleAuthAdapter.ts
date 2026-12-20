@@ -10,12 +10,17 @@ import type {
 } from "./types";
 
 export type MockGoogleAuthOperation =
-  "restoreSession" | "signIn" | "refreshAccessToken" | "signOut";
+  | "restoreSession"
+  | "signIn"
+  | "authorizeAppDataScope"
+  | "refreshAccessToken"
+  | "signOut";
 
 export interface MockGoogleAuthAdapterOptions {
   readonly initialLinked?: boolean;
   readonly email?: string;
   readonly initialAccessToken?: string;
+  readonly initialAppDataScopeGranted?: boolean;
   readonly tokenTtlMs?: number;
   readonly now?: () => number;
 }
@@ -24,6 +29,7 @@ export interface MockGoogleAuthLinkedState {
   readonly linked: boolean;
   readonly email: string;
   readonly currentAccessToken: string | null;
+  readonly hasAppDataScope: boolean;
   readonly refreshCount: number;
   readonly lastRefreshOptions: GoogleAuthAdapterRefreshOptions | null;
 }
@@ -56,6 +62,7 @@ export class MockGoogleAuthAdapter implements GoogleAuthAdapter {
       linked: this.linked,
       email: this.email,
       currentAccessToken: this.currentAccessToken,
+      hasAppDataScope: false,
       refreshCount: this.refreshCount,
       lastRefreshOptions: this.lastRefreshOptions,
     };
@@ -78,6 +85,10 @@ export class MockGoogleAuthAdapter implements GoogleAuthAdapter {
     this.email = email;
   }
 
+  setAppDataScopeGranted(_granted: boolean): void {
+    // Red stub
+  }
+
   setNextIssuedToken(token: string): void {
     this.nextIssuedToken = token;
   }
@@ -88,6 +99,14 @@ export class MockGoogleAuthAdapter implements GoogleAuthAdapter {
 
   queueNextSignInCancelled(): void {
     this.nextSignInCancelled = true;
+  }
+
+  queueNextAppDataScopeCancelled(): void {
+    // Red stub
+  }
+
+  queueNextAppDataScopeDenied(): void {
+    // Red stub
   }
 
   queueNextFailure(
@@ -189,6 +208,10 @@ export class MockGoogleAuthAdapter implements GoogleAuthAdapter {
       email: this.email,
       ...this.resolveExpiresAtField(),
     };
+  }
+
+  async authorizeAppDataScope(): Promise<GoogleAuthAdapterSignInResult> {
+    throw new GoogleAuthError("AUTH_FAILED", "Not implemented");
   }
 
   async refreshAccessToken(

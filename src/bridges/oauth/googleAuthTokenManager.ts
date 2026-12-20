@@ -95,6 +95,7 @@ export class GoogleAuthTokenManager implements GoogleAuthBridge {
         email: result.email,
         accessToken: result.accessToken,
         expiresAt: result.expiresAt ?? this.now() + TOKEN_DEFAULT_TTL_MS,
+        hasAppDataScope: false,
       };
       this.setSession(nextSession);
       return nextSession;
@@ -155,12 +156,17 @@ export class GoogleAuthTokenManager implements GoogleAuthBridge {
         email: result.email,
         accessToken: result.accessToken,
         expiresAt: result.expiresAt ?? this.now() + TOKEN_DEFAULT_TTL_MS,
+        hasAppDataScope: false,
       };
       this.setSession(nextSession);
       return nextSession;
     } catch (error) {
       throw toGoogleAuthError(error, "Googleアカウント連携に失敗しました");
     }
+  }
+
+  async authorizeAppDataScope(): Promise<GoogleAuthSession> {
+    throw new GoogleAuthError("AUTH_FAILED", "Not implemented");
   }
 
   async signOut(): Promise<void> {
@@ -252,6 +258,7 @@ export class GoogleAuthTokenManager implements GoogleAuthBridge {
           email: refreshed.email ?? baseSession.email,
           accessToken: refreshed.accessToken,
           expiresAt: refreshed.expiresAt ?? this.now() + TOKEN_DEFAULT_TTL_MS,
+          hasAppDataScope: false,
         };
         this.setSession(nextSession);
         return nextSession.accessToken;

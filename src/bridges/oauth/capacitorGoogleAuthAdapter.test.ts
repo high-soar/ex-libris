@@ -4,6 +4,7 @@ import type { GoogleAuthCapacitorPlugin } from "./types";
 const mockPlugin = vi.hoisted((): GoogleAuthCapacitorPlugin => ({
   restoreSession: vi.fn(),
   signIn: vi.fn(),
+  authorizeAppDataScope: vi.fn(),
   refreshAccessToken: vi.fn(),
   signOut: vi.fn(),
 }));
@@ -21,11 +22,12 @@ describe("CapacitorGoogleAuthAdapter", () => {
   beforeEach(() => {
     vi.mocked(mockPlugin.restoreSession).mockReset();
     vi.mocked(mockPlugin.signIn).mockReset();
+    vi.mocked(mockPlugin.authorizeAppDataScope).mockReset();
     vi.mocked(mockPlugin.refreshAccessToken).mockReset();
     vi.mocked(mockPlugin.signOut).mockReset();
   });
 
-  it("デフォルトコンストラクタでregisterPlugin('GoogleAuthPlugin')を利用しrestoreSession/signIn/refresh/signOutを委譲すること (AC-GD-01)", async () => {
+  it("デフォルトコンストラクタでregisterPlugin('GoogleAuthPlugin')を利用しrestoreSession/signIn/authorizeAppDataScope/refresh/signOutを委譲すること (AC-GD-01, AC-GD-15, AC-GD-16)", async () => {
     expect(mockRegisterPlugin).toHaveBeenCalledWith("GoogleAuthPlugin");
 
     const adapter = new CapacitorGoogleAuthAdapter();
@@ -51,12 +53,14 @@ describe("CapacitorGoogleAuthAdapter", () => {
       accessToken: "ya29.restored",
       email: "  user@example.com  ",
       expiresAt: 555666777,
+      hasAppDataScope: false,
     });
     expect(await adapter.restoreSession()).toEqual({
       status: "connected",
       accessToken: "ya29.restored",
       email: "user@example.com",
       expiresAt: 555666777,
+      hasAppDataScope: false,
     });
 
     vi.mocked(mockPlugin.signIn).mockResolvedValueOnce({
@@ -68,11 +72,13 @@ describe("CapacitorGoogleAuthAdapter", () => {
       status: "connected",
       accessToken: "ya29.signedInNoExp",
       email: "noexp@example.com",
+      hasAppDataScope: true,
     });
     expect(await adapter.signIn()).toEqual({
       status: "connected",
       accessToken: "ya29.signedInNoExp",
       email: "noexp@example.com",
+      hasAppDataScope: true,
     });
 
     vi.mocked(mockPlugin.signIn).mockResolvedValueOnce({
@@ -88,10 +94,46 @@ describe("CapacitorGoogleAuthAdapter", () => {
       expiresAt: 123456789,
     });
 
+    vi.mocked(mockPlugin.authorizeAppDataScope).mockResolvedValueOnce({
+      status: "cancelled",
+    });
+    expect(await adapter.authorizeAppDataScope()).toEqual({
+      status: "cancelled",
+    });
+
+    vi.mocked(mockPlugin.authorizeAppDataScope).mockResolvedValueOnce({
+      status: "connected",
+      accessToken: "ya29.appdata",
+      email: "  appdata@example.com ",
+      expiresAt: 456789,
+      hasAppDataScope: true,
+    });
+    expect(await adapter.authorizeAppDataScope()).toEqual({
+      status: "connected",
+      accessToken: "ya29.appdata",
+      email: "appdata@example.com",
+      expiresAt: 456789,
+      hasAppDataScope: true,
+    });
+
+    vi.mocked(mockPlugin.authorizeAppDataScope).mockResolvedValueOnce({
+      status: "connected",
+      accessToken: "ya29.appdata-denied",
+      email: "",
+      hasAppDataScope: false,
+    });
+    expect(await adapter.authorizeAppDataScope()).toEqual({
+      status: "connected",
+      accessToken: "ya29.appdata-denied",
+      email: "Google Drive 連携済み",
+      hasAppDataScope: false,
+    });
+
     vi.mocked(mockPlugin.refreshAccessToken).mockResolvedValueOnce({
       accessToken: "ya29.refreshed",
       email: "updated@example.com",
       expiresAt: 987654321,
+      hasAppDataScope: true,
     });
     expect(
       await adapter.refreshAccessToken({
@@ -102,6 +144,7 @@ describe("CapacitorGoogleAuthAdapter", () => {
       accessToken: "ya29.refreshed",
       email: "updated@example.com",
       expiresAt: 987654321,
+      hasAppDataScope: true,
     });
     expect(mockPlugin.refreshAccessToken).toHaveBeenCalledWith({
       previousToken: "ya29.old",
@@ -111,6 +154,7 @@ describe("CapacitorGoogleAuthAdapter", () => {
     vi.mocked(mockPlugin.refreshAccessToken).mockResolvedValueOnce({
       accessToken: "ya29.refreshed2",
       email: "   ",
+      hasAppDataScope: false,
     });
     expect(
       await adapter.refreshAccessToken({
@@ -119,6 +163,19 @@ describe("CapacitorGoogleAuthAdapter", () => {
       }),
     ).toEqual({
       accessToken: "ya29.refreshed2",
+      hasAppDataScope: false,
+    });
+
+    vi.mocked(mockPlugin.refreshAccessToken).mockResolvedValueOnce({
+      accessToken: "ya29.refreshed3",
+    });
+    expect(
+      await adapter.refreshAccessToken({
+        previousToken: null,
+        clearCache: false,
+      }),
+    ).toEqual({
+      accessToken: "ya29.refreshed3",
     });
 
     vi.mocked(mockPlugin.signOut).mockResolvedValueOnce(undefined);
@@ -128,10 +185,11 @@ describe("CapacitorGoogleAuthAdapter", () => {
     });
   });
 
-  it("空トークン応答・ネイティブエラー拒否時に型付きGoogleAuthErrorへ正規化すること (AC-GD-01)", async () => {
+  it("空トークン応答・ネイティブエラー拒否時に型付きGoogleAuthErrorへ正規化すること (AC-GD-01, AC-GD-16)", async () => {
     const customPlugin: GoogleAuthCapacitorPlugin = {
       restoreSession: vi.fn(),
       signIn: vi.fn(),
+      authorizeAppDataScope: vi.fn(),
       refreshAccessToken: vi.fn(),
       signOut: vi.fn(),
     };
@@ -168,6 +226,24 @@ describe("CapacitorGoogleAuthAdapter", () => {
     });
     await expect(adapter.signIn()).rejects.toMatchObject({
       code: "AUTH_FAILED",
+    });
+
+    vi.mocked(customPlugin.authorizeAppDataScope).mockResolvedValueOnce({
+      status: "connected",
+      accessToken: " ",
+      email: "user@example.com",
+      hasAppDataScope: true,
+    });
+    await expect(adapter.authorizeAppDataScope()).rejects.toMatchObject({
+      code: "AUTH_FAILED",
+    });
+
+    vi.mocked(customPlugin.authorizeAppDataScope).mockRejectedValueOnce({
+      code: "AUTH_NETWORK_ERROR",
+      message: "offline appdata",
+    });
+    await expect(adapter.authorizeAppDataScope()).rejects.toMatchObject({
+      code: "AUTH_NETWORK_ERROR",
     });
 
     vi.mocked(customPlugin.refreshAccessToken).mockResolvedValueOnce({

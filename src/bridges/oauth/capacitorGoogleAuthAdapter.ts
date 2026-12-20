@@ -75,6 +75,10 @@ export class CapacitorGoogleAuthAdapter implements GoogleAuthAdapter {
     }
   }
 
+  async authorizeAppDataScope(): Promise<GoogleAuthAdapterSignInResult> {
+    throw new GoogleAuthError("AUTH_FAILED", "Not implemented");
+  }
+
   async refreshAccessToken(
     options: GoogleAuthAdapterRefreshOptions,
   ): Promise<GoogleAuthAdapterRefreshResult> {
