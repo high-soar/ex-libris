@@ -35,12 +35,16 @@ function toConnectedResult(result: {
   readonly accessToken: string;
   readonly email: string;
   readonly expiresAt?: number;
+  readonly hasAppDataScope?: boolean;
 }) {
   return {
     status: "connected" as const,
     accessToken: requireAccessToken(result.accessToken),
     email: normalizeEmail(result.email),
     ...(result.expiresAt !== undefined ? { expiresAt: result.expiresAt } : {}),
+    ...(result.hasAppDataScope !== undefined
+      ? { hasAppDataScope: result.hasAppDataScope }
+      : {}),
   };
 }
 
@@ -76,7 +80,18 @@ export class CapacitorGoogleAuthAdapter implements GoogleAuthAdapter {
   }
 
   async authorizeAppDataScope(): Promise<GoogleAuthAdapterSignInResult> {
-    throw new GoogleAuthError("AUTH_FAILED", "Not implemented");
+    try {
+      const result = await this.plugin.authorizeAppDataScope();
+      if (result.status === "cancelled") {
+        return { status: "cancelled" };
+      }
+      return toConnectedResult(result);
+    } catch (error) {
+      throw toGoogleAuthError(
+        error,
+        "Googleバックアップ権限の追加認可に失敗しました",
+      );
+    }
   }
 
   async refreshAccessToken(
@@ -94,6 +109,9 @@ export class CapacitorGoogleAuthAdapter implements GoogleAuthAdapter {
         ...(trimmedEmail.length > 0 ? { email: trimmedEmail } : {}),
         ...(result.expiresAt !== undefined
           ? { expiresAt: result.expiresAt }
+          : {}),
+        ...(result.hasAppDataScope !== undefined
+          ? { hasAppDataScope: result.hasAppDataScope }
           : {}),
       };
     } catch (error) {

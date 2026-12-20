@@ -40,11 +40,14 @@ export class MockGoogleAuthAdapter implements GoogleAuthAdapter {
   private linked = false;
   private email = DEFAULT_MOCK_GOOGLE_EMAIL;
   private currentAccessToken: string | null = null;
+  private appDataScopeGranted = true;
   private tokenCounter = 0;
   private refreshCount = 0;
   private lastRefreshOptions: GoogleAuthAdapterRefreshOptions | null = null;
   private nextIssuedToken: string | null = null;
   private nextSignInCancelled = false;
+  private nextAppDataScopeCancelled = false;
+  private nextAppDataScopeDenied = false;
   private tokenTtlMs: number | undefined;
   private now: () => number = Date.now;
   private readonly operationDelays = new Map<MockGoogleAuthOperation, number>();
@@ -62,7 +65,7 @@ export class MockGoogleAuthAdapter implements GoogleAuthAdapter {
       linked: this.linked,
       email: this.email,
       currentAccessToken: this.currentAccessToken,
-      hasAppDataScope: false,
+      hasAppDataScope: this.appDataScopeGranted,
       refreshCount: this.refreshCount,
       lastRefreshOptions: this.lastRefreshOptions,
     };
@@ -85,8 +88,8 @@ export class MockGoogleAuthAdapter implements GoogleAuthAdapter {
     this.email = email;
   }
 
-  setAppDataScopeGranted(_granted: boolean): void {
-    // Red stub
+  setAppDataScopeGranted(granted: boolean): void {
+    this.appDataScopeGranted = granted;
   }
 
   setNextIssuedToken(token: string): void {
@@ -102,11 +105,11 @@ export class MockGoogleAuthAdapter implements GoogleAuthAdapter {
   }
 
   queueNextAppDataScopeCancelled(): void {
-    // Red stub
+    this.nextAppDataScopeCancelled = true;
   }
 
   queueNextAppDataScopeDenied(): void {
-    // Red stub
+    this.nextAppDataScopeDenied = true;
   }
 
   queueNextFailure(
@@ -119,11 +122,14 @@ export class MockGoogleAuthAdapter implements GoogleAuthAdapter {
   reset(options: MockGoogleAuthAdapterOptions = {}): void {
     this.linked = options.initialLinked ?? false;
     this.email = options.email ?? DEFAULT_MOCK_GOOGLE_EMAIL;
+    this.appDataScopeGranted = options.initialAppDataScopeGranted ?? true;
     this.tokenCounter = 0;
     this.refreshCount = 0;
     this.lastRefreshOptions = null;
     this.nextIssuedToken = null;
     this.nextSignInCancelled = false;
+    this.nextAppDataScopeCancelled = false;
+    this.nextAppDataScopeDenied = false;
     this.tokenTtlMs = options.tokenTtlMs;
     this.now = options.now ?? Date.now;
     this.operationDelays.clear();
@@ -188,6 +194,7 @@ export class MockGoogleAuthAdapter implements GoogleAuthAdapter {
       status: "connected",
       accessToken: token,
       email: this.email,
+      hasAppDataScope: this.appDataScopeGranted,
       ...this.resolveExpiresAtField(),
     };
   }
@@ -206,12 +213,43 @@ export class MockGoogleAuthAdapter implements GoogleAuthAdapter {
       status: "connected",
       accessToken: token,
       email: this.email,
+      hasAppDataScope: this.appDataScopeGranted,
       ...this.resolveExpiresAtField(),
     };
   }
 
   async authorizeAppDataScope(): Promise<GoogleAuthAdapterSignInResult> {
-    throw new GoogleAuthError("AUTH_FAILED", "Not implemented");
+    await this.waitOperationDelay("authorizeAppDataScope");
+    if (this.nextAppDataScopeCancelled) {
+      this.nextAppDataScopeCancelled = false;
+      return { status: "cancelled" };
+    }
+    this.consumeQueuedFailure("authorizeAppDataScope");
+    if (this.nextAppDataScopeDenied) {
+      this.nextAppDataScopeDenied = false;
+      this.appDataScopeGranted = false;
+      const token = this.currentAccessToken ?? this.issueNextToken();
+      this.linked = true;
+      this.currentAccessToken = token;
+      return {
+        status: "connected",
+        accessToken: token,
+        email: this.email,
+        hasAppDataScope: false,
+        ...this.resolveExpiresAtField(),
+      };
+    }
+    const token = this.issueNextToken();
+    this.linked = true;
+    this.appDataScopeGranted = true;
+    this.currentAccessToken = token;
+    return {
+      status: "connected",
+      accessToken: token,
+      email: this.email,
+      hasAppDataScope: true,
+      ...this.resolveExpiresAtField(),
+    };
   }
 
   async refreshAccessToken(
@@ -232,6 +270,7 @@ export class MockGoogleAuthAdapter implements GoogleAuthAdapter {
     return {
       accessToken: token,
       email: this.email,
+      hasAppDataScope: this.appDataScopeGranted,
       ...this.resolveExpiresAtField(),
     };
   }

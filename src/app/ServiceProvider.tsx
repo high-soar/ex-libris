@@ -185,6 +185,7 @@ const TEST_METADATA_ENRICHMENT_AUTO_RUN_KEY =
 interface PersistedMockGoogleAuthSession {
   readonly email: string;
   readonly accessToken: string;
+  readonly hasAppDataScope?: boolean;
 }
 
 function isWebDriverEnvironment(): boolean {
@@ -223,7 +224,13 @@ function readPersistedMockAuthSession(): PersistedMockGoogleAuthSession | null {
       typeof parsed.email === "string" &&
       typeof parsed.accessToken === "string"
     ) {
-      return { email: parsed.email, accessToken: parsed.accessToken };
+      return {
+        email: parsed.email,
+        accessToken: parsed.accessToken,
+        ...(typeof parsed.hasAppDataScope === "boolean"
+          ? { hasAppDataScope: parsed.hasAppDataScope }
+          : {}),
+      };
     }
     return null;
   } catch {
@@ -397,6 +404,7 @@ function createDefaultGoogleAuthResources(): DefaultGoogleAuthResources {
           initialLinked: true,
           email: persisted.email,
           initialAccessToken: persisted.accessToken,
+          initialAppDataScopeGranted: persisted.hasAppDataScope ?? true,
         }
       : {},
   );
@@ -1023,7 +1031,11 @@ export function ServiceProvider({
     return resolvedGoogleAuthBridge.subscribeSession((session) => {
       writePersistedMockAuthSession(
         session !== null
-          ? { email: session.email, accessToken: session.accessToken }
+          ? {
+              email: session.email,
+              accessToken: session.accessToken,
+              hasAppDataScope: session.hasAppDataScope,
+            }
           : null,
       );
     });
