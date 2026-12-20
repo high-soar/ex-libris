@@ -24,6 +24,24 @@ export class CloudBackupError extends Error {
   }
 }
 
+const CLOUD_BACKUP_ERROR_MESSAGES: Readonly<
+  Record<CloudBackupErrorCode, string>
+> = {
+  UNAUTHORIZED: "Googleアカウントの再認証が必要です",
+  SCOPE_REQUIRED: "バックアップ用のGoogleドライブ権限が必要です",
+  FORBIDDEN: "Googleドライブへのアクセスが拒否されました",
+  NOT_FOUND: "バックアップファイルが見つかりません",
+  RATE_LIMITED:
+    "Googleドライブの通信制限中です。しばらく待ってから再試行してください",
+  NETWORK_ERROR: "Googleドライブとの通信に失敗しました",
+  PAYLOAD_INVALID: "バックアップデータが破損しているか上限を超えています",
+  UNSUPPORTED_SCHEMA: "未対応のバックアップ形式バージョンです",
+  EMPTY_DB_SKIPPED: "バックアップ対象データがありません",
+  STORAGE_UNHEALTHY:
+    "ローカルデータベースの状態を確認できないためバックアップを中断しました",
+  AUTH_CANCELLED: "Googleアカウントの認証がキャンセルされました",
+};
+
 export function getCloudBackupErrorMessage(code: CloudBackupErrorCode): string {
-  return `stub:${code}`;
+  return CLOUD_BACKUP_ERROR_MESSAGES[code];
 }
