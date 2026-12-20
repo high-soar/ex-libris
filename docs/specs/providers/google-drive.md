@@ -1,14 +1,15 @@
 ---
 type: spec-provider
 title: "Google OAuth（Single-Flight）・Google Drive フォルダ参照 ＆ 差分同期プロバイダ仕様書"
-description: "Android ネイティブ GoogleAuthPlugin・Web モック自動フォールバック、Single-Flight トークン管理、機密マスク、Drive ルートフォルダ参照、および指定ルート配下フルスキャン＆changes.list 増分差分同期エンジンの正本"
-status: "Approved (#151)"
-updated: "2026-12-19"
+description: "Android ネイティブ GoogleAuthPlugin（drive.readonly + drive.appdata 増分認可・透過フォールバック）・Web モック自動フォールバック、Single-Flight トークン管理、機密マスク、Drive ルートフォルダ参照、および指定ルート配下フルスキャン＆changes.list 増分差分同期エンジンの正本"
+status: "Review (#300)"
+updated: "2026-12-20"
 tags:
   [
     provider,
     oauth,
     google-drive,
+    drive-appdata,
     single-flight,
     capacitor,
     android,
@@ -23,6 +24,7 @@ related_specs:
   - docs/specs/architecture.md
   - docs/specs/db-schema.md
   - docs/specs/screen-transitions.md
+  - docs/specs/providers/cloud-backup.md
   - docs/specs/engine/cover-extraction.md
   - docs/specs/engine/zip-streaming.md
   - docs/specs/features/bookshelf.md
@@ -91,27 +93,33 @@ related_tests:
    - `Capacitor.isNativePlatform() === true` の場合は `CapacitorGoogleAuthAdapter`（`GoogleAuthPlugin.java`）を使用し、それ以外の環境（Web ブラウザ・Vitest・Storybook・Playwright IT）では外部スクリプト（GIS）や `.env.local` の Client ID を一切要求せず `MockGoogleAuthAdapter` へ自動フォールバックする。
    - Android OAuth クライアント認証は Google Cloud Console 上のパッケージ名 `com.highsoar.exlibris` ＋ 固定署名キーストア `SHA-1`（[architecture.md §6](../architecture.md#6-android-ビルド署名バージョン管理リリース自動化契約ac-apk-0105)）のみで検証されるため、リポジトリや APK 内に Client Secret を一切保持しない。
 2. **要求スコープの最小権限・段階導入**:
-   - **`v0.2` 要求スコープ**: `https://www.googleapis.com/auth/drive.readonly` の **1 スコープ単独** を要求する。
-   - **`v0.7` 追加予定スコープ（`v1.0` LWW 同期拡張）**: `appDataFolder` バックアップ・復元導入時（`v0.7`）に `https://www.googleapis.com/auth/drive.appdata` を増分追加し、`v1.0` で複数端末自動 LWW マージ同期へ拡張する。
+   - **`v0.2` 要求スコープ**: `https://www.googleapis.com/auth/drive.readonly` の **1 スコープ単独** を要求していた。
+   - **`v0.7`（`#300`〜）追加スコープ**: `appDataFolder` バックアップ・復元導入に伴い **`https://www.googleapis.com/auth/drive.appdata`** を増分追加する（`v1.0` で複数端末自動 LWW マージ同期へ拡張）。**新規ログイン（`signIn`）は 2 スコープを一括要求し、既存 `drive.readonly` のみ連携済みユーザーは `restoreSession` / `refreshAccessToken` で自動フォールバックしてログイン状態を維持したまま、`SCR-04` の追加認可ボタン（`authorizeAppDataScope`）からアプリ再インストール不要で増分同意できる**。
 
 ### 2.2 Android ネイティブ `GoogleAuthPlugin.java` 契約
 
 1. **プラグイン登録とライフサイクル規律（[testing.md §2.4](../../guidelines/testing.md#24-webgl2-viewer-ui--bridge-layer生webgl2描画l1キャッシュuibridge層)）**:
    - `MainActivity.onCreate` にて **`super.onCreate(savedInstanceState)` より前に `registerPlugin(GoogleAuthPlugin.class);`** を呼び出す（`scripts/android-build-config.test.ts` で機械検証する）。
-   - `load()` で `ActivityResultContracts.StartIntentSenderForResult` ランチャーを登録し、同意画面遷移時は `pendingSignInCallId` 二重起動ガードとともに `getBridge().saveCall(call)` / `getBridge().getSavedCall(callbackId)` / `getBridge().releaseCall(savedCall)` で `PluginCall` を確実に保持・解放する（`@Deprecated` な `Plugin#freeSavedCall()` は使用しない）。
+   - `load()` で `ActivityResultContracts.StartIntentSenderForResult` ランチャーを登録し、同意画面遷移時は `pendingAuthCallId` / `pendingAuthKind`（`"signIn" | "appDataScope"`）二重起動ガードとともに `getBridge().saveCall(call)` / `getBridge().getSavedCall(callbackId)` / `getBridge().releaseCall(savedCall)` で `PluginCall` を確実に保持・解放する（`@Deprecated` な `Plugin#freeSavedCall()` は使用しない）。
    - `handleOnDestroy()` でワーカースレッド（`ExecutorService`）の `shutdownNow()` および揮発状態リセットを行う。
+   - 認可スコープ定数：`DRIVE_READONLY_SCOPE = "https://www.googleapis.com/auth/drive.readonly"`、`DRIVE_APPDATA_SCOPE = "https://www.googleapis.com/auth/drive.appdata"`。`buildAuthorizationRequest(boolean includeAppDataScope)` で `[drive.readonly, drive.appdata]` または `[drive.readonly]` を切り替える。
+   - `hasAppDataScope` 判定は `AuthorizationResult.getGrantedScopes()` に `DRIVE_APPDATA_SCOPE` が含まれるか（`grantedScopes != null && grantedScopes.contains(DRIVE_APPDATA_SCOPE)`）で厳密に行い、同意画面でユーザーが個別スコープを外した場合も正確に `hasAppDataScope: false` を返す。
 2. **提供するネイティブメソッド**:
    - `restoreSession()`:
      - `SharedPreferences`（`"exlibris_google_auth"`: `is_linked`, `email`）を確認し、`is_linked == false` の場合は同意画面を出さず `{ status: "unlinked" }` を返す。
-     - `is_linked == true` の場合は `Identity.getAuthorizationClient(activity).authorize(request)` を呼び、`!result.hasResolution()` であればアクセストークンとメールアドレス（下記補完ルール適用）を含む `{ status: "connected", accessToken, email }` を返す。
-     - **権限取消と一時的通信障害の厳格分離**: `result.hasResolution() == true`（権限取消済み・再同意必須）の場合のみ `SharedPreferences` をクリアして `{ status: "unlinked" }` を返す。一方、オフライン起動や一時的ネットワーク・GMS 障害（`ApiException` の `NETWORK_ERROR` / タイムアウト / `IOException` 等）の場合は **`SharedPreferences`（`is_linked = true` および保存済み `email`）をクリアせず維持** したまま `"AUTH_NETWORK_ERROR"` として reject する。
+     - `is_linked == true` の場合はまず `buildAuthorizationRequest(true)`（2 スコープ）で `authorize()` を呼び出し、`!result.hasResolution()` であれば `{ status: "connected", accessToken, email, hasAppDataScope }` を返す。
+     - **既存 `drive.readonly` のみ連携済みユーザー向け透過フォールバック**: 2 スコープ要求が `result.hasResolution() == true` の場合、**直ちに `SharedPreferences` をクリアせず**、`buildAuthorizationRequest(false)`（`drive.readonly` 単独）で再試行する。フォールバックが `!result.hasResolution()` なら `{ status: "connected", accessToken, email, hasAppDataScope: false }` を返し（`SharedPreferences` 維持）、フォールバックも `hasResolution() == true`（`drive.readonly` 自体も取消済み）のときのみ `SharedPreferences` をクリアして `{ status: "unlinked" }` を返す。
+     - **一時的通信障害の厳格分離**: いずれの段階であってもオフライン起動や一時的ネットワーク・GMS 障害（`ApiException` の `NETWORK_ERROR` / タイムアウト / `IOException` 等）の場合は **`SharedPreferences`（`is_linked = true` および保存済み `email`）をクリアせず維持** したまま `"AUTH_NETWORK_ERROR"` として reject する。
    - `signIn()`:
-     - 既に進行中の `signIn` がある場合は競合エラーを返す。
-     - `authorize(request)` で `!result.hasResolution()`（既に端末・アカウント側にスコープ認可が残っている場合）であれば、`PendingIntent` を起動せず即座に `{ status: "connected", accessToken, email }` を解決して `SharedPreferences` に保存する。
-     - `result.hasResolution() == true` の場合は `PendingIntent` を `StartIntentSenderForResult` で起動してユーザーの同意操作を待ち、コールバックで `RESULT_CANCELED` 時は `{ status: "cancelled" }`、`RESULT_OK` 時は `Identity.getAuthorizationClient(activity).getAuthorizationResultFromIntent(result.getData())` から `accessToken` と `email` を取り出して `SharedPreferences` に保存し `{ status: "connected", accessToken, email }` を解決する。
+     - 既に進行中の `signIn` / `authorizeAppDataScope` がある場合は競合エラーを返す。
+     - **`buildAuthorizationRequest(true)`（`drive.readonly` + `drive.appdata`）** で認可要求を行い、`!result.hasResolution()` なら即座に、`hasResolution() == true` なら `StartIntentSenderForResult` 経由で `RESULT_CANCELED` → `{ status: "cancelled" }`、`RESULT_OK` → `{ status: "connected", accessToken, email, hasAppDataScope }` を解決して `SharedPreferences` に保存する。
+   - `authorizeAppDataScope()`（`#300` 新設：既存 `drive.readonly` 連携済みユーザー向け増分同意）:
+     - 既に進行中の認可フロー（`signIn` / `authorizeAppDataScope`）がある場合は競合エラーを返す。
+     - `buildAuthorizationRequest(true)` で認可要求を行い、`!result.hasResolution()` なら `{ status: "connected", accessToken, email, hasAppDataScope }` を返す。`hasResolution() == true` なら `pendingAuthKind = "appDataScope"` として `PendingIntent` を起動する。
+     - **既存セッション完全保護**: `RESULT_CANCELED`（`{ status: "cancelled" }`）・一時的通信障害・`ApiException`・予期しない例外のいずれの場合も、**`SharedPreferences`（既存の `drive.readonly` 連携状態）を一切クリアせず維持** する。
    - `refreshAccessToken({ previousToken, clearCache })`:
-     - `clearCache == true` かつ `previousToken` が非空の場合、**必ず先に `Identity.getAuthorizationClient(activity).clearToken(ClearTokenRequest)` を実行** して GMS ローカルキャッシュの失効トークンを破棄してから `authorize(request)` を再実行する。
-     - `!result.hasResolution()` なら新トークンを返し、`result.hasResolution() == true` なら連携状態をクリアして `"AUTH_REQUIRED"` エラーで reject する（一時的ネットワーク障害時は `SharedPreferences` を消去せず `"AUTH_NETWORK_ERROR"` で reject する）。
+     - `clearCache == true` かつ `previousToken` が非空の場合、**必ず先に `Identity.getAuthorizationClient(activity).clearToken(ClearTokenRequest)` を実行** して GMS ローカルキャッシュの失効トークンを破棄してから `authorize(buildAuthorizationRequest(true))` を実行する。
+     - 2 スコープが `result.hasResolution() == true` の場合は `drive.readonly` 単独へフォールバックし、フォールバックが `!result.hasResolution()` なら `{ accessToken, email, hasAppDataScope: false }` を返す（`SharedPreferences` 維持）。フォールバックも `hasResolution() == true` のときのみ連携状態をクリアして `"AUTH_REQUIRED"` で reject する（一時的ネットワーク障害時は `SharedPreferences` を消去せず `"AUTH_NETWORK_ERROR"` で reject する）。
    - `signOut({ previousToken })`:
      - `SharedPreferences` の連携状態とメモリ上のトークン・メールアドレスを即時クリアした上で、バックグラウンドで `clearToken` および `https://oauth2.googleapis.com/revoke` へのベストエフォート `POST`（`application/x-www-form-urlencoded` ボディ `token=...`、URL クエリへのトークン露出禁止、タイムアウト 5 秒、オフライン失敗時も非致命で `resolve`）を実行する。
 3. **メールアドレス取得（`@Nullable` 安全参照）と `drive/v3/about` フォールバック**:
@@ -126,6 +134,8 @@ export interface GoogleAuthSession {
   readonly accessToken: string;
   /** UNIX ms（ネイティブ取得時は now + 3_600_000） */
   readonly expiresAt: number;
+  /** drive.appdata スコープ認可済みフラグ（#300〜） */
+  readonly hasAppDataScope: boolean;
 }
 
 export interface GetAccessTokenOptions {
@@ -143,6 +153,7 @@ export interface GoogleAuthBridge {
   getCachedSession(): GoogleAuthSession | null;
   getSession(): Promise<GoogleAuthSession | null>;
   signIn(): Promise<GoogleAuthSession>;
+  authorizeAppDataScope(): Promise<GoogleAuthSession>;
   signOut(): Promise<void>;
   getValidAccessToken(options?: GetAccessTokenOptions): Promise<string>;
   subscribeSession(listener: AuthSessionListener): () => void;
@@ -153,15 +164,22 @@ export interface GoogleAuthBridge {
    - GMS `AuthorizationResult` は残り有効秒数を返さないため、トークン取得・更新時刻 `now` に対して `TOKEN_DEFAULT_TTL_MS = 3_600_000`（60 分）を設定し、`TOKEN_EARLY_REFRESH_MARGIN_MS = 300_000`（残り **5 分未満**、すなわち取得から 55 分経過時点）で期限間近と判定する。
    - `getValidAccessToken({ forceRefresh, failedToken })` 呼び出し時、`forceRefresh !== true` かつ保持中の `session` が `session.expiresAt - now >= TOKEN_EARLY_REFRESH_MARGIN_MS` を満たす場合は通信なしで即座に `session.accessToken` を返す。
    - `getSession()` はメモリ上に有効な `session` があれば即返し、未保持時は `adapter.restoreSession()` を実行する。オフライン等の一時的エラー（`AUTH_NETWORK_ERROR`）が発生した場合は `diagnosticLogger.warn("oauth", ...)` へ記録した上で例外を握り潰して `null` を返し（ネイティブ側の `SharedPreferences` は保持されるためオンライン復帰後に再復元可能）、`BookshelfPage` / `SettingsPage` の初期マウントをクラッシュさせない。
-2. **Compare-and-Refresh（`failedToken` 比較ガード）・Single-Flight Promise 共有・`authEpoch` 世代ガード**:
+   - `adapter` が返す `hasAppDataScope` が省略（`undefined`）されている場合は安全側として `false` へ正規化する（`isSameSession` でも `hasAppDataScope` 変化を検知してリスナーへ配信する）。
+2. **`authorizeAppDataScope()` の非破壊増分認可契約（`#300`）**:
+   - 開始時に `authEpoch` をインクリメントせず、既存の `this.session`（`drive.readonly`）を一切クリアせずに `epochAtStart = this.authEpoch` を記録した上で `adapter.authorizeAppDataScope()` を呼び出す。
+   - `status === "cancelled"`・`AUTH_NETWORK_ERROR`・`AUTH_FAILED`・その他例外時は既存 `this.session` を維持したままエラーを送出し（キャンセル時は `GoogleAuthError("AUTH_CANCELLED")`）、進行中に `signOut()` が割り込んで `this.authEpoch !== epochAtStart` となった場合のみ結果を破棄して `GoogleAuthError("AUTH_REQUIRED")` を送出する。
+   - 成功時は `hasAppDataScope` を反映した新 `GoogleAuthSession` で `setSession(nextSession)` を更新する（ユーザーが同意画面で `drive.appdata` を外して `hasAppDataScope: false` が返った場合もそのまま状態反映し、UI 上で再許可可能な状態を維持する）。
+3. **Compare-and-Refresh（`failedToken` 比較ガード）・Single-Flight Promise 共有・`authEpoch` 世代ガード**:
    - **時差 `401` に対する Compare-and-Refresh 保護**: 複数の並列リクエスト（見開き 2 ページ取得や Warm Prefetch 等）が同一の旧トークン `T0` で通信を開始し、先行リクエストが `T1` への更新を完了した直後に後発リクエストの初回 `401` が到着して `getValidAccessToken({ forceRefresh: true, failedToken: "T0" })` を呼んだ場合、保持中の `session` が非 `null` かつ `session.accessToken !== failedToken` かつ `session.expiresAt - now >= TOKEN_EARLY_REFRESH_MARGIN_MS` であれば、**発行されたばかりの新トークン `T1` に対する `clearToken`・再認可を行わず即座に `session.accessToken`（`T1`）を返却** する。
    - `forceRefresh === true`（かつ上記 Compare-and-Refresh 非該当）、または残り有効期限が 5 分未満、または初回未復元状態で複数の呼び出しが同時に到着した場合は、**進行中の `inflightRefreshPromise` を共有してネイティブ `clearToken`＋再取得を 1 回のみ実行** し、全待機者へ同一の新トークンを返す。
    - 起動時の並列 `getSession()` 呼び出しも同様に `inflightRestorePromise` を共有して重複ブリッジ呼び出しを防ぐ。
-   - 内部に単調増加する `authEpoch` カウンタを持ち、`signOut()` または新規 `signIn()` 実行時にインクリメントする。進行中だった古い `authEpoch` のリフレッシュやサイレント復元が遅れて完了しても、現在のセッション状態を上書き復活させてはならない。
-3. **セッション購読の発火タイミング・初期同期・ログアウト時のローカルデータ保護**:
+   - 内部に単調増加する `authEpoch` カウンタを持ち、`signOut()` または新規 `signIn()` 実行時にインクリメントする。進行中だった古い `authEpoch` のリフレッシュ・サイレント復元・`authorizeAppDataScope()` が遅れて完了しても、現在のセッション状態を上書き復活させてはならない。
+4. **セッション購読の発火タイミング・初期同期・ログアウト時のローカルデータ保護**:
    - `getCachedSession()` は現在メモリ上に保持している `GoogleAuthSession | null` を同期返却する。
-   - `subscribeSession(listener)` は **登録時点では同期発火せず、以後のセッション状態変化（`getSession` 復元完了・`signIn`・トークン更新・`AUTH_REQUIRED` 失効・`signOut`）のたびに発火** する（初期値が必要な呼び出し元は `getCachedSession()` または `getSession()` を明示参照することで、登録時の二重 IPC や React 再入更新を防ぐ）。
+   - `subscribeSession(listener)` は **登録時点では同期発火せず、以後のセッション状態変化（`getSession` 復元完了・`signIn`・`authorizeAppDataScope` 更新・トークン更新・`AUTH_REQUIRED` 失効・`signOut`）のたびに発火** する（初期値が必要な呼び出し元は `getCachedSession()` または `getSession()` を明示参照することで、登録時の二重 IPC や React 再入更新を防ぐ）。
    - `signOut()` 実行時は OAuth セッション破棄と `updateAccessToken(null)` のみを行い、**IndexedDB 内の `driveSyncRoots`・`readingProgress`・`zipIndexCache` 等は一切削除せず保持する**（同一アカウント再ログイン時の設定消失防止）。
+5. **`MockGoogleAuthAdapter` 拡張契約（`#300`）**:
+   - 既定では `initialAppDataScopeGranted = true` とし既存 IT（`SCN-04`〜`SCN-18`）の後方互換を維持する。テスト用に `setAppDataScopeGranted(granted: boolean)`・`queueNextAppDataScopeCancelled()`・`queueNextAppDataScopeDenied()`（`RESULT_OK` だが `hasAppDataScope: false` を返す個別スコープ拒否模擬）を提供し、`ServiceProvider` の WebDriver セッション永続化（`exLibris:test:mockGoogleAuthSession`）でも `hasAppDataScope` を後方互換付きで保存・復元する。
 
 ---
 
@@ -372,7 +390,7 @@ export interface DriveSyncEngine {
 
 |   AC ID    | 受け入れ条件                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | :--------: | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `AC-GD-01` | Android ネイティブ環境では `GoogleAuthPlugin.java`（`drive.readonly` スコープ単独）により同意画面認可（既認可時の即時成功分岐・`getAuthorizationResultFromIntent` 含む）・起動時サイレント復元（オフライン時の `SharedPreferences` 保護含む）・`@Nullable` 安全なメールアドレス取得（`drive/v3/about` 補完含む）・`clearToken`＋`revoke` サインアウトが動作する。                                                                                                                                                                                                                                               |
+| `AC-GD-01` | Android ネイティブ環境では `GoogleAuthPlugin.java`（新規 `signIn`: `drive.readonly` + `drive.appdata` 要求、`restoreSession` / `refreshAccessToken`: 2 スコープ → `drive.readonly` 単独透過フォールバック、`authorizeAppDataScope`: 増分同意）により同意画面認可（既認可時の即時成功分岐・`getAuthorizationResultFromIntent`・`getGrantedScopes()` 厳密判定含む）・起動時サイレント復元（オフライン時の `SharedPreferences` 保護含む）・`@Nullable` 安全なメールアドレス取得（`drive/v3/about` 補完含む）・`clearToken`＋`revoke` サインアウトが動作する。                                                      |
 | `AC-GD-02` | Web / Vitest / Storybook / Playwright IT 環境では外部認証設定なしで `MockGoogleAuthAdapter` へ自動フォールバックし、全ビルド・テストが 100% ゼロコンフィグで動作する（`NFR-05`）。                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | `AC-GD-03` | `GoogleAuthTokenManager` はトークン残り有効期限 5 分未満または `forceRefresh: true` 時に並列呼び出しを Single-Flight Promise で 1 回の更新に集約し、かつ時差 `401` 到着時は `failedToken` 比較（Compare-and-Refresh）により新トークンの二重 `clearToken` を防止し、`authEpoch` によりサインアウト後の古い更新結果による状態逆転を遮断する。                                                                                                                                                                                                                                                                     |
 | `AC-GD-04` | `getCachedSession()` 同期参照および変化時発火の `subscribeSession` を通じて `CoordinatorWorkerApi.updateAccessToken` へ最新トークン（サインアウト時は `null`）が配信され、サインアウト時も IndexedDB の `driveSyncRoots`・`readingProgress` は削除されず保持される。                                                                                                                                                                                                                                                                                                                                            |
@@ -386,3 +404,6 @@ export interface DriveSyncEngine {
 | `AC-GD-12` | Drive 上でのリネーム・サブフォルダ移動時、または `forceFullScan: true` の強制フルスキャン実行時に、所属シリーズが未ロック（`series.metadataLocked === false`、表紙設定変更済みで `volume.updatedAt !== volume.addedAt` の巻も含む）なら最新ファイル名パーサー再実行で `seriesId`・巻数および未編集衝突シリーズの `title`/`titleReading`/`sourceTitleKeys`（`not_found` → `pending` 含む、`updatedAt` 非汚染）を自動追従し、別シリーズへ再名寄せ移動時は `lastReadAt`・（空旧シリーズ時の）`seriesCollections` を引き継ぐこと。`series.metadataLocked === true` の場合は物理属性のみ更新する。                   |
 | `AC-GD-13` | `GoogleDriveSyncClient` は `429` および `403 (rateLimitExceeded / userRateLimitExceeded)` 時に最大 3 回の指数バックオフリトライを行い、`DriveSyncEngine` は内部排他ロックで多重同期呼び出しを直列化し、途中失敗・`AbortError` 時は `driveStartPageToken` を一切進めない。                                                                                                                                                                                                                                                                                                                                       |
 | `AC-GD-14` | Web / Vitest / Playwright IT 環境では `MockDriveSyncClient` へ自動フォールバックし、実ネットワークなしでフルスキャン・差分同期・ルート切替・リネーム・MD5 更新の一貫動作を検証できる（`NFR-05`）。                                                                                                                                                                                                                                                                                                                                                                                                              |
+| `AC-GD-15` | 既存 `drive.readonly` のみ連携済みユーザーが `restoreSession()` / `refreshAccessToken()` を実行した際、`SharedPreferences` を消去せず `hasAppDataScope: false` の `connected` セッションを維持し、閲覧・Drive 同期・表紙抽出を継続できる（`#300`）。                                                                                                                                                                                                                                                                                                                                                            |
+| `AC-GD-16` | `authorizeAppDataScope()` はキャンセル・通信障害・個別スコープ非選択時も既存 `drive.readonly` セッションおよび `SharedPreferences` を一切破壊せず維持し、進行中 `signOut()` 割り込み時は `authEpoch` ガードで結果を破棄する（`#300`）。                                                                                                                                                                                                                                                                                                                                                                         |
+| `AC-GD-17` | `MockGoogleAuthAdapter` が `hasAppDataScope` 状態・`setAppDataScopeGranted`・キャンセル/個別拒否シミュレーションを提供し、WebDriver セッション永続化でも後方互換付きで維持される（`#300`）。                                                                                                                                                                                                                                                                                                                                                                                                                    |
