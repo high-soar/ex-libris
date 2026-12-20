@@ -617,12 +617,108 @@ export class GoogleDriveAppDataClient implements DriveAppDataClient {
   }
 
   async downloadBackup(
-    _fileId: string,
-    _signal?: AbortSignal,
+    fileId: string,
+    signal?: AbortSignal,
   ): Promise<Uint8Array> {
-    void _fileId;
-    void _signal;
-    throw new Error("not implemented");
+    const url = `${DRIVE_FILES_DELETE_BASE_URL}/${encodeURIComponent(fileId)}?alt=media`;
+    const response = await this.requestWithAuthAndRetry(
+      url,
+      { method: "GET" },
+      signal,
+      false,
+    );
+
+    const contentLengthRaw = response.headers.get("content-length");
+    if (contentLengthRaw !== null) {
+      const parsedLength = parseNonNegativeSafeIntString(
+        contentLengthRaw.trim(),
+      );
+      if (parsedLength !== null && parsedLength > BACKUP_MAX_COMPRESSED_BYTES) {
+        cancelResponseBody(response);
+        throw new CloudBackupError(
+          "PAYLOAD_INVALID",
+          getCloudBackupErrorMessage("PAYLOAD_INVALID"),
+        );
+      }
+    }
+
+    if (response.body === null) {
+      let buffer: ArrayBuffer;
+      try {
+        buffer = await response.arrayBuffer();
+      } catch (error) {
+        throwIfAborted(signal);
+        if (isAbortError(error)) {
+          throw error;
+        }
+        this.logger.error(
+          "backup",
+          "Drive appDataFolder download failed",
+          "errorCode=NETWORK_ERROR",
+        );
+        throw new CloudBackupError(
+          "NETWORK_ERROR",
+          getCloudBackupErrorMessage("NETWORK_ERROR"),
+          { cause: error },
+        );
+      }
+      if (buffer.byteLength > BACKUP_MAX_COMPRESSED_BYTES) {
+        throw new CloudBackupError(
+          "PAYLOAD_INVALID",
+          getCloudBackupErrorMessage("PAYLOAD_INVALID"),
+        );
+      }
+      return new Uint8Array(buffer);
+    }
+
+    const reader = response.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let totalBytes = 0;
+    try {
+      while (true) {
+        throwIfAborted(signal);
+        const { done, value } = await reader.read();
+        if (done) {
+          break;
+        }
+        totalBytes += value.byteLength;
+        if (totalBytes > BACKUP_MAX_COMPRESSED_BYTES) {
+          await reader.cancel().catch(() => undefined);
+          throw new CloudBackupError(
+            "PAYLOAD_INVALID",
+            getCloudBackupErrorMessage("PAYLOAD_INVALID"),
+          );
+        }
+        chunks.push(value);
+      }
+    } catch (error) {
+      if (error instanceof CloudBackupError) {
+        throw error;
+      }
+      await reader.cancel().catch(() => undefined);
+      throwIfAborted(signal);
+      if (isAbortError(error)) {
+        throw error;
+      }
+      this.logger.error(
+        "backup",
+        "Drive appDataFolder download stream failed",
+        "errorCode=NETWORK_ERROR",
+      );
+      throw new CloudBackupError(
+        "NETWORK_ERROR",
+        getCloudBackupErrorMessage("NETWORK_ERROR"),
+        { cause: error },
+      );
+    }
+
+    const merged = new Uint8Array(totalBytes);
+    let offset = 0;
+    for (const chunk of chunks) {
+      merged.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    return merged;
   }
 
   async deleteBackup(fileId: string, signal?: AbortSignal): Promise<void> {

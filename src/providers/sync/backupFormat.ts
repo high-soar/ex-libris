@@ -89,7 +89,9 @@ function hasOwn(obj: object, key: string): boolean {
   return Object.prototype.hasOwnProperty.call(obj, key);
 }
 
-function isPlainObject(value: unknown): value is Record<string, unknown> {
+export function isPlainObject(
+  value: unknown,
+): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
@@ -820,7 +822,10 @@ function parseArray<T>(
   return raw.map(parser);
 }
 
-export function parseBackupEnvelope(rawJson: string): CloudBackupPayloadV1 {
+export function parseJsonRejectingForbiddenKeys(
+  rawJson: string,
+  label = "backup envelope",
+): unknown {
   let hasForbiddenKey = false;
   let parsed: unknown;
   try {
@@ -831,12 +836,18 @@ export function parseBackupEnvelope(rawJson: string): CloudBackupPayloadV1 {
       return value;
     });
   } catch (error) {
-    throwPayloadInvalid("Backup envelope JSON parse failed", error);
+    throwPayloadInvalid(`Invalid JSON in ${label}`, error);
   }
 
   if (hasForbiddenKey) {
-    throwPayloadInvalid("Forbidden key detected in backup envelope");
+    throwPayloadInvalid(`Forbidden key detected in ${label}`);
   }
+
+  return parsed;
+}
+
+export function parseBackupEnvelope(rawJson: string): CloudBackupPayloadV1 {
+  const parsed = parseJsonRejectingForbiddenKeys(rawJson, "backup envelope");
 
   if (!isPlainObject(parsed)) {
     throwPayloadInvalid("Backup envelope root must be a plain object");

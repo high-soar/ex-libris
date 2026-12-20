@@ -33,12 +33,24 @@ export interface CloudBackupState extends CloudBackupProgressSnapshot {
   readonly clearRecoveryState: () => void;
 }
 
-export const useCloudBackupStateStore = create<CloudBackupState>((set) => ({
-  ...INITIAL_CLOUD_BACKUP_SNAPSHOT,
-  recoveryCheckKey: null,
-  recoveryLatestBackup: null,
+function cloneBackupMetadata(
+  metadata: CloudBackupMetadata | null,
+): CloudBackupMetadata | null {
+  return metadata !== null
+    ? { ...metadata, counts: { ...metadata.counts } }
+    : null;
+}
+
+const INITIAL_RECOVERY_STATE = {
+  recoveryCheckKey: null as string | null,
+  recoveryLatestBackup: null as CloudBackupMetadata | null,
   recoveryBackupCount: 0,
   recoveryDismissed: false,
+};
+
+export const useCloudBackupStateStore = create<CloudBackupState>((set) => ({
+  ...INITIAL_CLOUD_BACKUP_SNAPSHOT,
+  ...INITIAL_RECOVERY_STATE,
   applySnapshot: (snapshot) => {
     set({
       phase: snapshot.phase,
@@ -55,11 +67,23 @@ export const useCloudBackupStateStore = create<CloudBackupState>((set) => ({
       errorMessage: snapshot.errorMessage,
     });
   },
-  setRecoveryProbeResult: (_input) => {
-    void _input;
+  setRecoveryProbeResult: (input) => {
+    set((state) => ({
+      recoveryCheckKey: input.checkKey,
+      recoveryLatestBackup: cloneBackupMetadata(input.latestBackup),
+      recoveryBackupCount: input.backupCount,
+      recoveryDismissed:
+        state.recoveryCheckKey === input.checkKey
+          ? state.recoveryDismissed
+          : false,
+    }));
   },
-  dismissRecoveryBanner: () => {},
-  clearRecoveryState: () => {},
+  dismissRecoveryBanner: () => {
+    set({ recoveryDismissed: true });
+  },
+  clearRecoveryState: () => {
+    set({ ...INITIAL_RECOVERY_STATE });
+  },
 }));
 
 export function resetCloudBackupState(): void {
@@ -67,5 +91,6 @@ export function resetCloudBackupState(): void {
     ...INITIAL_CLOUD_BACKUP_SNAPSHOT,
     pauseReasons: [],
     lastSuccessCounts: null,
+    ...INITIAL_RECOVERY_STATE,
   });
 }

@@ -38,9 +38,10 @@ export class MockDriveAppDataClient implements DriveAppDataClient {
   private nextError: Error | null = null;
   private nextListError: Error | null = null;
   private nextUploadError: Error | null = null;
+  private nextDownloadError: Error | null = null;
   private nextDeleteError: Error | null = null;
 
-  private consumeError(op: "list" | "upload" | "delete"): void {
+  private consumeError(op: "list" | "upload" | "download" | "delete"): void {
     if (op === "list" && this.nextListError !== null) {
       const err = this.nextListError;
       this.nextListError = null;
@@ -49,6 +50,11 @@ export class MockDriveAppDataClient implements DriveAppDataClient {
     if (op === "upload" && this.nextUploadError !== null) {
       const err = this.nextUploadError;
       this.nextUploadError = null;
+      throw err;
+    }
+    if (op === "download" && this.nextDownloadError !== null) {
+      const err = this.nextDownloadError;
+      this.nextDownloadError = null;
       throw err;
     }
     if (op === "delete" && this.nextDeleteError !== null) {
@@ -105,12 +111,19 @@ export class MockDriveAppDataClient implements DriveAppDataClient {
   }
 
   async downloadBackup(
-    _fileId: string,
-    _signal?: AbortSignal,
+    fileId: string,
+    signal?: AbortSignal,
   ): Promise<Uint8Array> {
-    void _fileId;
-    void _signal;
-    throw new Error("not implemented");
+    throwIfAborted(signal);
+    this.consumeError("download");
+    const entry = this.store.get(fileId);
+    if (entry === undefined) {
+      throw new CloudBackupError(
+        "NOT_FOUND",
+        getCloudBackupErrorMessage("NOT_FOUND"),
+      );
+    }
+    return new Uint8Array(entry.gzipBytes);
   }
 
   async deleteBackup(fileId: string, signal?: AbortSignal): Promise<void> {
@@ -131,8 +144,8 @@ export class MockDriveAppDataClient implements DriveAppDataClient {
     this.nextUploadError = error;
   }
 
-  queueNextDownloadError(_error: Error): void {
-    void _error;
+  queueNextDownloadError(error: Error): void {
+    this.nextDownloadError = error;
   }
 
   queueNextDeleteError(error: Error): void {
@@ -157,6 +170,7 @@ export class MockDriveAppDataClient implements DriveAppDataClient {
     this.nextError = null;
     this.nextListError = null;
     this.nextUploadError = null;
+    this.nextDownloadError = null;
     this.nextDeleteError = null;
   }
 }

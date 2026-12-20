@@ -825,7 +825,6 @@ describe("GoogleDriveAppDataClient", () => {
           controller.enqueue(new Uint8Array(BACKUP_MAX_COMPRESSED_BYTES));
         } else {
           controller.enqueue(new Uint8Array([0x01]));
-          controller.close();
         }
       },
       cancel: streamCancelSpy,

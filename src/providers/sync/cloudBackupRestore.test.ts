@@ -144,7 +144,7 @@ function makeSeriesCollection(
   overrides: Partial<SeriesCollectionRecord> = {},
 ): SeriesCollectionRecord {
   return {
-    id: "sc-1",
+    id: "col-1:series-1",
     collectionId: "col-1",
     seriesId: "series-1",
     addedAt: 100,
@@ -443,7 +443,7 @@ describe("cloudBackupRestore", () => {
     await testDb.collections.put(makeCollection({ id: "old-col" }));
     await testDb.seriesCollections.put(
       makeSeriesCollection({
-        id: "old-sc",
+        id: "old-col:old-series",
         collectionId: "old-col",
         seriesId: "old-series",
       }),
@@ -812,7 +812,63 @@ describe("cloudBackupRestore", () => {
       "storage-maintenance",
     );
 
-    // 7. デフォルト logger / now 経路も動作すること
+    // 7. signal 未中断時のエラーは error ログ記録、signal 中断レース時は非ログ再送出
+    const activeController = new AbortController();
+    const activeSignalErr = makeDeps({
+      signal: activeController.signal,
+      driveAppDataClient: {
+        downloadBackup: vi
+          .fn()
+          .mockRejectedValueOnce(new CloudBackupError("FORBIDDEN", "denied")),
+      },
+    });
+    await expect(
+      runCloudBackupRestore(activeSignalErr.deps),
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(
+      activeSignalErr.logger
+        .getEntries()
+        .some((e) => e.detail === "errorCode=FORBIDDEN"),
+    ).toBe(true);
+
+    const raceController = new AbortController();
+    const raceAbortErr = makeDeps({
+      signal: raceController.signal,
+      driveAppDataClient: {
+        downloadBackup: vi.fn().mockImplementationOnce(async () => {
+          raceController.abort();
+          throw new Error("socket reset during abort");
+        }),
+      },
+    });
+    await expect(runCloudBackupRestore(raceAbortErr.deps)).rejects.toThrow(
+      "socket reset during abort",
+    );
+    expect(
+      raceAbortErr.logger.getEntries().filter((e) => e.level === "error")
+        .length,
+    ).toBe(0);
+
+    // 8. metadata.schemaVersion=1 でも実ペイロードが schemaVersion=2 の場合は UNSUPPORTED_SCHEMA で拒否し DB 未変更
+    const v2Gzip = await compressBackupText(
+      JSON.stringify({ ...payload, schemaVersion: 2 }),
+    );
+    const v2Mismatch = makeDeps({
+      driveAppDataClient: {
+        downloadBackup: vi.fn().mockResolvedValueOnce(v2Gzip),
+      },
+    });
+    await expect(runCloudBackupRestore(v2Mismatch.deps)).rejects.toSatisfy(
+      (err: unknown) =>
+        err instanceof CloudBackupError && err.code === "UNSUPPORTED_SCHEMA",
+    );
+    expect(
+      v2Mismatch.logger
+        .getEntries()
+        .some((e) => e.detail === "errorCode=UNSUPPORTED_SCHEMA"),
+    ).toBe(true);
+
+    // 9. デフォルト logger / now 経路も動作すること
     const defaultOpts = makeDeps({ logger: undefined, now: undefined });
     await expect(
       runCloudBackupRestore(defaultOpts.deps),

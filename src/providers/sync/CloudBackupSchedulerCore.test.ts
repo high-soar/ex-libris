@@ -1419,7 +1419,7 @@ describe("CloudBackupSchedulerCore", () => {
       const runningHarness = createHarness({ driveAppDataClient: slowClient });
       const manualTask = runningHarness.scheduler.runManualBackup();
       await vi.waitFor(() => {
-        expect(runningHarness.scheduler.getSnapshot().phase).toBe("running");
+        expect(slowClient.uploadBackup).toHaveBeenCalledTimes(1);
       });
       await runningHarness.scheduler.applyRestoredBaseline(baseline);
       expect(runningHarness.scheduler.getSnapshot().phase).toBe("running");

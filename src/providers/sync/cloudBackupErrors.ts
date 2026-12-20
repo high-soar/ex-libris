@@ -40,7 +40,8 @@ const CLOUD_BACKUP_ERROR_MESSAGES: Readonly<
   STORAGE_UNHEALTHY:
     "ローカルデータベースの状態を確認できないためバックアップを中断しました",
   AUTH_CANCELLED: "Googleアカウントの認証がキャンセルされました",
-  RESTORE_FAILED: "stub:RESTORE_FAILED",
+  RESTORE_FAILED:
+    "バックアップの復元に失敗しました（既存データは保持されています）",
 };
 
 export function getCloudBackupErrorMessage(code: CloudBackupErrorCode): string {

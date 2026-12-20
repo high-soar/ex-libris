@@ -277,12 +277,35 @@ export class CloudBackupSchedulerCore implements CloudBackupScheduler {
   }
 
   async waitForIdle(): Promise<void> {
-    return undefined;
+    while (
+      this.activeJobPromise !== null ||
+      this.pendingManualPromise !== null
+    ) {
+      const pending = [this.activeJobPromise, this.pendingManualPromise].filter(
+        (p): p is Promise<CloudBackupRunResult> => p !== null,
+      );
+      await Promise.allSettled(pending);
+    }
   }
 
-  async applyRestoredBaseline(_input: RecordBackupSuccessInput): Promise<void> {
-    void _input;
-    return undefined;
+  async applyRestoredBaseline(input: RecordBackupSuccessInput): Promise<void> {
+    await this.deps.cloudBackupSettingsRepo.recordBackupSuccess(input);
+    this.clearScheduledTimer();
+    this.hasPendingAutoBackup = false;
+    this.pendingRescheduleAfterJob = false;
+    if (!this.disposed) {
+      const patch: Partial<CloudBackupProgressSnapshot> = {
+        lastSuccessAt: input.lastSuccessAt,
+        lastSuccessKind: input.lastSuccessKind,
+        lastSuccessByteSize: input.lastSuccessByteSize,
+        lastSuccessCounts: { ...input.lastSuccessCounts },
+        errorCode: null,
+        errorMessage: null,
+      };
+      this.updateSnapshot(
+        this.snapshot.phase !== "running" ? { ...patch, phase: "idle" } : patch,
+      );
+    }
   }
 
   private clearScheduledTimer(): void {
