@@ -300,7 +300,7 @@ export function CloudBackupSection({
       </div>
 
       <div className="mt-4 space-y-2.5">
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-800 bg-slate-950/40 px-4 py-3">
+        <div className="flex flex-col gap-3 rounded-xl border border-slate-800 bg-slate-950/40 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
           <div className="min-w-0 flex-1">
             <p className="text-xs font-semibold text-slate-100 sm:text-sm">
               自動バックアップ
@@ -317,7 +317,7 @@ export function CloudBackupSection({
             aria-pressed={autoBackupEnabled}
             disabled={isToggleDisabled}
             onClick={() => onToggleAutoBackup(!autoBackupEnabled)}
-            className={`shrink-0 touch-manipulation rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
+            className={`shrink-0 self-start touch-manipulation rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-40 sm:self-center ${
               autoBackupEnabled
                 ? "border-emerald-500/40 bg-emerald-500/20 text-emerald-200 hover:bg-emerald-500/30"
                 : "border-slate-700 bg-slate-800 text-slate-300 hover:bg-slate-700"
@@ -330,7 +330,7 @@ export function CloudBackupSection({
         </div>
 
         {showSecretToggle && (
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-violet-500/30 bg-violet-950/30 px-4 py-3">
+          <div className="flex flex-col gap-3 rounded-xl border border-violet-500/30 bg-violet-950/30 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
             <div className="min-w-0 flex-1">
               <p className="text-xs font-semibold text-violet-100 sm:text-sm">
                 シークレット館を含める
@@ -346,7 +346,7 @@ export function CloudBackupSection({
               aria-pressed={includeSecretWings}
               disabled={isToggleDisabled}
               onClick={() => onToggleIncludeSecretWings(!includeSecretWings)}
-              className={`shrink-0 touch-manipulation rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
+              className={`shrink-0 self-start touch-manipulation rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-40 sm:self-center ${
                 includeSecretWings
                   ? "border-violet-400/60 bg-violet-500/30 text-violet-100 hover:bg-violet-500/40"
                   : "border-slate-700 bg-slate-800 text-slate-200 hover:bg-slate-700"
