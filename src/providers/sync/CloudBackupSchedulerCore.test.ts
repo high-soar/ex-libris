@@ -881,4 +881,312 @@ describe("CloudBackupSchedulerCore", () => {
     compressSpy.mockRestore();
     compressScheduler.dispose();
   });
+
+  it("Round1指摘: 実行中ジョブpause直後のresume・実行中タイマー発火・rotateBackupsのAbortError非ログ・手動各工程stale中断を検証すること (AC-BK-07, AC-BK-08)", async () => {
+    const settingsRepo = new DexieCloudBackupSettingsRepository(testDb);
+    const logger = createDiagnosticLogger(50);
+
+    // 1. [P1] 実行中自動ジョブの pause() 直後（abort .finally() 完了前）に resume() を呼んでも再スケジュールされること
+    const autoStarted1 = createDeferred<void>();
+    const autoGate1 = createDeferred<CloudBackupMetadata>();
+    let uploadCall = 0;
+    const raceClient1: DriveAppDataClient = {
+      listBackups: vi.fn().mockResolvedValue([]),
+      uploadBackup: vi.fn().mockImplementation(async (input, signal) => {
+        uploadCall += 1;
+        if (uploadCall === 1) {
+          autoStarted1.resolve();
+          signal?.addEventListener("abort", () => {
+            autoGate1.reject(new DOMException("Aborted", "AbortError"));
+          });
+          return autoGate1.promise;
+        }
+        return {
+          fileId: "rescheduled-ok",
+          name: input.fileName,
+          kind: input.kind,
+          schemaVersion: 1,
+          appVersion: input.appVersion,
+          createdAt: input.createdAt,
+          byteSize: input.gzipBytes.byteLength,
+          contentHash: input.contentHash,
+          counts: input.counts,
+        };
+      }),
+      deleteBackup: vi.fn().mockResolvedValue(undefined),
+    };
+    const raceScheduler1 = new CloudBackupSchedulerCore({
+      driveAppDataClient: raceClient1,
+      cloudBackupSettingsRepo: settingsRepo,
+      readBackupSource: () => readRawBackupSourceFromDatabase(testDb),
+      getStorageHealth: makeHealthyStorage,
+      appVersion: "0.7.0",
+      logger,
+    });
+    raceScheduler1.requestAutoBackup("data-changed");
+    await vi.advanceTimersByTimeAsync(BACKUP_AUTO_DEBOUNCE_MS);
+    await autoStarted1.promise;
+    // abort の .finally() 完了前に同期で pause -> resume
+    raceScheduler1.pause("reader");
+    raceScheduler1.resume("reader");
+    await vi.waitFor(() => {
+      expect(raceScheduler1.getSnapshot().phase).toBe("idle");
+    });
+    await vi.advanceTimersByTimeAsync(BACKUP_AUTO_DEBOUNCE_MS);
+    await vi.waitFor(() => {
+      expect(raceClient1.uploadBackup).toHaveBeenCalledTimes(2);
+    });
+    raceScheduler1.dispose();
+
+    // 2. [P1] 手動ジョブ実行中にデバウンスタイマーが発火し、先行ジョブが失敗で終了しても再スケジュールされること
+    vi.setSystemTime(Date.now() + BACKUP_AUTO_MIN_INTERVAL_MS + 10_000);
+    const manualFailStarted = createDeferred<void>();
+    const manualFailGate = createDeferred<CloudBackupMetadata>();
+    let raceCall2 = 0;
+    const raceClient2: DriveAppDataClient = {
+      listBackups: vi.fn().mockResolvedValue([]),
+      uploadBackup: vi.fn().mockImplementation(async (input) => {
+        raceCall2 += 1;
+        if (raceCall2 === 1) {
+          manualFailStarted.resolve();
+          return manualFailGate.promise;
+        }
+        return {
+          fileId: "auto-after-manual-fail",
+          name: input.fileName,
+          kind: input.kind,
+          schemaVersion: 1,
+          appVersion: input.appVersion,
+          createdAt: input.createdAt,
+          byteSize: input.gzipBytes.byteLength,
+          contentHash: input.contentHash,
+          counts: input.counts,
+        };
+      }),
+      deleteBackup: vi.fn().mockResolvedValue(undefined),
+    };
+    const raceScheduler2 = new CloudBackupSchedulerCore({
+      driveAppDataClient: raceClient2,
+      cloudBackupSettingsRepo: settingsRepo,
+      readBackupSource: () => readRawBackupSourceFromDatabase(testDb),
+      getStorageHealth: makeHealthyStorage,
+      appVersion: "0.7.0",
+      logger,
+    });
+    // 別ハッシュになるよう作品名を変更して未成功状態へ
+    await testDb.series.update("series-1", { title: "再スケジュール対象作品" });
+    const failingManual = raceScheduler2.runManualBackup();
+    await manualFailStarted.promise;
+    raceScheduler2.requestAutoBackup("data-changed");
+    await vi.advanceTimersByTimeAsync(BACKUP_AUTO_DEBOUNCE_MS);
+    expect(raceClient2.uploadBackup).toHaveBeenCalledTimes(1);
+    manualFailGate.reject(new CloudBackupError("NETWORK_ERROR", "fail"));
+    expect(await failingManual).toEqual({
+      status: "error",
+      errorCode: "NETWORK_ERROR",
+    });
+    await vi.advanceTimersByTimeAsync(BACKUP_AUTO_DEBOUNCE_MS);
+    await vi.waitFor(() => {
+      expect(raceClient2.uploadBackup).toHaveBeenCalledTimes(2);
+    });
+    raceScheduler2.dispose();
+
+    // 3. [P2] rotateBackups の listBackups / deleteBackup 中 AbortError は warn ログを出さず早期終了すること
+    const rotateLogger = createDiagnosticLogger(50);
+    const listAbortClient: DriveAppDataClient = {
+      listBackups: vi
+        .fn()
+        .mockRejectedValueOnce(new DOMException("Aborted", "AbortError")),
+      uploadBackup: vi.fn().mockImplementation(async (input) => ({
+        fileId: "u-list-abort",
+        name: input.fileName,
+        kind: input.kind,
+        schemaVersion: 1,
+        appVersion: input.appVersion,
+        createdAt: input.createdAt,
+        byteSize: input.gzipBytes.byteLength,
+        contentHash: input.contentHash,
+        counts: input.counts,
+      })),
+      deleteBackup: vi.fn(),
+    };
+    const listAbortScheduler = new CloudBackupSchedulerCore({
+      driveAppDataClient: listAbortClient,
+      cloudBackupSettingsRepo: settingsRepo,
+      readBackupSource: () => readRawBackupSourceFromDatabase(testDb),
+      getStorageHealth: makeHealthyStorage,
+      appVersion: "0.7.0",
+      logger: rotateLogger,
+    });
+    expect((await listAbortScheduler.runManualBackup()).status).toBe(
+      "uploaded",
+    );
+    expect(rotateLogger.getEntries().filter((e) => e.level === "warn")).toEqual(
+      [],
+    );
+    listAbortScheduler.dispose();
+
+    const oldBackups: CloudBackupMetadata[] = [1, 2, 3].map((idx) => ({
+      fileId: `old-${idx}`,
+      name: `old-${idx}`,
+      kind: "manual",
+      schemaVersion: 1,
+      appVersion: "0.7.0",
+      createdAt: 1_000 + idx,
+      byteSize: 10,
+      contentHash: "d".repeat(64),
+      counts: {
+        roots: 1,
+        series: 1,
+        volumes: 1,
+        progress: 0,
+        collections: 0,
+        seriesCollections: 0,
+        bookmarks: 0,
+      },
+    }));
+    const deleteAbortClient: DriveAppDataClient = {
+      listBackups: vi.fn().mockResolvedValue(oldBackups),
+      uploadBackup: vi.fn().mockImplementation(async (input) => ({
+        fileId: "u-del-abort",
+        name: input.fileName,
+        kind: input.kind,
+        schemaVersion: 1,
+        appVersion: input.appVersion,
+        createdAt: 5_000_000,
+        byteSize: input.gzipBytes.byteLength,
+        contentHash: input.contentHash,
+        counts: input.counts,
+      })),
+      deleteBackup: vi
+        .fn()
+        .mockRejectedValueOnce(new DOMException("Aborted", "AbortError")),
+    };
+    const deleteAbortScheduler = new CloudBackupSchedulerCore({
+      driveAppDataClient: deleteAbortClient,
+      cloudBackupSettingsRepo: settingsRepo,
+      readBackupSource: () => readRawBackupSourceFromDatabase(testDb),
+      getStorageHealth: makeHealthyStorage,
+      appVersion: "0.7.0",
+      logger: rotateLogger,
+    });
+    expect((await deleteAbortScheduler.runManualBackup()).status).toBe(
+      "uploaded",
+    );
+    expect(deleteAbortClient.deleteBackup).toHaveBeenCalledTimes(1);
+    expect(rotateLogger.getEntries().filter((e) => e.level === "warn")).toEqual(
+      [],
+    );
+    deleteAbortScheduler.dispose();
+
+    // 4. [P2] runManualJob の getSettings / readBackupSource / buildBackupPayload / compressBackupText 各境界での isJobStale 中断
+    const manualSettingsAbortScheduler = new CloudBackupSchedulerCore({
+      driveAppDataClient: new MockDriveAppDataClient(),
+      cloudBackupSettingsRepo: {
+        getSettings: vi.fn().mockImplementation(async () => {
+          manualSettingsAbortScheduler.dispose();
+          return settingsRepo.getSettings();
+        }),
+        setAutoBackupEnabled: vi.fn(),
+        setIncludeSecretWings: vi.fn(),
+        recordBackupSuccess: vi.fn(),
+      },
+      readBackupSource: () => readRawBackupSourceFromDatabase(testDb),
+      getStorageHealth: makeHealthyStorage,
+      appVersion: "0.7.0",
+      logger,
+    });
+    expect(await manualSettingsAbortScheduler.runManualBackup()).toEqual({
+      status: "aborted",
+    });
+
+    const manualReadAbortScheduler = new CloudBackupSchedulerCore({
+      driveAppDataClient: new MockDriveAppDataClient(),
+      cloudBackupSettingsRepo: settingsRepo,
+      readBackupSource: async () => {
+        const src = await readRawBackupSourceFromDatabase(testDb);
+        manualReadAbortScheduler.dispose();
+        return src;
+      },
+      getStorageHealth: makeHealthyStorage,
+      appVersion: "0.7.0",
+      logger,
+    });
+    expect(await manualReadAbortScheduler.runManualBackup()).toEqual({
+      status: "aborted",
+    });
+
+    const origDigest = globalThis.crypto.subtle.digest.bind(
+      globalThis.crypto.subtle,
+    );
+    const manualDigestAbortScheduler = new CloudBackupSchedulerCore({
+      driveAppDataClient: new MockDriveAppDataClient(),
+      cloudBackupSettingsRepo: settingsRepo,
+      readBackupSource: () => readRawBackupSourceFromDatabase(testDb),
+      getStorageHealth: makeHealthyStorage,
+      appVersion: "0.7.0",
+      logger,
+    });
+    const mDigestSpy = vi
+      .spyOn(globalThis.crypto.subtle, "digest")
+      .mockImplementationOnce(async (alg, data) => {
+        const res = await origDigest(alg, data);
+        manualDigestAbortScheduler.dispose();
+        return res;
+      });
+    expect(await manualDigestAbortScheduler.runManualBackup()).toEqual({
+      status: "aborted",
+    });
+    mDigestSpy.mockRestore();
+
+    const compressMod = await import("./backupCompression");
+    const manualCompressAbortScheduler = new CloudBackupSchedulerCore({
+      driveAppDataClient: new MockDriveAppDataClient(),
+      cloudBackupSettingsRepo: settingsRepo,
+      readBackupSource: () => readRawBackupSourceFromDatabase(testDb),
+      getStorageHealth: makeHealthyStorage,
+      appVersion: "0.7.0",
+      logger,
+    });
+    const mCompressSpy = vi
+      .spyOn(compressMod, "compressBackupText")
+      .mockImplementationOnce(async () => {
+        manualCompressAbortScheduler.dispose();
+        return new Uint8Array([1, 2, 3]);
+      });
+    expect(await manualCompressAbortScheduler.runManualBackup()).toEqual({
+      status: "aborted",
+    });
+    mCompressSpy.mockRestore();
+
+    // 5. skipped-unchanged で hasPendingAutoBackup=false になった後に予約済みタイマーが発火しても再起動しないこと
+    const skipClient = new MockDriveAppDataClient();
+    const skipScheduler = new CloudBackupSchedulerCore({
+      driveAppDataClient: skipClient,
+      cloudBackupSettingsRepo: settingsRepo,
+      readBackupSource: () => readRawBackupSourceFromDatabase(testDb),
+      getStorageHealth: makeHealthyStorage,
+      appVersion: "0.7.0",
+      logger,
+    });
+    expect((await skipScheduler.runManualBackup()).status).toBe("uploaded");
+    vi.setSystemTime(Date.now() + BACKUP_AUTO_MIN_INTERVAL_MS + 10_000);
+    const skipTimerArmed = createDeferred<void>();
+    const skipDigestSpy = vi
+      .spyOn(globalThis.crypto.subtle, "digest")
+      .mockImplementationOnce(async (alg, data) => {
+        const res = await origDigest(alg, data);
+        skipScheduler.requestAutoBackup("data-changed");
+        skipTimerArmed.resolve();
+        return res;
+      });
+    const uploadSpyAfterSkip = vi.spyOn(skipClient, "uploadBackup");
+    skipScheduler.requestAutoBackup("app-resume");
+    await vi.advanceTimersByTimeAsync(BACKUP_AUTO_DEBOUNCE_MS);
+    await skipTimerArmed.promise;
+    await vi.advanceTimersByTimeAsync(BACKUP_AUTO_DEBOUNCE_MS);
+    expect(uploadSpyAfterSkip).not.toHaveBeenCalled();
+    skipDigestSpy.mockRestore();
+    skipScheduler.dispose();
+  });
 });

@@ -392,6 +392,7 @@ describe("GoogleDriveAppDataClient", () => {
     const getCachedSession = vi
       .fn()
       .mockReturnValueOnce(makeSession())
+      .mockReturnValueOnce(makeSession())
       .mockReturnValueOnce(refreshedSession);
     const getValidAccessToken = vi
       .fn<GoogleAuthBridge["getValidAccessToken"]>()
@@ -415,11 +416,28 @@ describe("GoogleDriveAppDataClient", () => {
       failedToken: "ya29.expired-token",
     });
 
+    // 初回トークン取得直後に hasAppDataScope=false となった場合は通信前に SCOPE_REQUIRED
+    const initialLostScopeFetch = vi.fn();
+    const initialLostScopeClient = new GoogleDriveAppDataClient({
+      authBridge: makeAuthBridge({
+        getCachedSession: vi
+          .fn()
+          .mockReturnValueOnce(makeSession())
+          .mockReturnValueOnce(makeSession({ hasAppDataScope: false })),
+      }),
+      fetchFn: initialLostScopeFetch,
+    });
+    await expect(initialLostScopeClient.listBackups()).rejects.toMatchObject({
+      code: "SCOPE_REQUIRED",
+    });
+    expect(initialLostScopeFetch).not.toHaveBeenCalled();
+
     // 再取得後 hasAppDataScope=false の場合は SCOPE_REQUIRED で停止
     const lostScopeClient = new GoogleDriveAppDataClient({
       authBridge: makeAuthBridge({
         getCachedSession: vi
           .fn()
+          .mockReturnValueOnce(makeSession())
           .mockReturnValueOnce(makeSession())
           .mockReturnValueOnce(makeSession({ hasAppDataScope: false })),
       }),
@@ -434,6 +452,7 @@ describe("GoogleDriveAppDataClient", () => {
       authBridge: makeAuthBridge({
         getCachedSession: vi
           .fn()
+          .mockReturnValueOnce(makeSession())
           .mockReturnValueOnce(makeSession())
           .mockReturnValueOnce(null),
         getSession: vi.fn().mockResolvedValue(null),

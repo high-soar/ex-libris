@@ -458,6 +458,7 @@ export class GoogleDriveAppDataClient implements DriveAppDataClient {
       throwIfAborted(signal);
       await this.ensureSessionWithScope();
       let token = await this.acquireAccessToken();
+      await this.ensureSessionWithScope();
       let response = await this.executeFetch(url, init, token, signal);
 
       if (response.status === 401) {

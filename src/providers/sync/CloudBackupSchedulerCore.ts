@@ -132,6 +132,7 @@ export class CloudBackupSchedulerCore implements CloudBackupScheduler {
   private snapshot: CloudBackupProgressSnapshot =
     cloneSnapshot(INITIAL_SNAPSHOT);
   private hasPendingAutoBackup = false;
+  private pendingRescheduleAfterJob = false;
   private scheduledTimer: ReturnType<typeof setTimeout> | null = null;
   private lastTrigger: CloudBackupAutoTrigger | null = null;
   private activeJobId = 0;
@@ -168,6 +169,7 @@ export class CloudBackupSchedulerCore implements CloudBackupScheduler {
 
   pause(reason: CloudBackupPauseReason): void {
     this.pauseReasons.add(reason);
+    this.pendingRescheduleAfterJob = false;
     if (this.scheduledTimer !== null) {
       clearTimeout(this.scheduledTimer);
       this.scheduledTimer = null;
@@ -195,10 +197,13 @@ export class CloudBackupSchedulerCore implements CloudBackupScheduler {
       !this.disposed &&
       this.pauseReasons.size === 0 &&
       this.hasPendingAutoBackup &&
-      this.scheduledTimer === null &&
-      this.activeJobPromise === null
+      this.scheduledTimer === null
     ) {
-      this.scheduleTimer(this.debounceMs);
+      if (this.activeJobPromise !== null) {
+        this.pendingRescheduleAfterJob = true;
+      } else {
+        this.scheduleTimer(this.debounceMs);
+      }
     }
   }
 
@@ -241,6 +246,7 @@ export class CloudBackupSchedulerCore implements CloudBackupScheduler {
     this.disposed = true;
     this.clearScheduledTimer();
     this.hasPendingAutoBackup = false;
+    this.pendingRescheduleAfterJob = false;
     this.activeJobAbortController?.abort();
     this.listeners.clear();
   }
@@ -249,6 +255,7 @@ export class CloudBackupSchedulerCore implements CloudBackupScheduler {
     this.disposed = true;
     this.clearScheduledTimer();
     this.hasPendingAutoBackup = false;
+    this.pendingRescheduleAfterJob = false;
     this.lastTrigger = null;
     this.activeJobAbortController?.abort();
 
@@ -282,9 +289,12 @@ export class CloudBackupSchedulerCore implements CloudBackupScheduler {
       if (
         this.disposed ||
         this.pauseReasons.size > 0 ||
-        !this.hasPendingAutoBackup ||
-        this.activeJobPromise !== null
+        !this.hasPendingAutoBackup
       ) {
+        return;
+      }
+      if (this.activeJobPromise !== null) {
+        this.pendingRescheduleAfterJob = true;
         return;
       }
       this.startAutoJob();
@@ -307,6 +317,24 @@ export class CloudBackupSchedulerCore implements CloudBackupScheduler {
     return this.disposed || signal.aborted || this.activeJobId !== jobId;
   }
 
+  private finalizeJob(jobId: number, trailingDelayMs: number | null): void {
+    if (this.activeJobId === jobId) {
+      this.activeJobPromise = null;
+      this.activeJobKind = null;
+      this.activeJobAbortController = null;
+      if (
+        !this.disposed &&
+        this.pauseReasons.size === 0 &&
+        this.hasPendingAutoBackup &&
+        this.scheduledTimer === null &&
+        (trailingDelayMs !== null || this.pendingRescheduleAfterJob)
+      ) {
+        this.pendingRescheduleAfterJob = false;
+        this.scheduleTimer(trailingDelayMs ?? this.debounceMs);
+      }
+    }
+  }
+
   private startAutoJob(): void {
     const jobId = ++this.activeJobId;
     const controller = new AbortController();
@@ -317,20 +345,7 @@ export class CloudBackupSchedulerCore implements CloudBackupScheduler {
     const jobPromise = this.runAutoJob(jobId, controller.signal, (delayMs) => {
       trailingDelayMs = delayMs;
     }).finally(() => {
-      if (this.activeJobId === jobId) {
-        this.activeJobPromise = null;
-        this.activeJobKind = null;
-        this.activeJobAbortController = null;
-        if (
-          trailingDelayMs !== null &&
-          !this.disposed &&
-          this.pauseReasons.size === 0 &&
-          this.hasPendingAutoBackup &&
-          this.scheduledTimer === null
-        ) {
-          this.scheduleTimer(trailingDelayMs);
-        }
-      }
+      this.finalizeJob(jobId, trailingDelayMs);
     });
     this.activeJobPromise = jobPromise;
   }
@@ -352,11 +367,7 @@ export class CloudBackupSchedulerCore implements CloudBackupScheduler {
 
     const jobPromise = this.runManualJob(jobId, controller.signal).finally(
       () => {
-        if (this.activeJobId === jobId) {
-          this.activeJobPromise = null;
-          this.activeJobKind = null;
-          this.activeJobAbortController = null;
-        }
+        this.finalizeJob(jobId, null);
       },
     );
     this.activeJobPromise = jobPromise;
@@ -374,6 +385,9 @@ export class CloudBackupSchedulerCore implements CloudBackupScheduler {
     try {
       listed = await this.deps.driveAppDataClient.listBackups(signal);
     } catch (error) {
+      if (isAbortError(error) || signal.aborted) {
+        return 0;
+      }
       this.logger.warn(
         "backup",
         "Backup rotation list failed",
@@ -400,6 +414,9 @@ export class CloudBackupSchedulerCore implements CloudBackupScheduler {
         await this.deps.driveAppDataClient.deleteBackup(target.fileId, signal);
         deletedCount += 1;
       } catch (error) {
+        if (isAbortError(error) || signal.aborted) {
+          break;
+        }
         this.logger.warn(
           "backup",
           "Failed to delete old backup",
@@ -450,6 +467,7 @@ export class CloudBackupSchedulerCore implements CloudBackupScheduler {
       lastSuccessCounts: params.extracted.counts,
     });
     this.hasPendingAutoBackup = false;
+    this.pendingRescheduleAfterJob = false;
     if (params.kind === "manual") {
       this.clearScheduledTimer();
     }
@@ -556,6 +574,7 @@ export class CloudBackupSchedulerCore implements CloudBackupScheduler {
         payload.contentHash === settings.lastSuccessContentHash
       ) {
         this.hasPendingAutoBackup = false;
+        this.pendingRescheduleAfterJob = false;
         this.logger.info(
           "backup",
           "Auto backup skipped (unchanged)",
@@ -645,7 +664,13 @@ export class CloudBackupSchedulerCore implements CloudBackupScheduler {
       }
 
       const settings = await this.deps.cloudBackupSettingsRepo.getSettings();
+      if (this.isJobStale(jobId, signal)) {
+        return { status: "aborted" };
+      }
       const rawSource = await this.deps.readBackupSource();
+      if (this.isJobStale(jobId, signal)) {
+        return { status: "aborted" };
+      }
       const extracted = extractBackupData(
         rawSource,
         settings.includeSecretWings,
@@ -676,9 +701,15 @@ export class CloudBackupSchedulerCore implements CloudBackupScheduler {
         kind: "manual",
         createdAt,
       });
+      if (this.isJobStale(jobId, signal)) {
+        return { status: "aborted" };
+      }
       const rawJson = JSON.stringify(payload);
       const rawBytes = new TextEncoder().encode(rawJson).byteLength;
       const gzipBytes = await compressBackupText(rawJson);
+      if (this.isJobStale(jobId, signal)) {
+        return { status: "aborted" };
+      }
       const uploaded = await this.uploadAndFinalize({
         jobId,
         kind: "manual",

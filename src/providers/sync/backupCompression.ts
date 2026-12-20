@@ -138,17 +138,15 @@ function decompressWithGunzipFallback(
 
   const chunks: Uint8Array[] = [];
   let totalBytes = 0;
-  let exceeded = false;
 
   const gunzip = new Gunzip((chunk) => {
-    if (exceeded) {
-      return;
-    }
     totalBytes += chunk.byteLength;
     if (totalBytes > maxDecompressedBytes) {
-      exceeded = true;
       chunks.length = 0;
-      return;
+      throw new CloudBackupError(
+        "PAYLOAD_INVALID",
+        `Decompressed backup exceeds ${maxDecompressedBytes} bytes`,
+      );
     }
     chunks.push(chunk);
   });
@@ -162,12 +160,6 @@ function decompressWithGunzipFallback(
       const end = Math.min(offset + chunkSize, compressedBytes.byteLength);
       const isFinal = end === compressedBytes.byteLength;
       gunzip.push(compressedBytes.subarray(offset, end), isFinal);
-      if (exceeded) {
-        throw new CloudBackupError(
-          "PAYLOAD_INVALID",
-          `Decompressed backup exceeds ${maxDecompressedBytes} bytes`,
-        );
-      }
     }
   } catch (error) {
     if (error instanceof CloudBackupError) {
@@ -210,7 +202,13 @@ export async function decompressBackupBytes(
     options.maxCompressedBytes ?? BACKUP_MAX_COMPRESSED_BYTES;
   const maxDecompressedBytes =
     options.maxDecompressedBytes ?? BACKUP_MAX_DECOMPRESSED_BYTES;
-  const chunkSize = options.fallbackChunkSize ?? DEFAULT_FALLBACK_CHUNK_SIZE;
+  const rawChunkSize = options.fallbackChunkSize;
+  const chunkSize =
+    rawChunkSize !== undefined &&
+    Number.isSafeInteger(rawChunkSize) &&
+    rawChunkSize > 0
+      ? rawChunkSize
+      : DEFAULT_FALLBACK_CHUNK_SIZE;
 
   if (compressedBytes.byteLength > maxCompressedBytes) {
     throw new CloudBackupError(

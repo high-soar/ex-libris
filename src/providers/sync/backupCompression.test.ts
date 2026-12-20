@@ -123,6 +123,29 @@ describe("backupCompression", () => {
       (err: unknown) =>
         err instanceof CloudBackupError && err.code === "PAYLOAD_INVALID",
     );
+
+    // 単一チャンク内の連結 gzip メンバーも ondata の即時 throw で打ち切られること
+    const member = gzipSync(new Uint8Array(64));
+    const concatenated = new Uint8Array(member.byteLength * 2);
+    concatenated.set(member, 0);
+    concatenated.set(member, member.byteLength);
+    await expect(
+      decompressBackupBytes(concatenated, {
+        maxDecompressedBytes: 100,
+        fallbackChunkSize: concatenated.byteLength,
+      }),
+    ).rejects.toMatchObject({ code: "PAYLOAD_INVALID" });
+
+    // 不正な fallbackChunkSize (0 / 負数 / 小数) は既定チャンクサイズへフォールバックすること
+    expect(
+      await decompressBackupBytes(member, { fallbackChunkSize: 0 }),
+    ).toHaveLength(64);
+    expect(
+      await decompressBackupBytes(member, { fallbackChunkSize: -1 }),
+    ).toHaveLength(64);
+    expect(
+      await decompressBackupBytes(member, { fallbackChunkSize: 1.5 }),
+    ).toHaveLength(64);
   });
 
   it("破損・空・非gzipデータおよび不正UTF-8バイト列をPAYLOAD_INVALIDで拒否すること (AC-BK-03)", async () => {
