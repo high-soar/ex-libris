@@ -46,6 +46,7 @@ related_tests:
   - src/features/bookshelf/BookshelfSearchModal.test.tsx
   - src/features/bookshelf/BookshelfToolbar.test.tsx
   - src/features/bookshelf/BookshelfWingStatusStrip.test.tsx
+  - src/features/bookshelf/CloudBackupRecoveryBanner.test.tsx
   - src/features/bookshelf/CollectionManagerModal.test.tsx
   - src/features/bookshelf/DriveSetupBanner.test.tsx
   - src/features/bookshelf/DriveSyncEmptyState.test.tsx
@@ -89,6 +90,8 @@ related_tests:
   - src/features/series-detail/SeriesVolumeListSection.test.tsx
   - src/features/series-detail/VolumeCoverSettingsModal.test.tsx
   - src/features/series-detail/metadataDisplay.test.ts
+  - src/features/settings/CloudBackupRestoreModal.test.tsx
+  - src/features/settings/CloudBackupSection.test.tsx
   - src/features/settings/CoverExtractionSection.test.tsx
   - src/features/settings/DiagnosticsSection.test.tsx
   - src/features/settings/DriveFolderPickerModal.test.tsx
@@ -100,11 +103,13 @@ related_tests:
   - src/features/settings/SettingsPage.test.tsx
   - src/features/settings/StorageCacheClearModal.test.tsx
   - src/features/settings/StorageDiagnosticsSection.test.tsx
+  - src/features/settings/settingsNavigationIntentStore.test.ts
   - src/shared/bookshelf/libraryStackModel.test.ts
   - src/shared/bookshelf/searchWarpResolver.test.ts
   - src/shared/router/RouterProvider.test.tsx
   - src/shared/router/routeMatcher.test.ts
   - src/shared/router/routerContext.test.ts
+  - src/shared/sync/cloudBackupStateStore.test.ts
   - src/shared/sync/coverExtractionStateStore.test.ts
   - src/shared/sync/driveSyncStateStore.test.ts
   - src/shared/sync/metadataEnrichmentStateStore.test.ts
@@ -135,6 +140,7 @@ related_tests:
   - test/it/reader-tr06-bookmarks-undo.spec.ts
   - test/it/storage-protection-diagnostics.spec.ts
   - test/it/cloud-backup.spec.ts
+  - test/it/cloud-backup-restore.spec.ts
 ---
 
 # ExLibris 主要画面一覧（`SCR-xx`）と画面遷移（`TR-xx`）

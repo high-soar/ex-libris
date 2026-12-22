@@ -57,6 +57,7 @@ related_tests:
   - src/features/bookshelf/BookshelfSearchModal.test.tsx
   - src/features/bookshelf/BookshelfToolbar.test.tsx
   - src/features/bookshelf/BookshelfWingStatusStrip.test.tsx
+  - src/features/bookshelf/CloudBackupRecoveryBanner.test.tsx
   - src/features/bookshelf/CollectionManagerModal.test.tsx
   - src/features/bookshelf/DriveSetupBanner.test.tsx
   - src/features/bookshelf/DriveSyncEmptyState.test.tsx
@@ -80,6 +81,7 @@ related_tests:
   - src/features/bookshelf/useSecretLongPress.test.ts
   - src/features/reader/localReaderSessionStore.test.ts
   - src/features/reader/readerNavigationIntentStore.test.ts
+  - src/features/settings/settingsNavigationIntentStore.test.ts
   - src/shared/bookshelf/bookshelfSearchEngine.test.ts
   - src/shared/bookshelf/collectionFilterCodec.test.ts
   - src/shared/bookshelf/collectionEvaluation.test.ts
@@ -89,6 +91,7 @@ related_tests:
   - src/shared/bookshelf/seriesOrdering.test.ts
   - src/shared/bookshelf/virtualShelfMath.test.ts
   - src/shared/bookshelf/wingTheme.test.ts
+  - src/shared/sync/cloudBackupStateStore.test.ts
   - src/shared/sync/coverExtractionStateStore.test.ts
   - src/shared/sync/driveSyncStateStore.test.ts
   - src/shared/ui/CoverThumbnail.test.tsx
@@ -116,6 +119,7 @@ related_tests:
   - test/it/secret-wing-isolation.spec.ts
   - test/it/reader-tr06-bookmarks-undo.spec.ts
   - test/it/storage-protection-diagnostics.spec.ts
+  - test/it/cloud-backup-restore.spec.ts
 ---
 
 # 仮想本棚ホーム画面仕様書（`SCR-01`: Bookshelf）
