@@ -1012,8 +1012,18 @@ test.describe("SCN-19: Google Drive appDataFolder クラウドバックアップ
     expect(postBackupDb).toEqual(preBackupDb);
 
     // リロード後もトグル設定・最新バックアップサマリが保持されること
-    await page.reload();
+    // （インメモリ MockDriveAppDataClient はリロードで初期化されるため、実 Drive 上の永続化を再現して /settings を開く）
+    await page.goto("/");
     await waitForServicesReady(page);
+    await page.evaluate((snapshot) => {
+      const client = window.__exLibrisServices?.mockDriveAppDataClient;
+      if (!client) {
+        throw new Error("mockDriveAppDataClient is not available");
+      }
+      client.seedBackup(snapshot.metadata, new Uint8Array(snapshot.gzipBytes));
+    }, backups[0]!);
+    await page.getByTestId("header-settings-button").click();
+    await expect(page).toHaveURL(/\/settings$/);
     await expect(
       page.getByTestId("settings-backup-auto-toggle"),
     ).toHaveAttribute("aria-pressed", "false");
