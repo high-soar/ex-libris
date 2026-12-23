@@ -3012,4 +3012,85 @@ describe("ServiceProvider", () => {
       delete (navigator as unknown as { webdriver?: unknown }).webdriver;
     }
   });
+
+  it("R1-03: アカウント切替・サインアウト時のみclearLastSuccessを呼び出し、初回null->keyや同一アカウント更新では呼ばないこと (AC-BK-08, AC-BK-09)", async () => {
+    const clearLastSuccess = vi.fn(async () => {});
+    const mockScheduler = {
+      getSnapshot: vi.fn(() => ({ ...INITIAL_CLOUD_BACKUP_SNAPSHOT })),
+      subscribeProgress: vi.fn(() => () => {}),
+      pause: vi.fn(),
+      resume: vi.fn(),
+      requestAutoBackup: vi.fn(),
+      notifyDataChanged: vi.fn(),
+      runManualBackup: vi.fn(async () => ({
+        status: "skipped-disabled" as const,
+      })),
+      dispose: vi.fn(),
+      resetForTest: vi.fn(async () => {}),
+      waitForIdle: vi.fn(async () => {}),
+      applyRestoredBaseline: vi.fn(async () => {}),
+      clearLastSuccess,
+    } as unknown as CloudBackupScheduler;
+
+    const mockAuthAdapter = new MockGoogleAuthAdapter();
+    const authBridge = new GoogleAuthTokenManager(mockAuthAdapter);
+
+    render(
+      <ServiceProvider
+        googleAuthBridge={authBridge}
+        cloudBackupScheduler={mockScheduler}
+      >
+        <ServicesProbe onCapture={() => {}} />
+      </ServiceProvider>,
+    );
+
+    // 初回 null -> account-a ではクリアしない
+    mockAuthAdapter.setAppDataScopeGranted(false);
+    mockAuthAdapter.seedLinkedSession({
+      email: "account-a@example.com",
+      accessToken: "ya29.a-1",
+    });
+    await act(async () => {
+      await authBridge.getSession();
+    });
+    expect(clearLastSuccess).not.toHaveBeenCalled();
+
+    // 同一アカウントのスコープ付与 (account-a -> account-a) ではクリアしない
+    await act(async () => {
+      await authBridge.authorizeAppDataScope();
+    });
+    expect(clearLastSuccess).not.toHaveBeenCalled();
+
+    // 別アカウント切替 (account-a -> account-b) でクリアする
+    mockAuthAdapter.seedLinkedSession({
+      email: "account-b@example.com",
+      accessToken: "ya29.b-1",
+    });
+    await act(async () => {
+      await authBridge.getSession();
+    });
+    expect(clearLastSuccess).toHaveBeenCalledTimes(1);
+
+    // サインアウト (account-b -> null) でクリアする
+    clearLastSuccess.mockRejectedValueOnce(new Error("clear fail secret-msg"));
+    await act(async () => {
+      await authBridge.signOut();
+    });
+    await vi.waitFor(() => {
+      expect(clearLastSuccess).toHaveBeenCalledTimes(2);
+    });
+    await vi.waitFor(() => {
+      expect(
+        diagnosticLogger
+          .getEntries()
+          .some(
+            (e) =>
+              e.scope === "backup" &&
+              e.level === "warn" &&
+              e.detail?.includes("reason=clear-baseline-failed"),
+          ),
+      ).toBe(true);
+    });
+    expect(diagnosticLogger.formatReport()).not.toContain("secret-msg");
+  });
 });
