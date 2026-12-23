@@ -2108,4 +2108,370 @@ describe("CloudBackupSchedulerCore", () => {
     expect(scheduler.getSnapshot().activeKind).toBeNull();
     scheduler.dispose();
   });
+
+  it("Round1[P1]: clearLastSuccess()と進行中auto(upload/rotate)・manual完了の非同期競合で旧lastSuccess*やcompletedが書き戻されないこと (AC-BK-08)", async () => {
+    const settingsRepo = new DexieCloudBackupSettingsRepository(testDb);
+    const makeMeta = (
+      fileId: string,
+      kind: "auto" | "manual",
+      createdAt: number,
+      contentHash: string,
+    ): CloudBackupMetadata => ({
+      fileId,
+      name: `${fileId}.json.gz`,
+      kind,
+      schemaVersion: 1,
+      appVersion: "0.7.0",
+      createdAt,
+      byteSize: 120,
+      contentHash,
+      counts: {
+        roots: 1,
+        series: 1,
+        volumes: 1,
+        progress: 0,
+        collections: 0,
+        seriesCollections: 0,
+        bookmarks: 0,
+      },
+    });
+
+    // 1. auto の uploadBackup() 中に非 pause で clearLastSuccess()（account-a -> account-b 相当）
+    //    auto は abort 通知を受けつつ、仮に uploadBackup が応答解決しても書き戻さず後続 auto がアップロードされる
+    const autoUploadStarted = createDeferred<void>();
+    const autoUploadGate = createDeferred<CloudBackupMetadata>();
+    let autoAborted = false;
+    let autoCallCount = 0;
+    const autoRaceClient: DriveAppDataClient = {
+      listBackups: vi.fn().mockResolvedValue([]),
+      uploadBackup: vi.fn().mockImplementation(async (input, signal) => {
+        autoCallCount += 1;
+        if (autoCallCount === 1) {
+          signal?.addEventListener("abort", () => {
+            autoAborted = true;
+          });
+          autoUploadStarted.resolve();
+          return autoUploadGate.promise;
+        }
+        return makeMeta(
+          "account-b-auto",
+          "auto",
+          input.createdAt,
+          input.contentHash,
+        );
+      }),
+      downloadBackup: vi.fn(),
+      deleteBackup: vi.fn(),
+    };
+    const autoLogger = createDiagnosticLogger(50);
+    const autoRaceScheduler = new CloudBackupSchedulerCore({
+      driveAppDataClient: autoRaceClient,
+      cloudBackupSettingsRepo: settingsRepo,
+      readBackupSource: () => readRawBackupSourceFromDatabase(testDb),
+      getStorageHealth: makeHealthyStorage,
+      appVersion: "0.7.0",
+      logger: autoLogger,
+    });
+    autoRaceScheduler.requestAutoBackup("data-changed");
+    await vi.advanceTimersByTimeAsync(BACKUP_AUTO_DEBOUNCE_MS);
+    await autoUploadStarted.promise;
+
+    const clearPromise1 = autoRaceScheduler.clearLastSuccess();
+    expect(autoAborted).toBe(true);
+    autoUploadGate.resolve(
+      makeMeta("account-a-auto", "auto", 2_000_000, "a".repeat(64)),
+    );
+    await clearPromise1;
+    await autoRaceScheduler.waitForIdle();
+
+    expect(autoRaceScheduler.getSnapshot().phase).toBe("idle");
+    expect(autoRaceScheduler.getSnapshot().lastSuccessAt).toBeNull();
+    expect(
+      (await settingsRepo.getSettings()).lastSuccessContentHash,
+    ).toBeNull();
+
+    // 後続 account-b の auto バックアップは skipped-unchanged にならずアップロードされる
+    autoRaceScheduler.requestAutoBackup("app-resume");
+    await vi.advanceTimersByTimeAsync(BACKUP_AUTO_DEBOUNCE_MS);
+    await vi.waitFor(() => {
+      expect(autoRaceClient.uploadBackup).toHaveBeenCalledTimes(2);
+    });
+    expect(
+      autoLogger
+        .getEntries()
+        .some((e) => e.detail?.includes("reason=skipped-unchanged")),
+    ).toBe(false);
+    autoRaceScheduler.dispose();
+
+    // 1b. recordBackupSuccess() 待機中に clearLastSuccess() が入った場合も rotateBackups() や completed を抑止する
+    await resetTestDb(testDb);
+    await testDb.driveSyncRoots.put(makeRoot());
+    await testDb.series.put(makeSeries());
+    await testDb.volumes.put(makeVolume());
+    const recordStarted = createDeferred<void>();
+    const recordGate = createDeferred<void>();
+    const innerRepo = new DexieCloudBackupSettingsRepository(testDb);
+    const racingRepo = {
+      getSettings: () => innerRepo.getSettings(),
+      setAutoBackupEnabled: (v: boolean) => innerRepo.setAutoBackupEnabled(v),
+      setIncludeSecretWings: (v: boolean) => innerRepo.setIncludeSecretWings(v),
+      recordBackupSuccess: vi.fn(async (input) => {
+        recordStarted.resolve();
+        await recordGate.promise;
+        return innerRepo.recordBackupSuccess(input);
+      }),
+      clearLastBackupSuccess: () => innerRepo.clearLastBackupSuccess(),
+    };
+    const recordRaceClient: DriveAppDataClient = {
+      listBackups: vi.fn().mockResolvedValue([]),
+      uploadBackup: vi
+        .fn()
+        .mockImplementation(async (input) =>
+          makeMeta("rec-race-auto", "auto", input.createdAt, input.contentHash),
+        ),
+      downloadBackup: vi.fn(),
+      deleteBackup: vi.fn(),
+    };
+    const recordRaceScheduler = new CloudBackupSchedulerCore({
+      driveAppDataClient: recordRaceClient,
+      cloudBackupSettingsRepo: racingRepo,
+      readBackupSource: () => readRawBackupSourceFromDatabase(testDb),
+      getStorageHealth: makeHealthyStorage,
+      appVersion: "0.7.0",
+    });
+    recordRaceScheduler.requestAutoBackup("data-changed");
+    await vi.advanceTimersByTimeAsync(BACKUP_AUTO_DEBOUNCE_MS);
+    await recordStarted.promise;
+    const clearDuringRecord = recordRaceScheduler.clearLastSuccess();
+    recordGate.resolve();
+    await clearDuringRecord;
+    await recordRaceScheduler.waitForIdle();
+    expect(recordRaceClient.listBackups).toHaveBeenCalledTimes(1); // ベースライン確認のみ（rotate は未実行）
+    expect(recordRaceScheduler.getSnapshot().phase).toBe("idle");
+    expect((await innerRepo.getSettings()).lastSuccessContentHash).toBeNull();
+    recordRaceScheduler.dispose();
+
+    // 2. uploadAndFinalize() の rotateBackups() 待機中に pause("unauthenticated") + clearLastSuccess() が走った場合
+    await resetTestDb(testDb);
+    await testDb.driveSyncRoots.put(makeRoot());
+    await testDb.series.put(makeSeries());
+    await testDb.volumes.put(makeVolume());
+    let rotateCalls = 0;
+    const rotateStarted = createDeferred<void>();
+    const rotateGate = createDeferred<readonly CloudBackupMetadata[]>();
+    const rotateRaceClient: DriveAppDataClient = {
+      listBackups: vi.fn().mockImplementation(async () => {
+        rotateCalls += 1;
+        if (rotateCalls === 1) {
+          return [];
+        }
+        rotateStarted.resolve();
+        return rotateGate.promise;
+      }),
+      uploadBackup: vi
+        .fn()
+        .mockImplementation(async (input) =>
+          makeMeta("rot-race-auto", "auto", input.createdAt, input.contentHash),
+        ),
+      downloadBackup: vi.fn(),
+      deleteBackup: vi.fn(),
+    };
+    const rotateRaceScheduler = new CloudBackupSchedulerCore({
+      driveAppDataClient: rotateRaceClient,
+      cloudBackupSettingsRepo: settingsRepo,
+      readBackupSource: () => readRawBackupSourceFromDatabase(testDb),
+      getStorageHealth: makeHealthyStorage,
+      appVersion: "0.7.0",
+    });
+    rotateRaceScheduler.requestAutoBackup("data-changed");
+    await vi.advanceTimersByTimeAsync(BACKUP_AUTO_DEBOUNCE_MS);
+    await rotateStarted.promise;
+    rotateRaceScheduler.pause("unauthenticated");
+    const clearDuringRotate = rotateRaceScheduler.clearLastSuccess();
+    rotateGate.resolve([]);
+    await clearDuringRotate;
+    await rotateRaceScheduler.waitForIdle();
+
+    expect(rotateRaceScheduler.getSnapshot().phase).toBe("idle");
+    expect(rotateRaceScheduler.getSnapshot().lastSuccessAt).toBeNull();
+    expect((await settingsRepo.getSettings()).lastSuccessAt).toBeNull();
+    expect(
+      (await settingsRepo.getSettings()).lastSuccessContentHash,
+    ).toBeNull();
+    rotateRaceScheduler.dispose();
+
+    // 3. manual の uploadBackup() 実行中に clearLastSuccess() が走った場合（manual は abort せず書き戻しだけ抑止し idle 収束）
+    await resetTestDb(testDb);
+    await testDb.driveSyncRoots.put(makeRoot());
+    await testDb.series.put(makeSeries());
+    await testDb.volumes.put(makeVolume());
+    const manualStarted = createDeferred<void>();
+    const manualGate = createDeferred<CloudBackupMetadata>();
+    let manualSignalAborted = false;
+    const manualRaceClient: DriveAppDataClient = {
+      listBackups: vi.fn().mockResolvedValue([]),
+      uploadBackup: vi.fn().mockImplementation(async (_input, signal) => {
+        signal?.addEventListener("abort", () => {
+          manualSignalAborted = true;
+        });
+        manualStarted.resolve();
+        return manualGate.promise;
+      }),
+      downloadBackup: vi.fn(),
+      deleteBackup: vi.fn(),
+    };
+    const manualRaceScheduler = new CloudBackupSchedulerCore({
+      driveAppDataClient: manualRaceClient,
+      cloudBackupSettingsRepo: settingsRepo,
+      readBackupSource: () => readRawBackupSourceFromDatabase(testDb),
+      getStorageHealth: makeHealthyStorage,
+      appVersion: "0.7.0",
+    });
+    const manualTask = manualRaceScheduler.runManualBackup();
+    await manualStarted.promise;
+    const clearDuringManual = manualRaceScheduler.clearLastSuccess();
+    expect(manualSignalAborted).toBe(false);
+    manualGate.resolve(
+      makeMeta("stale-manual", "manual", 3_000_000, "b".repeat(64)),
+    );
+    expect(await manualTask).toEqual({ status: "aborted" });
+    await clearDuringManual;
+    expect(manualRaceClient.listBackups).not.toHaveBeenCalled();
+    expect(manualRaceScheduler.getSnapshot().phase).toBe("idle");
+    expect(manualRaceScheduler.getSnapshot().activeKind).toBeNull();
+    expect(manualRaceScheduler.getSnapshot().lastSuccessAt).toBeNull();
+    expect(
+      (await settingsRepo.getSettings()).lastSuccessContentHash,
+    ).toBeNull();
+    manualRaceScheduler.dispose();
+  });
+
+  it("Round1[P3]: baseline-missing抑止時はmutationSeq一致時のみダーティをクリアし、listBackups失敗時・不一致時は維持すること、および同値fileId比較が0を返すこと (AC-BK-07, AC-BK-08)", async () => {
+    const settingsRepo = new DexieCloudBackupSettingsRepository(testDb);
+    const existingAuto: CloudBackupMetadata = {
+      fileId: "existing-auto",
+      name: "existing-auto.json.gz",
+      kind: "auto",
+      schemaVersion: 1,
+      appVersion: "0.7.0",
+      createdAt: 1_000_000,
+      byteSize: 100,
+      contentHash: "1".repeat(64),
+      counts: {
+        roots: 1,
+        series: 1,
+        volumes: 1,
+        progress: 0,
+        collections: 0,
+        seriesCollections: 0,
+        bookmarks: 0,
+      },
+    };
+
+    // 1. baseline-missing かつ mutationSeq 一致 -> hasPendingAutoBackup=false になり resume で再評価されない
+    const clearLogger = createDiagnosticLogger(20);
+    const clearClient: DriveAppDataClient = {
+      listBackups: vi.fn().mockResolvedValue([existingAuto]),
+      uploadBackup: vi.fn(),
+      downloadBackup: vi.fn(),
+      deleteBackup: vi.fn(),
+    };
+    const clearScheduler = new CloudBackupSchedulerCore({
+      driveAppDataClient: clearClient,
+      cloudBackupSettingsRepo: settingsRepo,
+      readBackupSource: () => readRawBackupSourceFromDatabase(testDb),
+      getStorageHealth: makeHealthyStorage,
+      appVersion: "0.7.0",
+      logger: clearLogger,
+    });
+    clearScheduler.requestAutoBackup("app-resume");
+    await vi.advanceTimersByTimeAsync(BACKUP_AUTO_DEBOUNCE_MS);
+    await vi.waitFor(() => {
+      expect(
+        clearLogger
+          .getEntries()
+          .some((e) => e.detail?.includes("baseline-missing")),
+      ).toBe(true);
+    });
+    await clearScheduler.waitForIdle();
+    clearScheduler.pause("reader");
+    clearScheduler.resume("reader");
+    await vi.advanceTimersByTimeAsync(BACKUP_AUTO_DEBOUNCE_MS);
+    await clearScheduler.waitForIdle();
+    expect(clearClient.listBackups).toHaveBeenCalledTimes(1);
+    clearScheduler.dispose();
+
+    // 2. baseline-missing かつ listBackups 待機中に変更通知 -> ダーティ維持
+    let mutatedDuringBaselineCheck = false;
+    const keepClient: DriveAppDataClient = {
+      listBackups: vi.fn().mockImplementation(async () => {
+        if (!mutatedDuringBaselineCheck) {
+          mutatedDuringBaselineCheck = true;
+          keepScheduler.notifyDataChanged();
+        }
+        return [existingAuto];
+      }),
+      uploadBackup: vi.fn(),
+      downloadBackup: vi.fn(),
+      deleteBackup: vi.fn(),
+    };
+    const keepScheduler = new CloudBackupSchedulerCore({
+      driveAppDataClient: keepClient,
+      cloudBackupSettingsRepo: settingsRepo,
+      readBackupSource: () => readRawBackupSourceFromDatabase(testDb),
+      getStorageHealth: makeHealthyStorage,
+      appVersion: "0.7.0",
+    });
+    keepScheduler.requestAutoBackup("app-resume");
+    await vi.advanceTimersByTimeAsync(BACKUP_AUTO_DEBOUNCE_MS);
+    await vi.waitFor(() => {
+      expect(keepClient.listBackups).toHaveBeenCalledTimes(1);
+    });
+    await vi.advanceTimersByTimeAsync(BACKUP_AUTO_DEBOUNCE_MS);
+    await vi.waitFor(() => {
+      expect(keepClient.listBackups).toHaveBeenCalledTimes(2);
+    });
+    keepScheduler.dispose();
+
+    // 3. listBackups 失敗（一時障害） -> ダーティ維持され resume 後に再試行される
+    const retryLogger = createDiagnosticLogger(20);
+    const retryClient: DriveAppDataClient = {
+      listBackups: vi
+        .fn()
+        .mockRejectedValueOnce(new CloudBackupError("NETWORK_ERROR", "temp"))
+        .mockResolvedValueOnce([existingAuto]),
+      uploadBackup: vi.fn(),
+      downloadBackup: vi.fn(),
+      deleteBackup: vi.fn(),
+    };
+    const retryScheduler = new CloudBackupSchedulerCore({
+      driveAppDataClient: retryClient,
+      cloudBackupSettingsRepo: settingsRepo,
+      readBackupSource: () => readRawBackupSourceFromDatabase(testDb),
+      getStorageHealth: makeHealthyStorage,
+      appVersion: "0.7.0",
+      logger: retryLogger,
+    });
+    retryScheduler.requestAutoBackup("app-resume");
+    await vi.advanceTimersByTimeAsync(BACKUP_AUTO_DEBOUNCE_MS);
+    await vi.waitFor(() => {
+      expect(retryClient.listBackups).toHaveBeenCalledTimes(1);
+    });
+    retryScheduler.pause("reader");
+    retryScheduler.resume("reader");
+    await vi.advanceTimersByTimeAsync(BACKUP_AUTO_DEBOUNCE_MS);
+    await vi.waitFor(() => {
+      expect(retryClient.listBackups).toHaveBeenCalledTimes(2);
+    });
+    retryScheduler.dispose();
+
+    // 4. compareBackupMetadataDesc の同値 createdAt / fileId は 0 を返す
+    const mod = (await import("./CloudBackupSchedulerCore")) as unknown as {
+      compareBackupMetadataDesc?: (
+        a: CloudBackupMetadata,
+        b: CloudBackupMetadata,
+      ) => number;
+    };
+    expect(mod.compareBackupMetadataDesc?.(existingAuto, existingAuto)).toBe(0);
+  });
 });
