@@ -165,6 +165,80 @@ function buildFullRestorePlan(
   };
 }
 
+interface LocalSeriesVolumeStats {
+  nonSecret: number;
+  secret: number;
+  activeSecret: number;
+}
+
+function collectUnpreservedKeys<T>(
+  items: readonly T[],
+  preservedKeys: ReadonlySet<string>,
+  getKey: (item: T) => string,
+): string[] {
+  return items.map(getKey).filter((key) => !preservedKeys.has(key));
+}
+
+function computeLocalVolumeStatsBySeriesId(
+  volumes: readonly VolumeRecord[],
+  secretRootIds: ReadonlySet<string>,
+): Map<string, LocalSeriesVolumeStats> {
+  const statsBySeriesId = new Map<string, LocalSeriesVolumeStats>();
+  for (const volume of volumes) {
+    const stats = statsBySeriesId.get(volume.seriesId) ?? {
+      nonSecret: 0,
+      secret: 0,
+      activeSecret: 0,
+    };
+    if (secretRootIds.has(volume.rootFolderId)) {
+      stats.secret += 1;
+      if (volume.isTrashed === 0) {
+        stats.activeSecret += 1;
+      }
+    } else {
+      stats.nonSecret += 1;
+    }
+    statsBySeriesId.set(volume.seriesId, stats);
+  }
+  return statsBySeriesId;
+}
+
+function mergePayloadSeriesRecord(
+  payloadSeries: SeriesRecord,
+  localItem: SeriesRecord | undefined,
+  stats: LocalSeriesVolumeStats,
+  preservedVolumeIds: ReadonlySet<string>,
+  droppedPayloadVolumeIds: ReadonlySet<string>,
+  mergedVolumeIds: ReadonlySet<string>,
+): SeriesRecord {
+  const deletedAt =
+    payloadSeries.deletedAt !== null &&
+    localItem?.deletedAt === null &&
+    stats.activeSecret > 0
+      ? null
+      : payloadSeries.deletedAt;
+
+  let representativeVolumeId = payloadSeries.representativeVolumeId;
+  if (
+    representativeVolumeId === null ||
+    (droppedPayloadVolumeIds.has(representativeVolumeId) &&
+      !mergedVolumeIds.has(representativeVolumeId))
+  ) {
+    representativeVolumeId =
+      localItem !== undefined &&
+      localItem.representativeVolumeId !== null &&
+      preservedVolumeIds.has(localItem.representativeVolumeId)
+        ? localItem.representativeVolumeId
+        : null;
+  }
+
+  return {
+    ...payloadSeries,
+    deletedAt,
+    representativeVolumeId,
+  };
+}
+
 function buildNonSecretMergedRestorePlan(
   local: LocalRestoreSnapshot,
   payloadData: CloudBackupDataV1,
@@ -172,13 +246,6 @@ function buildNonSecretMergedRestorePlan(
   const secretRootIds = new Set(
     local.roots.filter((r) => r.isSecret === 1).map((r) => r.folderId),
   );
-
-  const rootsToPut = payloadData.driveSyncRoots.filter(
-    (r) => !secretRootIds.has(r.folderId),
-  );
-  const rootIdsToDelete = local.roots
-    .filter((r) => !secretRootIds.has(r.folderId))
-    .map((r) => r.folderId);
 
   const preservedVolumes = local.volumes.filter((v) =>
     secretRootIds.has(v.rootFolderId),
@@ -200,9 +267,6 @@ function buildNonSecretMergedRestorePlan(
     }
     volumesToPut.push(toPendingVolumeRecord(volume));
   }
-  const volumeIdsToDelete = local.volumes
-    .filter((v) => !preservedVolumeIds.has(v.id))
-    .map((v) => v.id);
   const mergedVolumeIds = new Set<string>([
     ...preservedVolumeIds,
     ...volumesToPut.map((v) => v.id),
@@ -213,10 +277,8 @@ function buildNonSecretMergedRestorePlan(
       .filter((p) => p.volumeId !== null && preservedVolumeIds.has(p.volumeId))
       .map((p) => p.targetKey),
   );
-  const progressKeysToDelete = local.volProgress
-    .filter((p) => !preservedProgressKeys.has(p.targetKey))
-    .map((p) => p.targetKey);
   const readingProgressToPut = payloadData.readingProgress.filter((p) => {
+    // validateBackupDataForRestore が targetKey === "vol:<volumeId>" を保証済み
     const volumeId = p.volumeId as string;
     return (
       !preservedProgressKeys.has(p.targetKey) &&
@@ -230,9 +292,6 @@ function buildNonSecretMergedRestorePlan(
       .filter((b) => preservedVolumeIds.has(b.volumeId))
       .map((b) => b.id),
   );
-  const bookmarkIdsToDelete = local.bookmarks
-    .filter((b) => !preservedBookmarkIds.has(b.id))
-    .map((b) => b.id);
   const bookmarksToPut = payloadData.bookmarks.filter(
     (b) =>
       !preservedBookmarkIds.has(b.id) &&
@@ -240,34 +299,17 @@ function buildNonSecretMergedRestorePlan(
       !droppedPayloadVolumeIds.has(b.volumeId),
   );
 
-  const localVolumeStatsBySeriesId = new Map<
-    string,
-    { nonSecret: number; secret: number; activeSecret: number }
-  >();
-  for (const volume of local.volumes) {
-    const stats = localVolumeStatsBySeriesId.get(volume.seriesId) ?? {
-      nonSecret: 0,
-      secret: 0,
-      activeSecret: 0,
-    };
-    if (secretRootIds.has(volume.rootFolderId)) {
-      stats.secret += 1;
-      if (volume.isTrashed === 0) {
-        stats.activeSecret += 1;
-      }
-    } else {
-      stats.nonSecret += 1;
-    }
-    localVolumeStatsBySeriesId.set(volume.seriesId, stats);
-  }
-
+  const volumeStatsBySeriesId = computeLocalVolumeStatsBySeriesId(
+    local.volumes,
+    secretRootIds,
+  );
   const localSeriesById = new Map(local.series.map((s) => [s.id, s]));
   const payloadSeriesIds = new Set(payloadData.series.map((s) => s.id));
   const preservedSecretSeriesIds = new Set<string>();
   const preserveCollectionsForSeriesIds = new Set<string>();
 
   for (const item of local.series) {
-    const stats = localVolumeStatsBySeriesId.get(item.id);
+    const stats = volumeStatsBySeriesId.get(item.id);
     if (stats === undefined || stats.secret === 0) {
       continue;
     }
@@ -280,56 +322,26 @@ function buildNonSecretMergedRestorePlan(
     }
   }
 
-  const seriesIdsToDelete = local.series
-    .filter((s) => !preservedSecretSeriesIds.has(s.id))
-    .map((s) => s.id);
-  const seriesToPut: SeriesRecord[] = payloadData.series.map(
-    (payloadSeries) => {
-      const stats = localVolumeStatsBySeriesId.get(payloadSeries.id);
-      if (stats === undefined || stats.secret === 0) {
-        return payloadSeries;
-      }
-      const localItem = localSeriesById.get(payloadSeries.id);
-      const deletedAt =
-        payloadSeries.deletedAt !== null &&
-        localItem?.deletedAt === null &&
-        stats.activeSecret > 0
-          ? null
-          : payloadSeries.deletedAt;
-
-      let representativeVolumeId = payloadSeries.representativeVolumeId;
-      if (
-        representativeVolumeId === null ||
-        (droppedPayloadVolumeIds.has(representativeVolumeId) &&
-          !mergedVolumeIds.has(representativeVolumeId))
-      ) {
-        representativeVolumeId =
-          localItem !== undefined &&
-          localItem.representativeVolumeId !== null &&
-          preservedVolumeIds.has(localItem.representativeVolumeId)
-            ? localItem.representativeVolumeId
-            : null;
-      }
-
-      return {
-        ...payloadSeries,
-        deletedAt,
-        representativeVolumeId,
-      };
-    },
-  );
+  const seriesToPut = payloadData.series.map((payloadSeries) => {
+    const stats = volumeStatsBySeriesId.get(payloadSeries.id);
+    if (stats === undefined || stats.secret === 0) {
+      return payloadSeries;
+    }
+    return mergePayloadSeriesRecord(
+      payloadSeries,
+      localSeriesById.get(payloadSeries.id),
+      stats,
+      preservedVolumeIds,
+      droppedPayloadVolumeIds,
+      mergedVolumeIds,
+    );
+  });
 
   const preservedSeriesCollections = local.seriesCollections.filter((sc) =>
     preserveCollectionsForSeriesIds.has(sc.seriesId),
   );
   const preservedSeriesCollectionIds = new Set(
     preservedSeriesCollections.map((sc) => sc.id),
-  );
-  const seriesCollectionIdsToDelete = local.seriesCollections
-    .filter((sc) => !preservedSeriesCollectionIds.has(sc.id))
-    .map((sc) => sc.id);
-  const seriesCollectionsToPut = payloadData.seriesCollections.filter(
-    (sc) => !preservedSeriesCollectionIds.has(sc.id),
   );
 
   const payloadCollectionIds = new Set(
@@ -351,31 +363,59 @@ function buildNonSecretMergedRestorePlan(
       )
       .map((c) => c.id),
   );
-  const collectionIdsToDelete = local.collections
-    .filter((c) => !preservedCollectionIds.has(c.id))
-    .map((c) => c.id);
-  const collectionsToPut = payloadData.collections.filter(
-    (c) => !preservedCollectionIds.has(c.id),
-  );
 
   return {
     clearAll: false,
     deleteKeys: {
-      roots: rootIdsToDelete,
-      series: seriesIdsToDelete,
-      volumes: volumeIdsToDelete,
-      readingProgress: progressKeysToDelete,
-      collections: collectionIdsToDelete,
-      seriesCollections: seriesCollectionIdsToDelete,
-      bookmarks: bookmarkIdsToDelete,
+      roots: collectUnpreservedKeys(
+        local.roots,
+        secretRootIds,
+        (r) => r.folderId,
+      ),
+      series: collectUnpreservedKeys(
+        local.series,
+        preservedSecretSeriesIds,
+        (s) => s.id,
+      ),
+      volumes: collectUnpreservedKeys(
+        local.volumes,
+        preservedVolumeIds,
+        (v) => v.id,
+      ),
+      readingProgress: collectUnpreservedKeys(
+        local.volProgress,
+        preservedProgressKeys,
+        (p) => p.targetKey,
+      ),
+      collections: collectUnpreservedKeys(
+        local.collections,
+        preservedCollectionIds,
+        (c) => c.id,
+      ),
+      seriesCollections: collectUnpreservedKeys(
+        local.seriesCollections,
+        preservedSeriesCollectionIds,
+        (sc) => sc.id,
+      ),
+      bookmarks: collectUnpreservedKeys(
+        local.bookmarks,
+        preservedBookmarkIds,
+        (b) => b.id,
+      ),
     },
     put: {
-      roots: rootsToPut,
+      roots: payloadData.driveSyncRoots.filter(
+        (r) => !secretRootIds.has(r.folderId),
+      ),
       series: seriesToPut,
       volumes: volumesToPut,
       readingProgress: readingProgressToPut,
-      collections: collectionsToPut,
-      seriesCollections: seriesCollectionsToPut,
+      collections: payloadData.collections.filter(
+        (c) => !preservedCollectionIds.has(c.id),
+      ),
+      seriesCollections: payloadData.seriesCollections.filter(
+        (sc) => !preservedSeriesCollectionIds.has(sc.id),
+      ),
       bookmarks: bookmarksToPut,
     },
   };
