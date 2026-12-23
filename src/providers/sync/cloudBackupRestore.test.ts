@@ -1564,7 +1564,7 @@ describe("cloudBackupRestore", () => {
     ).toMatchObject({
       title: "PayloadSeriesMeta",
       deletedAt: null,
-      representativeVolumeId: "vol-reclass-local",
+      representativeVolumeId: null,
     });
     expect(await testDb.series.get("series-secret-collide-tomb")).toMatchObject(
       {
@@ -1816,5 +1816,162 @@ describe("cloudBackupRestore", () => {
     expect((await testDb.volumes.get("vol-shared-id"))?.driveFileId).toBe(
       "df-local-secret",
     );
+  });
+
+  it("includesSecretWings=falseで別シリーズ移動衝突・stats.secret=0衝突・同一シリーズ別シークレット巻あり時のdropped代表巻をnull化し、volumes.toArrayを使わずeachで軽量走査すること (AC-BK-13)", async () => {
+    await testDb.driveSyncRoots.put(
+      makeRoot({ folderId: "root-secret", isSecret: 1 }),
+    );
+    await testDb.series.bulkPut([
+      // ① 旧通常シリーズにあった巻がシークレット館・別シリーズ(series-secret-dest)へ移動したケース
+      makeSeries({
+        id: "series-secret-dest",
+        representativeVolumeId: "vol-moved-id-df",
+        deletedAt: null,
+      }),
+      // ③ 同一シリーズに別のローカルシークレット巻があり、かつ payload の代表巻は別シリーズへ移動した巻を指す
+      makeSeries({
+        id: "series-same-with-other-secret",
+        representativeVolumeId: "vol-other-secret",
+        deletedAt: null,
+      }),
+      // ④ payload.representativeVolumeId===null だが local.representativeVolumeId が別シリーズのシークレット巻を指す
+      makeSeries({
+        id: "series-cross-series-local-rep",
+        representativeVolumeId: "vol-moved-id-df",
+        deletedAt: null,
+      }),
+    ]);
+    await testDb.volumes.bulkPut([
+      makeVolume({
+        id: "vol-moved-id-df",
+        seriesId: "series-secret-dest",
+        rootFolderId: "root-secret",
+        driveFileId: "df-moved-shared",
+      }),
+      makeVolume({
+        id: "vol-secret-df-only",
+        seriesId: "series-secret-dest",
+        rootFolderId: "root-secret",
+        driveFileId: "df-collision-only",
+      }),
+      makeVolume({
+        id: "vol-other-secret",
+        seriesId: "series-same-with-other-secret",
+        rootFolderId: "root-secret",
+        driveFileId: "df-other-secret",
+      }),
+      makeVolume({
+        id: "vol-moved-for-case3",
+        seriesId: "series-secret-dest",
+        rootFolderId: "root-secret",
+        driveFileId: "df-moved-case3",
+      }),
+      makeVolume({
+        id: "vol-case4-own-secret",
+        seriesId: "series-cross-series-local-rep",
+        rootFolderId: "root-secret",
+        driveFileId: "df-case4-own",
+      }),
+    ]);
+
+    const payload = await makePayload(
+      {
+        driveSyncRoots: [makeRoot({ folderId: "root-normal", isSecret: 0 })],
+        series: [
+          // ① 旧通常シリーズ（ローカル secret 巻なし）-> id+driveFileId が別シリーズに移動した巻と衝突
+          makeSeries({
+            id: "series-old-normal-moved",
+            representativeVolumeId: "vol-moved-id-df",
+            deletedAt: null,
+          }),
+          // ② ローカル secret 巻なし（stats.secret===0）-> driveFileId のみ衝突でドロップされた巻を代表に参照
+          makeSeries({
+            id: "series-normal-df-only",
+            representativeVolumeId: "vol-normal-df-dropped",
+            deletedAt: null,
+          }),
+          // ③ 同一シリーズに別ローカルシークレット巻があるが、代表巻が別シリーズ移動巻と衝突
+          makeSeries({
+            id: "series-same-with-other-secret",
+            representativeVolumeId: "vol-moved-for-case3",
+            deletedAt: null,
+          }),
+          // ④ null 代表巻時に local.representativeVolumeId が別シリーズ所属なら復元しない
+          makeSeries({
+            id: "series-cross-series-local-rep",
+            representativeVolumeId: null,
+            deletedAt: null,
+          }),
+        ],
+        volumes: [
+          {
+            ...makeVolume({
+              id: "vol-moved-id-df",
+              seriesId: "series-old-normal-moved",
+              rootFolderId: "root-normal",
+              driveFileId: "df-moved-shared",
+            }),
+            coverBlob: undefined,
+            coverStatus: undefined,
+            coverUpdatedAt: undefined,
+          } as unknown as CloudBackupDataV1["volumes"][number],
+          {
+            ...makeVolume({
+              id: "vol-normal-df-dropped",
+              seriesId: "series-normal-df-only",
+              rootFolderId: "root-normal",
+              driveFileId: "df-collision-only",
+            }),
+            coverBlob: undefined,
+            coverStatus: undefined,
+            coverUpdatedAt: undefined,
+          } as unknown as CloudBackupDataV1["volumes"][number],
+          {
+            ...makeVolume({
+              id: "vol-moved-for-case3",
+              seriesId: "series-same-with-other-secret",
+              rootFolderId: "root-normal",
+              driveFileId: "df-moved-case3",
+            }),
+            coverBlob: undefined,
+            coverStatus: undefined,
+            coverUpdatedAt: undefined,
+          } as unknown as CloudBackupDataV1["volumes"][number],
+        ],
+        readingProgress: [],
+        collections: [],
+        seriesCollections: [],
+        bookmarks: [],
+      },
+      { includesSecretWings: false },
+    );
+
+    const volumesToArraySpy = vi.spyOn(testDb.volumes, "toArray");
+    const volumesEachSpy = vi.spyOn(testDb.volumes, "each");
+
+    await restoreBackupPayloadToDatabase(testDb, payload);
+
+    // R1-02: coverBlob 全件ロードを避け each で軽量フィールドのみ走査する
+    expect(volumesToArraySpy).not.toHaveBeenCalled();
+    expect(volumesEachSpy).toHaveBeenCalledTimes(1);
+
+    // ①〜④ すべて別シリーズのシークレット巻を指さず null 正規化されること
+    expect(await testDb.series.get("series-old-normal-moved")).toMatchObject({
+      representativeVolumeId: null,
+    });
+    expect(await testDb.series.get("series-normal-df-only")).toMatchObject({
+      representativeVolumeId: null,
+    });
+    expect(
+      await testDb.series.get("series-same-with-other-secret"),
+    ).toMatchObject({
+      representativeVolumeId: null,
+    });
+    expect(
+      await testDb.series.get("series-cross-series-local-rep"),
+    ).toMatchObject({
+      representativeVolumeId: null,
+    });
   });
 });
