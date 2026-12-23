@@ -205,14 +205,9 @@ describe("DexieCloudBackupSettingsRepository", () => {
 
   it("clearLastBackupSuccessがトグル設定とversion:1互換構造を保ったままlastSuccess*のみをnull化し、既にnullなら不要な書込を行わないこと (AC-BK-09, R1-03)", async () => {
     const repo = new DexieCloudBackupSettingsRepository(testDb);
-    const repoWithClear = repo as unknown as {
-      clearLastBackupSuccess: () => Promise<
-        Awaited<ReturnType<typeof repo.getSettings>>
-      >;
-    };
 
     // 未保存（全項目 null）のときは syncMeta へ不要な行を作成しない
-    const unchanged = await repoWithClear.clearLastBackupSuccess();
+    const unchanged = await repo.clearLastBackupSuccess();
     expect(unchanged).toEqual(DEFAULT_CLOUD_BACKUP_SETTINGS);
     expect(await testDb.syncMeta.get(CLOUD_BACKUP_SETTINGS_META_KEY)).toBe(
       undefined,
@@ -228,7 +223,7 @@ describe("DexieCloudBackupSettingsRepository", () => {
       lastSuccessCounts: VALID_COUNTS,
     });
 
-    const cleared = await repoWithClear.clearLastBackupSuccess();
+    const cleared = await repo.clearLastBackupSuccess();
     expect(cleared).toEqual({
       autoBackupEnabled: false,
       includeSecretWings: false,

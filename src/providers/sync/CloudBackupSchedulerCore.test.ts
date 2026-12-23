@@ -558,6 +558,7 @@ describe("CloudBackupSchedulerCore", () => {
         setAutoBackupEnabled: vi.fn(),
         setIncludeSecretWings: vi.fn(),
         recordBackupSuccess: vi.fn(),
+        clearLastBackupSuccess: vi.fn(),
       },
       readBackupSource: () => readRawBackupSourceFromDatabase(testDb),
       getStorageHealth: makeHealthyStorage,
@@ -684,6 +685,25 @@ describe("CloudBackupSchedulerCore", () => {
     const tieClient: DriveAppDataClient = {
       listBackups: vi.fn().mockResolvedValue([
         {
+          fileId: "m-d",
+          name: "d",
+          kind: "manual",
+          schemaVersion: 1,
+          appVersion: "0.7.0",
+          createdAt: 5_000_000,
+          byteSize: 10,
+          contentHash: "c".repeat(64),
+          counts: {
+            roots: 1,
+            series: 1,
+            volumes: 1,
+            progress: 0,
+            collections: 0,
+            seriesCollections: 0,
+            bookmarks: 0,
+          },
+        },
+        {
           fileId: "m-a",
           name: "a",
           kind: "manual",
@@ -746,6 +766,10 @@ describe("CloudBackupSchedulerCore", () => {
     });
     vi.setSystemTime(5_000_000);
     expect((await tieScheduler.runManualBackup()).status).toBe("uploaded");
+    expect(tieClient.deleteBackup).toHaveBeenCalledWith(
+      "m-c",
+      expect.any(AbortSignal),
+    );
     expect(tieClient.deleteBackup).toHaveBeenCalledWith(
       "m-a",
       expect.any(AbortSignal),
@@ -1102,6 +1126,7 @@ describe("CloudBackupSchedulerCore", () => {
         setAutoBackupEnabled: vi.fn(),
         setIncludeSecretWings: vi.fn(),
         recordBackupSuccess: vi.fn(),
+        clearLastBackupSuccess: vi.fn(),
       },
       readBackupSource: () => readRawBackupSourceFromDatabase(testDb),
       getStorageHealth: makeHealthyStorage,
@@ -1171,7 +1196,7 @@ describe("CloudBackupSchedulerCore", () => {
     });
     mCompressSpy.mockRestore();
 
-    // 5. skipped-unchanged で hasPendingAutoBackup=false になった後に予約済みタイマーが発火しても再起動しないこと
+    // 5. skipped-unchanged 評価中（digest 中）に変更通知が到着した場合は再評価しても無変更ならアップロードしないこと（R1-09）
     const skipClient = new MockDriveAppDataClient();
     const skipScheduler = new CloudBackupSchedulerCore({
       driveAppDataClient: skipClient,
@@ -1244,6 +1269,7 @@ describe("CloudBackupSchedulerCore", () => {
         },
       }),
     ).resolves.toBeUndefined();
+    await expect(noop.clearLastSuccess()).resolves.toBeUndefined();
     noop.dispose();
   });
 
@@ -1753,6 +1779,7 @@ describe("CloudBackupSchedulerCore", () => {
 
     // 2. skipped-unchanged の評価中に readBackupSource 後で変更通知 + DB 更新が起きると再評価でアップロードされること
     vi.setSystemTime(Date.now() + BACKUP_AUTO_MIN_INTERVAL_MS + 10_000);
+    const skipLogger = createDiagnosticLogger(50);
     let mutatedOnSkip = false;
     const skipRaceScheduler = new CloudBackupSchedulerCore({
       driveAppDataClient: mockClient,
@@ -1770,9 +1797,17 @@ describe("CloudBackupSchedulerCore", () => {
       },
       getStorageHealth: makeHealthyStorage,
       appVersion: "0.7.0",
+      logger: skipLogger,
     });
     skipRaceScheduler.requestAutoBackup("data-changed");
     await vi.advanceTimersByTimeAsync(BACKUP_AUTO_DEBOUNCE_MS);
+    await vi.waitFor(() => {
+      expect(
+        skipLogger
+          .getEntries()
+          .some((e) => e.detail?.includes("reason=skipped-unchanged")),
+      ).toBe(true);
+    });
     await vi.advanceTimersByTimeAsync(BACKUP_AUTO_DEBOUNCE_MS);
     await vi.waitFor(async () => {
       expect(await mockClient.listBackups()).toHaveLength(3);
@@ -1786,10 +1821,7 @@ describe("CloudBackupSchedulerCore", () => {
     expect(scheduler.getSnapshot().phase).toBe("completed");
     expect(scheduler.getSnapshot().lastSuccessAt).not.toBeNull();
 
-    const schedulerWithClear = scheduler as unknown as {
-      clearLastSuccess: () => Promise<void>;
-    };
-    await schedulerWithClear.clearLastSuccess();
+    await scheduler.clearLastSuccess();
 
     expect(scheduler.getSnapshot().phase).toBe("idle");
     expect(scheduler.getSnapshot().lastSuccessAt).toBeNull();
@@ -1800,7 +1832,161 @@ describe("CloudBackupSchedulerCore", () => {
     const stored = await settingsRepo.getSettings();
     expect(stored.lastSuccessAt).toBeNull();
     expect(stored.lastSuccessContentHash).toBeNull();
+
+    // idle 状態で呼んでも phase を idle のまま維持し、dispose 後は通知しない
+    await scheduler.clearLastSuccess();
+    expect(scheduler.getSnapshot().phase).toBe("idle");
+    const listener = vi.fn();
+    scheduler.subscribeProgress(listener);
     scheduler.dispose();
+    await scheduler.clearLastSuccess();
+    expect(listener).not.toHaveBeenCalled();
+
+    // ベースライン確認 listBackups() 中の AbortError と stale 完了は warn ログなしで中断される
+    const abortLogger = createDiagnosticLogger(20);
+    const listAbortClient: DriveAppDataClient = {
+      listBackups: vi
+        .fn()
+        .mockRejectedValueOnce(new DOMException("Aborted", "AbortError")),
+      uploadBackup: vi.fn(),
+      downloadBackup: vi.fn(),
+      deleteBackup: vi.fn(),
+    };
+    const abortScheduler = new CloudBackupSchedulerCore({
+      driveAppDataClient: listAbortClient,
+      cloudBackupSettingsRepo: settingsRepo,
+      readBackupSource: () => readRawBackupSourceFromDatabase(testDb),
+      getStorageHealth: makeHealthyStorage,
+      appVersion: "0.7.0",
+      logger: abortLogger,
+    });
+    abortScheduler.requestAutoBackup("app-resume");
+    await vi.advanceTimersByTimeAsync(BACKUP_AUTO_DEBOUNCE_MS);
+    await vi.waitFor(() => {
+      expect(listAbortClient.listBackups).toHaveBeenCalledTimes(1);
+    });
+    expect(abortLogger.getEntries().filter((e) => e.level === "warn")).toEqual(
+      [],
+    );
+    abortScheduler.dispose();
+
+    const staleClient: DriveAppDataClient = {
+      listBackups: vi.fn().mockImplementationOnce(async () => {
+        staleScheduler.pause("reader");
+        return [];
+      }),
+      uploadBackup: vi.fn(),
+      downloadBackup: vi.fn(),
+      deleteBackup: vi.fn(),
+    };
+    const staleScheduler = new CloudBackupSchedulerCore({
+      driveAppDataClient: staleClient,
+      cloudBackupSettingsRepo: settingsRepo,
+      readBackupSource: () => readRawBackupSourceFromDatabase(testDb),
+      getStorageHealth: makeHealthyStorage,
+      appVersion: "0.7.0",
+      logger: abortLogger,
+    });
+    staleScheduler.requestAutoBackup("app-resume");
+    await vi.advanceTimersByTimeAsync(BACKUP_AUTO_DEBOUNCE_MS);
+    await vi.waitFor(() => {
+      expect(staleClient.listBackups).toHaveBeenCalledTimes(1);
+    });
+    expect(staleClient.uploadBackup).not.toHaveBeenCalled();
+    staleScheduler.dispose();
+
+    // ベースライン未確立でも Drive 上に manual のみの場合は auto バックアップが抑止されないこと
+    const manualOnlyLogger = createDiagnosticLogger(20);
+    const manualOnlyClient: DriveAppDataClient = {
+      listBackups: vi.fn().mockResolvedValue([
+        {
+          fileId: "only-manual",
+          name: "only-manual.json.gz",
+          kind: "manual",
+          schemaVersion: 1,
+          appVersion: "0.7.0",
+          createdAt: 1_000_000,
+          byteSize: 100,
+          contentHash: "9".repeat(64),
+          counts: {
+            roots: 1,
+            series: 1,
+            volumes: 1,
+            progress: 0,
+            collections: 0,
+            seriesCollections: 0,
+            bookmarks: 0,
+          },
+        },
+      ]),
+      uploadBackup: vi.fn().mockImplementation(async (input) => ({
+        fileId: "first-auto",
+        name: input.fileName,
+        kind: "auto",
+        schemaVersion: 1,
+        appVersion: input.appVersion,
+        createdAt: input.createdAt,
+        byteSize: input.gzipBytes.byteLength,
+        contentHash: input.contentHash,
+        counts: input.counts,
+      })),
+      downloadBackup: vi.fn(),
+      deleteBackup: vi.fn(),
+    };
+    const manualOnlyScheduler = new CloudBackupSchedulerCore({
+      driveAppDataClient: manualOnlyClient,
+      cloudBackupSettingsRepo: settingsRepo,
+      readBackupSource: () => readRawBackupSourceFromDatabase(testDb),
+      getStorageHealth: makeHealthyStorage,
+      appVersion: "0.7.0",
+      logger: manualOnlyLogger,
+    });
+    manualOnlyScheduler.requestAutoBackup("app-resume");
+    await vi.advanceTimersByTimeAsync(BACKUP_AUTO_DEBOUNCE_MS);
+    await vi.waitFor(() => {
+      expect(manualOnlyClient.uploadBackup).toHaveBeenCalledTimes(1);
+    });
+    manualOnlyScheduler.dispose();
+
+    // getSettings 待機中に到着した変更要求は readBackupSource に包含され、残ったタイマーは !hasPendingAutoBackup で安全スキップする
+    vi.setSystemTime(Date.now() + BACKUP_AUTO_MIN_INTERVAL_MS + 10_000);
+    let armedDuringGetSettings = false;
+    const getSettingsLogger = createDiagnosticLogger(20);
+    const getSettingsClient = new MockDriveAppDataClient();
+    const getSettingsUploadSpy = vi.spyOn(getSettingsClient, "uploadBackup");
+    const getSettingsRaceScheduler = new CloudBackupSchedulerCore({
+      driveAppDataClient: getSettingsClient,
+      cloudBackupSettingsRepo: {
+        getSettings: vi.fn().mockImplementation(async () => {
+          const settings = await settingsRepo.getSettings();
+          if (!armedDuringGetSettings) {
+            armedDuringGetSettings = true;
+            getSettingsRaceScheduler.requestAutoBackup("data-changed");
+          }
+          return settings;
+        }),
+        setAutoBackupEnabled: vi.fn(),
+        setIncludeSecretWings: vi.fn(),
+        recordBackupSuccess: vi.fn(),
+        clearLastBackupSuccess: vi.fn(),
+      },
+      readBackupSource: () => readRawBackupSourceFromDatabase(testDb),
+      getStorageHealth: makeHealthyStorage,
+      appVersion: "0.7.0",
+      logger: getSettingsLogger,
+    });
+    getSettingsRaceScheduler.requestAutoBackup("app-resume");
+    await vi.advanceTimersByTimeAsync(BACKUP_AUTO_DEBOUNCE_MS);
+    await vi.waitFor(() => {
+      expect(
+        getSettingsLogger
+          .getEntries()
+          .some((e) => e.detail?.includes("reason=skipped-unchanged")),
+      ).toBe(true);
+    });
+    await vi.advanceTimersByTimeAsync(BACKUP_AUTO_DEBOUNCE_MS);
+    expect(getSettingsUploadSpy).not.toHaveBeenCalled();
+    getSettingsRaceScheduler.dispose();
   });
 
   it("R1-04: 端末時計が過去へ逆行してもアップロード直後の自世代がローテーションで削除されないこと (AC-BK-07)", async () => {

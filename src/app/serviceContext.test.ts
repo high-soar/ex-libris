@@ -304,6 +304,15 @@ describe("serviceContext", () => {
           includeSecretWings: true,
           ...input,
         })),
+        clearLastBackupSuccess: vi.fn(async () => ({
+          autoBackupEnabled: true,
+          includeSecretWings: true,
+          lastSuccessAt: null,
+          lastSuccessKind: null,
+          lastSuccessByteSize: null,
+          lastSuccessContentHash: null,
+          lastSuccessCounts: null,
+        })),
       },
       driveAppDataClient: {
         listBackups: vi.fn(async () => []),
@@ -335,6 +344,7 @@ describe("serviceContext", () => {
         resetForTest: vi.fn(async () => {}),
         waitForIdle: vi.fn(async () => {}),
         applyRestoredBaseline: vi.fn(async () => {}),
+        clearLastSuccess: vi.fn(async () => {}),
       },
     };
 

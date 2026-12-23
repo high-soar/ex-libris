@@ -2,6 +2,7 @@ import { GoogleAuthError } from "../../bridges/oauth/googleAuthErrors";
 import type {
   GetAccessTokenOptions,
   GoogleAuthBridge,
+  GoogleAuthSession,
 } from "../../bridges/oauth/types";
 import { diagnosticLogger } from "../../diagnostics/diagnosticLogger";
 import type { DiagnosticLogger } from "../../diagnostics/types";
@@ -101,6 +102,32 @@ function concatByteChunks(
     offset += chunk.byteLength;
   }
   return merged;
+}
+
+function mapGoogleAuthErrorToCloudBackupError(
+  error: unknown,
+): CloudBackupError {
+  if (error instanceof GoogleAuthError) {
+    if (error.code === "AUTH_CANCELLED") {
+      return new CloudBackupError(
+        "AUTH_CANCELLED",
+        getCloudBackupErrorMessage("AUTH_CANCELLED"),
+        { cause: error },
+      );
+    }
+    if (error.code === "AUTH_NETWORK_ERROR") {
+      return new CloudBackupError(
+        "NETWORK_ERROR",
+        getCloudBackupErrorMessage("NETWORK_ERROR"),
+        { cause: error },
+      );
+    }
+  }
+  return new CloudBackupError(
+    "UNAUTHORIZED",
+    getCloudBackupErrorMessage("UNAUTHORIZED"),
+    { cause: error },
+  );
 }
 
 function rethrowOrWrapDownloadError(
@@ -400,8 +427,16 @@ export class GoogleDriveAppDataClient implements DriveAppDataClient {
 
   private async ensureSessionWithScope(): Promise<void> {
     const cached = this.authBridge.getCachedSession();
-    const session =
-      cached !== null ? cached : await this.authBridge.getSession();
+    let session: GoogleAuthSession | null;
+    if (cached !== null) {
+      session = cached;
+    } else {
+      try {
+        session = await this.authBridge.getSession();
+      } catch (error) {
+        throw mapGoogleAuthErrorToCloudBackupError(error);
+      }
+    }
     if (session === null) {
       throw new CloudBackupError(
         "UNAUTHORIZED",
@@ -424,27 +459,7 @@ export class GoogleDriveAppDataClient implements DriveAppDataClient {
         ? await this.authBridge.getValidAccessToken(options)
         : await this.authBridge.getValidAccessToken();
     } catch (error) {
-      if (error instanceof GoogleAuthError) {
-        if (error.code === "AUTH_CANCELLED") {
-          throw new CloudBackupError(
-            "AUTH_CANCELLED",
-            getCloudBackupErrorMessage("AUTH_CANCELLED"),
-            { cause: error },
-          );
-        }
-        if (error.code === "AUTH_NETWORK_ERROR") {
-          throw new CloudBackupError(
-            "NETWORK_ERROR",
-            getCloudBackupErrorMessage("NETWORK_ERROR"),
-            { cause: error },
-          );
-        }
-      }
-      throw new CloudBackupError(
-        "UNAUTHORIZED",
-        getCloudBackupErrorMessage("UNAUTHORIZED"),
-        { cause: error },
-      );
+      throw mapGoogleAuthErrorToCloudBackupError(error);
     }
   }
 

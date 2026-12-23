@@ -2670,6 +2670,7 @@ describe("ServiceProvider", () => {
         resetForTest: vi.fn(async () => {}),
         waitForIdle: vi.fn(async () => {}),
         applyRestoredBaseline: vi.fn(async () => {}),
+        clearLastSuccess: vi.fn(async () => {}),
       };
       return {
         scheduler,
@@ -2715,6 +2716,15 @@ describe("ServiceProvider", () => {
         autoBackupEnabled: true,
         includeSecretWings: true,
         ...input,
+      })),
+      clearLastBackupSuccess: vi.fn(async () => ({
+        autoBackupEnabled: true,
+        includeSecretWings: true,
+        lastSuccessAt: null,
+        lastSuccessKind: null,
+        lastSuccessByteSize: null,
+        lastSuccessContentHash: null,
+        lastSuccessCounts: null,
       })),
     };
     const customClient: DriveAppDataClient = {
@@ -3015,7 +3025,7 @@ describe("ServiceProvider", () => {
 
   it("R1-03: アカウント切替・サインアウト時のみclearLastSuccessを呼び出し、初回null->keyや同一アカウント更新では呼ばないこと (AC-BK-08, AC-BK-09)", async () => {
     const clearLastSuccess = vi.fn(async () => {});
-    const mockScheduler = {
+    const mockScheduler: CloudBackupScheduler = {
       getSnapshot: vi.fn(() => ({ ...INITIAL_CLOUD_BACKUP_SNAPSHOT })),
       subscribeProgress: vi.fn(() => () => {}),
       pause: vi.fn(),
@@ -3030,10 +3040,28 @@ describe("ServiceProvider", () => {
       waitForIdle: vi.fn(async () => {}),
       applyRestoredBaseline: vi.fn(async () => {}),
       clearLastSuccess,
-    } as unknown as CloudBackupScheduler;
+    };
 
-    const mockAuthAdapter = new MockGoogleAuthAdapter();
-    const authBridge = new GoogleAuthTokenManager(mockAuthAdapter);
+    const listeners = new Set<(session: GoogleAuthSession | null) => void>();
+    const emitSession = (session: GoogleAuthSession | null): void => {
+      for (const listener of [...listeners]) {
+        listener(session);
+      }
+    };
+    const authBridge: GoogleAuthBridge = {
+      getCachedSession: vi.fn(() => null),
+      getSession: vi.fn(async () => null),
+      signIn: vi.fn(),
+      authorizeAppDataScope: vi.fn(),
+      signOut: vi.fn(async () => {}),
+      getValidAccessToken: vi.fn(async () => "ya29.unused"),
+      subscribeSession: vi.fn((listener) => {
+        listeners.add(listener);
+        return () => {
+          listeners.delete(listener);
+        };
+      }),
+    };
 
     render(
       <ServiceProvider
@@ -3045,36 +3073,42 @@ describe("ServiceProvider", () => {
     );
 
     // 初回 null -> account-a ではクリアしない
-    mockAuthAdapter.setAppDataScopeGranted(false);
-    mockAuthAdapter.seedLinkedSession({
-      email: "account-a@example.com",
-      accessToken: "ya29.a-1",
-    });
-    await act(async () => {
-      await authBridge.getSession();
+    act(() => {
+      emitSession({
+        email: "account-a@example.com",
+        accessToken: "ya29.a-1",
+        expiresAt: Date.now() + 60_000,
+        hasAppDataScope: false,
+      });
     });
     expect(clearLastSuccess).not.toHaveBeenCalled();
 
     // 同一アカウントのスコープ付与 (account-a -> account-a) ではクリアしない
-    await act(async () => {
-      await authBridge.authorizeAppDataScope();
+    act(() => {
+      emitSession({
+        email: "account-a@example.com",
+        accessToken: "ya29.a-2",
+        expiresAt: Date.now() + 60_000,
+        hasAppDataScope: true,
+      });
     });
     expect(clearLastSuccess).not.toHaveBeenCalled();
 
     // 別アカウント切替 (account-a -> account-b) でクリアする
-    mockAuthAdapter.seedLinkedSession({
-      email: "account-b@example.com",
-      accessToken: "ya29.b-1",
-    });
-    await act(async () => {
-      await authBridge.getSession();
+    act(() => {
+      emitSession({
+        email: "account-b@example.com",
+        accessToken: "ya29.b-1",
+        expiresAt: Date.now() + 60_000,
+        hasAppDataScope: true,
+      });
     });
     expect(clearLastSuccess).toHaveBeenCalledTimes(1);
 
     // サインアウト (account-b -> null) でクリアする
     clearLastSuccess.mockRejectedValueOnce(new Error("clear fail secret-msg"));
-    await act(async () => {
-      await authBridge.signOut();
+    act(() => {
+      emitSession(null);
     });
     await vi.waitFor(() => {
       expect(clearLastSuccess).toHaveBeenCalledTimes(2);
