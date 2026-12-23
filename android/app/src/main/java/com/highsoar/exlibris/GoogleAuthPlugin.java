@@ -70,9 +70,11 @@ public class GoogleAuthPlugin extends Plugin {
 
     private final Object authLock = new Object();
     private final AtomicInteger authEpoch = new AtomicInteger(0);
+    private int prefsWriteEpoch = 0;
     private volatile String pendingAuthCallId;
     private volatile String pendingAuthKind;
     private volatile int pendingAuthEpoch = 0;
+    private volatile int pendingAuthPrefsEpoch = 0;
     private volatile boolean authInProgress = false;
     private volatile boolean isDestroyed = false;
 
@@ -92,14 +94,16 @@ public class GoogleAuthPlugin extends Plugin {
 
     @Override
     protected void handleOnDestroy() {
-        isDestroyed = true;
-        authEpoch.incrementAndGet();
         String callIdToRelease;
         synchronized (authLock) {
+            isDestroyed = true;
+            authEpoch.incrementAndGet();
+            prefsWriteEpoch += 1;
             callIdToRelease = pendingAuthCallId;
             pendingAuthCallId = null;
             pendingAuthKind = null;
             pendingAuthEpoch = 0;
+            pendingAuthPrefsEpoch = 0;
             authInProgress = false;
         }
         if (callIdToRelease != null && getBridge() != null) {
@@ -124,14 +128,20 @@ public class GoogleAuthPlugin extends Plugin {
             return;
         }
 
-        SharedPreferences prefs = getAuthPreferences();
-        boolean isLinked = prefs != null && prefs.getBoolean(PREF_KEY_IS_LINKED, false);
+        final int epochAtStart;
+        final int prefsEpochAtStart;
+        final boolean isLinked;
+        synchronized (authLock) {
+            epochAtStart = authEpoch.get();
+            prefsEpochAtStart = prefsWriteEpoch;
+            SharedPreferences prefs = getAuthPreferences();
+            isLinked = prefs != null && prefs.getBoolean(PREF_KEY_IS_LINKED, false);
+        }
         if (!isLinked) {
             call.resolve(buildStatusResult("unlinked"));
             return;
         }
 
-        final int epochAtStart = authEpoch.get();
         AuthorizationClient authClient = Identity.getAuthorizationClient(activity);
         authClient
             .authorize(buildAuthorizationRequest(true))
@@ -139,14 +149,14 @@ public class GoogleAuthPlugin extends Plugin {
                 if (isDestroyed) {
                     return;
                 }
-                if (authEpoch.get() != epochAtStart) {
+                if (authEpoch.get() != epochAtStart || isPrefsEpochStale(prefsEpochAtStart)) {
                     call.resolve(buildStatusResult("unlinked"));
                     return;
                 }
                 boolean hasReadonlyScope = hasScope(authResult, DRIVE_READONLY_SCOPE);
                 if (authResult.hasResolution() || !hasReadonlyScope) {
                     // 既存 drive.readonly のみ連携済みユーザーは SharedPreferences を消さず透過フォールバックする
-                    executeRestoreReadonlyFallback(call, authClient, epochAtStart);
+                    executeRestoreReadonlyFallback(call, authClient, epochAtStart, prefsEpochAtStart);
                     return;
                 }
 
@@ -169,7 +179,12 @@ public class GoogleAuthPlugin extends Plugin {
                             call.resolve(buildStatusResult("unlinked"));
                             return;
                         }
-                        saveAuthPreferences(resolvedEmail, true);
+                        if (!saveAuthPreferencesIfEpochMatches(resolvedEmail, true, epochAtStart, prefsEpochAtStart, false)) {
+                            if (!isDestroyed) {
+                                call.resolve(buildStatusResult("unlinked"));
+                            }
+                            return;
+                        }
                         call.resolve(buildConnectedResult(accessToken, resolvedEmail, hasAppDataScope));
                     }
                 );
@@ -178,7 +193,7 @@ public class GoogleAuthPlugin extends Plugin {
                 if (isDestroyed) {
                     return;
                 }
-                if (authEpoch.get() != epochAtStart) {
+                if (authEpoch.get() != epochAtStart || isPrefsEpochStale(prefsEpochAtStart)) {
                     call.resolve(buildStatusResult("unlinked"));
                     return;
                 }
@@ -190,7 +205,8 @@ public class GoogleAuthPlugin extends Plugin {
     private void executeRestoreReadonlyFallback(
         @NonNull PluginCall call,
         @NonNull AuthorizationClient authClient,
-        int epochAtStart
+        int epochAtStart,
+        int prefsEpochAtStart
     ) {
         authClient
             .authorize(buildAuthorizationRequest(false))
@@ -198,14 +214,16 @@ public class GoogleAuthPlugin extends Plugin {
                 if (isDestroyed) {
                     return;
                 }
-                if (authEpoch.get() != epochAtStart) {
+                if (authEpoch.get() != epochAtStart || isPrefsEpochStale(prefsEpochAtStart)) {
                     call.resolve(buildStatusResult("unlinked"));
                     return;
                 }
                 boolean hasReadonlyScope = hasScope(fallbackResult, DRIVE_READONLY_SCOPE);
                 if (fallbackResult.hasResolution() || !hasReadonlyScope) {
-                    clearAuthPreferences();
-                    call.resolve(buildStatusResult("unlinked"));
+                    clearAuthPreferencesIfEpochMatches(epochAtStart, prefsEpochAtStart);
+                    if (!isDestroyed) {
+                        call.resolve(buildStatusResult("unlinked"));
+                    }
                     return;
                 }
 
@@ -227,7 +245,12 @@ public class GoogleAuthPlugin extends Plugin {
                             call.resolve(buildStatusResult("unlinked"));
                             return;
                         }
-                        saveAuthPreferences(resolvedEmail, true);
+                        if (!saveAuthPreferencesIfEpochMatches(resolvedEmail, true, epochAtStart, prefsEpochAtStart, false)) {
+                            if (!isDestroyed) {
+                                call.resolve(buildStatusResult("unlinked"));
+                            }
+                            return;
+                        }
                         call.resolve(buildConnectedResult(accessToken, resolvedEmail, false));
                     }
                 );
@@ -236,7 +259,7 @@ public class GoogleAuthPlugin extends Plugin {
                 if (isDestroyed) {
                     return;
                 }
-                if (authEpoch.get() != epochAtStart) {
+                if (authEpoch.get() != epochAtStart || isPrefsEpochStale(prefsEpochAtStart)) {
                     call.resolve(buildStatusResult("unlinked"));
                     return;
                 }
@@ -264,15 +287,29 @@ public class GoogleAuthPlugin extends Plugin {
         }
 
         final int epochAtStart;
+        final int prefsEpochAtStart;
+        boolean alreadyInProgress = false;
         synchronized (authLock) {
             if (authInProgress || pendingAuthCallId != null) {
-                call.reject("Google authorization is already in progress", ERROR_AUTH_FAILED);
-                return;
+                alreadyInProgress = true;
+                epochAtStart = 0;
+                prefsEpochAtStart = 0;
+            } else {
+                if (!isAppDataScope) {
+                    authEpoch.incrementAndGet();
+                    prefsWriteEpoch += 1;
+                }
+                epochAtStart = authEpoch.get();
+                prefsEpochAtStart = prefsWriteEpoch;
+                pendingAuthEpoch = epochAtStart;
+                pendingAuthPrefsEpoch = prefsEpochAtStart;
+                pendingAuthKind = authKind;
+                authInProgress = true;
             }
-            epochAtStart = authEpoch.get();
-            pendingAuthEpoch = epochAtStart;
-            pendingAuthKind = authKind;
-            authInProgress = true;
+        }
+        if (alreadyInProgress) {
+            call.reject("Google authorization is already in progress", ERROR_AUTH_FAILED);
+            return;
         }
 
         Identity.getAuthorizationClient(activity)
@@ -282,7 +319,7 @@ public class GoogleAuthPlugin extends Plugin {
                     clearAuthInProgress();
                     return;
                 }
-                if (authEpoch.get() != epochAtStart) {
+                if (authEpoch.get() != epochAtStart || isPrefsEpochStale(prefsEpochAtStart)) {
                     clearAuthInProgress();
                     call.reject("Google authorization was superseded by sign-out", ERROR_AUTH_REQUIRED);
                     return;
@@ -317,7 +354,12 @@ public class GoogleAuthPlugin extends Plugin {
                                 call.reject("Google authorization was superseded by sign-out", ERROR_AUTH_REQUIRED);
                                 return;
                             }
-                            saveAuthPreferences(resolvedEmail, isAppDataScope);
+                            if (!saveAuthPreferencesIfEpochMatches(resolvedEmail, isAppDataScope, epochAtStart, prefsEpochAtStart, isAppDataScope)) {
+                                if (!isDestroyed) {
+                                    call.reject("Google authorization was superseded by sign-out", ERROR_AUTH_REQUIRED);
+                                }
+                                return;
+                            }
                             call.resolve(buildConnectedResult(accessToken, resolvedEmail, hasAppDataScope));
                         }
                     );
@@ -331,20 +373,29 @@ public class GoogleAuthPlugin extends Plugin {
                     return;
                 }
 
+                boolean supersededBeforeLaunch = false;
+                boolean destroyedBeforeLaunch = false;
                 synchronized (authLock) {
-                    if (isDestroyed || authEpoch.get() != epochAtStart) {
+                    if (isDestroyed || authEpoch.get() != epochAtStart || prefsWriteEpoch != prefsEpochAtStart) {
+                        destroyedBeforeLaunch = isDestroyed;
+                        supersededBeforeLaunch = true;
                         pendingAuthCallId = null;
                         pendingAuthKind = null;
                         pendingAuthEpoch = 0;
+                        pendingAuthPrefsEpoch = 0;
                         authInProgress = false;
-                        if (!isDestroyed) {
-                            call.reject("Google authorization was superseded by sign-out", ERROR_AUTH_REQUIRED);
-                        }
-                        return;
+                    } else {
+                        pendingAuthCallId = call.getCallbackId();
+                        pendingAuthKind = authKind;
+                        pendingAuthEpoch = epochAtStart;
+                        pendingAuthPrefsEpoch = prefsEpochAtStart;
                     }
-                    pendingAuthCallId = call.getCallbackId();
-                    pendingAuthKind = authKind;
-                    pendingAuthEpoch = epochAtStart;
+                }
+                if (supersededBeforeLaunch) {
+                    if (!destroyedBeforeLaunch && !isDestroyed) {
+                        call.reject("Google authorization was superseded by sign-out", ERROR_AUTH_REQUIRED);
+                    }
+                    return;
                 }
                 getBridge().saveCall(call);
                 try {
@@ -355,6 +406,7 @@ public class GoogleAuthPlugin extends Plugin {
                         pendingAuthCallId = null;
                         pendingAuthKind = null;
                         pendingAuthEpoch = 0;
+                        pendingAuthPrefsEpoch = 0;
                         authInProgress = false;
                     }
                     getBridge().releaseCall(call);
@@ -366,7 +418,7 @@ public class GoogleAuthPlugin extends Plugin {
                 if (isDestroyed) {
                     return;
                 }
-                if (authEpoch.get() != epochAtStart) {
+                if (authEpoch.get() != epochAtStart || isPrefsEpochStale(prefsEpochAtStart)) {
                     call.reject("Google authorization was superseded by sign-out", ERROR_AUTH_REQUIRED);
                     return;
                 }
@@ -386,7 +438,12 @@ public class GoogleAuthPlugin extends Plugin {
             return;
         }
 
-        final int epochAtStart = authEpoch.get();
+        final int epochAtStart;
+        final int prefsEpochAtStart;
+        synchronized (authLock) {
+            epochAtStart = authEpoch.get();
+            prefsEpochAtStart = prefsWriteEpoch;
+        }
         String previousToken = trimToNull(call.getString("previousToken"));
         boolean clearCache = Boolean.TRUE.equals(call.getBoolean("clearCache", false));
         AuthorizationClient authClient = Identity.getAuthorizationClient(activity);
@@ -396,8 +453,8 @@ public class GoogleAuthPlugin extends Plugin {
             authClient
                 .clearToken(clearRequest)
                 .addOnSuccessListener(unused -> {
-                    if (!isDestroyed && authEpoch.get() == epochAtStart) {
-                        executeAuthorizeForRefresh(call, authClient, epochAtStart);
+                    if (!isDestroyed && authEpoch.get() == epochAtStart && !isPrefsEpochStale(prefsEpochAtStart)) {
+                        executeAuthorizeForRefresh(call, authClient, epochAtStart, prefsEpochAtStart);
                     } else if (!isDestroyed) {
                         call.reject("Google token refresh was superseded by sign-out", ERROR_AUTH_REQUIRED);
                     }
@@ -406,7 +463,7 @@ public class GoogleAuthPlugin extends Plugin {
                     if (isDestroyed) {
                         return;
                     }
-                    if (authEpoch.get() != epochAtStart) {
+                    if (authEpoch.get() != epochAtStart || isPrefsEpochStale(prefsEpochAtStart)) {
                         call.reject("Google token refresh was superseded by sign-out", ERROR_AUTH_REQUIRED);
                         return;
                     }
@@ -415,14 +472,17 @@ public class GoogleAuthPlugin extends Plugin {
             return;
         }
 
-        executeAuthorizeForRefresh(call, authClient, epochAtStart);
+        executeAuthorizeForRefresh(call, authClient, epochAtStart, prefsEpochAtStart);
     }
 
     @PluginMethod
     public void signOut(PluginCall call) {
-        authEpoch.incrementAndGet();
+        synchronized (authLock) {
+            authEpoch.incrementAndGet();
+            prefsWriteEpoch += 1;
+            clearAuthPreferencesLocked();
+        }
         String previousToken = trimToNull(call.getString("previousToken"));
-        clearAuthPreferences();
 
         if (previousToken == null) {
             call.resolve();
@@ -464,12 +524,13 @@ public class GoogleAuthPlugin extends Plugin {
     private void executeAuthorizeForRefresh(
         @NonNull PluginCall call,
         @NonNull AuthorizationClient authClient,
-        int epochAtStart
+        int epochAtStart,
+        int prefsEpochAtStart
     ) {
         authClient
             .authorize(buildAuthorizationRequest(true))
             .addOnSuccessListener(authResult -> {
-                if (isDestroyed || authEpoch.get() != epochAtStart) {
+                if (isDestroyed || authEpoch.get() != epochAtStart || isPrefsEpochStale(prefsEpochAtStart)) {
                     if (!isDestroyed) {
                         call.reject("Google token refresh was superseded by sign-out", ERROR_AUTH_REQUIRED);
                     }
@@ -477,7 +538,7 @@ public class GoogleAuthPlugin extends Plugin {
                 }
                 boolean hasReadonlyScope = hasScope(authResult, DRIVE_READONLY_SCOPE);
                 if (authResult.hasResolution() || !hasReadonlyScope) {
-                    executeRefreshReadonlyFallback(call, authClient, epochAtStart);
+                    executeRefreshReadonlyFallback(call, authClient, epochAtStart, prefsEpochAtStart);
                     return;
                 }
 
@@ -499,7 +560,12 @@ public class GoogleAuthPlugin extends Plugin {
                             }
                             return;
                         }
-                        saveAuthPreferences(resolvedEmail, true);
+                        if (!saveAuthPreferencesIfEpochMatches(resolvedEmail, true, epochAtStart, prefsEpochAtStart, false)) {
+                            if (!isDestroyed) {
+                                call.reject("Google token refresh was superseded by sign-out", ERROR_AUTH_REQUIRED);
+                            }
+                            return;
+                        }
                         call.resolve(buildRefreshResult(accessToken, resolvedEmail, hasAppDataScope));
                     }
                 );
@@ -508,7 +574,7 @@ public class GoogleAuthPlugin extends Plugin {
                 if (isDestroyed) {
                     return;
                 }
-                if (authEpoch.get() != epochAtStart) {
+                if (authEpoch.get() != epochAtStart || isPrefsEpochStale(prefsEpochAtStart)) {
                     call.reject("Google token refresh was superseded by sign-out", ERROR_AUTH_REQUIRED);
                     return;
                 }
@@ -519,12 +585,13 @@ public class GoogleAuthPlugin extends Plugin {
     private void executeRefreshReadonlyFallback(
         @NonNull PluginCall call,
         @NonNull AuthorizationClient authClient,
-        int epochAtStart
+        int epochAtStart,
+        int prefsEpochAtStart
     ) {
         authClient
             .authorize(buildAuthorizationRequest(false))
             .addOnSuccessListener(fallbackResult -> {
-                if (isDestroyed || authEpoch.get() != epochAtStart) {
+                if (isDestroyed || authEpoch.get() != epochAtStart || isPrefsEpochStale(prefsEpochAtStart)) {
                     if (!isDestroyed) {
                         call.reject("Google token refresh was superseded by sign-out", ERROR_AUTH_REQUIRED);
                     }
@@ -532,8 +599,14 @@ public class GoogleAuthPlugin extends Plugin {
                 }
                 boolean hasReadonlyScope = hasScope(fallbackResult, DRIVE_READONLY_SCOPE);
                 if (fallbackResult.hasResolution() || !hasReadonlyScope) {
-                    clearAuthPreferences();
-                    call.reject("Google authorization consent is required", ERROR_AUTH_REQUIRED);
+                    boolean cleared = clearAuthPreferencesIfEpochMatches(epochAtStart, prefsEpochAtStart);
+                    if (!isDestroyed) {
+                        if (cleared) {
+                            call.reject("Google authorization consent is required", ERROR_AUTH_REQUIRED);
+                        } else {
+                            call.reject("Google token refresh was superseded by sign-out", ERROR_AUTH_REQUIRED);
+                        }
+                    }
                     return;
                 }
 
@@ -554,7 +627,12 @@ public class GoogleAuthPlugin extends Plugin {
                             }
                             return;
                         }
-                        saveAuthPreferences(resolvedEmail, true);
+                        if (!saveAuthPreferencesIfEpochMatches(resolvedEmail, true, epochAtStart, prefsEpochAtStart, false)) {
+                            if (!isDestroyed) {
+                                call.reject("Google token refresh was superseded by sign-out", ERROR_AUTH_REQUIRED);
+                            }
+                            return;
+                        }
                         call.resolve(buildRefreshResult(accessToken, resolvedEmail, false));
                     }
                 );
@@ -563,7 +641,7 @@ public class GoogleAuthPlugin extends Plugin {
                 if (isDestroyed) {
                     return;
                 }
-                if (authEpoch.get() != epochAtStart) {
+                if (authEpoch.get() != epochAtStart || isPrefsEpochStale(prefsEpochAtStart)) {
                     call.reject("Google token refresh was superseded by sign-out", ERROR_AUTH_REQUIRED);
                     return;
                 }
@@ -575,13 +653,16 @@ public class GoogleAuthPlugin extends Plugin {
         String callbackId;
         String authKind;
         int epochAtStart;
+        int prefsEpochAtStart;
         synchronized (authLock) {
             callbackId = pendingAuthCallId;
             authKind = pendingAuthKind;
             epochAtStart = pendingAuthEpoch;
+            prefsEpochAtStart = pendingAuthPrefsEpoch;
             pendingAuthCallId = null;
             pendingAuthKind = null;
             pendingAuthEpoch = 0;
+            pendingAuthPrefsEpoch = 0;
         }
 
         if (callbackId == null || authKind == null || getBridge() == null) {
@@ -601,7 +682,7 @@ public class GoogleAuthPlugin extends Plugin {
             clearAuthInProgress();
             return;
         }
-        if (authEpoch.get() != epochAtStart) {
+        if (authEpoch.get() != epochAtStart || isPrefsEpochStale(prefsEpochAtStart)) {
             clearAuthInProgress();
             savedCall.reject("Google authorization was superseded by sign-out", ERROR_AUTH_REQUIRED);
             return;
@@ -661,7 +742,12 @@ public class GoogleAuthPlugin extends Plugin {
                         savedCall.reject("Google authorization was superseded by sign-out", ERROR_AUTH_REQUIRED);
                         return;
                     }
-                    saveAuthPreferences(resolvedEmail, isAppDataScope);
+                    if (!saveAuthPreferencesIfEpochMatches(resolvedEmail, isAppDataScope, epochAtStart, prefsEpochAtStart, isAppDataScope)) {
+                        if (!isDestroyed) {
+                            savedCall.reject("Google authorization was superseded by sign-out", ERROR_AUTH_REQUIRED);
+                        }
+                        return;
+                    }
                     savedCall.resolve(buildConnectedResult(accessToken, resolvedEmail, hasAppDataScope));
                 }
             );
@@ -670,7 +756,7 @@ public class GoogleAuthPlugin extends Plugin {
             if (isDestroyed) {
                 return;
             }
-            if (authEpoch.get() != epochAtStart) {
+            if (authEpoch.get() != epochAtStart || isPrefsEpochStale(prefsEpochAtStart)) {
                 savedCall.reject("Google authorization was superseded by sign-out", ERROR_AUTH_REQUIRED);
                 return;
             }
@@ -684,7 +770,7 @@ public class GoogleAuthPlugin extends Plugin {
             if (isDestroyed) {
                 return;
             }
-            if (authEpoch.get() != epochAtStart) {
+            if (authEpoch.get() != epochAtStart || isPrefsEpochStale(prefsEpochAtStart)) {
                 savedCall.reject("Google authorization was superseded by sign-out", ERROR_AUTH_REQUIRED);
                 return;
             }
@@ -857,7 +943,36 @@ public class GoogleAuthPlugin extends Plugin {
         return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
     }
 
-    private void saveAuthPreferences(@NonNull String email, boolean preserveExistingEmail) {
+    private boolean saveAuthPreferencesIfEpochMatches(
+        @NonNull String email,
+        boolean preserveExistingEmail,
+        int epochAtStart,
+        int prefsEpochAtStart,
+        boolean advancePrefsWriteEpoch
+    ) {
+        synchronized (authLock) {
+            if (isDestroyed || authEpoch.get() != epochAtStart || prefsWriteEpoch != prefsEpochAtStart) {
+                return false;
+            }
+            if (advancePrefsWriteEpoch) {
+                prefsWriteEpoch += 1;
+            }
+            saveAuthPreferencesLocked(email, preserveExistingEmail);
+            return true;
+        }
+    }
+
+    private boolean clearAuthPreferencesIfEpochMatches(int epochAtStart, int prefsEpochAtStart) {
+        synchronized (authLock) {
+            if (isDestroyed || authEpoch.get() != epochAtStart || prefsWriteEpoch != prefsEpochAtStart) {
+                return false;
+            }
+            clearAuthPreferencesLocked();
+            return true;
+        }
+    }
+
+    private void saveAuthPreferencesLocked(@NonNull String email, boolean preserveExistingEmail) {
         SharedPreferences prefs = getAuthPreferences();
         if (prefs == null) {
             return;
@@ -872,7 +987,7 @@ public class GoogleAuthPlugin extends Plugin {
         editor.apply();
     }
 
-    private void clearAuthPreferences() {
+    private void clearAuthPreferencesLocked() {
         SharedPreferences prefs = getAuthPreferences();
         if (prefs == null) {
             return;
@@ -880,11 +995,18 @@ public class GoogleAuthPlugin extends Plugin {
         prefs.edit().clear().apply();
     }
 
+    private boolean isPrefsEpochStale(int prefsEpochAtStart) {
+        synchronized (authLock) {
+            return prefsWriteEpoch != prefsEpochAtStart;
+        }
+    }
+
     private void clearAuthInProgress() {
         synchronized (authLock) {
             authInProgress = false;
             pendingAuthKind = null;
             pendingAuthEpoch = 0;
+            pendingAuthPrefsEpoch = 0;
         }
     }
 
