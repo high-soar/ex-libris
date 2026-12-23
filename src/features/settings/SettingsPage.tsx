@@ -2915,6 +2915,7 @@ export function SettingsPage({
           <CloudBackupSection
             authStatus={authStatus}
             hasAppDataScope={hasAppDataScope}
+            storagePhase={effectiveStorageDiagnosticsSnapshot.phase}
             healthKind={effectiveStorageDiagnosticsSnapshot.healthKind}
             activeRootCount={
               effectiveStorageDiagnosticsSnapshot.counts.activeRootCount

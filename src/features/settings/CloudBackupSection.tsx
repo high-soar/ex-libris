@@ -7,7 +7,10 @@ import {
   type CloudBackupUiPhase,
 } from "../../providers/sync/types";
 import type { DriveSyncUiPhase } from "../../shared/sync/driveSyncStateStore";
-import type { StorageHealthKind } from "../../storage/storageHealthStore";
+import type {
+  StorageHealthKind,
+  StorageHealthSnapshot,
+} from "../../storage/storageHealthStore";
 import {
   formatByteSize,
   formatSyncTimestamp,
@@ -25,6 +28,7 @@ export interface CloudBackupLastSuccessSummary {
 export interface CloudBackupSectionProps {
   readonly authStatus: GoogleAccountAuthStatus;
   readonly hasAppDataScope: boolean;
+  readonly storagePhase: StorageHealthSnapshot["phase"];
   readonly healthKind: StorageHealthKind;
   readonly activeRootCount: number;
   readonly activeSeriesCount: number;

@@ -19,6 +19,7 @@ const {
   EmptyWhileLinkedWithBackups,
   LoadingBackupList,
   RestoringBackup,
+  InitializingStorage,
 } = composeStories(stories);
 
 function createBaseProps(
@@ -27,6 +28,7 @@ function createBaseProps(
   return {
     authStatus: "connected",
     hasAppDataScope: true,
+    storagePhase: "ready",
     healthKind: "healthy",
     activeRootCount: 2,
     activeSeriesCount: 12,
@@ -551,5 +553,24 @@ describe("CloudBackupSection", () => {
     expect(
       screen.getByTestId("settings-backup-authorize-button"),
     ).toBeDisabled();
+  });
+
+  it("InitializingStorageストーリーでは空DB誤認せず手動バックアップ・復元を非活性とし、セクション本体が安定フォーカス先tabIndex=-1を持つこと (R1-11, R1-20)", () => {
+    render(<InitializingStorage />);
+
+    const section = screen.getByTestId("cloud-backup-section");
+    expect(section).toHaveAttribute("tabindex", "-1");
+    expect(
+      screen.getByTestId("settings-backup-status-badge"),
+    ).toHaveTextContent("待機中");
+    expect(
+      screen.getByTestId("settings-backup-status-badge"),
+    ).not.toHaveTextContent("空DB");
+    expect(screen.getByTestId("settings-backup-run-now-button")).toBeDisabled();
+    for (const button of screen.getAllByTestId(
+      "settings-backup-restore-button",
+    )) {
+      expect(button).toBeDisabled();
+    }
   });
 });

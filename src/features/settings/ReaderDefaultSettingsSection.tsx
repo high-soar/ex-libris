@@ -30,6 +30,7 @@ export interface ReaderDefaultSettingsSectionProps {
   readonly isLoading?: boolean;
   readonly isSaving: boolean;
   readonly isRestoringBackup?: boolean;
+  readonly isBackBlocked?: boolean;
   readonly feedbackMessage: string | null;
   readonly errorMessage: string | null;
   readonly onChangeSettings: (next: ReaderSettings) => void;

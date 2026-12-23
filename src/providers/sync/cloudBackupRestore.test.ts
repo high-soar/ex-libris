@@ -651,11 +651,12 @@ describe("cloudBackupRestore", () => {
       return { deps, events, logger };
     };
 
-    // 1. db-error / migration-error / phase:error は pause・通信前に STORAGE_UNHEALTHY で拒否
+    // 1. db-error / migration-error / phase:error / phase:initializing は pause・通信前に STORAGE_UNHEALTHY で拒否
     for (const badHealth of [
       makeStorageHealth({ healthKind: "db-error" }),
       makeStorageHealth({ healthKind: "migration-error" }),
       makeStorageHealth({ phase: "error", healthKind: "healthy" }),
+      makeStorageHealth({ phase: "initializing", healthKind: "healthy" }),
     ]) {
       const h = makeDeps({ getStorageHealth: () => badHealth });
       await expect(runCloudBackupRestore(h.deps)).rejects.toSatisfy(

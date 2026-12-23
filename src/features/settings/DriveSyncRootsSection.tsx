@@ -28,10 +28,12 @@ export interface DriveSyncRootsSectionProps {
   readonly isConnected: boolean;
   readonly folderInput: string;
   readonly isSubmitting: boolean;
+  readonly isAuthBusy?: boolean;
   readonly isSyncing?: boolean;
   readonly isSavingSyncRoot?: boolean;
   readonly isClearingStorageCache?: boolean;
   readonly isRunningManualBackup?: boolean;
+  readonly isSavingCloudBackupSettings?: boolean;
   readonly isRestoringBackup?: boolean;
   readonly isAuthorizingAppDataScope?: boolean;
   readonly isSecretVisible?: boolean;
