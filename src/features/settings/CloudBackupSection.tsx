@@ -178,6 +178,7 @@ function BackupSpinner(): ReactNode {
 export function CloudBackupSection({
   authStatus,
   hasAppDataScope,
+  storagePhase,
   healthKind,
   activeRootCount,
   activeSeriesCount,
@@ -208,7 +209,9 @@ export function CloudBackupSection({
   onRefreshBackupList,
   onSelectRestoreBackup,
 }: CloudBackupSectionProps): ReactNode {
-  const isEmptyDb = activeRootCount === 0 && activeSeriesCount === 0;
+  const isStorageReady = storagePhase === "ready";
+  const isEmptyDb =
+    isStorageReady && activeRootCount === 0 && activeSeriesCount === 0;
   const isSyncing = syncPhase === "syncing";
   const badge = resolveBackupStatusBadge({
     authStatus,
@@ -249,6 +252,7 @@ export function CloudBackupSection({
     backupPhase !== "running" &&
     !isRestoringBackup &&
     !isClearingStorageCache &&
+    isStorageReady &&
     healthKind === "healthy" &&
     !isEmptyDb;
 
@@ -269,6 +273,7 @@ export function CloudBackupSection({
     !isRestoringBackup &&
     backupPhase !== "running" &&
     !isClearingStorageCache &&
+    isStorageReady &&
     healthKind !== "db-error" &&
     healthKind !== "migration-error";
 
@@ -280,9 +285,10 @@ export function CloudBackupSection({
   return (
     <section
       ref={sectionRef}
+      tabIndex={-1}
       data-testid="cloud-backup-section"
       aria-labelledby="cloud-backup-heading"
-      className="rounded-2xl border border-slate-800 bg-slate-900 p-5 shadow-lg sm:p-6"
+      className="rounded-2xl border border-slate-800 bg-slate-900 p-5 shadow-lg focus:outline-none sm:p-6"
     >
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2

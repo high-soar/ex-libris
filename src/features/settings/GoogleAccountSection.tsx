@@ -158,7 +158,7 @@ export function GoogleAccountSection({
           <button
             type="button"
             data-testid="google-signin-button"
-            disabled={isSigningIn}
+            disabled={isSigningIn || isBackBlocked}
             onClick={onSignIn}
             className="inline-flex items-center gap-2 touch-manipulation rounded-lg bg-indigo-500 px-4 py-2 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-indigo-400 disabled:cursor-not-allowed disabled:opacity-50 sm:text-sm"
           >
