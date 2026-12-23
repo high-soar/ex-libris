@@ -432,6 +432,54 @@ export class CloudBackupSchedulerCore implements CloudBackupScheduler {
     }
   }
 
+  private reportManualErrorSnapshot(
+    jobId: number,
+    errorCode: CloudBackupErrorCode,
+  ): void {
+    if (this.activeJobId === jobId && !this.disposed) {
+      this.updateSnapshot({
+        phase: "error",
+        activeKind: null,
+        errorCode,
+        errorMessage: getCloudBackupErrorMessage(errorCode),
+      });
+    }
+  }
+
+  private async checkBaselineAutoBackupAllowed(
+    jobId: number,
+    trigger: CloudBackupAutoTrigger,
+    signal: AbortSignal,
+  ): Promise<CloudBackupRunResult | null> {
+    let existingBackups: readonly CloudBackupMetadata[];
+    try {
+      existingBackups = await this.deps.driveAppDataClient.listBackups(signal);
+    } catch (error) {
+      if (isAbortError(error) || signal.aborted) {
+        return { status: "aborted" };
+      }
+      const errorCode = toBackupErrorCode(error);
+      this.logger.warn(
+        "backup",
+        "Auto backup skipped (baseline check failed)",
+        `kind=auto trigger=${trigger} errorCode=${errorCode}`,
+      );
+      return { status: "error", errorCode };
+    }
+    if (this.isJobStale(jobId, signal)) {
+      return { status: "aborted" };
+    }
+    if (existingBackups.some((item) => item.kind === "auto")) {
+      this.logger.warn(
+        "backup",
+        "Auto backup skipped (existing auto backup without baseline)",
+        `kind=auto trigger=${trigger} reason=baseline-missing`,
+      );
+      return { status: "skipped-paused" };
+    }
+    return null;
+  }
+
   private async executeManualWithPreemption(): Promise<CloudBackupRunResult> {
     if (this.activeJobKind === "auto" && this.activeJobPromise !== null) {
       const pendingAuto = this.activeJobPromise;
@@ -665,32 +713,13 @@ export class CloudBackupSchedulerCore implements CloudBackupScheduler {
       }
 
       if (settings.lastSuccessContentHash === null) {
-        let existingBackups: readonly CloudBackupMetadata[];
-        try {
-          existingBackups =
-            await this.deps.driveAppDataClient.listBackups(signal);
-        } catch (error) {
-          if (isAbortError(error) || signal.aborted) {
-            return { status: "aborted" };
-          }
-          const errorCode = toBackupErrorCode(error);
-          this.logger.warn(
-            "backup",
-            "Auto backup skipped (baseline check failed)",
-            `kind=auto trigger=${trigger} errorCode=${errorCode}`,
-          );
-          return { status: "error", errorCode };
-        }
-        if (this.isJobStale(jobId, signal)) {
-          return { status: "aborted" };
-        }
-        if (existingBackups.some((item) => item.kind === "auto")) {
-          this.logger.warn(
-            "backup",
-            "Auto backup skipped (existing auto backup without baseline)",
-            `kind=auto trigger=${trigger} reason=baseline-missing`,
-          );
-          return { status: "skipped-paused" };
+        const blocked = await this.checkBaselineAutoBackupAllowed(
+          jobId,
+          trigger,
+          signal,
+        );
+        if (blocked !== null) {
+          return blocked;
         }
       }
 
@@ -792,14 +821,7 @@ export class CloudBackupSchedulerCore implements CloudBackupScheduler {
           "Manual backup skipped",
           `kind=manual reason=${errorCode}`,
         );
-        if (this.activeJobId === jobId && !this.disposed) {
-          this.updateSnapshot({
-            phase: "error",
-            activeKind: null,
-            errorCode,
-            errorMessage: getCloudBackupErrorMessage(errorCode),
-          });
-        }
+        this.reportManualErrorSnapshot(jobId, errorCode);
         return { status: "skipped-unhealthy", errorCode };
       }
 
@@ -825,14 +847,7 @@ export class CloudBackupSchedulerCore implements CloudBackupScheduler {
           "Manual backup skipped",
           `kind=manual reason=${errorCode}`,
         );
-        if (this.activeJobId === jobId && !this.disposed) {
-          this.updateSnapshot({
-            phase: "error",
-            activeKind: null,
-            errorCode,
-            errorMessage: getCloudBackupErrorMessage(errorCode),
-          });
-        }
+        this.reportManualErrorSnapshot(jobId, errorCode);
         return { status: "skipped-empty-db", errorCode };
       }
 
@@ -881,14 +896,7 @@ export class CloudBackupSchedulerCore implements CloudBackupScheduler {
         "Manual backup failed",
         `kind=manual errorCode=${errorCode}`,
       );
-      if (this.activeJobId === jobId && !this.disposed) {
-        this.updateSnapshot({
-          phase: "error",
-          activeKind: null,
-          errorCode,
-          errorMessage: getCloudBackupErrorMessage(errorCode),
-        });
-      }
+      this.reportManualErrorSnapshot(jobId, errorCode);
       return { status: "error", errorCode };
     }
   }
