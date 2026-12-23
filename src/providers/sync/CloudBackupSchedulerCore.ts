@@ -336,10 +336,12 @@ export class CloudBackupSchedulerCore implements CloudBackupScheduler {
     }
   }
 
-  async clearLastSuccess(_options?: {
+  async clearLastSuccess(options?: {
     readonly onlyIfIdle?: boolean;
   }): Promise<void> {
-    void _options;
+    if (options?.onlyIfIdle === true && this.activeJobPromise !== null) {
+      return;
+    }
     this.baselineEpoch += 1;
     if (
       this.activeJobKind === "auto" &&

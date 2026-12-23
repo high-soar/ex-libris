@@ -641,6 +641,9 @@ export function SettingsPage({
   const backupListRequestSeqRef = useRef<number>(0);
   const prevCompletedSyncCountRef = useRef<number>(storeCompletedSyncCount);
   const prevBackupListAccountKeyRef = useRef<string | null>(null);
+  const prevAccountEmailRef = useRef<string | null>(null);
+  const pendingAccountSessionResetRef = useRef<boolean>(false);
+  const confirmedEmptyBackupListAccountKeyRef = useRef<string | null>(null);
   const pickerEpochRef = useRef<number>(0);
   const addInputAbortRef = useRef<AbortController | null>(null);
   const pickerAbortRef = useRef<AbortController | null>(null);
@@ -754,6 +757,50 @@ export function SettingsPage({
   const syncDiagnosticsFromLogger = useCallback(() => {
     setDiagnosticEntries(logger.getEntries());
   }, [logger]);
+
+  const backupListAccountKey =
+    authStatus === "connected" && hasAppDataScope
+      ? `${authEmail}:appdata`
+      : null;
+  const backupListAccountKeyRef = useRef<string | null>(backupListAccountKey);
+  backupListAccountKeyRef.current = backupListAccountKey;
+
+  const updateHydratedBackupLastSuccess = useCallback(
+    (next: CloudBackupLastSuccessSummary | null) => {
+      hydratedBackupLastSuccessRef.current = next;
+      setHydratedBackupLastSuccess(next);
+    },
+    [],
+  );
+
+  const clearBackupBaselineIfIdle = useCallback(() => {
+    updateHydratedBackupLastSuccess(null);
+    void cloudBackupScheduler
+      .clearLastSuccess({ onlyIfIdle: true })
+      .catch(() => {
+        logger.warn(
+          "backup",
+          "Failed to clear backup baseline after empty backup list",
+          "reason=clear-baseline-failed",
+        );
+        if (isMountedRef.current) {
+          syncDiagnosticsFromLogger();
+        }
+      });
+  }, [
+    cloudBackupScheduler,
+    logger,
+    syncDiagnosticsFromLogger,
+    updateHydratedBackupLastSuccess,
+  ]);
+
+  const resetCloudBackupSessionUiState = useCallback(() => {
+    pendingAccountSessionResetRef.current = false;
+    confirmedEmptyBackupListAccountKeyRef.current = null;
+    setCloudBackupFeedbackMessage(null);
+    setCloudBackupErrorMessage(null);
+    updateHydratedBackupLastSuccess(null);
+  }, [updateHydratedBackupLastSuccess]);
 
   const runStorageDiagnosticsRefresh = useCallback(
     async (options: { readonly clearNotices?: boolean } = {}) => {
@@ -1098,7 +1145,18 @@ export function SettingsPage({
         setIncludeSecretWings(settings.includeSecretWings);
         const lastSuccess = toBackupLastSuccessSummary(settings);
         if (lastSuccess !== null) {
-          setHydratedBackupLastSuccess(lastSuccess);
+          const currentAccountKey = backupListAccountKeyRef.current;
+          if (
+            currentAccountKey !== null &&
+            confirmedEmptyBackupListAccountKeyRef.current ===
+              currentAccountKey &&
+            !isRestoringBackupRef.current &&
+            !isRunningManualBackupRef.current
+          ) {
+            clearBackupBaselineIfIdle();
+          } else {
+            updateHydratedBackupLastSuccess(lastSuccess);
+          }
         }
         finishCloudBackupSettingsLoading();
       })
@@ -1128,6 +1186,7 @@ export function SettingsPage({
       unsubscribe();
     };
   }, [
+    clearBackupBaselineIfIdle,
     cloudBackupSettingsRepo,
     driveSyncMetaRepo,
     driveSyncRootsRepo,
@@ -1139,6 +1198,7 @@ export function SettingsPage({
     readerSettingsRepo,
     runStorageDiagnosticsRefresh,
     syncDiagnosticsFromLogger,
+    updateHydratedBackupLastSuccess,
   ]);
 
   useEffect(() => {
@@ -1205,13 +1265,6 @@ export function SettingsPage({
       window.removeEventListener("keydown", handleKeyDown);
     };
   }, [activeModalCloseHandler]);
-
-  const resetCloudBackupSessionUiState = useCallback(() => {
-    setCloudBackupFeedbackMessage(null);
-    setCloudBackupErrorMessage(null);
-    hydratedBackupLastSuccessRef.current = null;
-    setHydratedBackupLastSuccess(null);
-  }, []);
 
   const handleSignIn = useCallback(async () => {
     if (isAuthBusyRef.current || isBackBlockedRef.current) {
@@ -2151,7 +2204,8 @@ export function SettingsPage({
     if (
       isLoadingReaderSettingsRef.current ||
       isSavingReaderSettingsRef.current ||
-      isRestoringBackupRef.current
+      isRestoringBackupRef.current ||
+      isBackBlockedRef.current
     ) {
       return;
     }
@@ -2255,103 +2309,111 @@ export function SettingsPage({
     section.focus({ preventScroll: true });
   }, []);
 
-  const loadBackupList = useCallback(async () => {
-    if (
-      hasSnapshot ||
-      authStatusRef.current !== "connected" ||
-      !hasAppDataScopeRef.current
-    ) {
-      return;
-    }
-    backupListAbortRef.current?.abort();
-    const controller = new AbortController();
-    backupListAbortRef.current = controller;
-    backupListRequestSeqRef.current += 1;
-    const requestSeq = backupListRequestSeqRef.current;
-    const initialLastSuccessAt =
-      cloudBackupScheduler.getSnapshot().lastSuccessAt;
-    isLoadingBackupListRef.current = true;
-    setIsLoadingBackupList(true);
-    setBackupListErrorMessage(null);
-
-    try {
-      const list = await driveAppDataClient.listBackups(controller.signal);
+  const loadBackupList = useCallback(
+    async (options?: { readonly clearBaselineOnEmpty?: boolean }) => {
       if (
-        !isMountedRef.current ||
-        backupListRequestSeqRef.current !== requestSeq ||
-        controller.signal.aborted
+        hasSnapshot ||
+        authStatusRef.current !== "connected" ||
+        !hasAppDataScopeRef.current
       ) {
         return;
       }
-      setBackupList(list);
-      if (
-        list.length === 0 &&
-        !isRestoringBackupRef.current &&
-        !isRunningManualBackupRef.current
-      ) {
-        const currentSnapshot = cloudBackupScheduler.getSnapshot();
-        const hasExistingLastSuccess =
-          currentSnapshot.lastSuccessAt !== null ||
-          hydratedBackupLastSuccessRef.current !== null;
+      const clearBaselineOnEmpty = options?.clearBaselineOnEmpty ?? true;
+      const requestAccountKey = backupListAccountKeyRef.current;
+      backupListAbortRef.current?.abort();
+      const controller = new AbortController();
+      backupListAbortRef.current = controller;
+      backupListRequestSeqRef.current += 1;
+      const requestSeq = backupListRequestSeqRef.current;
+      const initialLastSuccessAt =
+        cloudBackupScheduler.getSnapshot().lastSuccessAt;
+      isLoadingBackupListRef.current = true;
+      setIsLoadingBackupList(true);
+      setBackupListErrorMessage(null);
+
+      try {
+        const list = await driveAppDataClient.listBackups(controller.signal);
         if (
-          currentSnapshot.phase !== "running" &&
-          hasExistingLastSuccess &&
-          currentSnapshot.lastSuccessAt === initialLastSuccessAt
+          !isMountedRef.current ||
+          backupListRequestSeqRef.current !== requestSeq ||
+          controller.signal.aborted
         ) {
-          hydratedBackupLastSuccessRef.current = null;
-          setHydratedBackupLastSuccess(null);
-          void cloudBackupScheduler.clearLastSuccess().catch(() => {
-            logger.warn(
-              "backup",
-              "Failed to clear backup baseline after empty backup list",
-              "reason=clear-baseline-failed",
-            );
-            if (isMountedRef.current) {
-              syncDiagnosticsFromLogger();
+          return;
+        }
+        setBackupList(list);
+        if (list.length > 0 || !clearBaselineOnEmpty) {
+          confirmedEmptyBackupListAccountKeyRef.current = null;
+        } else if (
+          !isRestoringBackupRef.current &&
+          !isRunningManualBackupRef.current
+        ) {
+          const currentSnapshot = cloudBackupScheduler.getSnapshot();
+          const hasExistingLastSuccess =
+            currentSnapshot.lastSuccessAt !== null ||
+            hydratedBackupLastSuccessRef.current !== null;
+          if (
+            currentSnapshot.phase !== "running" &&
+            currentSnapshot.lastSuccessAt === initialLastSuccessAt
+          ) {
+            confirmedEmptyBackupListAccountKeyRef.current = requestAccountKey;
+            if (hasExistingLastSuccess) {
+              clearBackupBaselineIfIdle();
             }
-          });
+          }
+        }
+      } catch (error: unknown) {
+        if (
+          !isMountedRef.current ||
+          backupListRequestSeqRef.current !== requestSeq ||
+          isAbortError(error) ||
+          controller.signal.aborted
+        ) {
+          return;
+        }
+        const code =
+          error instanceof CloudBackupError ? error.code : "NETWORK_ERROR";
+        logger.warn("backup", "Backup list fetch failed", `errorCode=${code}`);
+        setBackupListErrorMessage(getCloudBackupErrorMessage(code));
+      } finally {
+        if (backupListAbortRef.current === controller) {
+          backupListAbortRef.current = null;
+        }
+        if (
+          isMountedRef.current &&
+          backupListRequestSeqRef.current === requestSeq
+        ) {
+          isLoadingBackupListRef.current = false;
+          setIsLoadingBackupList(false);
+          syncDiagnosticsFromLogger();
         }
       }
-    } catch (error: unknown) {
-      if (
-        !isMountedRef.current ||
-        backupListRequestSeqRef.current !== requestSeq ||
-        isAbortError(error) ||
-        controller.signal.aborted
-      ) {
-        return;
-      }
-      const code =
-        error instanceof CloudBackupError ? error.code : "NETWORK_ERROR";
-      logger.warn("backup", "Backup list fetch failed", `errorCode=${code}`);
-      setBackupListErrorMessage(getCloudBackupErrorMessage(code));
-    } finally {
-      if (backupListAbortRef.current === controller) {
-        backupListAbortRef.current = null;
-      }
-      if (
-        isMountedRef.current &&
-        backupListRequestSeqRef.current === requestSeq
-      ) {
-        isLoadingBackupListRef.current = false;
-        setIsLoadingBackupList(false);
-        syncDiagnosticsFromLogger();
-      }
-    }
-  }, [
-    cloudBackupScheduler,
-    driveAppDataClient,
-    hasSnapshot,
-    logger,
-    syncDiagnosticsFromLogger,
-  ]);
+    },
+    [
+      clearBackupBaselineIfIdle,
+      cloudBackupScheduler,
+      driveAppDataClient,
+      hasSnapshot,
+      logger,
+      syncDiagnosticsFromLogger,
+    ],
+  );
 
-  const backupListAccountKey =
-    authStatus === "connected" && hasAppDataScope
-      ? `${authEmail}:appdata`
-      : null;
-  const backupListAccountKeyRef = useRef<string | null>(backupListAccountKey);
-  backupListAccountKeyRef.current = backupListAccountKey;
+  useEffect(() => {
+    if (hasSnapshot) {
+      return;
+    }
+    const prevEmail = prevAccountEmailRef.current;
+    prevAccountEmailRef.current = authEmail;
+    if (prevEmail === null || prevEmail === authEmail) {
+      return;
+    }
+    confirmedEmptyBackupListAccountKeyRef.current = null;
+    if (isRestoringBackupRef.current) {
+      pendingAccountSessionResetRef.current = true;
+    } else {
+      resetCloudBackupSessionUiState();
+    }
+  }, [authEmail, hasSnapshot, resetCloudBackupSessionUiState]);
 
   useEffect(() => {
     if (hasSnapshot) {
@@ -2370,7 +2432,10 @@ export function SettingsPage({
       setIsLoadingBackupList(false);
       setBackupList([]);
       setBackupListErrorMessage(null);
-      if (!isRestoringBackupRef.current) {
+      confirmedEmptyBackupListAccountKeyRef.current = null;
+      if (isRestoringBackupRef.current) {
+        pendingAccountSessionResetRef.current = true;
+      } else {
         setRestoreTarget(null);
         resetCloudBackupSessionUiState();
       }
@@ -2414,8 +2479,12 @@ export function SettingsPage({
       return;
     }
     setPendingCloudBackupScrollSync(false);
+    if (activeModalCloseHandler !== null) {
+      return;
+    }
     scrollToCloudBackupSection();
   }, [
+    activeModalCloseHandler,
     backupListAccountKey,
     effectiveStorageDiagnosticsSnapshot.phase,
     hasSnapshot,
@@ -2565,7 +2634,7 @@ export function SettingsPage({
         const settings = backupSettingsResult.value;
         setAutoBackupEnabled(settings.autoBackupEnabled);
         setIncludeSecretWings(settings.includeSecretWings);
-        setHydratedBackupLastSuccess(toBackupLastSuccessSummary(settings));
+        updateHydratedBackupLastSuccess(toBackupLastSuccessSummary(settings));
       } else {
         logger.warn(
           "backup",
@@ -2586,6 +2655,9 @@ export function SettingsPage({
       if (isMountedRef.current) {
         setIsRestoringBackup(false);
         setRestoreTarget(null);
+        if (pendingAccountSessionResetRef.current) {
+          resetCloudBackupSessionUiState();
+        }
         syncDiagnosticsFromLogger();
       }
     }
@@ -2600,8 +2672,10 @@ export function SettingsPage({
     logger,
     metadataEnrichmentScheduler,
     readerSettingsRepo,
+    resetCloudBackupSessionUiState,
     seriesRepo,
     syncDiagnosticsFromLogger,
+    updateHydratedBackupLastSuccess,
   ]);
 
   const handleAuthorizeAppDataScope = useCallback(async () => {
@@ -2661,6 +2735,15 @@ export function SettingsPage({
       }
       const latestSession = googleAuthBridge.getCachedSession();
       syncRecoveryStateForSession(latestSession);
+      const nextEmail = latestSession?.email ?? null;
+      if (
+        prevAccountEmailRef.current !== null &&
+        prevAccountEmailRef.current !== nextEmail
+      ) {
+        confirmedEmptyBackupListAccountKeyRef.current = null;
+        updateHydratedBackupLastSuccess(null);
+      }
+      prevAccountEmailRef.current = nextEmail;
       if (latestSession === null) {
         setAuthStatus("unlinked");
         setAuthEmail(null);
@@ -2677,7 +2760,12 @@ export function SettingsPage({
         syncDiagnosticsFromLogger();
       }
     }
-  }, [googleAuthBridge, logger, syncDiagnosticsFromLogger]);
+  }, [
+    googleAuthBridge,
+    logger,
+    syncDiagnosticsFromLogger,
+    updateHydratedBackupLastSuccess,
+  ]);
 
   const persistCloudBackupToggle = useCallback(
     async (
@@ -2815,18 +2903,19 @@ export function SettingsPage({
         return;
       }
       if (result.status === "uploaded") {
+        confirmedEmptyBackupListAccountKeyRef.current = null;
         setCloudBackupFeedbackMessage(
           "手動バックアップを Google Drive に保存しました。",
         );
         if (result.metadata !== undefined) {
-          setHydratedBackupLastSuccess({
+          updateHydratedBackupLastSuccess({
             at: result.metadata.createdAt,
             kind: result.metadata.kind,
             byteSize: result.metadata.byteSize,
             counts: result.metadata.counts,
           });
         }
-        void loadBackupList();
+        void loadBackupList({ clearBaselineOnEmpty: false });
       } else if (result.status === "skipped-empty-db") {
         setCloudBackupErrorMessage(
           getCloudBackupErrorMessage("EMPTY_DB_SKIPPED"),
@@ -2847,7 +2936,12 @@ export function SettingsPage({
         syncDiagnosticsFromLogger();
       }
     }
-  }, [cloudBackupScheduler, loadBackupList, syncDiagnosticsFromLogger]);
+  }, [
+    cloudBackupScheduler,
+    loadBackupList,
+    syncDiagnosticsFromLogger,
+    updateHydratedBackupLastSuccess,
+  ]);
 
   const handleCopyDiagnostics = useCallback(async () => {
     const report = logger.formatReport();

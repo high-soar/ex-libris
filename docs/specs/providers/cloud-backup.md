@@ -340,8 +340,8 @@ export interface CloudBackupScheduler {
   waitForIdle(): Promise<void>;
   /** 復元成功時に重複自動バックアップ抑止ベースラインを永続化・保留タイマー/ダーティフラグをクリアする（#301） */
   applyRestoredBaseline(input: RecordBackupSuccessInput): Promise<void>;
-  /** サインアウト・アカウント切替・Drive 0 件確認時に前回成功ベースラインをクリアする（R1-03） */
-  clearLastSuccess(): Promise<void>;
+  /** サインアウト・アカウント切替・Drive 0 件確認時に前回成功ベースラインをクリアする（R1-03）。`onlyIfIdle: true` 指定時は進行中ジョブ（`activeJobPromise !== null`、`phase: "running"` 遷移前含む）がある場合に中断・クリアせず即 `return` する。 */
+  clearLastSuccess(options?: { readonly onlyIfIdle?: boolean }): Promise<void>;
 }
 ```
 
