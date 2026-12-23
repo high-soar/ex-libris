@@ -773,7 +773,7 @@ describe("Android build, Capacitor & Remote Agent governance invariants", () => 
       /!\s*saveAuthPreferencesIfEpochMatches\(\s*resolvedEmail,\s*true,\s*epochAtStart,\s*prefsEpochAtStart,\s*false\s*\)[\s\S]*?if\s*\(\s*!isDestroyed\s*\)[\s\S]*?ERROR_AUTH_REQUIRED/,
     );
 
-    // startInteractiveAuthorization: signIn 開始時のみ 2 世代加算・authorizeAppDataScope 成功時のみ prefsWriteEpoch 加算
+    // startInteractiveAuthorization: signIn 開始時のみ 2 世代加算・authorizeAppDataScope 成功時のみ prefsWriteEpoch 加算・clearAuthInProgress は saveAuthPreferencesIfEpochMatches 完了後の finally で解放
     expect(interactiveMethodMatch![0]).toMatch(
       /if\s*\(\s*!isAppDataScope\s*\)\s*\{\s*authEpoch\.incrementAndGet\(\);\s*prefsWriteEpoch\s*\+=\s*1;\s*\}/,
     );
@@ -781,15 +781,41 @@ describe("Android build, Capacitor & Remote Agent governance invariants", () => 
       "pendingAuthPrefsEpoch = prefsEpochAtStart;",
     );
     expect(interactiveMethodMatch![0]).toMatch(
-      /!\s*saveAuthPreferencesIfEpochMatches\(\s*resolvedEmail,\s*isAppDataScope,\s*epochAtStart,\s*prefsEpochAtStart,\s*isAppDataScope\s*\)[\s\S]*?if\s*\(\s*!isDestroyed\s*\)[\s\S]*?call\.reject\([\s\S]*?ERROR_AUTH_REQUIRED/,
+      /resolveEmailAndReply\([\s\S]*?try\s*\{[\s\S]*?if\s*\(\s*isDestroyed\s*\)\s*\{\s*return;\s*\}[\s\S]*?if\s*\(\s*authEpoch\.get\(\)\s*!=\s*epochAtStart\s*\)\s*\{\s*superseded\s*=\s*true;\s*return;\s*\}[\s\S]*?!\s*saveAuthPreferencesIfEpochMatches\(\s*resolvedEmail,\s*isAppDataScope,\s*epochAtStart,\s*prefsEpochAtStart,\s*isAppDataScope\s*\)[\s\S]*?\}\s*finally\s*\{\s*clearAuthInProgress\(\);\s*\}[\s\S]*?if\s*\(\s*superseded\s*\)\s*\{\s*if\s*\(\s*!isDestroyed\s*\)\s*\{\s*call\.reject\([\s\S]*?ERROR_AUTH_REQUIRED/,
+    );
+    const interactiveCallback = interactiveMethodMatch![0].match(
+      /resolvedEmail\s*->\s*\{[\s\S]*?call\.resolve\(buildConnectedResult\(/,
+    );
+    expect(interactiveCallback).not.toBeNull();
+    expect(
+      interactiveCallback![0].indexOf("clearAuthInProgress()"),
+    ).toBeGreaterThan(
+      interactiveCallback![0].indexOf("saveAuthPreferencesIfEpochMatches("),
     );
 
-    // handleAuthorizationActivityResult: pendingAuthPrefsEpoch 捕捉・リセットと競合時 savedCall.reject
+    // handleAuthorizationActivityResult: pendingAuthPrefsEpoch 捕捉・リセットと clearAuthInProgress の finally 解放・競合時 savedCall.reject
     expect(activityResultMatch![0]).toContain(
       "prefsEpochAtStart = pendingAuthPrefsEpoch;",
     );
     expect(activityResultMatch![0]).toMatch(
-      /!\s*saveAuthPreferencesIfEpochMatches\(\s*resolvedEmail,\s*isAppDataScope,\s*epochAtStart,\s*prefsEpochAtStart,\s*isAppDataScope\s*\)[\s\S]*?if\s*\(\s*!isDestroyed\s*\)[\s\S]*?savedCall\.reject\([\s\S]*?ERROR_AUTH_REQUIRED/,
+      /resolveEmailAndReply\([\s\S]*?try\s*\{[\s\S]*?if\s*\(\s*isDestroyed\s*\)\s*\{\s*return;\s*\}[\s\S]*?if\s*\(\s*authEpoch\.get\(\)\s*!=\s*epochAtStart\s*\)\s*\{\s*superseded\s*=\s*true;\s*return;\s*\}[\s\S]*?!\s*saveAuthPreferencesIfEpochMatches\(\s*resolvedEmail,\s*isAppDataScope,\s*epochAtStart,\s*prefsEpochAtStart,\s*isAppDataScope\s*\)[\s\S]*?\}\s*finally\s*\{\s*clearAuthInProgress\(\);\s*\}[\s\S]*?if\s*\(\s*superseded\s*\)\s*\{\s*if\s*\(\s*!isDestroyed\s*\)\s*\{\s*savedCall\.reject\([\s\S]*?ERROR_AUTH_REQUIRED/,
+    );
+    const activityCallback = activityResultMatch![0].match(
+      /resolvedEmail\s*->\s*\{[\s\S]*?savedCall\.resolve\(buildConnectedResult\(/,
+    );
+    expect(activityCallback).not.toBeNull();
+    expect(
+      activityCallback![0].indexOf("clearAuthInProgress()"),
+    ).toBeGreaterThan(
+      activityCallback![0].indexOf("saveAuthPreferencesIfEpochMatches("),
+    );
+
+    // restoreSession / executeRestoreReadonlyFallback の ioExecutor コールバック先行 authEpoch 分岐にも !isDestroyed ガードを設けること
+    expect(restoreBody).toMatch(
+      /resolveEmailAndReply\([\s\S]*?if\s*\(\s*authEpoch\.get\(\)\s*!=\s*epochAtStart\s*\)\s*\{\s*if\s*\(\s*!isDestroyed\s*\)\s*\{\s*call\.resolve\(buildStatusResult\("unlinked"\)\);\s*\}\s*return;\s*\}/,
+    );
+    expect(restoreFallbackMethod).toMatch(
+      /resolveEmailAndReply\([\s\S]*?if\s*\(\s*authEpoch\.get\(\)\s*!=\s*epochAtStart\s*\)\s*\{\s*if\s*\(\s*!isDestroyed\s*\)\s*\{\s*call\.resolve\(buildStatusResult\("unlinked"\)\);\s*\}\s*return;\s*\}/,
     );
     expect(
       pluginSource.match(/pendingAuthPrefsEpoch\s*=\s*0;/g)?.length ?? 0,
@@ -800,7 +826,7 @@ describe("Android build, Capacitor & Remote Agent governance invariants", () => 
     );
     expect(clearAuthInProgressMethod).toContain("pendingAuthPrefsEpoch = 0;");
 
-    // デッドロック防止: synchronized (authLock) ブロック内で call.resolve / call.reject / savedCall.resolve / savedCall.reject を呼ばないこと
+    // デッドロック防止: synchronized (authLock) ブロック内で call.resolve / call.reject / savedCall.resolve / savedCall.reject / rejectWithAuthError を呼ばないこと
     const syncLockRegex = /synchronized\s*\(\s*authLock\s*\)\s*\{/g;
     let syncMatch: RegExpExecArray | null;
     let syncBlockCount = 0;
@@ -819,7 +845,7 @@ describe("Android build, Capacitor & Remote Agent governance invariants", () => 
         cursor - 1,
       );
       expect(blockBody).not.toMatch(
-        /\b(?:call|savedCall)\.(?:resolve|reject)\s*\(/,
+        /\b(?:(?:call|savedCall)\.(?:resolve|reject)|rejectWithAuthError)\s*\(/,
       );
     }
     expect(syncBlockCount).toBeGreaterThanOrEqual(10);
