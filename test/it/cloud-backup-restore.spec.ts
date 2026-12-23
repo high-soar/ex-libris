@@ -243,25 +243,31 @@ async function seedMockBackup(
   );
 }
 
-async function listMockBackups(
-  page: Page,
-): Promise<readonly StoredMockBackupSnapshot[]> {
-  return page.evaluate(async () => {
+async function getMockBackupCallCounts(page: Page): Promise<{
+  readonly listBackups: number;
+  readonly uploadBackup: number;
+}> {
+  return page.evaluate(() => {
     const client = window.__exLibrisServices?.mockDriveAppDataClient;
     if (!client) {
       throw new Error("mockDriveAppDataClient is not available");
     }
-    const items = await client.listBackups();
-    return items.map((metadata) => {
-      const raw = client.getRawBytes(metadata.fileId);
-      if (!raw) {
-        throw new Error(`Missing raw gzip bytes for ${metadata.fileId}`);
-      }
-      return {
-        metadata,
-        gzipBytes: Array.from(raw),
-      };
-    });
+    return client.getCallCounts();
+  });
+}
+
+async function listMockBackups(
+  page: Page,
+): Promise<readonly StoredMockBackupSnapshot[]> {
+  return page.evaluate(() => {
+    const client = window.__exLibrisServices?.mockDriveAppDataClient;
+    if (!client) {
+      throw new Error("mockDriveAppDataClient is not available");
+    }
+    return client.getStoredEntries().map((entry) => ({
+      metadata: entry.metadata,
+      gzipBytes: Array.from(entry.gzipBytes),
+    }));
   });
 }
 
@@ -689,6 +695,70 @@ test.describe("SCN-20: Google Drive appDataFolder クラウドバックアップ
     await waitForServicesReady(page);
     await resetTestDatabase(page);
 
+    // 0. 空 DB ＋スコープ未許可（キャンセル・見送り後含む）時は listBackups / uploadBackup 呼出 0 件（R1-06）
+    await page.evaluate(() => {
+      const adapter = window.__exLibrisServices?.mockGoogleAuthAdapter;
+      if (!adapter) {
+        throw new Error("mockGoogleAuthAdapter is not available");
+      }
+      adapter.setAppDataScopeGranted(false);
+    });
+    await page.getByTestId("header-settings-button").click();
+    await expect(page).toHaveURL(/\/settings$/);
+    await signInOnSettings(page);
+    await expect(page.getByTestId("settings-backup-status-badge")).toHaveText(
+      "権限未許可",
+    );
+    expect(await getMockBackupCallCounts(page)).toEqual({
+      listBackups: 0,
+      uploadBackup: 0,
+    });
+    await page.evaluate(() => {
+      window.__exLibrisServices?.mockGoogleAuthAdapter?.queueNextAppDataScopeCancelled();
+    });
+    await page.getByTestId("settings-backup-authorize-button").click();
+    await expect(page.getByTestId("settings-backup-status-badge")).toHaveText(
+      "権限未許可",
+    );
+    expect(await getMockBackupCallCounts(page)).toEqual({
+      listBackups: 0,
+      uploadBackup: 0,
+    });
+    await page.evaluate(() => {
+      window.__exLibrisServices?.mockGoogleAuthAdapter?.queueNextAppDataScopeDenied();
+    });
+    await page.getByTestId("settings-backup-authorize-button").click();
+    await expect(page.getByTestId("settings-backup-status-badge")).toHaveText(
+      "権限未許可",
+    );
+    expect(await getMockBackupCallCounts(page)).toEqual({
+      listBackups: 0,
+      uploadBackup: 0,
+    });
+    await page.getByTestId("settings-back-button").click();
+    await expect(page).toHaveURL(/\/$/);
+    await waitForAnimationFrames(page);
+    await expect(page.getByTestId("cloud-backup-recovery-banner")).toHaveCount(
+      0,
+    );
+    expect(await getMockBackupCallCounts(page)).toEqual({
+      listBackups: 0,
+      uploadBackup: 0,
+    });
+    await page.getByTestId("header-settings-button").click();
+    await expect(page).toHaveURL(/\/settings$/);
+    await page.getByTestId("google-signout-button").click();
+    await expect(page.getByTestId("google-auth-status-badge")).toHaveText(
+      "未連携",
+    );
+    await page.evaluate(() => {
+      window.__exLibrisServices?.mockGoogleAuthAdapter?.setAppDataScopeGranted(
+        true,
+      );
+    });
+    await page.getByTestId("settings-back-button").click();
+    await expect(page).toHaveURL(/\/$/);
+
     // 1. 蔵書あり時は appDataFolder への照会ゼロ（NFR-03）＆バナー非表示
     await putDbRecords(page, {
       driveSyncRoots: [makeRoot("root-normal", "通常書庫")],
@@ -699,19 +769,7 @@ test.describe("SCN-20: Google Drive appDataFolder クラウドバックアップ
     await expect(page).toHaveURL(/\/settings$/);
     await signInOnSettings(page);
     await seedMockBackup(page, sampleBackup.metadata, sampleBackup.gzipBytes);
-    await page.evaluate(() => {
-      const client = window.__exLibrisServices?.mockDriveAppDataClient;
-      if (!client) {
-        throw new Error("mockDriveAppDataClient missing");
-      }
-      const w = window as unknown as { __scn20ListCalls?: number };
-      w.__scn20ListCalls = 0;
-      const original = client.listBackups.bind(client);
-      client.listBackups = async (...args) => {
-        w.__scn20ListCalls = (w.__scn20ListCalls ?? 0) + 1;
-        return await original(...args);
-      };
-    });
+    const callsBeforeLibraryReturn = await getMockBackupCallCounts(page);
     await page.getByTestId("settings-back-button").click();
     await expect(page).toHaveURL(/\/$/);
     await expect(page.getByTestId("library-entrance-view")).toBeVisible();
@@ -719,12 +777,9 @@ test.describe("SCN-20: Google Drive appDataFolder クラウドバックアップ
     await expect(page.getByTestId("cloud-backup-recovery-banner")).toHaveCount(
       0,
     );
-    const callsWithLibrary = await page.evaluate(
-      () =>
-        (window as unknown as { __scn20ListCalls?: number }).__scn20ListCalls ??
-        0,
+    expect(await getMockBackupCallCounts(page)).toEqual(
+      callsBeforeLibraryReturn,
     );
-    expect(callsWithLibrary).toBe(0);
 
     // 2. シークレット館のみ登録・表示 OFF 時も非照会／非表示（AC-BS-38 厳守）
     await clearBusinessTables(page);
@@ -747,9 +802,7 @@ test.describe("SCN-20: Google Drive appDataFolder クラウドバックアップ
     await expect(
       page.getByTestId("settings-backup-restore-jump-banner"),
     ).toHaveCount(0);
-    await page.evaluate(() => {
-      (window as unknown as { __scn20ListCalls?: number }).__scn20ListCalls = 0;
-    });
+    const callsBeforeSecretOnlyReturn = await getMockBackupCallCounts(page);
     await page.getByTestId("settings-back-button").click();
     await expect(page).toHaveURL(/\/$/);
     await expect(page.getByTestId("bookshelf-empty")).toBeVisible();
@@ -757,12 +810,9 @@ test.describe("SCN-20: Google Drive appDataFolder クラウドバックアップ
     await expect(page.getByTestId("cloud-backup-recovery-banner")).toHaveCount(
       0,
     );
-    const callsWithSecretOnly = await page.evaluate(
-      () =>
-        (window as unknown as { __scn20ListCalls?: number }).__scn20ListCalls ??
-        0,
+    expect(await getMockBackupCallCounts(page)).toEqual(
+      callsBeforeSecretOnlyReturn,
     );
-    expect(callsWithSecretOnly).toBe(0);
 
     // 3. empty-while-linked 状態：SCR-04 上部ジャンプ案内＆ SCR-01 復旧バナー表示＆「あとで」セッション内非表示
     await clearBusinessTables(page);
@@ -842,10 +892,62 @@ test.describe("SCN-20: Google Drive appDataFolder クラウドバックアップ
     await page.getByTestId("settings-back-button").click();
     await expect(page).toHaveURL(/\/$/);
 
+    // 遅延解決する listBackups() 下でも cloud-backup-section フォーカスが document.body へ脱落せず維持されること (R1-20)
+    await page.evaluate(() => {
+      const client = window.__exLibrisServices?.mockDriveAppDataClient;
+      if (!client) {
+        throw new Error("mockDriveAppDataClient missing");
+      }
+      const w = window as unknown as {
+        __scn20ListEntered?: boolean;
+        __scn20ReleaseListBackups?: () => void;
+      };
+      w.__scn20ListEntered = false;
+      const original = client.listBackups.bind(client);
+      let release: (() => void) | null = null;
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      w.__scn20ReleaseListBackups = () => {
+        release?.();
+        client.listBackups = original;
+      };
+      client.listBackups = async (...args) => {
+        w.__scn20ListEntered = true;
+        await gate;
+        return await original(...args);
+      };
+    });
+
     await expect(recoveryBanner).toBeVisible();
-    await page.getByTestId("cloud-backup-recovery-restore-button").click();
-    await expect(page).toHaveURL(/\/settings$/);
+    try {
+      await page.getByTestId("cloud-backup-recovery-restore-button").click();
+      await expect(page).toHaveURL(/\/settings$/);
+      await expect
+        .poll(() =>
+          page.evaluate(
+            () =>
+              (window as unknown as { __scn20ListEntered?: boolean })
+                .__scn20ListEntered === true,
+          ),
+        )
+        .toBe(true);
+      await expect(page.getByTestId("cloud-backup-section")).toBeFocused();
+      await expect
+        .poll(() => page.evaluate(() => document.activeElement?.tagName))
+        .not.toBe("BODY");
+    } finally {
+      await page.evaluate(() => {
+        (
+          window as unknown as { __scn20ReleaseListBackups?: () => void }
+        ).__scn20ReleaseListBackups?.();
+      });
+    }
+    await expect(page.getByTestId("settings-backup-list-item")).toHaveCount(1);
     await expect(page.getByTestId("cloud-backup-section")).toBeFocused();
+    await expect
+      .poll(() => page.evaluate(() => document.activeElement?.tagName))
+      .not.toBe("BODY");
     await expect
       .poll(async () => page.evaluate(() => window.scrollY))
       .toBeGreaterThan(0);
@@ -1426,6 +1528,12 @@ test.describe("SCN-20: Google Drive appDataFolder クラウドバックアップ
       "正常",
     );
     await expect(
+      page.getByTestId("settings-backup-restore-button"),
+    ).toBeFocused();
+    await expect
+      .poll(() => page.evaluate(() => document.activeElement?.tagName))
+      .not.toBe("BODY");
+    await expect(
       page.getByTestId("settings-backup-restore-jump-banner"),
     ).toHaveCount(0);
     await expect(page.getByTestId("toggle-secret-mode-button")).toHaveAttribute(
@@ -1528,9 +1636,50 @@ test.describe("SCN-20: Google Drive appDataFolder クラウドバックアップ
     await putDbRecords(page, {
       driveSyncRoots: [makeRoot("root-temp-extra", "一時追加館")],
     });
+    // 復元後一覧再取得中に元トリガーボタンがアンマウントされた場合、fallbackFocusRefs で
+    // settings-backup-refresh-list-button へフォーカス復帰すること (R1-14)
+    await page.evaluate(() => {
+      const appData = window.__exLibrisServices?.mockDriveAppDataClient;
+      if (!appData) {
+        throw new Error("mockDriveAppDataClient missing");
+      }
+      const w = window as unknown as {
+        __scn20ReleasePostRestoreList?: () => void;
+      };
+      const origList = appData.listBackups.bind(appData);
+      let release: (() => void) | null = null;
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      w.__scn20ReleasePostRestoreList = () => {
+        release?.();
+        appData.listBackups = origList;
+      };
+      appData.listBackups = async (...args) => {
+        await gate;
+        return await origList(...args);
+      };
+    });
     await page.getByTestId("settings-backup-restore-button").click();
-    await page.getByTestId("confirm-restore-cloud-backup-button").click();
+    try {
+      await page.getByTestId("confirm-restore-cloud-backup-button").click();
+      await expect(
+        page.getByTestId("settings-backup-list-loading"),
+      ).toBeVisible();
+    } finally {
+      await page.evaluate(() => {
+        (
+          window as unknown as { __scn20ReleasePostRestoreList?: () => void }
+        ).__scn20ReleasePostRestoreList?.();
+      });
+    }
     await expect(modal).toHaveCount(0);
+    await expect(
+      page.getByTestId("settings-backup-refresh-list-button"),
+    ).toBeFocused();
+    await expect
+      .poll(() => page.evaluate(() => document.activeElement?.tagName))
+      .not.toBe("BODY");
     await expect(page.getByTestId("toggle-secret-mode-button")).toHaveAttribute(
       "aria-pressed",
       "false",
@@ -1858,6 +2007,109 @@ test.describe("SCN-20: Google Drive appDataFolder クラウドバックアップ
       expect(report).not.toContain(sensitive);
     }
 
+    expect(pageErrors).toEqual([]);
+  });
+
+  test("(5) 非空 DB で /settings 初期評価中（storagePhase=initializing）に空DB誤表示・手動実行誤活性・復旧誘導誤表示を抑止すること (R1-11)", async ({
+    page,
+  }) => {
+    const pageErrors = trackPageErrors(page);
+
+    await page.addInitScript(() => {
+      const storage = navigator.storage;
+      if (!storage || typeof storage.estimate !== "function") {
+        return;
+      }
+      const originalEstimate = storage.estimate.bind(storage);
+      let releaseGate: (() => void) | null = null;
+      let gatePromise: Promise<void> | null = null;
+      const w = window as unknown as {
+        __itStorageEstimateHeld?: boolean;
+        __itReleaseStorageEstimate?: () => void;
+      };
+      w.__itStorageEstimateHeld = false;
+      w.__itReleaseStorageEstimate = () => {
+        window.sessionStorage.removeItem("__itHoldStorageEstimate");
+        const release = releaseGate;
+        releaseGate = null;
+        gatePromise = null;
+        w.__itStorageEstimateHeld = false;
+        release?.();
+      };
+      storage.estimate = async () => {
+        if (window.sessionStorage.getItem("__itHoldStorageEstimate") === "1") {
+          w.__itStorageEstimateHeld = true;
+          if (gatePromise === null) {
+            gatePromise = new Promise<void>((resolve) => {
+              releaseGate = resolve;
+            });
+          }
+          await gatePromise;
+        }
+        return await originalEstimate();
+      };
+    });
+
+    await page.goto("/");
+    await waitForServicesReady(page);
+    await resetTestDatabase(page);
+
+    await putDbRecords(page, {
+      driveSyncRoots: [makeRoot("root-init-check", "初期化確認書庫")],
+      series: [makeSeries("series-init-check", "初期化確認作品")],
+      volumes: [
+        makeVolume("vol-init-check", "series-init-check", "root-init-check", 1),
+      ],
+    });
+    await page.getByTestId("header-settings-button").click();
+    await expect(page).toHaveURL(/\/settings$/);
+    await signInOnSettings(page);
+    await expect(
+      page.getByTestId("settings-backup-run-now-button"),
+    ).toBeEnabled();
+
+    await page.evaluate(() => {
+      window.sessionStorage.setItem("__itHoldStorageEstimate", "1");
+    });
+    try {
+      await page.reload();
+      await waitForServicesReady(page);
+      await expect
+        .poll(() =>
+          page.evaluate(
+            () =>
+              (window as unknown as { __itStorageEstimateHeld?: boolean })
+                .__itStorageEstimateHeld === true,
+          ),
+        )
+        .toBe(true);
+
+      await expect(page.getByTestId("google-auth-status-badge")).toHaveText(
+        "連携済み",
+      );
+      await expect(page.getByTestId("settings-backup-status-badge")).toHaveText(
+        "待機中",
+      );
+      await expect(
+        page.getByTestId("settings-backup-run-now-button"),
+      ).toBeDisabled();
+      await expect(
+        page.getByTestId("settings-backup-restore-jump-banner"),
+      ).toHaveCount(0);
+    } finally {
+      await page.evaluate(() => {
+        (
+          window as unknown as { __itReleaseStorageEstimate?: () => void }
+        ).__itReleaseStorageEstimate?.();
+      });
+    }
+
+    await expect(page.getByTestId("settings-storage-health-badge")).toHaveText(
+      "正常",
+    );
+    await expect(
+      page.getByTestId("settings-backup-run-now-button"),
+    ).toBeEnabled();
     expect(pageErrors).toEqual([]);
   });
 });
