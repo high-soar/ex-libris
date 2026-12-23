@@ -1,6 +1,7 @@
 import { gzipSync } from "fflate";
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ExLibrisDatabase, resetTestDb } from "../../storage/db";
+import * as storageDiagnostics from "../../storage/storageDiagnostics";
 import type {
   BookmarkRecord,
   CollectionRecord,
@@ -8,6 +9,7 @@ import type {
   ReadingProgressRecord,
   SeriesCollectionRecord,
   SeriesRecord,
+  SyncMetaRecord,
   VolumeRecord,
 } from "../../storage/types";
 import { compressBackupText } from "./backupCompression";
@@ -27,6 +29,7 @@ import {
   type RawBackupSourceData,
 } from "./backupFormat";
 import { CloudBackupError } from "./cloudBackupErrors";
+import { validateBackupDataForRestore } from "./cloudBackupRestore";
 
 function makeRoot(
   overrides: Partial<DriveSyncRootRecord> = {},
@@ -182,6 +185,10 @@ describe("backupFormat", () => {
 
   beforeEach(async () => {
     await resetTestDb(testDb);
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
   });
 
   it("buildBackupFileNameが規約通りのファイル名を生成すること", () => {
@@ -914,5 +921,81 @@ describe("backupFormat", () => {
       ],
     });
     expect(dupNormalized.driveSyncRoots).toHaveLength(2);
+  });
+
+  it("readRawBackupSourceFromDatabaseがdefaultReaderSettingsJson不在・null時は警告なしnullを返し、破損値時はwarn記録の上nullへフォールバックして圧縮〜検証往復を通過すること (AC-BK-01, AC-BK-12)", async () => {
+    await testDb.driveSyncRoots.put(makeRoot());
+    await testDb.series.put(makeSeries());
+    await testDb.volumes.put(makeVolume());
+
+    const corruptionSpy = vi
+      .spyOn(storageDiagnostics, "logStorageCorruption")
+      .mockImplementation(() => undefined);
+
+    // 1. レコード不在 -> 警告なし・null
+    const absent = await readRawBackupSourceFromDatabase(testDb);
+    expect(absent.defaultReaderSettingsJson).toBeNull();
+    expect(corruptionSpy).not.toHaveBeenCalled();
+
+    // 2. value === null -> 警告なし・null
+    await testDb.syncMeta.put({
+      key: "defaultReaderSettingsJson",
+      value: null,
+    } as unknown as SyncMetaRecord);
+    const nullValue = await readRawBackupSourceFromDatabase(testDb);
+    expect(nullValue.defaultReaderSettingsJson).toBeNull();
+    expect(corruptionSpy).not.toHaveBeenCalled();
+
+    // 3. 各種破損値 -> null フォールバック + logStorageCorruption(skipped) + 圧縮/展開/復元前検証往復 PASS
+    const corruptedValues: readonly unknown[] = [
+      123,
+      { version: 3 },
+      undefined,
+      "{broken-json",
+      '{"__proto__":{"polluted":true}}',
+      '{"version":3,"input":{"constructor":{}}}',
+      '{"version":3,"shader":{"prototype":{}}}',
+      "[]",
+      '"plain-string"',
+      "true",
+      '{"version":3,"shader":"invalid"}',
+      '{"version":3,"input":123}',
+    ];
+
+    for (const badValue of corruptedValues) {
+      corruptionSpy.mockClear();
+      await testDb.syncMeta.put({
+        key: "defaultReaderSettingsJson",
+        value: badValue,
+      } as unknown as SyncMetaRecord);
+
+      const raw = await readRawBackupSourceFromDatabase(testDb);
+      expect(raw.defaultReaderSettingsJson).toBeNull();
+      expect(corruptionSpy).toHaveBeenCalledTimes(1);
+      expect(corruptionSpy).toHaveBeenCalledWith({
+        table: "syncMeta",
+        count: 1,
+        reason: "invalid-json",
+        action: "skipped",
+      });
+
+      const extracted = extractBackupData(raw, true);
+      const payload = await buildBackupPayload({
+        data: extracted.data,
+        includesSecretWings: true,
+        appVersion: "0.7.0",
+        kind: "manual",
+        createdAt: 1766200000000,
+      });
+      const gz = await compressBackupText(JSON.stringify(payload));
+      const parsed = await decompressAndParseBackup(gz);
+      expect(parsed.data.defaultReaderSettingsJson).toBeNull();
+      expect(() => validateBackupDataForRestore(parsed.data)).not.toThrow();
+
+      // 元 DB レコードは読み取り専用トランザクションのため削除されない
+      expect(
+        await testDb.syncMeta.get("defaultReaderSettingsJson"),
+      ).toBeDefined();
+    }
   });
 });
