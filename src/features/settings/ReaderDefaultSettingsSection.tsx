@@ -30,6 +30,7 @@ export interface ReaderDefaultSettingsSectionProps {
   readonly isLoading?: boolean;
   readonly isSaving: boolean;
   readonly isRestoringBackup?: boolean;
+  readonly isBackBlocked?: boolean;
   readonly feedbackMessage: string | null;
   readonly errorMessage: string | null;
   readonly onChangeSettings: (next: ReaderSettings) => void;
@@ -299,6 +300,7 @@ export function ReaderDefaultSettingsSection({
   isLoading = false,
   isSaving,
   isRestoringBackup = false,
+  isBackBlocked = false,
   feedbackMessage,
   errorMessage,
   onChangeSettings,
@@ -309,7 +311,8 @@ export function ReaderDefaultSettingsSection({
   const [hudGuardMessage, setHudGuardMessage] = useState<string | null>(null);
   const normalizedSettings = normalizeReaderSettings(settings);
   const normalizedInput = normalizeReaderInputSettings(inputSettings);
-  const isInteractionDisabled = isLoading || isSaving || isRestoringBackup;
+  const isInteractionDisabled =
+    isLoading || isSaving || isRestoringBackup || isBackBlocked;
 
   const handleSelectTapPreset = (tapPreset: TapZonePreset) => {
     setHudGuardMessage(null);

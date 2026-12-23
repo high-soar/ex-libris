@@ -79,6 +79,7 @@ const meta: Meta<typeof CloudBackupSection> = {
   args: {
     authStatus: "connected",
     hasAppDataScope: true,
+    storagePhase: "ready",
     healthKind: "healthy",
     activeRootCount: 2,
     activeSeriesCount: 12,
@@ -232,6 +233,17 @@ export const RestoringBackup: Story = {
     secretRootCount: 1,
     isRestoringBackup: true,
     isBackBlocked: true,
+    backupList: SAMPLE_BACKUP_LIST,
+  },
+};
+
+/** ストレージ診断の初期化中（initializing）は空DB誤認せず手動バックアップ・復元を抑止する状態 */
+export const InitializingStorage: Story = {
+  name: "ストレージ診断初期化中（空DB誤認・操作抑止）",
+  args: {
+    storagePhase: "initializing",
+    activeRootCount: 0,
+    activeSeriesCount: 0,
     backupList: SAMPLE_BACKUP_LIST,
   },
 };

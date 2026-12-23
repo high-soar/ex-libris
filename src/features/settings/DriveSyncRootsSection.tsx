@@ -28,10 +28,12 @@ export interface DriveSyncRootsSectionProps {
   readonly isConnected: boolean;
   readonly folderInput: string;
   readonly isSubmitting: boolean;
+  readonly isAuthBusy?: boolean;
   readonly isSyncing?: boolean;
   readonly isSavingSyncRoot?: boolean;
   readonly isClearingStorageCache?: boolean;
   readonly isRunningManualBackup?: boolean;
+  readonly isSavingCloudBackupSettings?: boolean;
   readonly isRestoringBackup?: boolean;
   readonly isAuthorizingAppDataScope?: boolean;
   readonly isSecretVisible?: boolean;
@@ -456,10 +458,12 @@ export function DriveSyncRootsSection({
   isConnected,
   folderInput,
   isSubmitting,
+  isAuthBusy = false,
   isSyncing = false,
   isSavingSyncRoot = false,
   isClearingStorageCache = false,
   isRunningManualBackup = false,
+  isSavingCloudBackupSettings = false,
   isRestoringBackup = false,
   isAuthorizingAppDataScope = false,
   isSecretVisible = false,
@@ -494,9 +498,11 @@ export function DriveSyncRootsSection({
 
   const isSavingAny = isSubmitting || isSavingSyncRoot;
   const isExternalBusy =
+    isAuthBusy ||
     isSyncing ||
     isClearingStorageCache ||
     isRunningManualBackup ||
+    isSavingCloudBackupSettings ||
     isRestoringBackup ||
     isAuthorizingAppDataScope;
   const isRowActionsDisabled = isSavingAny || isExternalBusy;

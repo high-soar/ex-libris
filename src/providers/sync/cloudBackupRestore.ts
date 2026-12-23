@@ -643,7 +643,7 @@ export async function runCloudBackupRestore(
 
   const health = deps.getStorageHealth();
   if (
-    health.phase === "error" ||
+    health.phase !== "ready" ||
     health.healthKind === "db-error" ||
     health.healthKind === "migration-error"
   ) {

@@ -203,4 +203,25 @@ describe("GoogleAccountSection", () => {
     await user.click(signOutBtn2);
     expect(onSignOut).not.toHaveBeenCalled();
   });
+
+  it("未連携時にisBackBlocked=trueならログインボタンをdisabledで排他保護すること (R1-19)", async () => {
+    const user = userEvent.setup();
+    const onSignIn = vi.fn();
+
+    render(
+      <GoogleAccountSection
+        status="unlinked"
+        email={null}
+        errorMessage={null}
+        isBackBlocked={true}
+        onSignIn={onSignIn}
+        onSignOut={vi.fn()}
+      />,
+    );
+
+    const signInButton = screen.getByTestId("google-signin-button");
+    expect(signInButton).toBeDisabled();
+    await user.click(signInButton);
+    expect(onSignIn).not.toHaveBeenCalled();
+  });
 });

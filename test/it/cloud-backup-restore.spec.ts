@@ -782,9 +782,7 @@ test.describe("SCN-20: Google Drive appDataFolder クラウドバックアップ
     await expect(jumpBanner).toBeVisible();
     await expect(jumpBanner).toContainText("1 件見つかりました");
     await page.getByTestId("settings-backup-restore-jump-button").click();
-    await expect(
-      page.getByTestId("settings-backup-refresh-list-button"),
-    ).toBeFocused();
+    await expect(page.getByTestId("cloud-backup-section")).toBeFocused();
     await expect
       .poll(async () => page.evaluate(() => window.scrollY))
       .toBeGreaterThan(0);
@@ -847,9 +845,7 @@ test.describe("SCN-20: Google Drive appDataFolder クラウドバックアップ
     await expect(recoveryBanner).toBeVisible();
     await page.getByTestId("cloud-backup-recovery-restore-button").click();
     await expect(page).toHaveURL(/\/settings$/);
-    await expect(
-      page.getByTestId("settings-backup-refresh-list-button"),
-    ).toBeFocused();
+    await expect(page.getByTestId("cloud-backup-section")).toBeFocused();
     await expect
       .poll(async () => page.evaluate(() => window.scrollY))
       .toBeGreaterThan(0);
@@ -864,9 +860,7 @@ test.describe("SCN-20: Google Drive appDataFolder クラウドバックアップ
       page.getByTestId("settings-backup-refresh-list-button"),
     ).toBeVisible();
     await waitForAnimationFrames(page);
-    await expect(
-      page.getByTestId("settings-backup-refresh-list-button"),
-    ).not.toBeFocused();
+    await expect(page.getByTestId("cloud-backup-section")).not.toBeFocused();
     expect(await page.evaluate(() => window.scrollY)).toBe(0);
 
     expect(pageErrors).toEqual([]);

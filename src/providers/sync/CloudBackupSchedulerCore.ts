@@ -336,7 +336,12 @@ export class CloudBackupSchedulerCore implements CloudBackupScheduler {
     }
   }
 
-  async clearLastSuccess(): Promise<void> {
+  async clearLastSuccess(options?: {
+    readonly onlyIfIdle?: boolean;
+  }): Promise<void> {
+    if (options?.onlyIfIdle === true && this.activeJobPromise !== null) {
+      return;
+    }
     this.baselineEpoch += 1;
     if (
       this.activeJobKind === "auto" &&
@@ -993,7 +998,10 @@ export class NoopCloudBackupScheduler implements CloudBackupScheduler {
     return undefined;
   }
 
-  async clearLastSuccess(): Promise<void> {
+  async clearLastSuccess(_options?: {
+    readonly onlyIfIdle?: boolean;
+  }): Promise<void> {
+    void _options;
     return undefined;
   }
 }
