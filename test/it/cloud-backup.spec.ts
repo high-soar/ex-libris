@@ -220,25 +220,37 @@ async function seedCleanMangaRootFiles(
   }, files);
 }
 
-async function listMockBackups(
-  page: Page,
-): Promise<readonly StoredMockBackupSnapshot[]> {
-  return page.evaluate(async () => {
+async function waitForCloudBackupIdle(page: Page): Promise<void> {
+  await page.evaluate(async () => {
+    await window.__exLibrisServices?.cloudBackupScheduler?.waitForIdle();
+  });
+}
+
+async function getMockBackupCallCounts(page: Page): Promise<{
+  readonly listBackups: number;
+  readonly uploadBackup: number;
+}> {
+  return page.evaluate(() => {
     const client = window.__exLibrisServices?.mockDriveAppDataClient;
     if (!client) {
       throw new Error("mockDriveAppDataClient is not available");
     }
-    const items = await client.listBackups();
-    return items.map((metadata) => {
-      const raw = client.getRawBytes(metadata.fileId);
-      if (!raw) {
-        throw new Error(`Missing raw gzip bytes for ${metadata.fileId}`);
-      }
-      return {
-        metadata,
-        gzipBytes: Array.from(raw),
-      };
-    });
+    return client.getCallCounts();
+  });
+}
+
+async function listMockBackups(
+  page: Page,
+): Promise<readonly StoredMockBackupSnapshot[]> {
+  return page.evaluate(() => {
+    const client = window.__exLibrisServices?.mockDriveAppDataClient;
+    if (!client) {
+      throw new Error("mockDriveAppDataClient is not available");
+    }
+    return client.getStoredEntries().map((entry) => ({
+      metadata: entry.metadata,
+      gzipBytes: Array.from(entry.gzipBytes),
+    }));
   });
 }
 
@@ -655,6 +667,10 @@ test.describe("SCN-19: Google Drive appDataFolder クラウドバックアップ
     await expect(
       page.getByTestId("settings-backup-run-now-button"),
     ).toBeDisabled();
+    expect(await getMockBackupCallCounts(page)).toEqual({
+      listBackups: 0,
+      uploadBackup: 0,
+    });
 
     // 既存 drive.readonly のみでもルート追加・Drive 同期が正常に動作する
     await page.getByTestId("folder-input").fill("mock-folder-manga");
@@ -695,6 +711,10 @@ test.describe("SCN-19: Google Drive appDataFolder クラウドバックアップ
     await expect(
       page.getByTestId("settings-sync-incremental-button"),
     ).toBeEnabled();
+    expect(await getMockBackupCallCounts(page)).toEqual({
+      listBackups: 0,
+      uploadBackup: 0,
+    });
 
     // 個別同意見送り（RESULT_OK + hasAppDataScope: false）：権限未許可維持・虚偽成功なし
     await page.evaluate(() => {
@@ -714,6 +734,10 @@ test.describe("SCN-19: Google Drive appDataFolder クラウドバックアップ
     await expect(
       page.getByTestId("settings-backup-run-now-button"),
     ).toBeDisabled();
+    expect(await getMockBackupCallCounts(page)).toEqual({
+      listBackups: 0,
+      uploadBackup: 0,
+    });
 
     // 増分認可完了：hasAppDataScope=true へ遷移し待機中・手動バックアップ活性化
     await page.evaluate(() => {
@@ -1374,11 +1398,13 @@ test.describe("SCN-19: Google Drive appDataFolder クラウドバックアップ
       status: "skipped-empty-db",
       errorCode: "EMPTY_DB_SKIPPED",
     });
+    await waitForCloudBackupIdle(page);
     expect(await listMockBackups(page)).toHaveLength(0);
 
     // 2. 自動バックアップ有効化 + ルート登録・同期（auto #1）
     await setCloudBackupAutoRun(page, true);
     await page.clock.fastForward(5_500);
+    await waitForCloudBackupIdle(page);
     expect(await listMockBackups(page)).toHaveLength(0);
 
     await page.getByTestId("folder-input").fill("mock-folder-manga");
@@ -1401,6 +1427,7 @@ test.describe("SCN-19: Google Drive appDataFolder クラウドバックアップ
 
     await page.clock.fastForward(5_500);
     await expect.poll(async () => (await listMockBackups(page)).length).toBe(1);
+    await waitForCloudBackupIdle(page);
     const auto1Id = (await listMockBackups(page))[0]!.metadata.fileId;
     expect((await listMockBackups(page))[0]!.metadata.kind).toBe("auto");
 
@@ -1452,6 +1479,7 @@ test.describe("SCN-19: Google Drive appDataFolder クラウドバックアップ
     );
     await page.clock.fastForward(5_500);
     await expect.poll(async () => (await listMockBackups(page)).length).toBe(2);
+    await waitForCloudBackupIdle(page);
     const afterAuto2 = await listMockBackups(page);
     const auto2Id = afterAuto2.find((b) => b.metadata.fileId !== auto1Id)!
       .metadata.fileId;
@@ -1471,6 +1499,7 @@ test.describe("SCN-19: Google Drive appDataFolder クラウドバックアップ
     await expect(page.getByTestId("wing-settings-editor")).toHaveCount(0);
     await page.clock.fastForward(5_500);
     await expect.poll(async () => (await listMockBackups(page)).length).toBe(3);
+    await waitForCloudBackupIdle(page);
     const completedAfterAuto3 = extractBackupCompletedLines(
       await copyDiagnosticsReportOnSettings(page),
     );
@@ -1517,6 +1546,7 @@ test.describe("SCN-19: Google Drive appDataFolder クラウドバックアップ
     await expect(page).toHaveURL(/\/$/);
 
     await page.clock.fastForward(15 * 60 * 1_000 + 5_500);
+    await waitForCloudBackupIdle(page);
     const afterLocalExit = await listMockBackups(page);
     expect(afterLocalExit).toHaveLength(3);
     expect(afterLocalExit.some((b) => b.metadata.fileId === auto1Id)).toBe(
@@ -1525,6 +1555,18 @@ test.describe("SCN-19: Google Drive appDataFolder クラウドバックアップ
     expect(afterLocalExit.some((b) => b.metadata.fileId === auto2Id)).toBe(
       true,
     );
+
+    await page.getByTestId("header-settings-button").click();
+    await expect(page).toHaveURL(/\/settings$/);
+    const completedAfterLocalExit = extractBackupCompletedLines(
+      await copyDiagnosticsReportOnSettings(page),
+    );
+    expect(completedAfterLocalExit).toHaveLength(completedAfterAuto3.length);
+    await page.getByTestId("settings-back-button").click();
+    await expect(page).toHaveURL(/\/$/);
+    expect(
+      (await listMockBackups(page)).some((b) => b.metadata.fileId === auto1Id),
+    ).toBe(true);
 
     // 7. reader-volume 離脱で自動バックアップ発火（auto #4 → 最古 auto #1 のみ削除し auto #2 残存・3 世代維持）
     await enterWingFromEntrance(page, "mock-folder-manga");
@@ -1553,6 +1595,7 @@ test.describe("SCN-19: Google Drive appDataFolder クラウドバックアップ
         return items.filter((b) => b.metadata.fileId === auto1Id).length;
       })
       .toBe(0);
+    await waitForCloudBackupIdle(page);
     const afterAuto4 = await listMockBackups(page);
     expect(afterAuto4).toHaveLength(3);
     expect(afterAuto4.every((b) => b.metadata.kind === "auto")).toBe(true);

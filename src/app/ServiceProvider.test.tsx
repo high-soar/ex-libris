@@ -11,6 +11,7 @@ import { CapacitorMetadataHttpClient } from "../bridges/http/capacitorMetadataHt
 import { MockMetadataHttpClient } from "../bridges/http/mockMetadataHttpClient";
 import type { MetadataHttpClient } from "../bridges/http/types";
 import { CapacitorGoogleAuthAdapter } from "../bridges/oauth/capacitorGoogleAuthAdapter";
+import { GoogleAuthError } from "../bridges/oauth/googleAuthErrors";
 import { GoogleAuthTokenManager } from "../bridges/oauth/googleAuthTokenManager";
 import { MockGoogleAuthAdapter } from "../bridges/oauth/mockGoogleAuthAdapter";
 import type {
@@ -57,6 +58,7 @@ import type {
   MetadataProviderClient,
 } from "../providers/metadata/types";
 import { CloudBackupSchedulerCore } from "../providers/sync/CloudBackupSchedulerCore";
+import { CloudBackupError } from "../providers/sync/cloudBackupErrors";
 import { GoogleDriveAppDataClient } from "../providers/sync/googleDriveAppDataClient";
 import { MockDriveAppDataClient } from "../providers/sync/mockDriveAppDataClient";
 import type {
@@ -3126,5 +3128,74 @@ describe("ServiceProvider", () => {
       ).toBe(true);
     });
     expect(diagnosticLogger.formatReport()).not.toContain("secret-msg");
+  });
+
+  it("R1-06: デフォルト生成MockDriveAppDataClientへgoogleAuthBridgeを接続し未認証・スコープ不足・getSession失敗・許可済みを実クライアント契約通りに判定すること (AC-BK-06, AC-BK-11)", async () => {
+    vi.spyOn(Capacitor, "isNativePlatform").mockReturnValue(false);
+
+    let cachedSession: GoogleAuthSession | null = null;
+    let getSessionImpl: () => Promise<GoogleAuthSession | null> = async () =>
+      null;
+    const authBridge: GoogleAuthBridge = {
+      getCachedSession: vi.fn(() => cachedSession),
+      getSession: vi.fn(() => getSessionImpl()),
+      signIn: vi.fn(),
+      authorizeAppDataScope: vi.fn(),
+      signOut: vi.fn(async () => {}),
+      getValidAccessToken: vi.fn(async () => "ya29.unused"),
+      subscribeSession: vi.fn(() => () => {}),
+    };
+
+    const captured: ServiceContextValue[] = [];
+    render(
+      <ServiceProvider googleAuthBridge={authBridge}>
+        <ServicesProbe onCapture={(s) => captured.push(s)} />
+      </ServiceProvider>,
+    );
+
+    const mockClient = captured[0]?.driveAppDataClient;
+    expect(mockClient).toBeInstanceOf(MockDriveAppDataClient);
+
+    // 1. キャッシュなし + getSession() => null -> UNAUTHORIZED
+    await expect(mockClient!.listBackups()).rejects.toSatisfy(
+      (err: unknown) =>
+        err instanceof CloudBackupError && err.code === "UNAUTHORIZED",
+    );
+
+    // 2. キャッシュなし + getSession() => hasAppDataScope: false -> SCOPE_REQUIRED
+    getSessionImpl = async () => ({
+      email: "user@example.com",
+      accessToken: "ya29.no-scope",
+      expiresAt: Date.now() + 60_000,
+      hasAppDataScope: false,
+    });
+    await expect(mockClient!.listBackups()).rejects.toSatisfy(
+      (err: unknown) =>
+        err instanceof CloudBackupError && err.code === "SCOPE_REQUIRED",
+    );
+
+    // 3. キャッシュなし + getSession() reject -> NETWORK_ERROR 正規化
+    const networkErr = new GoogleAuthError("AUTH_NETWORK_ERROR", "offline");
+    getSessionImpl = async () => {
+      throw networkErr;
+    };
+    await expect(mockClient!.listBackups()).rejects.toSatisfy(
+      (err: unknown) =>
+        err instanceof CloudBackupError &&
+        err.code === "NETWORK_ERROR" &&
+        err.cause === networkErr,
+    );
+
+    // 4. キャッシュ済み許可セッション時は getSession() を追加呼出せずに成功すること
+    const callsBeforeCached = vi.mocked(authBridge.getSession).mock.calls
+      .length;
+    cachedSession = {
+      email: "user@example.com",
+      accessToken: "ya29.ok",
+      expiresAt: Date.now() + 60_000,
+      hasAppDataScope: true,
+    };
+    await expect(mockClient!.listBackups()).resolves.toEqual([]);
+    expect(authBridge.getSession).toHaveBeenCalledTimes(callsBeforeCached);
   });
 });
