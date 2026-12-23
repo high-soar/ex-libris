@@ -54,10 +54,18 @@ const DRIVE_SYNC_CURSOR_META_KEYS = [
   SYNCED_FOLDER_IDS_META_KEY,
 ] as const;
 
+interface LocalVolumeMetadata {
+  readonly id: string;
+  readonly seriesId: string;
+  readonly rootFolderId: string;
+  readonly driveFileId: string;
+  readonly isTrashed: 0 | 1;
+}
+
 interface LocalRestoreSnapshot {
   readonly roots: readonly DriveSyncRootRecord[];
   readonly series: readonly SeriesRecord[];
-  readonly volumes: readonly VolumeRecord[];
+  readonly volumes: readonly LocalVolumeMetadata[];
   readonly volProgress: readonly ReadingProgressRecord[];
   readonly collections: readonly CollectionRecord[];
   readonly seriesCollections: readonly SeriesCollectionRecord[];
@@ -180,7 +188,7 @@ function collectUnpreservedKeys<T>(
 }
 
 function computeLocalVolumeStatsBySeriesId(
-  volumes: readonly VolumeRecord[],
+  volumes: readonly LocalVolumeMetadata[],
   secretRootIds: ReadonlySet<string>,
 ): Map<string, LocalSeriesVolumeStats> {
   const statsBySeriesId = new Map<string, LocalSeriesVolumeStats>();
@@ -203,33 +211,64 @@ function computeLocalVolumeStatsBySeriesId(
   return statsBySeriesId;
 }
 
+function resolveMergedRepresentativeVolumeId(
+  payloadSeries: SeriesRecord,
+  localItem: SeriesRecord | undefined,
+  hasLocalSecret: boolean,
+  preservedVolumeSeriesById: ReadonlyMap<string, string>,
+  droppedPayloadVolumeIds: ReadonlySet<string>,
+  mergedVolumeSeriesById: ReadonlyMap<string, string>,
+): string | null {
+  const repId = payloadSeries.representativeVolumeId;
+  if (repId !== null) {
+    return droppedPayloadVolumeIds.has(repId) &&
+      mergedVolumeSeriesById.get(repId) !== payloadSeries.id
+      ? null
+      : repId;
+  }
+  if (
+    hasLocalSecret &&
+    localItem !== undefined &&
+    localItem.representativeVolumeId !== null &&
+    preservedVolumeSeriesById.get(localItem.representativeVolumeId) ===
+      payloadSeries.id
+  ) {
+    return localItem.representativeVolumeId;
+  }
+  return null;
+}
+
 function mergePayloadSeriesRecord(
   payloadSeries: SeriesRecord,
   localItem: SeriesRecord | undefined,
-  stats: LocalSeriesVolumeStats,
-  preservedVolumeIds: ReadonlySet<string>,
+  stats: LocalSeriesVolumeStats | undefined,
+  preservedVolumeSeriesById: ReadonlyMap<string, string>,
   droppedPayloadVolumeIds: ReadonlySet<string>,
-  mergedVolumeIds: ReadonlySet<string>,
+  mergedVolumeSeriesById: ReadonlyMap<string, string>,
 ): SeriesRecord {
+  const hasLocalSecret = stats !== undefined && stats.secret > 0;
   const deletedAt =
+    hasLocalSecret &&
     payloadSeries.deletedAt !== null &&
     localItem?.deletedAt === null &&
     stats.activeSecret > 0
       ? null
       : payloadSeries.deletedAt;
 
-  let representativeVolumeId = payloadSeries.representativeVolumeId;
+  const representativeVolumeId = resolveMergedRepresentativeVolumeId(
+    payloadSeries,
+    localItem,
+    hasLocalSecret,
+    preservedVolumeSeriesById,
+    droppedPayloadVolumeIds,
+    mergedVolumeSeriesById,
+  );
+
   if (
-    representativeVolumeId === null ||
-    (droppedPayloadVolumeIds.has(representativeVolumeId) &&
-      !mergedVolumeIds.has(representativeVolumeId))
+    deletedAt === payloadSeries.deletedAt &&
+    representativeVolumeId === payloadSeries.representativeVolumeId
   ) {
-    representativeVolumeId =
-      localItem !== undefined &&
-      localItem.representativeVolumeId !== null &&
-      preservedVolumeIds.has(localItem.representativeVolumeId)
-        ? localItem.representativeVolumeId
-        : null;
+    return payloadSeries;
   }
 
   return {
@@ -251,6 +290,9 @@ function buildNonSecretMergedRestorePlan(
     secretRootIds.has(v.rootFolderId),
   );
   const preservedVolumeIds = new Set(preservedVolumes.map((v) => v.id));
+  const preservedVolumeSeriesById = new Map(
+    preservedVolumes.map((v) => [v.id, v.seriesId]),
+  );
   const preservedDriveFileIds = new Set(
     preservedVolumes.map((v) => v.driveFileId),
   );
@@ -267,10 +309,12 @@ function buildNonSecretMergedRestorePlan(
     }
     volumesToPut.push(toPendingVolumeRecord(volume));
   }
-  const mergedVolumeIds = new Set<string>([
-    ...preservedVolumeIds,
-    ...volumesToPut.map((v) => v.id),
-  ]);
+  const mergedVolumeSeriesById = new Map<string, string>(
+    preservedVolumeSeriesById,
+  );
+  for (const volume of volumesToPut) {
+    mergedVolumeSeriesById.set(volume.id, volume.seriesId);
+  }
 
   const preservedProgressKeys = new Set(
     local.volProgress
@@ -322,20 +366,16 @@ function buildNonSecretMergedRestorePlan(
     }
   }
 
-  const seriesToPut = payloadData.series.map((payloadSeries) => {
-    const stats = volumeStatsBySeriesId.get(payloadSeries.id);
-    if (stats === undefined || stats.secret === 0) {
-      return payloadSeries;
-    }
-    return mergePayloadSeriesRecord(
+  const seriesToPut = payloadData.series.map((payloadSeries) =>
+    mergePayloadSeriesRecord(
       payloadSeries,
       localSeriesById.get(payloadSeries.id),
-      stats,
-      preservedVolumeIds,
+      volumeStatsBySeriesId.get(payloadSeries.id),
+      preservedVolumeSeriesById,
       droppedPayloadVolumeIds,
-      mergedVolumeIds,
-    );
-  });
+      mergedVolumeSeriesById,
+    ),
+  );
 
   const preservedSeriesCollections = local.seriesCollections.filter((sc) =>
     preserveCollectionsForSeriesIds.has(sc.seriesId),
@@ -490,10 +530,10 @@ export async function restoreBackupPayloadToDatabase(
         if (payload.includesSecretWings) {
           plan = buildFullRestorePlan(payload.data);
         } else {
+          const volumes: LocalVolumeMetadata[] = [];
           const [
             roots,
             series,
-            volumes,
             volProgress,
             collections,
             seriesCollections,
@@ -501,7 +541,6 @@ export async function restoreBackupPayloadToDatabase(
           ] = await Promise.all([
             database.driveSyncRoots.toArray(),
             database.series.toArray(),
-            database.volumes.toArray(),
             database.readingProgress
               .where("targetKey")
               .startsWith("vol:")
@@ -509,6 +548,15 @@ export async function restoreBackupPayloadToDatabase(
             database.collections.toArray(),
             database.seriesCollections.toArray(),
             database.bookmarks.toArray(),
+            database.volumes.each((record) => {
+              volumes.push({
+                id: record.id,
+                seriesId: record.seriesId,
+                rootFolderId: record.rootFolderId,
+                driveFileId: record.driveFileId,
+                isTrashed: record.isTrashed,
+              });
+            }),
           ]);
           plan = buildNonSecretMergedRestorePlan(
             {
