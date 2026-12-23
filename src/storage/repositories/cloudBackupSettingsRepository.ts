@@ -54,6 +54,7 @@ export interface CloudBackupSettingsRepository {
   recordBackupSuccess(
     input: RecordBackupSuccessInput,
   ): Promise<CloudBackupSettings>;
+  clearLastBackupSuccess(): Promise<CloudBackupSettings>;
 }
 
 export interface DexieCloudBackupSettingsRepositoryOptions {
@@ -306,6 +307,30 @@ export class DexieCloudBackupSettingsRepository implements CloudBackupSettingsRe
         lastSuccessByteSize: input.lastSuccessByteSize,
         lastSuccessContentHash: input.lastSuccessContentHash,
         lastSuccessCounts: { ...input.lastSuccessCounts },
+      });
+    });
+  }
+
+  clearLastBackupSuccess(): Promise<CloudBackupSettings> {
+    return this.enqueue(async () => {
+      const current = await this.readSettingsInternal();
+      const hasAnyLastSuccess = [
+        current.lastSuccessAt,
+        current.lastSuccessKind,
+        current.lastSuccessByteSize,
+        current.lastSuccessContentHash,
+        current.lastSuccessCounts,
+      ].some((value) => value !== null);
+      if (!hasAnyLastSuccess) {
+        return current;
+      }
+      return this.writeSettingsInternal({
+        ...current,
+        lastSuccessAt: null,
+        lastSuccessKind: null,
+        lastSuccessByteSize: null,
+        lastSuccessContentHash: null,
+        lastSuccessCounts: null,
       });
     });
   }

@@ -12,6 +12,7 @@ export const BACKUP_FORMAT_ID = "ex-libris-backup" as const;
 export const BACKUP_SCHEMA_VERSION = 1 as const;
 export const BACKUP_AUTO_KEEP_COUNT = 3;
 export const BACKUP_MANUAL_KEEP_COUNT = 2;
+export const BACKUP_AUTO_ROTATION_SHRINK_RATIO = 0.5;
 export const BACKUP_AUTO_DEBOUNCE_MS = 5_000;
 export const BACKUP_AUTO_MIN_INTERVAL_MS = 15 * 60 * 1_000;
 export const BACKUP_MAX_COMPRESSED_BYTES = 20_971_520;
@@ -195,4 +196,6 @@ export interface CloudBackupScheduler {
   waitForIdle(): Promise<void>;
   /** 復元成功時に重複自動バックアップ抑止ベースラインを永続化・保留タイマー/ダーティフラグをクリアする（#301） */
   applyRestoredBaseline(input: RecordBackupSuccessInput): Promise<void>;
+  /** サインアウト・アカウント切替・Drive 0 件確認時に前回成功ベースラインをクリアする（R1-03） */
+  clearLastSuccess(): Promise<void>;
 }

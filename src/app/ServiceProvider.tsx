@@ -1139,7 +1139,19 @@ export function ServiceProvider({
 
   useEffect(() => {
     let active = true;
+    let prevAccountKey: string | null = null;
     const applyAuthSession = (session: GoogleAuthSession | null): void => {
+      const nextAccountKey = session !== null ? session.email : null;
+      if (prevAccountKey !== null && prevAccountKey !== nextAccountKey) {
+        void resolvedCloudBackupScheduler.clearLastSuccess().catch(() => {
+          diagnosticLogger.warn(
+            "backup",
+            "Failed to clear backup baseline on account change",
+            "reason=clear-baseline-failed",
+          );
+        });
+      }
+      prevAccountKey = nextAccountKey;
       syncCloudBackupAuthPause(resolvedCloudBackupScheduler, session, true);
     };
 

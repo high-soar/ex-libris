@@ -18,6 +18,7 @@ import {
   BACKUP_AUTO_DEBOUNCE_MS,
   BACKUP_AUTO_KEEP_COUNT,
   BACKUP_AUTO_MIN_INTERVAL_MS,
+  BACKUP_AUTO_ROTATION_SHRINK_RATIO,
   BACKUP_MANUAL_KEEP_COUNT,
   BACKUP_SCHEMA_VERSION,
   type CloudBackupAutoTrigger,
@@ -37,6 +38,7 @@ export {
   BACKUP_AUTO_DEBOUNCE_MS,
   BACKUP_AUTO_KEEP_COUNT,
   BACKUP_AUTO_MIN_INTERVAL_MS,
+  BACKUP_AUTO_ROTATION_SHRINK_RATIO,
   BACKUP_MANUAL_KEEP_COUNT,
 };
 
@@ -80,14 +82,14 @@ function cloneSnapshot(
   };
 }
 
-function compareBackupMetadataDesc(
+export function compareBackupMetadataDesc(
   a: CloudBackupMetadata,
   b: CloudBackupMetadata,
 ): number {
   if (a.createdAt !== b.createdAt) {
     return b.createdAt - a.createdAt;
   }
-  return a.fileId > b.fileId ? -1 : 1;
+  return a.fileId > b.fileId ? -1 : a.fileId < b.fileId ? 1 : 0;
 }
 
 function formatCounts(counts: CloudBackupCounts): string {
@@ -115,6 +117,24 @@ function isExtractedDbEmpty(extracted: {
   );
 }
 
+const SHRINK_GUARD_COUNT_KEYS = ["series", "volumes", "progress"] as const;
+
+function hasSevereCountDrop(
+  previous: CloudBackupCounts,
+  next: CloudBackupCounts,
+): boolean {
+  for (const key of SHRINK_GUARD_COUNT_KEYS) {
+    const prevValue = previous[key];
+    if (
+      prevValue > 0 &&
+      next[key] < prevValue * BACKUP_AUTO_ROTATION_SHRINK_RATIO
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export class CloudBackupSchedulerCore implements CloudBackupScheduler {
   private readonly deps: CloudBackupSchedulerDeps;
   private readonly logger: DiagnosticLogger;
@@ -134,6 +154,8 @@ export class CloudBackupSchedulerCore implements CloudBackupScheduler {
     cloneSnapshot(INITIAL_SNAPSHOT);
   private hasPendingAutoBackup = false;
   private pendingRescheduleAfterJob = false;
+  private mutationSeq = 0;
+  private baselineEpoch = 0;
   private scheduledTimer: ReturnType<typeof setTimeout> | null = null;
   private lastTrigger: CloudBackupAutoTrigger | null = null;
   private activeJobId = 0;
@@ -212,6 +234,7 @@ export class CloudBackupSchedulerCore implements CloudBackupScheduler {
     if (this.disposed) {
       return;
     }
+    this.mutationSeq += 1;
     this.hasPendingAutoBackup = true;
     this.lastTrigger = trigger;
     if (this.pauseReasons.size > 0) {
@@ -260,6 +283,8 @@ export class CloudBackupSchedulerCore implements CloudBackupScheduler {
     this.clearScheduledTimer();
     this.hasPendingAutoBackup = false;
     this.pendingRescheduleAfterJob = false;
+    this.mutationSeq = 0;
+    this.baselineEpoch = 0;
     this.lastTrigger = null;
     this.activeJobAbortController?.abort();
 
@@ -307,6 +332,30 @@ export class CloudBackupSchedulerCore implements CloudBackupScheduler {
       };
       this.updateSnapshot(
         this.snapshot.phase !== "running" ? { ...patch, phase: "idle" } : patch,
+      );
+    }
+  }
+
+  async clearLastSuccess(): Promise<void> {
+    this.baselineEpoch += 1;
+    if (
+      this.activeJobKind === "auto" &&
+      this.activeJobAbortController !== null
+    ) {
+      this.activeJobAbortController.abort();
+    }
+    await this.deps.cloudBackupSettingsRepo.clearLastBackupSuccess();
+    if (!this.disposed) {
+      const patch: Partial<CloudBackupProgressSnapshot> = {
+        lastSuccessAt: null,
+        lastSuccessKind: null,
+        lastSuccessByteSize: null,
+        lastSuccessCounts: null,
+      };
+      this.updateSnapshot(
+        this.snapshot.phase === "completed"
+          ? { ...patch, phase: "idle" }
+          : patch,
       );
     }
   }
@@ -386,6 +435,76 @@ export class CloudBackupSchedulerCore implements CloudBackupScheduler {
     this.activeJobPromise = jobPromise;
   }
 
+  private resetRunningSnapshotIfCurrent(jobId: number): void {
+    if (this.activeJobId === jobId && !this.disposed) {
+      this.updateSnapshot({ phase: "idle", activeKind: null });
+    }
+  }
+
+  private reportManualErrorSnapshot(
+    jobId: number,
+    errorCode: CloudBackupErrorCode,
+  ): void {
+    if (this.activeJobId === jobId && !this.disposed) {
+      this.updateSnapshot({
+        phase: "error",
+        activeKind: null,
+        errorCode,
+        errorMessage: getCloudBackupErrorMessage(errorCode),
+      });
+    }
+  }
+
+  private isBaselineStale(
+    jobId: number,
+    capturedBaselineEpoch: number,
+  ): boolean {
+    return (
+      this.baselineEpoch !== capturedBaselineEpoch ||
+      this.disposed ||
+      this.activeJobId !== jobId
+    );
+  }
+
+  private async checkBaselineAutoBackupAllowed(
+    jobId: number,
+    trigger: CloudBackupAutoTrigger,
+    capturedMutationSeq: number,
+    signal: AbortSignal,
+  ): Promise<CloudBackupRunResult | null> {
+    let existingBackups: readonly CloudBackupMetadata[];
+    try {
+      existingBackups = await this.deps.driveAppDataClient.listBackups(signal);
+    } catch (error) {
+      if (isAbortError(error) || signal.aborted) {
+        return { status: "aborted" };
+      }
+      const errorCode = toBackupErrorCode(error);
+      this.logger.warn(
+        "backup",
+        "Auto backup skipped (baseline check failed)",
+        `kind=auto trigger=${trigger} errorCode=${errorCode}`,
+      );
+      return { status: "error", errorCode };
+    }
+    if (this.isJobStale(jobId, signal)) {
+      return { status: "aborted" };
+    }
+    if (existingBackups.some((item) => item.kind === "auto")) {
+      if (this.mutationSeq === capturedMutationSeq) {
+        this.hasPendingAutoBackup = false;
+        this.pendingRescheduleAfterJob = false;
+      }
+      this.logger.warn(
+        "backup",
+        "Auto backup skipped (existing auto backup without baseline)",
+        `kind=auto trigger=${trigger} reason=baseline-missing`,
+      );
+      return { status: "skipped-paused" };
+    }
+    return null;
+  }
+
   private async executeManualWithPreemption(): Promise<CloudBackupRunResult> {
     if (this.activeJobKind === "auto" && this.activeJobPromise !== null) {
       const pendingAuto = this.activeJobPromise;
@@ -394,6 +513,9 @@ export class CloudBackupSchedulerCore implements CloudBackupScheduler {
     }
     if (this.disposed) {
       return { status: "aborted" };
+    }
+    if (this.pauseReasons.has("storage-maintenance")) {
+      return { status: "skipped-paused" };
     }
 
     const jobId = ++this.activeJobId;
@@ -440,9 +562,27 @@ export class CloudBackupSchedulerCore implements CloudBackupScheduler {
     }
     mergedById.set(uploaded.fileId, uploaded);
 
-    const toDelete = [...mergedById.values()]
-      .sort(compareBackupMetadataDesc)
-      .slice(keepCount);
+    const othersSortedDesc = [...mergedById.values()]
+      .filter((item) => item.fileId !== uploaded.fileId)
+      .sort(compareBackupMetadataDesc);
+    const keepOthersCount = Math.max(0, keepCount - 1);
+    const toDelete = othersSortedDesc.slice(keepOthersCount);
+    if (toDelete.length === 0) {
+      return 0;
+    }
+
+    const latestExisting = othersSortedDesc[0]!;
+    if (
+      kind === "auto" &&
+      hasSevereCountDrop(latestExisting.counts, uploaded.counts)
+    ) {
+      this.logger.warn(
+        "backup",
+        "Backup rotation skipped due to severe count drop",
+        `kind=${kind} prevSeries=${latestExisting.counts.series} prevVolumes=${latestExisting.counts.volumes} prevProgress=${latestExisting.counts.progress} nextSeries=${uploaded.counts.series} nextVolumes=${uploaded.counts.volumes} nextProgress=${uploaded.counts.progress} reason=count-drop-guard`,
+      );
+      return 0;
+    }
 
     let deletedCount = 0;
     for (const target of toDelete) {
@@ -469,13 +609,15 @@ export class CloudBackupSchedulerCore implements CloudBackupScheduler {
     readonly trigger: CloudBackupAutoTrigger | null;
     readonly startedAt: number;
     readonly createdAt: number;
+    readonly capturedMutationSeq: number;
+    readonly capturedBaselineEpoch: number;
     readonly includesSecretWings: boolean;
     readonly extracted: ReturnType<typeof extractBackupData>;
     readonly payload: Awaited<ReturnType<typeof buildBackupPayload>>;
     readonly gzipBytes: Uint8Array;
     readonly rawBytes: number;
     readonly signal: AbortSignal;
-  }): Promise<CloudBackupMetadata> {
+  }): Promise<CloudBackupMetadata | null> {
     const fileName = buildBackupFileName(
       params.kind,
       params.createdAt,
@@ -494,6 +636,9 @@ export class CloudBackupSchedulerCore implements CloudBackupScheduler {
       },
       params.signal,
     );
+    if (this.isBaselineStale(params.jobId, params.capturedBaselineEpoch)) {
+      return null;
+    }
 
     await this.deps.cloudBackupSettingsRepo.recordBackupSuccess({
       lastSuccessAt: uploaded.createdAt,
@@ -502,10 +647,15 @@ export class CloudBackupSchedulerCore implements CloudBackupScheduler {
       lastSuccessContentHash: uploaded.contentHash,
       lastSuccessCounts: params.extracted.counts,
     });
-    this.hasPendingAutoBackup = false;
-    this.pendingRescheduleAfterJob = false;
-    if (params.kind === "manual") {
-      this.clearScheduledTimer();
+    if (this.isBaselineStale(params.jobId, params.capturedBaselineEpoch)) {
+      return null;
+    }
+    if (this.mutationSeq === params.capturedMutationSeq) {
+      this.hasPendingAutoBackup = false;
+      this.pendingRescheduleAfterJob = false;
+      if (params.kind === "manual") {
+        this.clearScheduledTimer();
+      }
     }
 
     const deletedCount = await this.rotateBackups(
@@ -513,6 +663,9 @@ export class CloudBackupSchedulerCore implements CloudBackupScheduler {
       uploaded,
       params.signal,
     );
+    if (this.isBaselineStale(params.jobId, params.capturedBaselineEpoch)) {
+      return null;
+    }
     const durationMs = Math.max(0, this.now() - params.startedAt);
     const triggerDetail =
       params.trigger !== null ? ` trigger=${params.trigger}` : "";
@@ -522,18 +675,16 @@ export class CloudBackupSchedulerCore implements CloudBackupScheduler {
       `kind=${params.kind}${triggerDetail} ${formatCounts(params.extracted.counts)} rawBytes=${params.rawBytes} compressedBytes=${params.gzipBytes.byteLength} deletedCount=${deletedCount} durationMs=${durationMs}`,
     );
 
-    if (this.activeJobId === params.jobId && !this.disposed) {
-      this.updateSnapshot({
-        phase: "completed",
-        activeKind: null,
-        lastSuccessAt: uploaded.createdAt,
-        lastSuccessKind: params.kind,
-        lastSuccessByteSize: uploaded.byteSize,
-        lastSuccessCounts: params.extracted.counts,
-        errorCode: null,
-        errorMessage: null,
-      });
-    }
+    this.updateSnapshot({
+      phase: "completed",
+      activeKind: null,
+      lastSuccessAt: uploaded.createdAt,
+      lastSuccessKind: params.kind,
+      lastSuccessByteSize: uploaded.byteSize,
+      lastSuccessCounts: params.extracted.counts,
+      errorCode: null,
+      errorMessage: null,
+    });
     return uploaded;
   }
 
@@ -544,6 +695,7 @@ export class CloudBackupSchedulerCore implements CloudBackupScheduler {
   ): Promise<CloudBackupRunResult> {
     const startedAt = this.now();
     const trigger = this.lastTrigger!;
+    const capturedBaselineEpoch = this.baselineEpoch;
     let enteredRunning = false;
 
     try {
@@ -576,6 +728,7 @@ export class CloudBackupSchedulerCore implements CloudBackupScheduler {
         return { status: "skipped-unhealthy", errorCode: "STORAGE_UNHEALTHY" };
       }
 
+      const capturedMutationSeq = this.mutationSeq;
       const rawSource = await this.deps.readBackupSource();
       if (this.isJobStale(jobId, signal)) {
         return { status: "aborted" };
@@ -591,6 +744,18 @@ export class CloudBackupSchedulerCore implements CloudBackupScheduler {
           `kind=auto trigger=${trigger} reason=EMPTY_DB_SKIPPED`,
         );
         return { status: "skipped-empty-db", errorCode: "EMPTY_DB_SKIPPED" };
+      }
+
+      if (settings.lastSuccessContentHash === null) {
+        const blocked = await this.checkBaselineAutoBackupAllowed(
+          jobId,
+          trigger,
+          capturedMutationSeq,
+          signal,
+        );
+        if (blocked !== null) {
+          return blocked;
+        }
       }
 
       const createdAt = this.now();
@@ -609,8 +774,10 @@ export class CloudBackupSchedulerCore implements CloudBackupScheduler {
         settings.lastSuccessContentHash !== null &&
         payload.contentHash === settings.lastSuccessContentHash
       ) {
-        this.hasPendingAutoBackup = false;
-        this.pendingRescheduleAfterJob = false;
+        if (this.mutationSeq === capturedMutationSeq) {
+          this.hasPendingAutoBackup = false;
+          this.pendingRescheduleAfterJob = false;
+        }
         this.logger.info(
           "backup",
           "Auto backup skipped (unchanged)",
@@ -640,6 +807,8 @@ export class CloudBackupSchedulerCore implements CloudBackupScheduler {
         trigger,
         startedAt,
         createdAt,
+        capturedMutationSeq,
+        capturedBaselineEpoch,
         includesSecretWings: settings.includeSecretWings,
         extracted,
         payload,
@@ -647,11 +816,15 @@ export class CloudBackupSchedulerCore implements CloudBackupScheduler {
         rawBytes,
         signal,
       });
+      if (uploaded === null) {
+        this.resetRunningSnapshotIfCurrent(jobId);
+        return { status: "aborted" };
+      }
       return { status: "uploaded", metadata: uploaded };
     } catch (error) {
       if (isAbortError(error) || signal.aborted) {
-        if (enteredRunning && this.activeJobId === jobId && !this.disposed) {
-          this.updateSnapshot({ phase: "idle", activeKind: null });
+        if (enteredRunning) {
+          this.resetRunningSnapshotIfCurrent(jobId);
         }
         return { status: "aborted" };
       }
@@ -661,8 +834,8 @@ export class CloudBackupSchedulerCore implements CloudBackupScheduler {
         "Auto backup failed",
         `kind=auto trigger=${trigger} errorCode=${errorCode}`,
       );
-      if (enteredRunning && this.activeJobId === jobId && !this.disposed) {
-        this.updateSnapshot({ phase: "idle", activeKind: null });
+      if (enteredRunning) {
+        this.resetRunningSnapshotIfCurrent(jobId);
       }
       return { status: "error", errorCode };
     }
@@ -673,6 +846,7 @@ export class CloudBackupSchedulerCore implements CloudBackupScheduler {
     signal: AbortSignal,
   ): Promise<CloudBackupRunResult> {
     const startedAt = this.now();
+    const capturedBaselineEpoch = this.baselineEpoch;
     this.updateSnapshot({
       phase: "running",
       activeKind: "manual",
@@ -688,23 +862,19 @@ export class CloudBackupSchedulerCore implements CloudBackupScheduler {
           "Manual backup skipped",
           `kind=manual reason=${errorCode}`,
         );
-        if (this.activeJobId === jobId && !this.disposed) {
-          this.updateSnapshot({
-            phase: "error",
-            activeKind: null,
-            errorCode,
-            errorMessage: getCloudBackupErrorMessage(errorCode),
-          });
-        }
+        this.reportManualErrorSnapshot(jobId, errorCode);
         return { status: "skipped-unhealthy", errorCode };
       }
 
       const settings = await this.deps.cloudBackupSettingsRepo.getSettings();
       if (this.isJobStale(jobId, signal)) {
+        this.resetRunningSnapshotIfCurrent(jobId);
         return { status: "aborted" };
       }
+      const capturedMutationSeq = this.mutationSeq;
       const rawSource = await this.deps.readBackupSource();
       if (this.isJobStale(jobId, signal)) {
+        this.resetRunningSnapshotIfCurrent(jobId);
         return { status: "aborted" };
       }
       const extracted = extractBackupData(
@@ -718,14 +888,7 @@ export class CloudBackupSchedulerCore implements CloudBackupScheduler {
           "Manual backup skipped",
           `kind=manual reason=${errorCode}`,
         );
-        if (this.activeJobId === jobId && !this.disposed) {
-          this.updateSnapshot({
-            phase: "error",
-            activeKind: null,
-            errorCode,
-            errorMessage: getCloudBackupErrorMessage(errorCode),
-          });
-        }
+        this.reportManualErrorSnapshot(jobId, errorCode);
         return { status: "skipped-empty-db", errorCode };
       }
 
@@ -738,12 +901,14 @@ export class CloudBackupSchedulerCore implements CloudBackupScheduler {
         createdAt,
       });
       if (this.isJobStale(jobId, signal)) {
+        this.resetRunningSnapshotIfCurrent(jobId);
         return { status: "aborted" };
       }
       const rawJson = JSON.stringify(payload);
       const rawBytes = new TextEncoder().encode(rawJson).byteLength;
       const gzipBytes = await compressBackupText(rawJson);
       if (this.isJobStale(jobId, signal)) {
+        this.resetRunningSnapshotIfCurrent(jobId);
         return { status: "aborted" };
       }
       const uploaded = await this.uploadAndFinalize({
@@ -752,6 +917,8 @@ export class CloudBackupSchedulerCore implements CloudBackupScheduler {
         trigger: null,
         startedAt,
         createdAt,
+        capturedMutationSeq,
+        capturedBaselineEpoch,
         includesSecretWings: settings.includeSecretWings,
         extracted,
         payload,
@@ -759,9 +926,14 @@ export class CloudBackupSchedulerCore implements CloudBackupScheduler {
         rawBytes,
         signal,
       });
+      if (uploaded === null) {
+        this.resetRunningSnapshotIfCurrent(jobId);
+        return { status: "aborted" };
+      }
       return { status: "uploaded", metadata: uploaded };
     } catch (error) {
       if (isAbortError(error) || signal.aborted) {
+        this.resetRunningSnapshotIfCurrent(jobId);
         return { status: "aborted" };
       }
       const errorCode = toBackupErrorCode(error);
@@ -770,14 +942,7 @@ export class CloudBackupSchedulerCore implements CloudBackupScheduler {
         "Manual backup failed",
         `kind=manual errorCode=${errorCode}`,
       );
-      if (this.activeJobId === jobId && !this.disposed) {
-        this.updateSnapshot({
-          phase: "error",
-          activeKind: null,
-          errorCode,
-          errorMessage: getCloudBackupErrorMessage(errorCode),
-        });
-      }
+      this.reportManualErrorSnapshot(jobId, errorCode);
       return { status: "error", errorCode };
     }
   }
@@ -825,6 +990,10 @@ export class NoopCloudBackupScheduler implements CloudBackupScheduler {
 
   async applyRestoredBaseline(_input: RecordBackupSuccessInput): Promise<void> {
     void _input;
+    return undefined;
+  }
+
+  async clearLastSuccess(): Promise<void> {
     return undefined;
   }
 }

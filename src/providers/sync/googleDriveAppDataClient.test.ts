@@ -1079,4 +1079,43 @@ describe("GoogleDriveAppDataClient", () => {
     // ログに Bearer トークンが一切出力されないこと
     expect(JSON.stringify(logger.getEntries())).not.toMatch(/ya29\./);
   });
+
+  it("キャッシュ未保持時にgetSession()がrejectした場合もCloudBackupErrorへ正規化し通信しないこと (AC-BK-06, R1-18)", async () => {
+    const fetchFn = vi.fn<typeof fetch>();
+    const cases: readonly {
+      readonly error: unknown;
+      readonly expectedCode: string;
+    }[] = [
+      {
+        error: new GoogleAuthError("AUTH_NETWORK_ERROR", "network down"),
+        expectedCode: "NETWORK_ERROR",
+      },
+      {
+        error: new GoogleAuthError("AUTH_CANCELLED", "cancelled"),
+        expectedCode: "AUTH_CANCELLED",
+      },
+      {
+        error: new Error("unexpected getSession failure"),
+        expectedCode: "UNAUTHORIZED",
+      },
+    ];
+
+    for (const testCase of cases) {
+      const client = new GoogleDriveAppDataClient({
+        authBridge: makeAuthBridge({
+          getCachedSession: vi.fn().mockReturnValue(null),
+          getSession: vi.fn().mockRejectedValue(testCase.error),
+        }),
+        fetchFn,
+      });
+
+      await expect(client.listBackups()).rejects.toSatisfy(
+        (err: unknown) =>
+          err instanceof CloudBackupError &&
+          err.code === testCase.expectedCode &&
+          err.cause === testCase.error,
+      );
+    }
+    expect(fetchFn).not.toHaveBeenCalled();
+  });
 });

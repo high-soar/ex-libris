@@ -462,6 +462,15 @@ function createMockCloudBackupSettingsRepo(
       includeSecretWings: true,
       ...input,
     })),
+    clearLastBackupSuccess: vi.fn(async () => ({
+      autoBackupEnabled: true,
+      includeSecretWings: true,
+      lastSuccessAt: null,
+      lastSuccessKind: null,
+      lastSuccessByteSize: null,
+      lastSuccessContentHash: null,
+      lastSuccessCounts: null,
+    })),
     ...overrides,
   };
 }
@@ -481,6 +490,7 @@ function createMockCloudBackupScheduler(
     resetForTest: vi.fn(async () => undefined),
     waitForIdle: vi.fn(async () => undefined),
     applyRestoredBaseline: vi.fn(async () => undefined),
+    clearLastSuccess: vi.fn(async () => undefined),
     ...overrides,
   };
 }
