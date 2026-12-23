@@ -1206,6 +1206,13 @@ export function SettingsPage({
     };
   }, [activeModalCloseHandler]);
 
+  const resetCloudBackupSessionUiState = useCallback(() => {
+    setCloudBackupFeedbackMessage(null);
+    setCloudBackupErrorMessage(null);
+    hydratedBackupLastSuccessRef.current = null;
+    setHydratedBackupLastSuccess(null);
+  }, []);
+
   const handleSignIn = useCallback(async () => {
     if (isAuthBusyRef.current || isBackBlockedRef.current) {
       return;
@@ -1225,10 +1232,7 @@ export function SettingsPage({
       setAuthEmail(session.email);
       setHasAppDataScope(session.hasAppDataScope);
       setAuthErrorMessage(null);
-      setCloudBackupFeedbackMessage(null);
-      setCloudBackupErrorMessage(null);
-      hydratedBackupLastSuccessRef.current = null;
-      setHydratedBackupLastSuccess(null);
+      resetCloudBackupSessionUiState();
     } catch (error: unknown) {
       if (!isMountedRef.current) {
         return;
@@ -1261,7 +1265,12 @@ export function SettingsPage({
         syncDiagnosticsFromLogger();
       }
     }
-  }, [googleAuthBridge, logger, syncDiagnosticsFromLogger]);
+  }, [
+    googleAuthBridge,
+    logger,
+    resetCloudBackupSessionUiState,
+    syncDiagnosticsFromLogger,
+  ]);
 
   const handleSignOut = useCallback(async () => {
     if (
@@ -1287,10 +1296,7 @@ export function SettingsPage({
       setAuthEmail(null);
       setHasAppDataScope(false);
       setAuthErrorMessage(null);
-      setCloudBackupFeedbackMessage(null);
-      setCloudBackupErrorMessage(null);
-      hydratedBackupLastSuccessRef.current = null;
-      setHydratedBackupLastSuccess(null);
+      resetCloudBackupSessionUiState();
     } catch (error: unknown) {
       if (!isMountedRef.current) {
         return;
@@ -1322,7 +1328,12 @@ export function SettingsPage({
         syncDiagnosticsFromLogger();
       }
     }
-  }, [googleAuthBridge, logger, syncDiagnosticsFromLogger]);
+  }, [
+    googleAuthBridge,
+    logger,
+    resetCloudBackupSessionUiState,
+    syncDiagnosticsFromLogger,
+  ]);
 
   const handleChangeFolderInput = useCallback((value: string) => {
     setFolderInput(value);
@@ -2361,16 +2372,18 @@ export function SettingsPage({
       setBackupListErrorMessage(null);
       if (!isRestoringBackupRef.current) {
         setRestoreTarget(null);
-        setCloudBackupFeedbackMessage(null);
-        setCloudBackupErrorMessage(null);
-        hydratedBackupLastSuccessRef.current = null;
-        setHydratedBackupLastSuccess(null);
+        resetCloudBackupSessionUiState();
       }
     }
     if (backupListAccountKey !== null) {
       void loadBackupList();
     }
-  }, [backupListAccountKey, hasSnapshot, loadBackupList]);
+  }, [
+    backupListAccountKey,
+    hasSnapshot,
+    loadBackupList,
+    resetCloudBackupSessionUiState,
+  ]);
 
   useEffect(() => {
     if (hasSnapshot) {
@@ -2382,11 +2395,7 @@ export function SettingsPage({
         .consumePendingSection("cloud-backup")
     ) {
       scrollToCloudBackupSection();
-      if (
-        backupListAccountKeyRef.current !== null &&
-        (isLoadingBackupListRef.current ||
-          effectiveStoragePhaseRef.current === "initializing")
-      ) {
+      if (backupListAccountKeyRef.current !== null) {
         setPendingCloudBackupScrollSync(true);
       }
     }
