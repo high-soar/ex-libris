@@ -1527,6 +1527,8 @@ test.describe("SCN-20: Google Drive appDataFolder クラウドバックアップ
     await expect(page.getByTestId("settings-storage-health-badge")).toHaveText(
       "正常",
     );
+    // Path 1: 即解決する listBackups() 下では React 19 が loading 遷移をコアレスして元トリガーボタンが維持されるため、
+    // settings-backup-restore-button へフォーカス復帰すること（遅延切断時は下記再復元の Path 2 で fallbackFocusRefs 復帰を検証）
     await expect(
       page.getByTestId("settings-backup-restore-button"),
     ).toBeFocused();
@@ -2068,6 +2070,21 @@ test.describe("SCN-20: Google Drive appDataFolder クラウドバックアップ
       page.getByTestId("settings-backup-run-now-button"),
     ).toBeEnabled();
 
+    const sampleBackup = buildMinimalSyntheticBackup({
+      fileId: "init-check-backup-001",
+      kind: "manual",
+      createdAt: BASE_TIME,
+      counts: {
+        roots: 1,
+        series: 1,
+        volumes: 1,
+        progress: 0,
+        collections: 0,
+        seriesCollections: 0,
+        bookmarks: 0,
+      },
+    });
+
     await page.evaluate(() => {
       window.sessionStorage.setItem("__itHoldStorageEstimate", "1");
     });
@@ -2083,6 +2100,12 @@ test.describe("SCN-20: Google Drive appDataFolder クラウドバックアップ
           ),
         )
         .toBe(true);
+
+      await seedMockBackup(page, sampleBackup.metadata, sampleBackup.gzipBytes);
+      await page.getByTestId("settings-backup-refresh-list-button").click();
+      await expect(page.getByTestId("settings-backup-list-item")).toHaveCount(
+        1,
+      );
 
       await expect(page.getByTestId("google-auth-status-badge")).toHaveText(
         "連携済み",
@@ -2110,6 +2133,9 @@ test.describe("SCN-20: Google Drive appDataFolder クラウドバックアップ
     await expect(
       page.getByTestId("settings-backup-run-now-button"),
     ).toBeEnabled();
+    await expect(
+      page.getByTestId("settings-backup-restore-jump-banner"),
+    ).toHaveCount(0);
     expect(pageErrors).toEqual([]);
   });
 });

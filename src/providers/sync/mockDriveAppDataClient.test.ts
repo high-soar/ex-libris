@@ -231,17 +231,24 @@ describe("MockDriveAppDataClient", () => {
       uploadBackup: 1,
     });
 
-    // 上限超過 uploadBackup は認証前に PAYLOAD_INVALID を返すこと（実クライアント契約整合）
+    // 上限超過 uploadBackup は AbortSignal 中断・認証確認前に PAYLOAD_INVALID を返すこと（実クライアント契約整合）
+    const preAbortedController = new AbortController();
+    preAbortedController.abort();
     await expect(
       unauthClient.uploadBackup(
         makeInput({
           gzipBytes: new Uint8Array(BACKUP_MAX_COMPRESSED_BYTES + 1),
         }),
+        preAbortedController.signal,
       ),
     ).rejects.toSatisfy(
       (err: unknown) =>
         err instanceof CloudBackupError && err.code === "PAYLOAD_INVALID",
     );
+    expect(unauthClient.getCallCounts()).toEqual({
+      listBackups: 1,
+      uploadBackup: 1,
+    });
 
     // キャッシュ未保持時に getSession() が hasAppDataScope: false を返すと SCOPE_REQUIRED
     const asyncNoScopeAuth = makeAuthBridge(null, async () =>

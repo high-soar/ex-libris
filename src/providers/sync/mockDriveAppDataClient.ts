@@ -113,14 +113,14 @@ export class MockDriveAppDataClient implements DriveAppDataClient {
     input: UploadBackupInput,
     signal?: AbortSignal,
   ): Promise<CloudBackupMetadata> {
-    throwIfAborted(signal);
-    this.uploadBackupCallCount += 1;
     if (input.gzipBytes.byteLength > BACKUP_MAX_COMPRESSED_BYTES) {
       throw new CloudBackupError(
         "PAYLOAD_INVALID",
         getCloudBackupErrorMessage("PAYLOAD_INVALID"),
       );
     }
+    throwIfAborted(signal);
+    this.uploadBackupCallCount += 1;
     await this.ensureSessionWithScope();
     throwIfAborted(signal);
     this.consumeError("upload");

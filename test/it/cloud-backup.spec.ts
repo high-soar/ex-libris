@@ -1427,6 +1427,7 @@ test.describe("SCN-19: Google Drive appDataFolder クラウドバックアップ
 
     await page.clock.fastForward(5_500);
     await expect.poll(async () => (await listMockBackups(page)).length).toBe(1);
+    await waitForCloudBackupIdle(page);
     const auto1Id = (await listMockBackups(page))[0]!.metadata.fileId;
     expect((await listMockBackups(page))[0]!.metadata.kind).toBe("auto");
 
@@ -1478,6 +1479,7 @@ test.describe("SCN-19: Google Drive appDataFolder クラウドバックアップ
     );
     await page.clock.fastForward(5_500);
     await expect.poll(async () => (await listMockBackups(page)).length).toBe(2);
+    await waitForCloudBackupIdle(page);
     const afterAuto2 = await listMockBackups(page);
     const auto2Id = afterAuto2.find((b) => b.metadata.fileId !== auto1Id)!
       .metadata.fileId;
@@ -1497,6 +1499,7 @@ test.describe("SCN-19: Google Drive appDataFolder クラウドバックアップ
     await expect(page.getByTestId("wing-settings-editor")).toHaveCount(0);
     await page.clock.fastForward(5_500);
     await expect.poll(async () => (await listMockBackups(page)).length).toBe(3);
+    await waitForCloudBackupIdle(page);
     const completedAfterAuto3 = extractBackupCompletedLines(
       await copyDiagnosticsReportOnSettings(page),
     );
@@ -1592,6 +1595,7 @@ test.describe("SCN-19: Google Drive appDataFolder クラウドバックアップ
         return items.filter((b) => b.metadata.fileId === auto1Id).length;
       })
       .toBe(0);
+    await waitForCloudBackupIdle(page);
     const afterAuto4 = await listMockBackups(page);
     expect(afterAuto4).toHaveLength(3);
     expect(afterAuto4.every((b) => b.metadata.kind === "auto")).toBe(true);
