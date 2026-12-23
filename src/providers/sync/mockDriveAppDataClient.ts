@@ -1,4 +1,8 @@
-import type { GoogleAuthBridge } from "../../bridges/oauth/types";
+import { GoogleAuthError } from "../../bridges/oauth/googleAuthErrors";
+import type {
+  GoogleAuthBridge,
+  GoogleAuthSession,
+} from "../../bridges/oauth/types";
 import { throwIfAborted } from "../gdrive/driveHttpClient";
 import {
   CloudBackupError,
@@ -30,6 +34,30 @@ export interface MockDriveAppDataCallCounts {
   readonly uploadBackup: number;
 }
 
+function mapAuthErrorToCloudBackupError(error: unknown): CloudBackupError {
+  if (error instanceof GoogleAuthError) {
+    if (error.code === "AUTH_CANCELLED") {
+      return new CloudBackupError(
+        "AUTH_CANCELLED",
+        getCloudBackupErrorMessage("AUTH_CANCELLED"),
+        { cause: error },
+      );
+    }
+    if (error.code === "AUTH_NETWORK_ERROR") {
+      return new CloudBackupError(
+        "NETWORK_ERROR",
+        getCloudBackupErrorMessage("NETWORK_ERROR"),
+        { cause: error },
+      );
+    }
+  }
+  return new CloudBackupError(
+    "UNAUTHORIZED",
+    getCloudBackupErrorMessage("UNAUTHORIZED"),
+    { cause: error },
+  );
+}
+
 function cloneMetadata(meta: CloudBackupMetadata): CloudBackupMetadata {
   return {
     ...meta,
@@ -49,7 +77,10 @@ function compareBackupMetadataDesc(
 
 export class MockDriveAppDataClient implements DriveAppDataClient {
   private readonly store = new Map<string, MockBackupEntry>();
+  private readonly authBridge: MockDriveAppDataAuthSource | undefined;
   private sequence = 0;
+  private listBackupsCallCount = 0;
+  private uploadBackupCallCount = 0;
   private nextError: Error | null = null;
   private nextListError: Error | null = null;
   private nextUploadError: Error | null = null;
@@ -57,7 +88,36 @@ export class MockDriveAppDataClient implements DriveAppDataClient {
   private nextDeleteError: Error | null = null;
 
   constructor(options: MockDriveAppDataClientOptions = {}) {
-    void options;
+    this.authBridge = options.authBridge;
+  }
+
+  private async ensureSessionWithScope(): Promise<void> {
+    if (this.authBridge === undefined) {
+      return;
+    }
+    const cached = this.authBridge.getCachedSession();
+    let session: GoogleAuthSession | null;
+    if (cached !== null) {
+      session = cached;
+    } else {
+      try {
+        session = await this.authBridge.getSession();
+      } catch (error) {
+        throw mapAuthErrorToCloudBackupError(error);
+      }
+    }
+    if (session === null) {
+      throw new CloudBackupError(
+        "UNAUTHORIZED",
+        getCloudBackupErrorMessage("UNAUTHORIZED"),
+      );
+    }
+    if (!session.hasAppDataScope) {
+      throw new CloudBackupError(
+        "SCOPE_REQUIRED",
+        getCloudBackupErrorMessage("SCOPE_REQUIRED"),
+      );
+    }
   }
 
   private consumeError(op: "list" | "upload" | "download" | "delete"): void {
@@ -92,6 +152,9 @@ export class MockDriveAppDataClient implements DriveAppDataClient {
     signal?: AbortSignal,
   ): Promise<readonly CloudBackupMetadata[]> {
     throwIfAborted(signal);
+    this.listBackupsCallCount += 1;
+    await this.ensureSessionWithScope();
+    throwIfAborted(signal);
     this.consumeError("list");
     return [...this.store.values()]
       .map((entry) => cloneMetadata(entry.metadata))
@@ -103,12 +166,15 @@ export class MockDriveAppDataClient implements DriveAppDataClient {
     signal?: AbortSignal,
   ): Promise<CloudBackupMetadata> {
     throwIfAborted(signal);
+    this.uploadBackupCallCount += 1;
     if (input.gzipBytes.byteLength > BACKUP_MAX_COMPRESSED_BYTES) {
       throw new CloudBackupError(
         "PAYLOAD_INVALID",
         getCloudBackupErrorMessage("PAYLOAD_INVALID"),
       );
     }
+    await this.ensureSessionWithScope();
+    throwIfAborted(signal);
     this.consumeError("upload");
 
     this.sequence += 1;
@@ -134,6 +200,8 @@ export class MockDriveAppDataClient implements DriveAppDataClient {
     signal?: AbortSignal,
   ): Promise<Uint8Array> {
     throwIfAborted(signal);
+    await this.ensureSessionWithScope();
+    throwIfAborted(signal);
     this.consumeError("download");
     const entry = this.store.get(fileId);
     if (entry === undefined) {
@@ -146,6 +214,8 @@ export class MockDriveAppDataClient implements DriveAppDataClient {
   }
 
   async deleteBackup(fileId: string, signal?: AbortSignal): Promise<void> {
+    throwIfAborted(signal);
+    await this.ensureSessionWithScope();
     throwIfAborted(signal);
     this.consumeError("delete");
     this.store.delete(fileId);
@@ -177,13 +247,18 @@ export class MockDriveAppDataClient implements DriveAppDataClient {
   }
 
   getStoredEntries(): readonly MockBackupEntry[] {
-    return [];
+    return [...this.store.values()]
+      .map((entry) => ({
+        metadata: cloneMetadata(entry.metadata),
+        gzipBytes: new Uint8Array(entry.gzipBytes),
+      }))
+      .sort((a, b) => compareBackupMetadataDesc(a.metadata, b.metadata));
   }
 
   getCallCounts(): MockDriveAppDataCallCounts {
     return {
-      listBackups: 0,
-      uploadBackup: 0,
+      listBackups: this.listBackupsCallCount,
+      uploadBackup: this.uploadBackupCallCount,
     };
   }
 
@@ -197,6 +272,8 @@ export class MockDriveAppDataClient implements DriveAppDataClient {
   reset(): void {
     this.store.clear();
     this.sequence = 0;
+    this.listBackupsCallCount = 0;
+    this.uploadBackupCallCount = 0;
     this.nextError = null;
     this.nextListError = null;
     this.nextUploadError = null;

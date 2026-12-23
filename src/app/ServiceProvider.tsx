@@ -631,7 +631,7 @@ function createDefaultDriveAppDataClient(
 ): DriveAppDataClient {
   return Capacitor.isNativePlatform()
     ? new GoogleDriveAppDataClient({ authBridge })
-    : new MockDriveAppDataClient();
+    : new MockDriveAppDataClient({ authBridge });
 }
 
 function createDefaultCloudBackupScheduler(params: {
