@@ -1,11 +1,8 @@
-import { GoogleAuthError } from "../../bridges/oauth/googleAuthErrors";
-import type {
-  GoogleAuthBridge,
-  GoogleAuthSession,
-} from "../../bridges/oauth/types";
 import { throwIfAborted } from "../gdrive/driveHttpClient";
 import {
+  type BackupAuthSessionProvider,
   CloudBackupError,
+  ensureAppDataAuthSession,
   getCloudBackupErrorMessage,
 } from "./cloudBackupErrors";
 import {
@@ -20,10 +17,7 @@ export interface MockBackupEntry {
   readonly gzipBytes: Uint8Array;
 }
 
-export type MockDriveAppDataAuthSource = Pick<
-  GoogleAuthBridge,
-  "getSession" | "getCachedSession"
->;
+export type MockDriveAppDataAuthSource = BackupAuthSessionProvider;
 
 export interface MockDriveAppDataClientOptions {
   readonly authBridge?: MockDriveAppDataAuthSource;
@@ -32,30 +26,6 @@ export interface MockDriveAppDataClientOptions {
 export interface MockDriveAppDataCallCounts {
   readonly listBackups: number;
   readonly uploadBackup: number;
-}
-
-function mapAuthErrorToCloudBackupError(error: unknown): CloudBackupError {
-  if (error instanceof GoogleAuthError) {
-    if (error.code === "AUTH_CANCELLED") {
-      return new CloudBackupError(
-        "AUTH_CANCELLED",
-        getCloudBackupErrorMessage("AUTH_CANCELLED"),
-        { cause: error },
-      );
-    }
-    if (error.code === "AUTH_NETWORK_ERROR") {
-      return new CloudBackupError(
-        "NETWORK_ERROR",
-        getCloudBackupErrorMessage("NETWORK_ERROR"),
-        { cause: error },
-      );
-    }
-  }
-  return new CloudBackupError(
-    "UNAUTHORIZED",
-    getCloudBackupErrorMessage("UNAUTHORIZED"),
-    { cause: error },
-  );
 }
 
 function cloneMetadata(meta: CloudBackupMetadata): CloudBackupMetadata {
@@ -95,29 +65,7 @@ export class MockDriveAppDataClient implements DriveAppDataClient {
     if (this.authBridge === undefined) {
       return;
     }
-    const cached = this.authBridge.getCachedSession();
-    let session: GoogleAuthSession | null;
-    if (cached !== null) {
-      session = cached;
-    } else {
-      try {
-        session = await this.authBridge.getSession();
-      } catch (error) {
-        throw mapAuthErrorToCloudBackupError(error);
-      }
-    }
-    if (session === null) {
-      throw new CloudBackupError(
-        "UNAUTHORIZED",
-        getCloudBackupErrorMessage("UNAUTHORIZED"),
-      );
-    }
-    if (!session.hasAppDataScope) {
-      throw new CloudBackupError(
-        "SCOPE_REQUIRED",
-        getCloudBackupErrorMessage("SCOPE_REQUIRED"),
-      );
-    }
+    await ensureAppDataAuthSession(this.authBridge);
   }
 
   private consumeError(op: "list" | "upload" | "download" | "delete"): void {

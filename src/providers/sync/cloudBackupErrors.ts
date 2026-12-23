@@ -1,9 +1,19 @@
+import { GoogleAuthError } from "../../bridges/oauth/googleAuthErrors";
+import type {
+  GoogleAuthBridge,
+  GoogleAuthSession,
+} from "../../bridges/oauth/types";
 import type { CloudBackupErrorCode } from "./types";
 
 export interface CloudBackupErrorOptions {
   readonly status?: number;
   readonly cause?: unknown;
 }
+
+export type BackupAuthSessionProvider = Pick<
+  GoogleAuthBridge,
+  "getSession" | "getCachedSession"
+>;
 
 export class CloudBackupError extends Error {
   readonly code: CloudBackupErrorCode;
@@ -46,4 +56,58 @@ const CLOUD_BACKUP_ERROR_MESSAGES: Readonly<
 
 export function getCloudBackupErrorMessage(code: CloudBackupErrorCode): string {
   return CLOUD_BACKUP_ERROR_MESSAGES[code];
+}
+
+export function mapGoogleAuthErrorToCloudBackupError(
+  error: unknown,
+): CloudBackupError {
+  if (error instanceof GoogleAuthError) {
+    if (error.code === "AUTH_CANCELLED") {
+      return new CloudBackupError(
+        "AUTH_CANCELLED",
+        getCloudBackupErrorMessage("AUTH_CANCELLED"),
+        { cause: error },
+      );
+    }
+    if (error.code === "AUTH_NETWORK_ERROR") {
+      return new CloudBackupError(
+        "NETWORK_ERROR",
+        getCloudBackupErrorMessage("NETWORK_ERROR"),
+        { cause: error },
+      );
+    }
+  }
+  return new CloudBackupError(
+    "UNAUTHORIZED",
+    getCloudBackupErrorMessage("UNAUTHORIZED"),
+    { cause: error },
+  );
+}
+
+export async function ensureAppDataAuthSession(
+  authBridge: BackupAuthSessionProvider,
+): Promise<void> {
+  const cached = authBridge.getCachedSession();
+  let session: GoogleAuthSession | null;
+  if (cached !== null) {
+    session = cached;
+  } else {
+    try {
+      session = await authBridge.getSession();
+    } catch (error) {
+      throw mapGoogleAuthErrorToCloudBackupError(error);
+    }
+  }
+  if (session === null) {
+    throw new CloudBackupError(
+      "UNAUTHORIZED",
+      getCloudBackupErrorMessage("UNAUTHORIZED"),
+    );
+  }
+  if (!session.hasAppDataScope) {
+    throw new CloudBackupError(
+      "SCOPE_REQUIRED",
+      getCloudBackupErrorMessage("SCOPE_REQUIRED"),
+    );
+  }
 }

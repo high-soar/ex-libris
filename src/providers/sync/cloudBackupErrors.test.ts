@@ -1,7 +1,11 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { GoogleAuthError } from "../../bridges/oauth/googleAuthErrors";
+import type { GoogleAuthSession } from "../../bridges/oauth/types";
 import {
   CloudBackupError,
+  ensureAppDataAuthSession,
   getCloudBackupErrorMessage,
+  mapGoogleAuthErrorToCloudBackupError,
 } from "./cloudBackupErrors";
 import type { CloudBackupErrorCode } from "./types";
 
@@ -53,6 +57,78 @@ describe("cloudBackupErrors", () => {
 
     expect(getCloudBackupErrorMessage("RESTORE_FAILED")).toBe(
       "バックアップの復元に失敗しました（既存データは保持されています）",
+    );
+  });
+
+  it("mapGoogleAuthErrorToCloudBackupErrorがGoogleAuthErrorおよび一般例外をcause保持で正規化すること (AC-BK-06)", () => {
+    const cancelErr = new GoogleAuthError("AUTH_CANCELLED", "cancelled");
+    expect(mapGoogleAuthErrorToCloudBackupError(cancelErr)).toMatchObject({
+      code: "AUTH_CANCELLED",
+      cause: cancelErr,
+    });
+
+    const netErr = new GoogleAuthError("AUTH_NETWORK_ERROR", "offline");
+    expect(mapGoogleAuthErrorToCloudBackupError(netErr)).toMatchObject({
+      code: "NETWORK_ERROR",
+      cause: netErr,
+    });
+
+    const reqErr = new GoogleAuthError("AUTH_REQUIRED", "required");
+    expect(mapGoogleAuthErrorToCloudBackupError(reqErr)).toMatchObject({
+      code: "UNAUTHORIZED",
+      cause: reqErr,
+    });
+
+    const genericErr = new Error("boom");
+    expect(mapGoogleAuthErrorToCloudBackupError(genericErr)).toMatchObject({
+      code: "UNAUTHORIZED",
+      cause: genericErr,
+    });
+  });
+
+  it("ensureAppDataAuthSessionがキャッシュ優先・getSessionフォールバック・例外正規化・スコープ検証を行うこと (AC-BK-06, AC-BK-11)", async () => {
+    const validSession: GoogleAuthSession = {
+      email: "user@example.com",
+      accessToken: "ya29.token",
+      expiresAt: Date.now() + 60_000,
+      hasAppDataScope: true,
+    };
+    const cachedGetSession = vi.fn(async () => null);
+    await expect(
+      ensureAppDataAuthSession({
+        getCachedSession: () => validSession,
+        getSession: cachedGetSession,
+      }),
+    ).resolves.toBeUndefined();
+    expect(cachedGetSession).not.toHaveBeenCalled();
+
+    await expect(
+      ensureAppDataAuthSession({
+        getCachedSession: () => null,
+        getSession: async () => null,
+      }),
+    ).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+
+    await expect(
+      ensureAppDataAuthSession({
+        getCachedSession: () => null,
+        getSession: async () => ({ ...validSession, hasAppDataScope: false }),
+      }),
+    ).rejects.toMatchObject({ code: "SCOPE_REQUIRED" });
+
+    const offlineErr = new GoogleAuthError("AUTH_NETWORK_ERROR", "offline");
+    await expect(
+      ensureAppDataAuthSession({
+        getCachedSession: () => null,
+        getSession: async () => {
+          throw offlineErr;
+        },
+      }),
+    ).rejects.toSatisfy(
+      (err: unknown) =>
+        err instanceof CloudBackupError &&
+        err.code === "NETWORK_ERROR" &&
+        err.cause === offlineErr,
     );
   });
 });
