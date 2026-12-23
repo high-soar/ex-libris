@@ -1,3 +1,4 @@
+import type { GoogleAuthBridge } from "../../bridges/oauth/types";
 import { throwIfAborted } from "../gdrive/driveHttpClient";
 import {
   CloudBackupError,
@@ -13,6 +14,20 @@ import {
 export interface MockBackupEntry {
   readonly metadata: CloudBackupMetadata;
   readonly gzipBytes: Uint8Array;
+}
+
+export type MockDriveAppDataAuthSource = Pick<
+  GoogleAuthBridge,
+  "getSession" | "getCachedSession"
+>;
+
+export interface MockDriveAppDataClientOptions {
+  readonly authBridge?: MockDriveAppDataAuthSource;
+}
+
+export interface MockDriveAppDataCallCounts {
+  readonly listBackups: number;
+  readonly uploadBackup: number;
 }
 
 function cloneMetadata(meta: CloudBackupMetadata): CloudBackupMetadata {
@@ -40,6 +55,10 @@ export class MockDriveAppDataClient implements DriveAppDataClient {
   private nextUploadError: Error | null = null;
   private nextDownloadError: Error | null = null;
   private nextDeleteError: Error | null = null;
+
+  constructor(options: MockDriveAppDataClientOptions = {}) {
+    void options;
+  }
 
   private consumeError(op: "list" | "upload" | "download" | "delete"): void {
     if (op === "list" && this.nextListError !== null) {
@@ -155,6 +174,17 @@ export class MockDriveAppDataClient implements DriveAppDataClient {
   getRawBytes(fileId: string): Uint8Array | null {
     const entry = this.store.get(fileId);
     return entry !== undefined ? new Uint8Array(entry.gzipBytes) : null;
+  }
+
+  getStoredEntries(): readonly MockBackupEntry[] {
+    return [];
+  }
+
+  getCallCounts(): MockDriveAppDataCallCounts {
+    return {
+      listBackups: 0,
+      uploadBackup: 0,
+    };
   }
 
   seedBackup(metadata: CloudBackupMetadata, gzipBytes: Uint8Array): void {

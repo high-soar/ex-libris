@@ -1,11 +1,38 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { GoogleAuthError } from "../../bridges/oauth/googleAuthErrors";
+import type { GoogleAuthSession } from "../../bridges/oauth/types";
 import { CloudBackupError } from "./cloudBackupErrors";
-import { MockDriveAppDataClient } from "./mockDriveAppDataClient";
+import {
+  type MockDriveAppDataAuthSource,
+  MockDriveAppDataClient,
+} from "./mockDriveAppDataClient";
 import {
   BACKUP_MAX_COMPRESSED_BYTES,
   BACKUP_SCHEMA_VERSION,
   type UploadBackupInput,
 } from "./types";
+
+function makeSession(
+  overrides: Partial<GoogleAuthSession> = {},
+): GoogleAuthSession {
+  return {
+    email: "user@example.com",
+    accessToken: "ya29.mock-token",
+    expiresAt: Date.now() + 60_000,
+    hasAppDataScope: true,
+    ...overrides,
+  };
+}
+
+function makeAuthBridge(
+  cached: GoogleAuthSession | null,
+  getSessionImpl: () => Promise<GoogleAuthSession | null> = async () => cached,
+): MockDriveAppDataAuthSource {
+  return {
+    getCachedSession: vi.fn(() => cached),
+    getSession: vi.fn(getSessionImpl),
+  };
+}
 
 function makeInput(
   overrides: Partial<UploadBackupInput> = {},
@@ -182,5 +209,181 @@ describe("MockDriveAppDataClient", () => {
     await expect(
       client.downloadBackup(uploaded.fileId, controller.signal),
     ).rejects.toMatchObject({ name: "AbortError" });
+  });
+
+  it("R1-06: authBridge注入時に全4公開メソッドでセッション・スコープ検証とgetSession例外正規化を行うこと (AC-BK-06, AC-BK-11)", async () => {
+    const nullAuth = makeAuthBridge(null, async () => null);
+    const unauthClient = new MockDriveAppDataClient({ authBridge: nullAuth });
+    for (const invoke of [
+      () => unauthClient.listBackups(),
+      () => unauthClient.uploadBackup(makeInput()),
+      () => unauthClient.downloadBackup("id"),
+      () => unauthClient.deleteBackup("id"),
+    ]) {
+      await expect(invoke()).rejects.toSatisfy(
+        (err: unknown) =>
+          err instanceof CloudBackupError && err.code === "UNAUTHORIZED",
+      );
+    }
+    expect(nullAuth.getSession).toHaveBeenCalledTimes(4);
+    expect(unauthClient.getCallCounts()).toEqual({
+      listBackups: 1,
+      uploadBackup: 1,
+    });
+
+    // 上限超過 uploadBackup は認証前に PAYLOAD_INVALID を返すこと（実クライアント契約整合）
+    await expect(
+      unauthClient.uploadBackup(
+        makeInput({
+          gzipBytes: new Uint8Array(BACKUP_MAX_COMPRESSED_BYTES + 1),
+        }),
+      ),
+    ).rejects.toSatisfy(
+      (err: unknown) =>
+        err instanceof CloudBackupError && err.code === "PAYLOAD_INVALID",
+    );
+
+    // キャッシュ未保持時に getSession() が hasAppDataScope: false を返すと SCOPE_REQUIRED
+    const asyncNoScopeAuth = makeAuthBridge(null, async () =>
+      makeSession({ hasAppDataScope: false }),
+    );
+    const asyncNoScopeClient = new MockDriveAppDataClient({
+      authBridge: asyncNoScopeAuth,
+    });
+    for (const invoke of [
+      () => asyncNoScopeClient.listBackups(),
+      () => asyncNoScopeClient.uploadBackup(makeInput()),
+      () => asyncNoScopeClient.downloadBackup("id"),
+      () => asyncNoScopeClient.deleteBackup("id"),
+    ]) {
+      await expect(invoke()).rejects.toSatisfy(
+        (err: unknown) =>
+          err instanceof CloudBackupError && err.code === "SCOPE_REQUIRED",
+      );
+    }
+
+    // キャッシュ保持時は getSession() を呼ばずスコープ判定すること
+    const cachedNoScopeAuth = makeAuthBridge(
+      makeSession({ hasAppDataScope: false }),
+    );
+    const cachedNoScopeClient = new MockDriveAppDataClient({
+      authBridge: cachedNoScopeAuth,
+    });
+    await expect(cachedNoScopeClient.listBackups()).rejects.toSatisfy(
+      (err: unknown) =>
+        err instanceof CloudBackupError && err.code === "SCOPE_REQUIRED",
+    );
+    expect(cachedNoScopeAuth.getSession).not.toHaveBeenCalled();
+
+    // getSession() reject 時の CloudBackupError 正規化（cause 保持）
+    const rejectCases: readonly {
+      readonly error: unknown;
+      readonly expectedCode:
+        "AUTH_CANCELLED" | "NETWORK_ERROR" | "UNAUTHORIZED";
+    }[] = [
+      {
+        error: new GoogleAuthError("AUTH_CANCELLED", "cancelled"),
+        expectedCode: "AUTH_CANCELLED",
+      },
+      {
+        error: new GoogleAuthError("AUTH_NETWORK_ERROR", "offline"),
+        expectedCode: "NETWORK_ERROR",
+      },
+      {
+        error: new Error("unexpected"),
+        expectedCode: "UNAUTHORIZED",
+      },
+    ];
+    for (const tc of rejectCases) {
+      const rejectingClient = new MockDriveAppDataClient({
+        authBridge: makeAuthBridge(null, async () => {
+          throw tc.error;
+        }),
+      });
+      await expect(rejectingClient.listBackups()).rejects.toSatisfy(
+        (err: unknown) =>
+          err instanceof CloudBackupError &&
+          err.code === tc.expectedCode &&
+          err.cause === tc.error,
+      );
+    }
+
+    // getSession() 完了後に AbortSignal が中断されていた場合は AbortError を送出
+    const abortController = new AbortController();
+    const abortAfterAuthClient = new MockDriveAppDataClient({
+      authBridge: makeAuthBridge(null, async () => {
+        abortController.abort();
+        return makeSession({ hasAppDataScope: true });
+      }),
+    });
+    await expect(
+      abortAfterAuthClient.listBackups(abortController.signal),
+    ).rejects.toMatchObject({ name: "AbortError" });
+
+    // キャッシュ済み許可セッション時は getSession() を呼ばずに全操作成功
+    const okAuth = makeAuthBridge(makeSession({ hasAppDataScope: true }));
+    const okClient = new MockDriveAppDataClient({ authBridge: okAuth });
+    const uploaded = await okClient.uploadBackup(makeInput());
+    expect(await okClient.listBackups()).toHaveLength(1);
+    expect(await okClient.downloadBackup(uploaded.fileId)).toEqual(
+      new Uint8Array([1, 2, 3, 4]),
+    );
+    await okClient.deleteBackup(uploaded.fileId);
+    expect(okAuth.getSession).not.toHaveBeenCalled();
+  });
+
+  it("R1-06: getStoredEntriesが認証・呼出カウンタ非依存で降順防御コピーを返しreset()でカウンタ初期化すること (AC-BK-11)", async () => {
+    const unauthBridge = makeAuthBridge(null, async () => null);
+    const client = new MockDriveAppDataClient({ authBridge: unauthBridge });
+    const raw1 = new Uint8Array([1, 2, 3]);
+    const raw2 = new Uint8Array([4, 5, 6]);
+    const meta1 = {
+      fileId: "seed-a",
+      name: "backup-a.json.gz",
+      kind: "auto" as const,
+      schemaVersion: BACKUP_SCHEMA_VERSION,
+      appVersion: "0.7.0",
+      createdAt: 1000,
+      byteSize: raw1.byteLength,
+      contentHash: "a".repeat(64),
+      counts: makeInput().counts,
+    };
+    const meta2 = {
+      ...meta1,
+      fileId: "seed-b",
+      name: "backup-b.json.gz",
+      createdAt: 2000,
+    };
+    client.seedBackup(meta1, raw1);
+    client.seedBackup(meta2, raw2);
+
+    const entries = client.getStoredEntries();
+    expect(entries.map((e) => e.metadata.fileId)).toEqual(["seed-b", "seed-a"]);
+    expect(unauthBridge.getSession).not.toHaveBeenCalled();
+    expect(client.getCallCounts()).toEqual({
+      listBackups: 0,
+      uploadBackup: 0,
+    });
+
+    // 返却値の破壊的変更が内部ストアに影響しないこと
+    entries[0]!.gzipBytes[0] = 99;
+    expect(client.getStoredEntries()[0]?.gzipBytes).toEqual(
+      new Uint8Array([4, 5, 6]),
+    );
+
+    await expect(client.listBackups()).rejects.toMatchObject({
+      code: "UNAUTHORIZED",
+    });
+    expect(client.getCallCounts()).toEqual({
+      listBackups: 1,
+      uploadBackup: 0,
+    });
+
+    client.reset();
+    expect(client.getStoredEntries()).toEqual([]);
+    expect(client.getCallCounts()).toEqual({
+      listBackups: 0,
+      uploadBackup: 0,
+    });
   });
 });
