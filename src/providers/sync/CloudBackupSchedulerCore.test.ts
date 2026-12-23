@@ -18,6 +18,7 @@ import {
   BACKUP_MANUAL_KEEP_COUNT,
   CloudBackupSchedulerCore,
   NoopCloudBackupScheduler,
+  compareBackupMetadataDesc,
 } from "./CloudBackupSchedulerCore";
 import {
   decompressAndParseBackup,
@@ -2211,16 +2212,28 @@ describe("CloudBackupSchedulerCore", () => {
     const recordStarted = createDeferred<void>();
     const recordGate = createDeferred<void>();
     const innerRepo = new DexieCloudBackupSettingsRepository(testDb);
+    let fifo: Promise<void> = Promise.resolve();
+    const enqueue = <T>(op: () => Promise<T>): Promise<T> => {
+      const run = fifo.then(op);
+      fifo = run.then(
+        () => undefined,
+        () => undefined,
+      );
+      return run;
+    };
     const racingRepo = {
       getSettings: () => innerRepo.getSettings(),
       setAutoBackupEnabled: (v: boolean) => innerRepo.setAutoBackupEnabled(v),
       setIncludeSecretWings: (v: boolean) => innerRepo.setIncludeSecretWings(v),
-      recordBackupSuccess: vi.fn(async (input) => {
-        recordStarted.resolve();
-        await recordGate.promise;
-        return innerRepo.recordBackupSuccess(input);
-      }),
-      clearLastBackupSuccess: () => innerRepo.clearLastBackupSuccess(),
+      recordBackupSuccess: vi.fn((input) =>
+        enqueue(async () => {
+          recordStarted.resolve();
+          await recordGate.promise;
+          return innerRepo.recordBackupSuccess(input);
+        }),
+      ),
+      clearLastBackupSuccess: () =>
+        enqueue(() => innerRepo.clearLastBackupSuccess()),
     };
     const recordRaceClient: DriveAppDataClient = {
       listBackups: vi.fn().mockResolvedValue([]),
@@ -2466,12 +2479,6 @@ describe("CloudBackupSchedulerCore", () => {
     retryScheduler.dispose();
 
     // 4. compareBackupMetadataDesc の同値 createdAt / fileId は 0 を返す
-    const mod = (await import("./CloudBackupSchedulerCore")) as unknown as {
-      compareBackupMetadataDesc?: (
-        a: CloudBackupMetadata,
-        b: CloudBackupMetadata,
-      ) => number;
-    };
-    expect(mod.compareBackupMetadataDesc?.(existingAuto, existingAuto)).toBe(0);
+    expect(compareBackupMetadataDesc(existingAuto, existingAuto)).toBe(0);
   });
 });
