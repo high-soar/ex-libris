@@ -562,8 +562,8 @@ describe("Android build, Capacitor & Remote Agent governance invariants", () => 
     expect(interactiveMethodMatch![0]).toMatch(
       /resolveEmailAndReply\([\s\S]*?isAppDataScope,/,
     );
-    expect(interactiveMethodMatch![0]).toContain(
-      "saveAuthPreferences(resolvedEmail, isAppDataScope);",
+    expect(interactiveMethodMatch![0]).toMatch(
+      /saveAuthPreferencesIfEpochMatches\(\s*resolvedEmail,\s*isAppDataScope,\s*epochAtStart,\s*prefsEpochAtStart,\s*isAppDataScope\s*\)/,
     );
 
     const activityResultMatch = pluginSource.match(
@@ -574,8 +574,8 @@ describe("Android build, Capacitor & Remote Agent governance invariants", () => 
     expect(activityResultMatch![0]).toMatch(
       /resolveEmailAndReply\([\s\S]*?isAppDataScope,/,
     );
-    expect(activityResultMatch![0]).toContain(
-      "saveAuthPreferences(resolvedEmail, isAppDataScope);",
+    expect(activityResultMatch![0]).toMatch(
+      /saveAuthPreferencesIfEpochMatches\(\s*resolvedEmail,\s*isAppDataScope,\s*epochAtStart,\s*prefsEpochAtStart,\s*isAppDataScope\s*\)/,
     );
 
     // restoreSession の 2スコープ -> drive.readonly 透過フォールバック & 世代不一致時 unlinked 解決
@@ -586,9 +586,9 @@ describe("Android build, Capacitor & Remote Agent governance invariants", () => 
     const restoreBody = restoreMethodMatch![1]!;
     expect(restoreBody).toContain("buildAuthorizationRequest(true)");
     expect(restoreBody).toContain("executeRestoreReadonlyFallback(");
-    expect(restoreBody).not.toContain("clearAuthPreferences();");
+    expect(restoreBody).not.toContain("clearAuthPreferences");
     expect(pluginSource).toMatch(
-      /private\s+void\s+executeRestoreReadonlyFallback[\s\S]*?buildAuthorizationRequest\(false\)[\s\S]*?clearAuthPreferences\(\);/,
+      /private\s+void\s+executeRestoreReadonlyFallback[\s\S]*?buildAuthorizationRequest\(false\)[\s\S]*?clearAuthPreferencesIfEpochMatches\(epochAtStart,\s*prefsEpochAtStart\);/,
     );
     expect(
       restoreBody.match(
@@ -601,7 +601,7 @@ describe("Android build, Capacitor & Remote Agent governance invariants", () => 
       /executeAuthorizeForRefresh[\s\S]*?buildAuthorizationRequest\(true\)[\s\S]*?executeRefreshReadonlyFallback\(/,
     );
     expect(pluginSource).toMatch(
-      /private\s+void\s+executeRefreshReadonlyFallback[\s\S]*?buildAuthorizationRequest\(false\)[\s\S]*?clearAuthPreferences\(\);/,
+      /private\s+void\s+executeRefreshReadonlyFallback[\s\S]*?buildAuthorizationRequest\(false\)[\s\S]*?clearAuthPreferencesIfEpochMatches\(epochAtStart,\s*prefsEpochAtStart\);/,
     );
 
     // revoke POST フォームボディ送信（クエリ文字列露出禁止）
@@ -647,6 +647,182 @@ describe("Android build, Capacitor & Remote Agent governance invariants", () => 
     expect(pluginSource).toMatch(
       /@Nullable\s+private\s+SharedPreferences\s+getAuthPreferences\(\)\s*\{\s*Context\s+context\s*=\s*getContext\(\);\s*if\s*\(\s*context\s*==\s*null\s*\)\s*\{\s*return\s+null;\s*\}/,
     );
+
+    // authLock・2世代排他（R1-07, R1-16）: フィールド・原子ヘルパー・全経路伝播・ロック外 resolve/reject
+    expect(pluginSource).toContain("private int prefsWriteEpoch = 0;");
+    expect(pluginSource).toContain(
+      "private volatile int pendingAuthPrefsEpoch = 0;",
+    );
+    expect(pluginSource).not.toMatch(/\bsaveAuthPreferences\s*\(/);
+    expect(pluginSource).not.toMatch(/\bclearAuthPreferences\s*\(/);
+    expect(pluginSource).not.toContain("editor.commit()");
+    expect(pluginSource).toContain("editor.apply()");
+
+    const extractMethod = (signatureRegex: RegExp): string => {
+      const match = pluginSource.match(signatureRegex);
+      expect(match).not.toBeNull();
+      return match![0];
+    };
+
+    const saveHelper = extractMethod(
+      /private boolean saveAuthPreferencesIfEpochMatches\([\s\S]*?\n\s{4}\}/,
+    );
+    expect(saveHelper).toContain("synchronized (authLock)");
+    expect(saveHelper).toMatch(
+      /isDestroyed\s*\|\|\s*authEpoch\.get\(\)\s*!=\s*epochAtStart\s*\|\|\s*prefsWriteEpoch\s*!=\s*prefsEpochAtStart/,
+    );
+    expect(saveHelper).toMatch(
+      /if\s*\(\s*advancePrefsWriteEpoch\s*\)\s*\{\s*prefsWriteEpoch\s*\+=\s*1;\s*\}/,
+    );
+    expect(saveHelper).toContain(
+      "saveAuthPreferencesLocked(email, preserveExistingEmail);",
+    );
+
+    const clearHelper = extractMethod(
+      /private boolean clearAuthPreferencesIfEpochMatches\([\s\S]*?\n\s{4}\}/,
+    );
+    expect(clearHelper).toContain("synchronized (authLock)");
+    expect(clearHelper).toMatch(
+      /isDestroyed\s*\|\|\s*authEpoch\.get\(\)\s*!=\s*epochAtStart\s*\|\|\s*prefsWriteEpoch\s*!=\s*prefsEpochAtStart/,
+    );
+    expect(clearHelper).toContain("clearAuthPreferencesLocked();");
+
+    // 6 コールバック・2 フォールバッククリアでの原子ヘルパー利用と旧直接呼出の封じ込め
+    expect(
+      pluginSource.match(/\bsaveAuthPreferencesIfEpochMatches\s*\(/g)?.length ??
+        0,
+    ).toBe(7); // 定義 1 + 呼出 6
+    expect(
+      pluginSource.match(/\bclearAuthPreferencesIfEpochMatches\s*\(/g)
+        ?.length ?? 0,
+    ).toBe(3); // 定義 1 + 呼出 2
+    expect(
+      pluginSource.match(/\bsaveAuthPreferencesLocked\s*\(/g)?.length ?? 0,
+    ).toBe(2); // 定義 1 + saveAuthPreferencesIfEpochMatches 内 1
+    expect(
+      pluginSource.match(/\bclearAuthPreferencesLocked\s*\(/g)?.length ?? 0,
+    ).toBe(3); // 定義 1 + signOut 内 1 + clearAuthPreferencesIfEpochMatches 内 1
+
+    // handleOnDestroy・signOut の authLock 内原子実行
+    const destroyMethod = extractMethod(
+      /protected void handleOnDestroy\(\)\s*\{[\s\S]*?\n\s{4}\}/,
+    );
+    expect(destroyMethod).toMatch(
+      /synchronized\s*\(\s*authLock\s*\)\s*\{[\s\S]*?isDestroyed\s*=\s*true;[\s\S]*?authEpoch\.incrementAndGet\(\);[\s\S]*?prefsWriteEpoch\s*\+=\s*1;[\s\S]*?pendingAuthPrefsEpoch\s*=\s*0;[\s\S]*?authInProgress\s*=\s*false;[\s\S]*?\}/,
+    );
+
+    const signOutMethod = extractMethod(
+      /public void signOut\(PluginCall call\)\s*\{[\s\S]*?\n\s{4}\}/,
+    );
+    expect(signOutMethod).toMatch(
+      /synchronized\s*\(\s*authLock\s*\)\s*\{[\s\S]*?authEpoch\.incrementAndGet\(\);[\s\S]*?prefsWriteEpoch\s*\+=\s*1;[\s\S]*?clearAuthPreferencesLocked\(\);[\s\S]*?\}/,
+    );
+
+    // restoreSession: authLock 内で epochAtStart / prefsEpochAtStart / isLinked を捕捉し両世代を伝播
+    expect(restoreBody).toMatch(
+      /synchronized\s*\(\s*authLock\s*\)\s*\{[\s\S]*?epochAtStart\s*=\s*authEpoch\.get\(\);[\s\S]*?prefsEpochAtStart\s*=\s*prefsWriteEpoch;[\s\S]*?isLinked\s*=/,
+    );
+    expect(restoreBody).toContain(
+      "executeRestoreReadonlyFallback(call, authClient, epochAtStart, prefsEpochAtStart);",
+    );
+    expect(restoreBody).toMatch(
+      /!\s*saveAuthPreferencesIfEpochMatches\(\s*resolvedEmail,\s*true,\s*epochAtStart,\s*prefsEpochAtStart,\s*false\s*\)[\s\S]*?if\s*\(\s*!isDestroyed\s*\)[\s\S]*?call\.resolve\(buildStatusResult\("unlinked"\)\)/,
+    );
+
+    const restoreFallbackMethod = extractMethod(
+      /private void executeRestoreReadonlyFallback\([\s\S]*?\n\s{4}\}/,
+    );
+    expect(restoreFallbackMethod).toContain("int prefsEpochAtStart");
+    expect(restoreFallbackMethod).toMatch(
+      /clearAuthPreferencesIfEpochMatches\(epochAtStart,\s*prefsEpochAtStart\);[\s\S]*?if\s*\(\s*!isDestroyed\s*\)[\s\S]*?call\.resolve\(buildStatusResult\("unlinked"\)\)/,
+    );
+    expect(restoreFallbackMethod).toMatch(
+      /!\s*saveAuthPreferencesIfEpochMatches\(\s*resolvedEmail,\s*true,\s*epochAtStart,\s*prefsEpochAtStart,\s*false\s*\)[\s\S]*?if\s*\(\s*!isDestroyed\s*\)[\s\S]*?call\.resolve\(buildStatusResult\("unlinked"\)\)/,
+    );
+
+    // refreshAccessToken -> executeAuthorizeForRefresh -> executeRefreshReadonlyFallback 伝播と抑止
+    const refreshMethod = extractMethod(
+      /public void refreshAccessToken\(PluginCall call\)\s*\{[\s\S]*?\n\s{4}\}/,
+    );
+    expect(refreshMethod).toMatch(
+      /synchronized\s*\(\s*authLock\s*\)\s*\{[\s\S]*?epochAtStart\s*=\s*authEpoch\.get\(\);[\s\S]*?prefsEpochAtStart\s*=\s*prefsWriteEpoch;[\s\S]*?\}/,
+    );
+    expect(refreshMethod).toContain(
+      "executeAuthorizeForRefresh(call, authClient, epochAtStart, prefsEpochAtStart);",
+    );
+
+    const refreshAuthorizeMethod = extractMethod(
+      /private void executeAuthorizeForRefresh\([\s\S]*?\n\s{4}\}/,
+    );
+    expect(refreshAuthorizeMethod).toContain("int prefsEpochAtStart");
+    expect(refreshAuthorizeMethod).toContain(
+      "executeRefreshReadonlyFallback(call, authClient, epochAtStart, prefsEpochAtStart);",
+    );
+    expect(refreshAuthorizeMethod).toMatch(
+      /!\s*saveAuthPreferencesIfEpochMatches\(\s*resolvedEmail,\s*true,\s*epochAtStart,\s*prefsEpochAtStart,\s*false\s*\)[\s\S]*?if\s*\(\s*!isDestroyed\s*\)[\s\S]*?ERROR_AUTH_REQUIRED/,
+    );
+
+    const refreshFallbackMethod = extractMethod(
+      /private void executeRefreshReadonlyFallback\([\s\S]*?\n\s{4}\}/,
+    );
+    expect(refreshFallbackMethod).toContain("int prefsEpochAtStart");
+    expect(refreshFallbackMethod).toMatch(
+      /clearAuthPreferencesIfEpochMatches\(epochAtStart,\s*prefsEpochAtStart\)/,
+    );
+    expect(refreshFallbackMethod).toMatch(
+      /!\s*saveAuthPreferencesIfEpochMatches\(\s*resolvedEmail,\s*true,\s*epochAtStart,\s*prefsEpochAtStart,\s*false\s*\)[\s\S]*?if\s*\(\s*!isDestroyed\s*\)[\s\S]*?ERROR_AUTH_REQUIRED/,
+    );
+
+    // startInteractiveAuthorization: signIn 開始時のみ 2 世代加算・authorizeAppDataScope 成功時のみ prefsWriteEpoch 加算
+    expect(interactiveMethodMatch![0]).toMatch(
+      /if\s*\(\s*!isAppDataScope\s*\)\s*\{\s*authEpoch\.incrementAndGet\(\);\s*prefsWriteEpoch\s*\+=\s*1;\s*\}/,
+    );
+    expect(interactiveMethodMatch![0]).toContain(
+      "pendingAuthPrefsEpoch = prefsEpochAtStart;",
+    );
+    expect(interactiveMethodMatch![0]).toMatch(
+      /!\s*saveAuthPreferencesIfEpochMatches\(\s*resolvedEmail,\s*isAppDataScope,\s*epochAtStart,\s*prefsEpochAtStart,\s*isAppDataScope\s*\)[\s\S]*?if\s*\(\s*!isDestroyed\s*\)[\s\S]*?call\.reject\([\s\S]*?ERROR_AUTH_REQUIRED/,
+    );
+
+    // handleAuthorizationActivityResult: pendingAuthPrefsEpoch 捕捉・リセットと競合時 savedCall.reject
+    expect(activityResultMatch![0]).toContain(
+      "prefsEpochAtStart = pendingAuthPrefsEpoch;",
+    );
+    expect(activityResultMatch![0]).toMatch(
+      /!\s*saveAuthPreferencesIfEpochMatches\(\s*resolvedEmail,\s*isAppDataScope,\s*epochAtStart,\s*prefsEpochAtStart,\s*isAppDataScope\s*\)[\s\S]*?if\s*\(\s*!isDestroyed\s*\)[\s\S]*?savedCall\.reject\([\s\S]*?ERROR_AUTH_REQUIRED/,
+    );
+    expect(
+      pluginSource.match(/pendingAuthPrefsEpoch\s*=\s*0;/g)?.length ?? 0,
+    ).toBeGreaterThanOrEqual(5);
+
+    const clearAuthInProgressMethod = extractMethod(
+      /private void clearAuthInProgress\(\)\s*\{[\s\S]*?\n\s{4}\}/,
+    );
+    expect(clearAuthInProgressMethod).toContain("pendingAuthPrefsEpoch = 0;");
+
+    // デッドロック防止: synchronized (authLock) ブロック内で call.resolve / call.reject / savedCall.resolve / savedCall.reject を呼ばないこと
+    const syncLockRegex = /synchronized\s*\(\s*authLock\s*\)\s*\{/g;
+    let syncMatch: RegExpExecArray | null;
+    let syncBlockCount = 0;
+    while ((syncMatch = syncLockRegex.exec(pluginSource)) !== null) {
+      syncBlockCount += 1;
+      let depth = 1;
+      let cursor = syncMatch.index + syncMatch[0].length;
+      while (cursor < pluginSource.length && depth > 0) {
+        const ch = pluginSource[cursor];
+        if (ch === "{") depth += 1;
+        else if (ch === "}") depth -= 1;
+        cursor += 1;
+      }
+      const blockBody = pluginSource.slice(
+        syncMatch.index + syncMatch[0].length,
+        cursor - 1,
+      );
+      expect(blockBody).not.toMatch(
+        /\b(?:call|savedCall)\.(?:resolve|reject)\s*\(/,
+      );
+    }
+    expect(syncBlockCount).toBeGreaterThanOrEqual(10);
 
     // AndroidManifest は INTERNET および online 復帰検知用の ACCESS_NETWORK_STATE の 2 権限のみを維持
     const manifest = fs.readFileSync(
