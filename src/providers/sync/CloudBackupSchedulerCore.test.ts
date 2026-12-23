@@ -2481,4 +2481,61 @@ describe("CloudBackupSchedulerCore", () => {
     // 4. compareBackupMetadataDesc の同値 createdAt / fileId は 0 を返す
     expect(compareBackupMetadataDesc(existingAuto, existingAuto)).toBe(0);
   });
+
+  it("Round2[P2]: clearLastSuccess({ onlyIfIdle: true })がrunAutoJob前段待機中は中断・クリアせず、idle時は通常クリアすること (AC-BK-08)", async () => {
+    const mockClient = new MockDriveAppDataClient();
+    const settingsRepo = new DexieCloudBackupSettingsRepository(testDb);
+    const readDeferred =
+      createDeferred<
+        Awaited<ReturnType<typeof readRawBackupSourceFromDatabase>>
+      >();
+    let readCallCount = 0;
+    const scheduler = new CloudBackupSchedulerCore({
+      driveAppDataClient: mockClient,
+      cloudBackupSettingsRepo: settingsRepo,
+      readBackupSource: async () => {
+        readCallCount += 1;
+        if (readCallCount === 1) {
+          return await readRawBackupSourceFromDatabase(testDb);
+        }
+        return await readDeferred.promise;
+      },
+      getStorageHealth: makeHealthyStorage,
+      appVersion: "0.7.0",
+      logger: createDiagnosticLogger(50),
+    });
+
+    // まずベースラインを確立
+    expect((await scheduler.runManualBackup()).status).toBe("uploaded");
+    const baselineAt = scheduler.getSnapshot().lastSuccessAt!;
+    expect(baselineAt).not.toBeNull();
+
+    // 15 分経過後に自動バックアップを開始させ、readBackupSource（phase: "running" 遷移前）で停止
+    vi.advanceTimersByTime(BACKUP_AUTO_MIN_INTERVAL_MS);
+    scheduler.notifyDataChanged();
+    await vi.advanceTimersByTimeAsync(BACKUP_AUTO_DEBOUNCE_MS);
+    await vi.waitFor(() => {
+      expect(readCallCount).toBe(2);
+    });
+    expect(scheduler.getSnapshot().phase).toBe("completed");
+
+    const clearSpy = vi.spyOn(settingsRepo, "clearLastBackupSuccess");
+    await scheduler.clearLastSuccess({ onlyIfIdle: true });
+    expect(clearSpy).not.toHaveBeenCalled();
+    expect(scheduler.getSnapshot().lastSuccessAt).toBe(baselineAt);
+
+    // readBackupSource を解放すると自動バックアップは中断されず正常完了する
+    await testDb.series.update("series-1", { title: "変更後作品" });
+    const updatedSource = await readRawBackupSourceFromDatabase(testDb);
+    readDeferred.resolve(updatedSource);
+    await scheduler.waitForIdle();
+    expect(await mockClient.listBackups()).toHaveLength(2);
+    expect(scheduler.getSnapshot().lastSuccessAt).not.toBeNull();
+
+    // idle 時の onlyIfIdle: true は通常どおりベースラインをクリアする
+    await scheduler.clearLastSuccess({ onlyIfIdle: true });
+    expect(clearSpy).toHaveBeenCalledTimes(1);
+    expect(scheduler.getSnapshot().lastSuccessAt).toBeNull();
+    scheduler.dispose();
+  });
 });
