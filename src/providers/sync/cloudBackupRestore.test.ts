@@ -1448,6 +1448,10 @@ describe("cloudBackupRestore", () => {
     const metadata = makeMetadata(payload, gzipBytes.byteLength);
     const logger = createDiagnosticLogger(50);
     const applyRestoredBaseline = vi.fn(async () => undefined);
+    const beforeSecretVol = await testDb.volumes.get("vol-secret-1");
+    const volumesClearSpy = vi.spyOn(testDb.volumes, "clear");
+    const volumesBulkDeleteSpy = vi.spyOn(testDb.volumes, "bulkDelete");
+    const volumesBulkPutSpy = vi.spyOn(testDb.volumes, "bulkPut");
 
     const result = await runCloudBackupRestore({
       metadata,
@@ -1525,10 +1529,20 @@ describe("cloudBackupRestore", () => {
       "vol-secret-tomb",
       "vol-secret-tomb-2",
     ]);
+    expect(volumesClearSpy).not.toHaveBeenCalled();
+    expect(volumesBulkDeleteSpy).toHaveBeenCalledTimes(1);
+    expect(volumesBulkDeleteSpy.mock.calls[0]?.[0]).not.toContain(
+      "vol-secret-1",
+    );
+    expect(volumesBulkPutSpy).toHaveBeenCalledTimes(1);
+    expect(volumesBulkPutSpy.mock.calls[0]?.[0].map((v) => v.id)).toEqual([
+      "vol-normal-restored",
+    ]);
     const keptSecretVol = await testDb.volumes.get("vol-secret-1");
     expect(keptSecretVol?.coverStatus).toBe("ready");
     expect(keptSecretVol?.coverUpdatedAt).toBe(555);
-    expect(await keptSecretVol?.coverBlob?.text()).toBe("secret-cover-bytes");
+    expect(keptSecretVol?.coverBlob).not.toBeNull();
+    expect(keptSecretVol?.coverBlob).toEqual(beforeSecretVol?.coverBlob);
     expect(await testDb.volumes.get("vol-normal-restored")).toMatchObject({
       coverBlob: null,
       coverStatus: "pending",

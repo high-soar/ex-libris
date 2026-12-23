@@ -1,4 +1,5 @@
 import { parseSmartFilterJson } from "../../shared/bookshelf/collectionFilterCodec";
+import { parseStoredDefaultReaderSettingsBundleJson } from "../../shared/reader/readerSettings";
 import type { ExLibrisDatabase } from "../../storage/db";
 import { isValidBookmarkRecord } from "../../storage/repositories/bookmarksRepository";
 import {
@@ -15,6 +16,7 @@ import {
   normalizeSeriesRecordOnRead,
 } from "../../storage/repositories/seriesRepository";
 import { isValidVolumeRecord } from "../../storage/repositories/volumesRepository";
+import { logStorageCorruption } from "../../storage/storageDiagnostics";
 import type {
   BookmarkRecord,
   CollectionRecord,
@@ -152,6 +154,59 @@ export function isValidVolumeReadingProgress(
     Number.isFinite(record.lastReadAt) &&
     Number.isFinite(record.updatedAt)
   );
+}
+
+export function isValidDefaultReaderSettingsJson(raw: string): boolean {
+  try {
+    const parsed = parseJsonRejectingForbiddenKeys(
+      raw,
+      DEFAULT_READER_SETTINGS_META_KEY,
+    );
+    return (
+      isPlainObject(parsed) &&
+      parseStoredDefaultReaderSettingsBundleJson(raw) !== null
+    );
+  } catch {
+    return false;
+  }
+}
+
+export function isSecretScopedOrUnprovableSmartCollection(
+  collection: CollectionRecord,
+  secretRootIds: ReadonlySet<string>,
+): boolean {
+  if (collection.kind !== "smart") {
+    return false;
+  }
+  const parsed = parseSmartFilterJson(collection.smartFilterJson);
+  if (parsed.status === "invalid") {
+    return true;
+  }
+  return (
+    parsed.criteria.rootFolderId !== null &&
+    secretRootIds.has(parsed.criteria.rootFolderId)
+  );
+}
+
+function readValidatedDefaultReaderSettingsJson(
+  record: { readonly value: unknown } | undefined,
+): string | null {
+  if (record === undefined || record.value === null) {
+    return null;
+  }
+  if (
+    typeof record.value !== "string" ||
+    !isValidDefaultReaderSettingsJson(record.value)
+  ) {
+    logStorageCorruption({
+      table: "syncMeta",
+      count: 1,
+      reason: "invalid-json",
+      action: "skipped",
+    });
+    return null;
+  }
+  return record.value;
 }
 
 function projectSeriesExternalIds(
@@ -371,10 +426,9 @@ export async function readRawBackupSourceFromDatabase(
         collections,
         seriesCollections,
         bookmarks,
-        defaultReaderSettingsJson:
-          defaultReaderSettingsRecord !== undefined
-            ? defaultReaderSettingsRecord.value
-            : null,
+        defaultReaderSettingsJson: readValidatedDefaultReaderSettingsJson(
+          defaultReaderSettingsRecord,
+        ),
       };
     },
   );
@@ -504,19 +558,11 @@ export function extractBackupData(
     (sc) => !excludedSeriesIds.has(sc.seriesId),
   );
 
-  const collections = source.collections.filter((collection) => {
-    if (includeSecretWings || collection.kind !== "smart") {
-      return true;
-    }
-    const parsed = parseSmartFilterJson(collection.smartFilterJson);
-    if (parsed.status === "invalid") {
-      return false;
-    }
-    return !(
-      parsed.criteria.rootFolderId !== null &&
-      secretRootIds.has(parsed.criteria.rootFolderId)
-    );
-  });
+  const collections = source.collections.filter(
+    (collection) =>
+      includeSecretWings ||
+      !isSecretScopedOrUnprovableSmartCollection(collection, secretRootIds),
+  );
 
   const data = normalizeBackupData({
     driveSyncRoots,
