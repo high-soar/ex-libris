@@ -3,7 +3,7 @@ type: guideline
 title: "テスト・実装規律の正本（SSOT）"
 description: "ExLibrisの4層テスト体系（Streaming Engine / Metadata Provider / Dexie Storage / WebGL2 Viewer & Bridge）、TDDコミット規約、1対1 Story/UT、親子分離、C0/C1 100%、VRT、およびKaizen再発防止ルールの正本。"
 status: "Approved"
-updated: "2026-12-19"
+updated: "2026-12-26"
 tags:
   [
     testing,
@@ -153,6 +153,7 @@ flowchart TB
 1. **ゼロコンフィグ PASS 保証**: `.env.local` が存在しない初期状態でも、全検査・テスト・本番ビルド（`typecheck`, `lint`, `test:coverage`, `test:vrt`, `test:it`, `build`）が 100% エラーなく決定論的に PASS するよう、`ServiceProvider` で未設定外部連携をモックアダプターまたは非活性モードへ安全にフォールバックさせる。
 2. **`tsconfig.app.json` への `"test"` 常時包含**: `"include": ["src", "test"]` を維持し、E2E テストやモックの型乖離を `npm run typecheck` で即時検知する。
 3. **Playwright ワークスペース固有ポート分離**: `playwright.it.config.ts` / `playwright.vrt.config.ts` では `process.cwd()` の FNV-1a ハッシュ（`computeWorkspacePort`）と `reuseExistingServer: false` を使用し、サーバーポート衝突を防ぐ。
+4. **外部 API モックの認証/スコープ契約整合（`v0.7` Kaizen）**: `MockDriveAppDataClient` 等の外部連携モックにも実クライアントと同等の認証・スコープ検証（未連携 `UNAUTHORIZED`・権限不足 `SCOPE_REQUIRED`・セッション例外正規化）を接続し、テスト検証用の内部データ参照は非認証ヘルパ（例: `getStoredEntries()`）へ分離して、未許可時の誤通信を IT で決定論的に検出する（`#329`, `v0.7 R1-06`）。
 
 ---
 
@@ -162,6 +163,7 @@ flowchart TB
    - 表紙抽出 2 段キュー（ビューポート優先 `high` ＋ バックグラウンド低速 `low`）やプリフェッチ・検索 Hook では、複数 `await` を跨ぐ処理に世代カウンタ（エポック）を導入し、各 `await` 直後に `isMountedRef.current`・エポック一致・`signal.aborted` を再検証する。また優先度跨ぎのレート制限では全体の最終通信完了時刻を基準にスロットリングを行う。
    - 一時通信断・`AUTH_NETWORK_ERROR`・`5xx` 等の一過性障害で永続エラー状態を汚染せずバックオフ待機（`pending` 維持）へ分離し、永続化失敗時は `try/finally` で実行中ロックを必ず解除した上で診断ログ記録・安全継続する（`R1-02`, `R1-03`, `R1-08`）。またバックオフ待機中（`phase === "backoff"`）の `syncQueue()` 呼び出しではエポックを進行させて待機中 `AbortController` を即時中断し、空キュー時は `"idle"` へ即時復帰させる（`R1-19`）。
    - バックグラウンド自動補完の永続化トランザクション内では `existing.metadataStatus === "pending"` ガードを検証し、照会進行中にユーザーが確定した手動編集（`resolved`）やロック済み項目を古い自動補完結果で上書きしないことを競合 UT で保証する（`R1-09`）。また Worker クライアントの `dispose()` は保留中 RPC を `AbortError` で即時 reject する（`R1-10`）。
+   - クラウド永続化・ベースライン更新・アカウント切替を伴う処理（および Java ネイティブ `SharedPreferences` 書込）では、書込排他ロック＋書込世代（`authLock`・`prefsWriteEpoch` 等）・変更通知世代（`mutationSeq`）・ベースライン無効化世代（`baselineEpoch`）を分離管理し、結果整合性を持つクラウドの一覧再取得がアップロード直後に一時 `[]` を返してもベースラインを誤消去しない（`clearBaselineOnEmpty: false` / `onlyIfIdle`）ことを競合 UT で検証する（`v0.7` `#325`〜`#328` Kaizen）。
 2. **VRT 孤児スナップショット検知ガードと全件更新**:
    - `test/vrt/vrt.spec.ts` にて `storybook-static/index.json` の対象ストーリー一覧と `test/vrt/snapshots/*.png` が 1対1 で完全一致すること（0件空振り防止＋孤児 PNG 0件）を検証し、`maxDiffPixelRatio: 0.001` を維持する。
 3. **Playwright IT の確定的初期化待機・明示ビューポート・仮想時計 ＆ CI 契約検証**:
@@ -171,6 +173,7 @@ flowchart TB
    - 主要画面の結合テスト（`SCN-xx`）では、`TR-02a`/`TR-02b`/`popstate` 往復による状態復元・プリエンプション、優先度 1 保存中（`isBackBlocked`）の `popstate` 抑止、背面 `inert` モーダル閉鎖時のトリガー要素フォーカス復帰（`toBeFocused()`）、および件数バッジ・ベンチマーク結果件数の完全一致アサート（部分一致 `toContainText` や緩い正規表現に留めない）を検証する（`R1-10`, `R1-15`, `R1-22`, `R1-23`）。
    - `.github/workflows/release.yml` 等を変更する際は `scripts/android-build-config.test.ts` で CI `quality-gate` 成功検証・SemVer 後退防止・品質レポート検出正規表現（`v<major>.<minor>.md`）の契約テストを追加維持する（`R1-16`, `R1-20`）。
    - IndexedDB 再取得時は未変更 `ready` カバーの `coverBlob` 参照を再利用して `revokeObjectURL` 競合（`net::ERR_FILE_NOT_FOUND`）を防ぎ、`useViewportVolumeObserver` へ渡す未抽出 ID・`scanKey` は折りたたみ時の実描画スライスと同期させる。IT で UUID 主キーの `getAll()` 配列を比較する際は必ず決定論的ソート後にアサートする（`v0.6` No. 12, No. 13, `v0.6 R1-04`）。
+   - Playwright IT の「発火しない／表示されない」否定アサーションおよび後続ログ行数比較では、空振り検出を防ぐ前提状態（対象一覧件数 `> 0` 等）を明示した上で `waitForIdle()` 収束を待機する（`v0.7` `#329`, `R1-05`）。
 4. **モーダル A11y・モバイル UX・SPA スクロール制御・3D 書架／仮想棚・UT 警告ゼロ化規律**:
    - 非同期保存失敗時は直前の state へロールバックして `role="alert"` で通知する。長い設定一覧内やソフトウェアキーボード展開中に発火し得る入力バリデーションエラーはリスト上端バナーへ逃がさず **入力欄直下にインライン表示**（`role="alert"`・`aria-invalid`・`aria-describedby`）し、保存エラー押下時に対象入力欄へ `scrollIntoView`（JSDOM 非関数環境考慮の型確認付き）＋ `focus({ preventScroll: true })` で誘導する（`v0.4` 実機 Kaizen）。
    - 確認・選択モーダル／ボトムシートは処理中の Escape/背景タップ閉鎖を抑止し、背面 `inert` 化（`useLayoutEffect` で `inert` 適用前に `document.activeElement` を捕捉し、`document.body`/`document.documentElement` を復帰対象外としてクローズ時点評価の優先順付き `fallbackFocusRefs` へ安全復帰）、循環フォーカストラップ、および参照カウント付き背面スクロールロック（`useModalFocusTrap` による `html`/`body` の `overflow: hidden`・`overscrollBehavior: none` 適用および全クローズ時の元インラインスタイル復元）を行う（`R1-23`, `HO-17`, `v0.4 R1-01`）。

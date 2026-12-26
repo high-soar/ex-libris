@@ -16,6 +16,7 @@ Review changes critically and independently in an isolated subagent context. Foc
    - **Specification & Contract Parity**: Verify that interfaces (`RandomAccessReader`, Worker RPC, Metadata providers, Dexie repositories, Capacitor bridges, Diagnostics logger), Dexie tables/indexes ([db-schema.md](../../docs/specs/db-schema.md)), acceptance criteria (`AC-xx`), and screen transitions (`TR-xx`) match `docs/specs/`.
    - **Layer-Specific Quality & Testing Rules**: Check against [docs/guidelines/testing.md](../../docs/guidelines/testing.md):
      - 4-Layer isolation, Worker crash/abort resilience, Android native safety, modal focus/scroll lock & mobile UX invariants
+     - Backup/partial restore merge invariants (preserving local secret wings, owning `seriesId`/UNIQUE constraints), multi-epoch async guards (`mutationSeq` / `baselineEpoch` / `prefsWriteEpoch`), mock auth/scope contract parity, eventual-consistency empty-list guards, and `storagePhase === "initializing"` false-positive prevention
      - 1-to-1 `*.stories.tsx` and `*.test.tsx` (`composeStories`), parent-child isolation (`vi.spyOn(...).mockImplementation(() => null)`), 100% coverage without unauthorized `v8 ignore`, 2-pattern VRT parity
      - Cause `D` spec sync (if implementation reveals a spec mismatch, `docs/specs/` must be updated in the same PR)
    - **Avoid Low-Value Nitpicks**: Do not block PRs on stylistic preferences or trivial doc/test-name typos. Mark genuinely optional polish as `[P3]` (non-blocking).
