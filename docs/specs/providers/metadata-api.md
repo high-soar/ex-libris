@@ -199,7 +199,7 @@ export interface MetadataHttpClient {
      - 成功時は連続失敗数・クールダウン・`exhausted` を即座にリセットする。
    - **明示解除 ＆ 状態照会 API**:
      - `clearCooldown(providerId: MetadataProviderId): void`: API キー保存/削除時・手動再同期時などに指定プロバイダのクールダウン・連続失敗数・`exhausted` をクリアする。
-     - `clearAllBlockingCooldowns(): void`: `online` 復帰・`visibilitychange`・手動 `syncQueue()` 再開時にブロッキングクールダウンの `exhausted` 状態を解除する（キーレス Google Books の 15 分非ブロッキングクールダウンは維持し、無意味な再連打を防ぐ）。
+     - `clearAllBlockingCooldowns(options?: { readonly includeActive?: boolean }): void`: 既定（`includeActive !== true`）では `exhausted === true` のブロッキングクールダウンのみ解除して該当プロバイダのエラー集約状態もリセットし、アクティブな段階的クールダウン（`stage` / `remainingMs` / `Retry-After`）は保持する。`online` 復帰および `resume("offline")` 時のみ `includeActive: true` でアクティブなブロッキングクールダウンも含めて解除する（キーレス Google Books の 15 分非ブロッキングクールダウンは常に維持し、無意味な再連打を防ぐ）。
      - `getProviderCooldownState(providerId: MetadataProviderId): MetadataProviderCooldownState` / `getBlockingCooldownSummary(): MetadataBlockingCooldownSummary`: スケジューラが主要プロバイダのクールダウン残余時間および `exhausted` 状態を参照する。
 3. **`[metadata-http]` 診断ログ集約（ノイズ抑制）**:
    - `MetadataRequestController` は `httpClient.request({ ...request, suppressErrorLog: true })` を呼び出し、`[metadata-http]` スコープの診断ログを集約管理する（URL は常に `sanitizeMetadataUrl` 適用済みの `origin + pathname` のみ）：
@@ -457,7 +457,7 @@ export interface MetadataEnrichmentScheduler {
 ### 7.2 起動トリガー・対象抽出・クールダウン/オフライン保護・一過性障害分離・テスト分離
 
 1. **起動・再同期・オフライン連動トリガー**:
-   - ①`ServiceProvider` 初期マウント時（`navigator.onLine === false` なら初期 `pause("offline")` を即時適用）、②手動 Drive 同期完了時（同期中は `pause("drive-sync")`）、③`SCR-04` でのルートフォルダ追加・同期有効/無効・書誌連携 ON/OFF・登録解除時、④`SCR-02` での書誌候補適用（`applyMetadataCandidate`）・手動編集保存（`updateManualMetadata`）・ロック切替（`setMetadataLocked`）成功時、⑤`retryNotFoundMetadata()` 実行時、⑥`window` `"offline"` イベント時に `pause("offline")`、`"online"` イベント時に `resume("offline")` ＋ `syncQueue()`、および `document` `visibilitychange`（`visible` かつ `phase === "idle" && pendingCount > 0 && pauseReasons.length === 0`）復帰時。
+   - ①`ServiceProvider` 初期マウント時（`navigator.onLine === false` なら初期 `pause("offline")` を即時適用）、②手動 Drive 同期完了時（同期中は `pause("drive-sync")`）、③`SCR-04` でのルートフォルダ追加・同期有効/無効・書誌連携 ON/OFF・登録解除時、④`SCR-02` での書誌候補適用（`applyMetadataCandidate`）・手動編集保存（`updateManualMetadata`）・ロック切替（`setMetadataLocked`）成功時、⑤`retryNotFoundMetadata()` 実行時、⑥`window` `"offline"` イベント時に `pause("offline")`、`"online"` イベント時に `clearAllBlockingCooldowns({ includeActive: true })` ＋ `resume("offline")` ＋ `syncQueue()`、および `document` `visibilitychange`（`visible` かつ `phase === "idle" && pendingCount > 0 && pauseReasons.length === 0`）復帰時。
    - 並列 `syncQueue()` 呼び出しは最新世代直列化で保護し、実行中シリーズがルート無効化・書誌連携 OFF 化・ロック化により対象外になった場合は即座に `schedulerEpoch` を進めて進行中 `AbortController.abort()` を発火する。
 2. **ルートフォルダ別 `metadataFetchEnabled` 対象抽出 ＆ 排他 4 分類集計契約**:
    - 有効ルート集合 `enabledRootIds`（`deletedAt === null && enabled === 1`）と書誌連携 ON ルート集合 `metadataEnabledRootIds`（`deletedAt === null && enabled === 1 && metadataFetchEnabled === 1`）を算出する。
@@ -466,8 +466,8 @@ export interface MetadataEnrichmentScheduler {
    - `eligible` シリーズのうち **`metadataLocked === false && metadataStatus === "pending"`** のみを自動照会キューへ投入する（`locked` / `resolved` / `not_found` は投入しない）。
 3. **1 シリーズ処理・主要プロバイダクールダウン待機・副題除去フォールバック・一過性エラー分離・LWW 非汚染**:
    - 同時実行数は `1`（直列ループ）とし、各シリーズ処理前に `requestController?.getBlockingCooldownSummary()` を確認する：
-     - **長期障害停止（`exhausted === true`）**: 主要プロバイダ（NDL / AniList / キーあり Google Books）が 3 段階クールダウン（`1分 → 3分 → 10分`）を超えて連続失敗した場合は、サマリログを 1 行記録して `transientSuspended = true`（`phase: "idle"`）へ遷移し、次回の `online` / `visibilitychange` / `syncQueue()` / `resume(...)` 時にブロッキングクールダウンをクリアして再開する。
-     - **クールダウン待機（`remainingMs > 0`）**: 主要プロバイダがクールダウン中の場合は通信を開始せず `phase: "backoff"` として `remainingMs` 解除時刻まで待機する（キーレス Google Books の非ブロッキングクールダウンは待機対象に含めない）。
+     - **長期障害停止（`exhausted === true`）**: 主要プロバイダ（NDL / AniList / キーあり Google Books）が 3 段階クールダウン（`1分 → 3分 → 10分`）を超えて連続失敗した場合は、サマリログを 1 行記録して `transientSuspended = true`（`phase: "idle"`）へ遷移する。通常の `syncQueue()`・`visibilitychange`・`resume("reader" | "drive-sync" | "storage-maintenance")` 時は `exhausted` 状態のみ解除してアクティブな段階的クールダウン（`stage` / `remainingMs` / `Retry-After`）を保持し、`online` 復帰および `resume("offline")` 時のみ `includeActive: true` でアクティブなブロッキングクールダウンも含めて解除する（キーレス Google Books の 15 分非ブロッキングクールダウンは常に維持）。
+     - **クールダウン待機（`remainingMs > 0`）**: 主要プロバイダがクールダウン中の場合は通信を開始せず `phase: "backoff"` として `remainingMs` 解除時刻まで待機する（通常 `syncQueue()` や `pause("reader") → resume("reader")` が割り込んでも残余時間・段階を保持して待機を継続し、対象 0 件時のみ `idle` へ戻る。キーレス Google Books の非ブロッキングクールダウンは待機対象に含めない）。
    - 1 シリーズにつき 3 API（NDL / AniList / Google Books）を並列照会して各プロバイダの厳格一致最良候補を選出する。
    - **プロバイダ別副題除去フォールバック（`#151`）**: `stripSubtitle(latest.title)` の正規化キーが非空・`latest.title` と異なる・**かつ ASCII 1 文字のみ（`/^[a-z0-9]$/i`）でない** 場合、初回照会が **`fulfilled` かつ `selectBestAutoCandidate` が `null`** だったプロバイダのみを対象に、副題除去後タイトルで 1 回だけ再照会する（初回でエラー `rejected` だったプロバイダには再照会しない）。再照会候補に対しても元タイトル・著者を用いた `selectBestAutoCandidate(latest.title, latest.authors, fallbackCandidates)` を適用し、誤マッチ防止（副題除去一致＋著者一致必須）を維持する。再照会時の一過性障害・`ABORTED` も初回と同一のルールで扱う。
    - **結果分岐**:

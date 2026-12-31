@@ -746,15 +746,29 @@ describe("metadataMatcher", () => {
       expect(ndlClient.search).toHaveBeenCalledTimes(2);
       expect(ndlClient.search).toHaveBeenNthCalledWith(
         1,
-        expect.objectContaining({ title: "キングダム -KINGDOM-" }),
+        expect.objectContaining({
+          title: "キングダム -KINGDOM-",
+          bypassCooldown: true,
+        }),
       );
       expect(ndlClient.search).toHaveBeenNthCalledWith(
         2,
-        expect.objectContaining({ title: "キングダム" }),
+        expect.objectContaining({
+          title: "キングダム",
+          bypassCooldown: true,
+        }),
       );
       expect(anilistClient.search).toHaveBeenCalledTimes(2);
+      expect(anilistClient.search).toHaveBeenNthCalledWith(
+        1,
+        expect.objectContaining({ bypassCooldown: true }),
+      );
       // 初回で rejected だった Google Books には再検索しない
       expect(googleBooksClient.search).toHaveBeenCalledTimes(1);
+      expect(googleBooksClient.search).toHaveBeenNthCalledWith(
+        1,
+        expect.objectContaining({ bypassCooldown: true }),
+      );
 
       expect(result.candidates).toHaveLength(1);
       expect(result.candidates[0]).toMatchObject({
@@ -827,6 +841,44 @@ describe("metadataMatcher", () => {
       expect(allFailNdl.search).toHaveBeenCalledTimes(1);
       expect(allFailAni.search).toHaveBeenCalledTimes(1);
       expect(allFailGb.search).toHaveBeenCalledTimes(1);
+    });
+
+    it("非 MetadataHttpError 例外（Error / 文字列）のエラーメッセージからも URL クエリと機密トークンをサニタイズして providerErrors へ格納する (AC-MD-06, AC-MD-11)", async () => {
+      const result = await searchMergedMetadataCandidates({
+        query: { title: "秘密作品(完全版)" },
+        ndlClient: makeClient("ndl", async () => {
+          throw new Error(
+            "fetch failed (https://ndlsearch.ndl.go.jp/api/opensearch?title=秘密作品(完全版)&creator=秘密著者) Bearer ya29.secret_tok",
+          );
+        }),
+        anilistClient: makeClient("anilist", async () => []),
+        googleBooksClient: makeClient("google-books", async () => {
+          throw "raw failure https://www.googleapis.com/books/v1/volumes?q=intitle:秘密作品,著者A&key=AIzaRawKey123;";
+        }),
+      });
+
+      expect(result.candidates).toEqual([]);
+      expect(result.providerErrors).toEqual([
+        {
+          provider: "ndl",
+          code: "NETWORK_ERROR",
+          message:
+            "fetch failed (https://ndlsearch.ndl.go.jp/api/opensearch) Bearer [REDACTED]",
+          isRetryable: true,
+        },
+        {
+          provider: "google-books",
+          code: "NETWORK_ERROR",
+          message: "raw failure https://www.googleapis.com/books/v1/volumes;",
+          isRetryable: true,
+        },
+      ]);
+      for (const err of result.providerErrors) {
+        expect(err.message).not.toContain("秘密作品");
+        expect(err.message).not.toContain("秘密著者");
+        expect(err.message).not.toContain("AIzaRawKey123");
+        expect(err.message).not.toContain("ya29.secret_tok");
+      }
     });
   });
 });

@@ -1743,6 +1743,12 @@ test.describe("SCN-07: 書誌自動名寄せ・SCR-02候補再検索/手動編�
 
     // B) 一過性障害 (NDL 503 / AniList retryable 429 / Google Books 503) 時に not_found へ汚染せず pending を維持し、
     // backoff 待機中の online 復帰 (R1-19) で即時再同期・自動回復すること
+    // （A のキーレス 429 で入った 15 分非ブロッキングクールダウンは独立シナリオのため事前解除）
+    await page.evaluate(() => {
+      window.__exLibrisServices?.metadataRequestController?.clearCooldown(
+        "google-books",
+      );
+    });
     await installMockMetadataCatalog(page, {
       一過性障害回復作品: {
         ndlStatus: 503,

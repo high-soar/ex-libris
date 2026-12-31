@@ -2,6 +2,7 @@ import {
   classifyHttpStatusError,
   DEFAULT_METADATA_HTTP_TIMEOUT_MS,
   MetadataHttpError,
+  sanitizeMetadataUrl,
 } from "./metadataHttpErrors";
 import type {
   MetadataHttpClient,
@@ -35,14 +36,15 @@ function waitWithTimeoutAndAbort(
   signal: AbortSignal | undefined,
   url: string,
 ): Promise<void> {
+  const safeUrl = sanitizeMetadataUrl(url);
   return new Promise<void>((resolve, reject) => {
     const onAbort = () => {
       cleanup();
       reject(
         new MetadataHttpError(
           "ABORTED",
-          `書誌 API リクエストが中断されました: ${url}`,
-          { url, isRetryable: false },
+          `書誌 API リクエストが中断されました: ${safeUrl}`,
+          { url: safeUrl, isRetryable: false },
         ),
       );
     };
@@ -52,8 +54,8 @@ function waitWithTimeoutAndAbort(
       reject(
         new MetadataHttpError(
           "TIMEOUT",
-          `書誌 API リクエストがタイムアウトしました (${timeoutMs}ms): ${url}`,
-          { url, isRetryable: true },
+          `書誌 API リクエストがタイムアウトしました (${timeoutMs}ms): ${safeUrl}`,
+          { url: safeUrl, isRetryable: true },
         ),
       );
     }, timeoutMs);
@@ -115,10 +117,11 @@ export class MockMetadataHttpClient implements MetadataHttpClient {
 
   async request(options: MetadataHttpRequest): Promise<MetadataHttpResponse> {
     if (options.signal?.aborted) {
+      const safeUrl = sanitizeMetadataUrl(options.url);
       throw new MetadataHttpError(
         "ABORTED",
-        `書誌 API リクエストが中断されました: ${options.url}`,
-        { url: options.url, isRetryable: false },
+        `書誌 API リクエストが中断されました: ${safeUrl}`,
+        { url: safeUrl, isRetryable: false },
       );
     }
 
@@ -126,12 +129,13 @@ export class MockMetadataHttpClient implements MetadataHttpClient {
 
     const handler = this.resolveHandler(options.url);
     if (!handler) {
+      const safeUrl = sanitizeMetadataUrl(options.url);
       throw new MetadataHttpError(
         "CLIENT_ERROR",
-        `モックルートが未登録です: ${options.url}`,
+        `モックルートが未登録です: ${safeUrl}`,
         {
           httpStatus: 404,
-          url: options.url,
+          url: safeUrl,
           isRetryable: false,
         },
       );

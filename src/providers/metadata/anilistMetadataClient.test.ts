@@ -300,4 +300,36 @@ describe("AnilistMetadataClient", () => {
       isRetryable: false,
     });
   });
+
+  it("bypassCooldown: true を MetadataRequestController へ伝播しクールダウン中でも直接試行できる (AC-MD-16)", async () => {
+    const httpClient = new MockMetadataHttpClient();
+    const requestController = new MetadataRequestController({
+      httpClient,
+      rateLimits: { anilist: 0 },
+    });
+    const client = new AnilistMetadataClient({ requestController });
+
+    httpClient.setResponse("https://graphql.anilist.co", {
+      status: 429,
+      headers: { "Retry-After": "120" },
+    });
+    await expect(
+      client.search({ title: "クールダウン誘発" }),
+    ).rejects.toMatchObject({ code: "RATE_LIMITED" });
+
+    httpClient.setResponse("https://graphql.anilist.co", {
+      status: 200,
+      bodyText: JSON.stringify({ data: { Page: { media: [] } } }),
+    });
+    await expect(client.search({ title: "自動補完" })).rejects.toMatchObject({
+      code: "RATE_LIMITED",
+    });
+
+    expect(
+      await client.search({ title: "手動検索", bypassCooldown: true }),
+    ).toEqual([]);
+    expect(
+      requestController.getProviderCooldownState("anilist").remainingMs,
+    ).toBe(0);
+  });
 });

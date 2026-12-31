@@ -601,6 +601,7 @@ function createDefaultMetadataEnrichmentScheduler(params: {
   readonly ndlClient: MetadataProviderClient;
   readonly anilistClient: MetadataProviderClient;
   readonly googleBooksClient: MetadataProviderClient;
+  readonly requestController: MetadataRequestController;
 }): MetadataEnrichmentScheduler {
   const scheduler = new MetadataEnrichmentSchedulerCore({
     driveSyncRootsRepo: params.driveSyncRootsRepo,
@@ -609,6 +610,7 @@ function createDefaultMetadataEnrichmentScheduler(params: {
     ndlClient: params.ndlClient,
     anilistClient: params.anilistClient,
     googleBooksClient: params.googleBooksClient,
+    requestController: params.requestController,
   });
 
   if (
@@ -721,7 +723,10 @@ interface BackgroundResyncScheduler {
 
 function useBackgroundSchedulerResync(
   scheduler: BackgroundResyncScheduler,
+  options?: { readonly handleOnlineEvent?: boolean },
 ): void {
+  const handleOnlineEvent = options?.handleOnlineEvent ?? true;
+
   useEffect(() => {
     let prevPhase = useDriveSyncStateStore.getState().phase;
     if (prevPhase === "syncing") {
@@ -760,13 +765,17 @@ function useBackgroundSchedulerResync(
         void scheduler.syncQueue();
       }
     };
-    window.addEventListener("online", handleOnline);
+    if (handleOnlineEvent) {
+      window.addEventListener("online", handleOnline);
+    }
     document.addEventListener("visibilitychange", handleVisibilityChange);
     return () => {
-      window.removeEventListener("online", handleOnline);
+      if (handleOnlineEvent) {
+        window.removeEventListener("online", handleOnline);
+      }
       document.removeEventListener("visibilitychange", handleVisibilityChange);
     };
-  }, [scheduler]);
+  }, [handleOnlineEvent, scheduler]);
 }
 
 function createDefaultVolumeKeyBridge(): VolumeKeyBridge {
@@ -1074,6 +1083,7 @@ export function ServiceProvider({
         ndlClient: resolvedNdlMetadataClient,
         anilistClient: resolvedAnilistMetadataClient,
         googleBooksClient: resolvedGoogleBooksMetadataClient,
+        requestController: resolvedMetadataRequestController,
       }),
     [
       resolvedDriveSyncRootsRepo,
@@ -1082,6 +1092,7 @@ export function ServiceProvider({
       resolvedNdlMetadataClient,
       resolvedAnilistMetadataClient,
       resolvedGoogleBooksMetadataClient,
+      resolvedMetadataRequestController,
     ],
   );
 
@@ -1089,6 +1100,28 @@ export function ServiceProvider({
     metadataEnrichmentScheduler,
     createDefaultEnrichmentScheduler,
   );
+
+  useEffect(() => {
+    if (typeof navigator !== "undefined" && navigator.onLine === false) {
+      resolvedMetadataEnrichmentScheduler.pause("offline");
+    }
+    const handleOffline = (): void => {
+      resolvedMetadataEnrichmentScheduler.pause("offline");
+    };
+    const handleOnline = (): void => {
+      resolvedMetadataRequestController.clearAllBlockingCooldowns({
+        includeActive: true,
+      });
+      resolvedMetadataEnrichmentScheduler.resume("offline");
+      void resolvedMetadataEnrichmentScheduler.syncQueue();
+    };
+    window.addEventListener("offline", handleOffline);
+    window.addEventListener("online", handleOnline);
+    return () => {
+      window.removeEventListener("offline", handleOffline);
+      window.removeEventListener("online", handleOnline);
+    };
+  }, [resolvedMetadataEnrichmentScheduler, resolvedMetadataRequestController]);
 
   useEffect(() => {
     const applySnapshot =
@@ -1100,7 +1133,9 @@ export function ServiceProvider({
     return unsubscribe;
   }, [resolvedMetadataEnrichmentScheduler]);
 
-  useBackgroundSchedulerResync(resolvedMetadataEnrichmentScheduler);
+  useBackgroundSchedulerResync(resolvedMetadataEnrichmentScheduler, {
+    handleOnlineEvent: false,
+  });
 
   const resolvedCloudBackupSettingsRepo = useStableService(
     cloudBackupSettingsRepo,

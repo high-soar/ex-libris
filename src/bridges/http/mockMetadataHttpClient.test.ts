@@ -66,9 +66,12 @@ describe("MockMetadataHttpClient", () => {
       headers: { "Retry-After": "3" },
     });
     client.setResponse("https://example.com/500", { status: 500 });
-    client.setResponse("https://example.com/403?key=SecretApiKey", {
-      status: 403,
-    });
+    client.setResponse(
+      "https://example.com/403?title=秘密作品&key=SecretApiKey",
+      {
+        status: 403,
+      },
+    );
     client.setResponse("https://example.com/302", { status: 302 });
     client.setResponse("https://example.com/err", {
       error: new MetadataHttpError("NETWORK_ERROR", "offline"),
@@ -91,17 +94,20 @@ describe("MockMetadataHttpClient", () => {
       isRetryable: true,
     });
 
-    await expect(
-      client.request({
-        url: "https://example.com/403?key=SecretApiKey",
+    const err403 = await client
+      .request({
+        url: "https://example.com/403?title=秘密作品&key=SecretApiKey",
         method: "GET",
-      }),
-    ).rejects.toMatchObject({
+      })
+      .catch((e: unknown) => e);
+    expect(err403).toMatchObject({
       code: "CLIENT_ERROR",
       httpStatus: 403,
       isRetryable: false,
-      url: "https://example.com/403?key=[REDACTED]",
+      url: "https://example.com/403",
     });
+    expect((err403 as MetadataHttpError).message).not.toContain("秘密作品");
+    expect((err403 as MetadataHttpError).message).not.toContain("SecretApiKey");
 
     await expect(
       client.request({ url: "https://example.com/302", method: "GET" }),

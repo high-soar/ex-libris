@@ -1,11 +1,12 @@
-import { MetadataHttpError } from "../../bridges/http/metadataHttpErrors";
 import {
-  diagnosticLogger,
-  redactSensitiveText,
-} from "../../diagnostics/diagnosticLogger";
+  MetadataHttpError,
+  sanitizeMetadataUrl,
+} from "../../bridges/http/metadataHttpErrors";
+import { diagnosticLogger } from "../../diagnostics/diagnosticLogger";
 import type { DiagnosticLogger } from "../../diagnostics/types";
 import {
   clampMetadataMaxResults,
+  GOOGLE_BOOKS_KEYLESS_MIN_INTERVAL_MS,
   type MetadataRequestController,
 } from "./metadataRequestController";
 import type {
@@ -70,6 +71,7 @@ export class GoogleBooksMetadataClient implements MetadataProviderClient {
   private readonly requestController: MetadataRequestController;
   private readonly getApiKey?: () => Promise<string | null> | string | null;
   private readonly logger: DiagnosticLogger;
+  private lastSeenApiKey: string | null | undefined = undefined;
 
   constructor(options: GoogleBooksMetadataClientOptions) {
     this.requestController = options.requestController;
@@ -102,6 +104,15 @@ export class GoogleBooksMetadataClient implements MetadataProviderClient {
     const rawApiKey = this.getApiKey ? await this.getApiKey() : null;
     const apiKey = rawApiKey?.trim() ?? "";
     const hasApiKey = apiKey.length > 0;
+    const normalizedKey = hasApiKey ? apiKey : null;
+    if (
+      this.lastSeenApiKey !== undefined &&
+      this.lastSeenApiKey !== normalizedKey
+    ) {
+      this.requestController.clearCooldown("google-books");
+    }
+    this.lastSeenApiKey = normalizedKey;
+
     if (hasApiKey) {
       params.set("key", apiKey);
     }
@@ -118,9 +129,15 @@ export class GoogleBooksMetadataClient implements MetadataProviderClient {
         },
         {
           signal: query.signal,
-          shouldRetry: hasApiKey
-            ? undefined
-            : (error) => error.httpStatus !== 429 && error.httpStatus !== 403,
+          bypassCooldown: query.bypassCooldown,
+          ...(hasApiKey
+            ? {}
+            : {
+                minIntervalMs: GOOGLE_BOOKS_KEYLESS_MIN_INTERVAL_MS,
+                cooldownPolicy: "keyless-quota" as const,
+                shouldRetry: (error: MetadataHttpError) =>
+                  error.httpStatus !== 429 && error.httpStatus !== 403,
+              }),
         },
       );
     } catch (error) {
@@ -150,7 +167,7 @@ export class GoogleBooksMetadataClient implements MetadataProviderClient {
     } catch {
       this.logger.warn(
         "metadata-google-books",
-        `Google Books 応答 JSON のパースに失敗しました: ${redactSensitiveText(url)}`,
+        `Google Books 応答 JSON のパースに失敗しました: ${sanitizeMetadataUrl(url)}`,
       );
       throw new MetadataHttpError(
         "SERVER_ERROR",
@@ -166,7 +183,7 @@ export class GoogleBooksMetadataClient implements MetadataProviderClient {
     if (!isPlainObject(parsed)) {
       this.logger.warn(
         "metadata-google-books",
-        `Google Books 応答 JSON がオブジェクトではありません: ${redactSensitiveText(url)}`,
+        `Google Books 応答 JSON がオブジェクトではありません: ${sanitizeMetadataUrl(url)}`,
       );
       throw new MetadataHttpError(
         "SERVER_ERROR",

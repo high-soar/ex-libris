@@ -14,6 +14,8 @@ export interface MetadataSearchQuery {
   /** 返却候補上限（既定 5、1〜20 にクランプ） */
   readonly maxResults?: number;
   readonly signal?: AbortSignal;
+  /** true の場合、プロバイダ別クールダウンをバイパスして直接試行する（手動再検索向け） */
+  readonly bypassCooldown?: boolean;
 }
 
 export interface MetadataCandidate {
@@ -77,14 +79,37 @@ export interface MetadataClientConfig {
   readonly getGoogleBooksApiKey?: () => Promise<string | null> | string | null;
 }
 
+export type MetadataCooldownPolicy = "standard" | "keyless-quota";
+
 export interface MetadataExecuteOptions {
   readonly signal?: AbortSignal;
   readonly timeoutMs?: number;
+  readonly minIntervalMs?: number;
+  readonly bypassCooldown?: boolean;
+  readonly cooldownPolicy?: MetadataCooldownPolicy;
   readonly shouldRetry?: (error: MetadataHttpError, attempt: number) => boolean;
 }
 
+export interface MetadataProviderCooldownState {
+  readonly providerId: MetadataProviderId;
+  readonly consecutiveFailures: number;
+  readonly stage: number;
+  readonly cooldownUntil: number | null;
+  readonly remainingMs: number;
+  readonly nonBlocking: boolean;
+  readonly exhausted: boolean;
+}
+
+export interface MetadataBlockingCooldownSummary {
+  readonly hasActiveBlockingCooldown: boolean;
+  readonly remainingMs: number;
+  readonly exhausted: boolean;
+  readonly blockedProviders: readonly MetadataProviderId[];
+  readonly exhaustedProviders: readonly MetadataProviderId[];
+}
+
 export type MetadataEnrichmentPauseReason =
-  "reader" | "drive-sync" | "storage-maintenance" | "test-harness";
+  "reader" | "drive-sync" | "storage-maintenance" | "offline" | "test-harness";
 
 export type MetadataEnrichmentPhase = "idle" | "running" | "paused" | "backoff";
 
