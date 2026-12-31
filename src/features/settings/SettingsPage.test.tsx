@@ -311,6 +311,7 @@ function createMockCoverExtractionScheduler(
     retryFailedCovers: vi.fn(async () => 0),
     reextractSeriesCovers: vi.fn(async () => 0),
     notifyVolumesPending: vi.fn(async () => undefined),
+    notifyVolumesRestored: vi.fn(),
     getSnapshot: vi.fn(() => INITIAL_COVER_EXTRACTION_SNAPSHOT),
     subscribeProgress: vi.fn(() => () => undefined),
     subscribeVolumeUpdated: vi.fn(() => () => undefined),

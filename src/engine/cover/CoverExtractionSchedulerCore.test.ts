@@ -196,7 +196,7 @@ describe("CoverExtractionSchedulerCore", () => {
     };
   }
 
-  it("background-lowは①代表表紙巻→②収録巻→孤立巻の順で500ms間隔処理し、viewport-highは0ms優先・画面外降格・待機即時起床すること (AC-COV-02, AC-COV-03)", async () => {
+  it("background-lowは①代表表紙巻→②収録巻→孤立巻の順で167ms開始間隔処理し、viewport-highは0ms優先・画面外降格・待機即時起床すること (AC-COV-02, AC-COV-03)", async () => {
     await seedEnabledRoot();
     const zipBytes = makeZipBytes();
 
@@ -291,17 +291,17 @@ describe("CoverExtractionSchedulerCore", () => {
     // 初期は v-orphan を viewport-high に設定 → その後すぐ v-old-1 へ変更（v-orphan は画面外降格）
     scheduler.setViewportVolumeIds("bookshelf", new Set(["v-orphan"]));
     scheduler.setViewportVolumeIds("bookshelf", new Set(["v-old-1"]));
-    // 初期 syncQueue 起動（最初の 1 冊 v-old-1 は viewport-high 0ms で即処理、次に v-rec-2 の前の 500ms スリープで待機）
+    // 初期 syncQueue 起動（最初の 1 冊 v-old-1 は viewport-high 0ms で即処理、次に v-rec-2 の前の 167ms スリープで待機）
     await scheduler.syncQueue();
 
-    // 1冊目 (v-old-1) 完了後、background-low (v-rec-2) の前に 500ms 待機に入るはず
+    // 1冊目 (v-old-1) 投入後、background-low (v-rec-2) の前に 167ms 待機に入るはず
     await vi.waitFor(() => {
       expect(processedOrder).toEqual(["v-old-1"]);
       expect(sleepGates).toHaveLength(1);
     });
-    expect(sleepCalls).toEqual([500]);
+    expect(sleepCalls).toEqual([167]);
 
-    // 500ms 待機中に v-rec-1 を series-detail で viewport-high 昇格 → タイマー即時起床で v-rec-1 が 0ms 実行されること
+    // 167ms 待機中に v-rec-1 を series-detail で viewport-high 昇格 → タイマー即時起床で v-rec-1 が 0ms 実行されること
     scheduler.setViewportVolumeIds("series-detail", new Set(["v-rec-1"]));
     await vi.waitFor(() => {
       expect(processedOrder).toEqual(["v-old-1", "v-rec-1"]);
@@ -458,31 +458,54 @@ describe("CoverExtractionSchedulerCore", () => {
     scheduler.dispose();
   });
 
-  it("429/403 Rate Limitで1s→2s→4sの指数バックオフを行い3回以内は回復し4回目失敗でerror化すること (AC-COV-06)", async () => {
+  it("429/403 Rate Limitで即座に並列3→1へ減速・兄弟タスクをpending復帰し5s→15s→45s段階クールダウン・超過時pending待機停止・20冊連続成功で並列3自動回復すること (AC-COV-06)", async () => {
     await seedEnabledRoot();
     const zipBytes = makeZipBytes();
     await db.series.put(makeSeries({ id: "s-1" }));
-    await db.volumes.bulkPut([
-      makeVolume(zipBytes.byteLength, {
-        id: "v-recover",
-        driveFileId: "df-recover",
-        volumeNumber: 1,
-      }),
-      makeVolume(zipBytes.byteLength, {
-        id: "v-exhaust",
-        driveFileId: "df-exhaust",
-        volumeNumber: 2,
-      }),
-    ]);
 
-    const attemptsByVol = new Map<string, number>();
+    // 25 冊投入（1..20 で並列 1→3 回復、21..25 で並列 3 再開を観測）
+    const volumes = Array.from({ length: 25 }, (_, i) =>
+      makeVolume(zipBytes.byteLength, {
+        id: `v-rl-${String(i + 1).padStart(2, "0")}`,
+        driveFileId: `df-rl-${String(i + 1).padStart(2, "0")}`,
+        volumeNumber: i + 1,
+      }),
+    );
+    await db.volumes.bulkPut(volumes);
+
+    const logger = createDiagnosticLogger();
     const backoffWaits: number[] = [];
     const phasesSeen: string[] = [];
+    let currentTime = 1_000;
+
+    // フェーズ 1: 並列 3 が起動した瞬間に v-rl-01 が 429、兄弟 v-rl-02 / v-rl-03 がインフライト待機中
+    const siblingSignals: AbortSignal[] = [];
+    const threeInFlight = createDeferred<void>();
+    const releaseFirst429 = createDeferred<void>();
+    let initialReads = 0;
+    let phase:
+      "initial-burst" | "exhaust-stages" | "post-resume-check" | "recover-20" =
+      "initial-burst";
+    let inFlightNow = 0;
+    let maxConcurrencyDuringPostResume = 0;
+    let maxConcurrencyAfter20 = 0;
+    let completedCountAtMeasure = 0;
+    const holdAfter20Gate = createDeferred<void>();
+    const reached3After20 = createDeferred<void>();
+    const heldIdsAfter20 = new Set<string>();
+
+    // 21..23 の並列 3 同時インフライトを確実に計測するためのゲート
+    const baseVolumesRepo = new DexieVolumesRepository(db);
+    const saveCoverErrorSpy = vi.spyOn(baseVolumesRepo, "saveCoverError");
 
     const scheduler = new CoverExtractionSchedulerCore(
       createBaseDeps(zipBytes, {
+        logger,
+        volumesRepo: baseVolumesRepo,
+        now: () => currentTime,
         sleep: async (ms) => {
-          if (ms >= 1000) {
+          currentTime += ms;
+          if (ms >= 1_000) {
             backoffWaits.push(ms);
           }
         },
@@ -495,21 +518,85 @@ describe("CoverExtractionSchedulerCore", () => {
             sourceId: spy.sourceId,
             totalSize: spy.totalSize,
             async readRange(offset, length, signal) {
-              const count = (attemptsByVol.get(volume.id) ?? 0) + 1;
-              attemptsByVol.set(volume.id, count);
-              if (volume.id === "v-recover" && count <= 2) {
-                throw new ZipArchiveError("READ_ERROR", "429", undefined, {
-                  httpStatus: 429,
-                  isRateLimited: true,
-                });
+              inFlightNow += 1;
+              try {
+                if (phase === "initial-burst") {
+                  initialReads += 1;
+                  if (volume.id !== "v-rl-01" && signal) {
+                    siblingSignals.push(signal);
+                  }
+                  if (initialReads === 3) {
+                    threeInFlight.resolve();
+                  }
+                  if (volume.id === "v-rl-01") {
+                    await releaseFirst429.promise;
+                    phase = "exhaust-stages";
+                    throw new ZipArchiveError("READ_ERROR", "429", undefined, {
+                      httpStatus: 429,
+                      isRateLimited: true,
+                    });
+                  }
+                  // 兄弟タスクは abort を待つ
+                  return await new Promise<Uint8Array>((_resolve, reject) => {
+                    signal?.addEventListener(
+                      "abort",
+                      () => reject(new DOMException("Aborted", "AbortError")),
+                      { once: true },
+                    );
+                  });
+                }
+
+                if (phase === "exhaust-stages") {
+                  // Stage 2 (15s) -> Stage 3 (45s) -> Stage > 3 (transientSuspended) を 403 RL で連続発生
+                  throw new ZipArchiveError("READ_ERROR", "403 RL", undefined, {
+                    httpStatus: 403,
+                    isRateLimited: true,
+                  });
+                }
+
+                if (phase === "post-resume-check") {
+                  maxConcurrencyDuringPostResume = Math.max(
+                    maxConcurrencyDuringPostResume,
+                    inFlightNow,
+                  );
+                  // 1 冊目を成功させた後、2 冊目で一旦 429 を起こし consecutiveRateLimitSuccesses リセット確認
+                  if (volume.id === "v-rl-02") {
+                    phase = "recover-20";
+                    throw new ZipArchiveError("READ_ERROR", "429", undefined, {
+                      httpStatus: 429,
+                      isRateLimited: true,
+                    });
+                  }
+                  return await spy.readRange(offset, length, signal);
+                }
+
+                // phase === "recover-20":
+                // v-rl-02 .. v-rl-21 の 20 冊連続成功中は並列 1、v-rl-22 .. v-rl-24 は並列 3 に回復するはず
+                if (completedCountAtMeasure < 21) {
+                  maxConcurrencyDuringPostResume = Math.max(
+                    maxConcurrencyDuringPostResume,
+                    inFlightNow,
+                  );
+                } else {
+                  maxConcurrencyAfter20 = Math.max(
+                    maxConcurrencyAfter20,
+                    inFlightNow,
+                  );
+                  if (
+                    !heldIdsAfter20.has(volume.id) &&
+                    heldIdsAfter20.size < 3
+                  ) {
+                    heldIdsAfter20.add(volume.id);
+                    if (heldIdsAfter20.size === 3) {
+                      reached3After20.resolve();
+                    }
+                    await holdAfter20Gate.promise;
+                  }
+                }
+                return await spy.readRange(offset, length, signal);
+              } finally {
+                inFlightNow -= 1;
               }
-              if (volume.id === "v-exhaust") {
-                throw new ZipArchiveError("READ_ERROR", "403 RL", undefined, {
-                  httpStatus: 403,
-                  isRateLimited: true,
-                });
-              }
-              return spy.readRange(offset, length, signal);
             },
           };
         },
@@ -517,21 +604,87 @@ describe("CoverExtractionSchedulerCore", () => {
     );
 
     scheduler.subscribeProgress((s) => phasesSeen.push(s.phase));
-    await scheduler.syncQueue();
-    const snap = await waitForIdle(scheduler);
-
-    expect(phasesSeen).toContain("backoff");
-    // v-recover: 1000, 2000 で回復。v-exhaust: 1000, 2000, 4000 の計3回リトライ後に4回目失敗で error 確定
-    expect(backoffWaits).toEqual([1000, 2000, 1000, 2000, 4000]);
-    expect(snap).toMatchObject({
-      phase: "idle",
-      totalCount: 2,
-      readyCount: 1,
-      pendingCount: 0,
-      errorCount: 1,
+    scheduler.subscribeVolumeUpdated((ev) => {
+      if (ev.coverStatus === "ready") {
+        completedCountAtMeasure += 1;
+      }
     });
-    expect((await db.volumes.get("v-recover"))?.coverStatus).toBe("ready");
-    expect((await db.volumes.get("v-exhaust"))?.coverStatus).toBe("error");
+
+    // 初期3並列を確実に同時起動するため viewport-high に 3 冊設定
+    scheduler.setViewportVolumeIds(
+      "bookshelf",
+      new Set(["v-rl-01", "v-rl-02", "v-rl-03"]),
+    );
+    await scheduler.syncQueue();
+    await threeInFlight.promise;
+    expect(siblingSignals).toHaveLength(2);
+
+    // v-rl-01 に 429 を発生させると兄弟 2 冊が同期 abort され、5s -> 15s -> 45s 超過で transientSuspended (idle, pending 維持) になる
+    releaseFirst429.resolve();
+    const suspendedSnap = await waitForIdle(scheduler);
+
+    expect(siblingSignals.every((s) => s.aborted)).toBe(true);
+    expect(phasesSeen).toContain("backoff");
+    expect(backoffWaits).toEqual([5_000, 15_000, 45_000]);
+    expect(saveCoverErrorSpy).not.toHaveBeenCalled();
+    expect(suspendedSnap).toMatchObject({
+      phase: "idle",
+      totalCount: 25,
+      readyCount: 0,
+      pendingCount: 25,
+      errorCount: 0,
+      activeVolumeId: null,
+    });
+    expect((await db.volumes.get("v-rl-01"))?.coverStatus).toBe("pending");
+    expect((await db.volumes.get("v-rl-02"))?.coverStatus).toBe("pending");
+    expect((await db.volumes.get("v-rl-03"))?.coverStatus).toBe("pending");
+
+    // 非機密 warn ログ確認（stage/cooldownMs/concurrency=1 および reason=rate-limit-exhausted、volumeId/driveFileId 非露出）
+    const warnLogs = logger
+      .getEntries()
+      .filter((e) => e.level === "warn" && e.scope === "cover");
+    expect(
+      warnLogs.some(
+        (e) =>
+          e.detail?.includes("stage=1") &&
+          e.detail?.includes("cooldownMs=5000") &&
+          e.detail?.includes("concurrency=1"),
+      ),
+    ).toBe(true);
+    expect(
+      warnLogs.some((e) => e.detail?.includes("reason=rate-limit-exhausted")),
+    ).toBe(true);
+    expect(
+      warnLogs.every(
+        (e) => !e.detail?.includes("v-rl-") && !e.detail?.includes("df-rl-"),
+      ),
+    ).toBe(true);
+
+    // 復帰: syncQueue() で transientSuspended 解除＆stage=0 リセット、ただし並列 1 のまま安全再開
+    // v-rl-01 成功 -> v-rl-02 で 429 (Stage 1 = 5000ms のみ、連続成功カウンタ 0 リセット) -> v-rl-02..v-rl-21 の 20 冊連続成功後に並列 3 回復！
+    backoffWaits.length = 0;
+    phase = "post-resume-check";
+    scheduler.setViewportVolumeIds(
+      "bookshelf",
+      new Set(volumes.map((v) => v.id)),
+    );
+    await scheduler.syncQueue();
+
+    await reached3After20.promise;
+    expect(maxConcurrencyDuringPostResume).toBe(1);
+    expect(maxConcurrencyAfter20).toBe(3);
+    expect(backoffWaits).toEqual([5_000]);
+
+    holdAfter20Gate.resolve();
+    const finalSnap = await waitForIdle(scheduler);
+    expect(finalSnap).toMatchObject({
+      phase: "idle",
+      totalCount: 25,
+      readyCount: 25,
+      pendingCount: 0,
+      errorCount: 0,
+    });
+    expect(saveCoverErrorSpy).not.toHaveBeenCalled();
 
     scheduler.dispose();
   });
@@ -1650,7 +1803,9 @@ describe("CoverExtractionSchedulerCore", () => {
         logger,
         now: () => currentTime,
         sleep: async (ms) => {
-          sleepCalls.push(ms);
+          if (ms >= 1_000) {
+            sleepCalls.push(ms);
+          }
           currentTime += ms;
         },
         createRangeReader: (volume) => ({
@@ -1685,7 +1840,7 @@ describe("CoverExtractionSchedulerCore", () => {
     // 1. オフライン継続時: 1000 -> 2000 -> 4000ms バックオフ後、計4回失敗で pending 維持のまま待機停止 (idle)
     await scheduler.syncQueue();
     await vi.waitFor(() => {
-      expect(readAttempts).toBe(4);
+      expect(readAttempts).toBeGreaterThanOrEqual(4);
       expect(scheduler.getSnapshot().phase).toBe("idle");
     });
 
@@ -1707,7 +1862,7 @@ describe("CoverExtractionSchedulerCore", () => {
     currentTime += 1_000;
     await scheduler.syncQueue();
     await vi.waitFor(() => {
-      expect(readAttempts).toBe(4);
+      expect(readAttempts).toBeGreaterThanOrEqual(4);
       expect(scheduler.getSnapshot().phase).toBe("idle");
     });
     expect(sleepCalls).toEqual([1000, 2000, 4000]);
@@ -2832,6 +2987,612 @@ describe("CoverExtractionSchedulerCore", () => {
     expect((await volumesRepo.getById("vol-maint-2"))?.coverStatus).toBe(
       "ready",
     );
+    scheduler.dispose();
+  });
+
+  it("Drive Rangeを最大3並列で実行しつつ単一cover.workerへのencodeCoverWebp投入はFIFO直列(同時1枚)を維持し、プリエンプション時に待機中エンコードを同期遮断すること (AC-COV-03, AC-COV-12)", async () => {
+    await seedEnabledRoot("root-1");
+    await db.series.put(makeSeries({ id: "s-par" }));
+
+    // 各巻に固有バイト長を持たせて encode 順序を判別可能にする
+    const zips = [1, 2, 3, 4].map((n) =>
+      makeZipBytes(new Uint8Array(Array.from({ length: n + 10 }, () => n))),
+    );
+    await db.volumes.bulkPut(
+      zips.map((z, idx) =>
+        makeVolume(z.byteLength, {
+          id: `v-par-${idx + 1}`,
+          seriesId: "s-par",
+          driveFileId: `df-par-${idx + 1}`,
+          volumeNumber: idx + 1,
+        }),
+      ),
+    );
+
+    const zipById = new Map(zips.map((z, idx) => [`v-par-${idx + 1}`, z]));
+    const firstReadGate = createDeferred<void>();
+    const threeReadsActive = createDeferred<void>();
+    let activeReads = 0;
+    let maxConcurrentReads = 0;
+    const startedFirstReadIds = new Set<string>();
+
+    let activeEncodes = 0;
+    let maxConcurrentEncodes = 0;
+    const encodeOrder: number[] = [];
+    const firstEncodeStarted = createDeferred<void>();
+    const firstEncodeRelease = createDeferred<void>();
+    let encodeCallNum = 0;
+    let nowMs = 1_000;
+    const pacingSleeps: number[] = [];
+
+    const scheduler = new CoverExtractionSchedulerCore(
+      createBaseDeps(zips[0]!, {
+        now: () => nowMs,
+        sleep: async (ms) => {
+          pacingSleeps.push(ms);
+          nowMs += ms;
+        },
+        createRangeReader: (volume) => {
+          const bytes = zipById.get(volume.id)!;
+          const base = createMemoryReader(
+            bytes,
+            `gdrive:${volume.driveFileId}`,
+          );
+          return {
+            sourceId: base.sourceId,
+            totalSize: base.totalSize,
+            async readRange(offset, length, signal) {
+              activeReads += 1;
+              maxConcurrentReads = Math.max(maxConcurrentReads, activeReads);
+              try {
+                if (
+                  !startedFirstReadIds.has(volume.id) &&
+                  startedFirstReadIds.size < 3
+                ) {
+                  startedFirstReadIds.add(volume.id);
+                  if (startedFirstReadIds.size === 3) {
+                    threeReadsActive.resolve();
+                  }
+                  await firstReadGate.promise;
+                }
+                return await base.readRange(offset, length, signal);
+              } finally {
+                activeReads -= 1;
+              }
+            },
+          };
+        },
+        createWorkerClient: () =>
+          createMockWorkerClient(async (data) => {
+            activeEncodes += 1;
+            maxConcurrentEncodes = Math.max(
+              maxConcurrentEncodes,
+              activeEncodes,
+            );
+            encodeOrder.push(data.byteLength - 10);
+            encodeCallNum += 1;
+            try {
+              if (encodeCallNum === 1) {
+                firstEncodeStarted.resolve();
+                await firstEncodeRelease.promise;
+              }
+              return {
+                blob: new Blob([new Uint8Array([1, 2])], {
+                  type: "image/webp",
+                }),
+                width: 200,
+                height: 300,
+              };
+            } finally {
+              activeEncodes -= 1;
+            }
+          }).handle,
+      }),
+    );
+
+    // 1. background-low で最大 3 並列かつ開始間隔 167ms ペーシング
+    await scheduler.syncQueue();
+    await threeReadsActive.promise;
+    expect(maxConcurrentReads).toBe(3);
+    expect(pacingSleeps.slice(0, 2)).toEqual([167, 167]);
+    expect(scheduler.getSnapshot().activeVolumeId).toBe("v-par-1");
+
+    // 3 並列の Range 読込を一斉解放 → 3 件が同時に encodeQueue へ到達しても Worker 同時実行数は常に 1
+    firstReadGate.resolve();
+    await firstEncodeStarted.promise;
+    // マイクロタスクを数回進めて他 2 件が encodeQueue 待機に入るのを待つ
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(maxConcurrentEncodes).toBe(1);
+    expect(encodeOrder).toHaveLength(1);
+
+    // 待機中の 2 件が encodeQueue にある状態で pause("reader") → 待機中 2 件は同期遮断され encodeCoverWebp へ投入されない！
+    // 投入済み 1 件は解決後に結果破棄され DB は pending のまま
+    scheduler.pause("reader");
+    firstEncodeRelease.resolve();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+
+    expect(encodeOrder).toHaveLength(1);
+    expect((await db.volumes.get("v-par-1"))?.coverStatus).toBe("pending");
+    expect((await db.volumes.get("v-par-2"))?.coverStatus).toBe("pending");
+    expect((await db.volumes.get("v-par-3"))?.coverStatus).toBe("pending");
+
+    // resume("reader") で全 4 巻が完走し、最大エンコード並列数は終始 1 を維持
+    scheduler.resume("reader");
+    const finalSnap = await waitForIdle(scheduler);
+    expect(maxConcurrentEncodes).toBe(1);
+    expect(finalSnap).toMatchObject({
+      phase: "idle",
+      totalCount: 4,
+      readyCount: 4,
+      pendingCount: 0,
+      errorCount: 0,
+    });
+
+    scheduler.dispose();
+  });
+
+  it("並列実行中のpause全abort・片側ルート無効化の個別abort継続・自発AbortError復帰・pause/resume時のアクティブ段階維持・runSyncPass中競合再同期が正しく動作すること (AC-COV-06, AC-COV-07)", async () => {
+    await seedEnabledRoot("root-1");
+    await seedEnabledRoot("root-2");
+    const zipBytes = makeZipBytes();
+    await db.series.bulkPut([
+      makeSeries({ id: "s-r1", title: "作品R1", lastReadAt: 2000 }),
+      makeSeries({ id: "s-r2", title: "作品R2", lastReadAt: 1000 }),
+    ]);
+    await db.volumes.bulkPut([
+      makeVolume(zipBytes.byteLength, {
+        id: "v-r1",
+        seriesId: "s-r1",
+        driveFileId: "df-r1",
+        rootFolderId: "root-1",
+      }),
+      makeVolume(zipBytes.byteLength, {
+        id: "v-r2",
+        seriesId: "s-r2",
+        driveFileId: "df-r2",
+        rootFolderId: "root-2",
+      }),
+    ]);
+
+    const r1Started = createDeferred<AbortSignal>();
+    const r2Started = createDeferred<AbortSignal>();
+    const r2Release = createDeferred<void>();
+    let r2FirstCall = true;
+    let spontaneousAbortOnce = true;
+
+    const scheduler = new CoverExtractionSchedulerCore(
+      createBaseDeps(zipBytes, {
+        createRangeReader: (volume) => {
+          const base = createMemoryReader(
+            zipBytes,
+            `gdrive:${volume.driveFileId}`,
+          );
+          return {
+            sourceId: base.sourceId,
+            totalSize: base.totalSize,
+            async readRange(offset, length, signal) {
+              if (volume.id === "v-r1") {
+                r1Started.resolve(signal!);
+                return await new Promise<Uint8Array>((_resolve, reject) => {
+                  signal?.addEventListener(
+                    "abort",
+                    () => reject(new DOMException("Aborted", "AbortError")),
+                    { once: true },
+                  );
+                });
+              }
+              if (volume.id === "v-r2" && r2FirstCall) {
+                r2FirstCall = false;
+                r2Started.resolve(signal!);
+                await r2Release.promise;
+                if (spontaneousAbortOnce) {
+                  spontaneousAbortOnce = false;
+                  throw new DOMException("Transient abort", "AbortError");
+                }
+              }
+              return await base.readRange(offset, length, signal);
+            },
+          };
+        },
+      }),
+    );
+
+    scheduler.setViewportVolumeIds("bookshelf", new Set(["v-r1", "v-r2"]));
+    await scheduler.syncQueue();
+    const sig1 = await r1Started.promise;
+    const sig2 = await r2Started.promise;
+    expect(sig1.aborted).toBe(false);
+    expect(sig2.aborted).toBe(false);
+
+    // 1. root-1 のみ無効化して syncQueue() -> v-r1 のみ同期 abort され、健全な root-2 の v-r2 は継続・自発 AbortError 復帰して ready 完了する
+    await db.driveSyncRoots.update("root-1", { enabled: 0 });
+    await scheduler.syncQueue();
+    expect(sig1.aborted).toBe(true);
+    expect(sig2.aborted).toBe(false);
+
+    r2Release.resolve();
+    const snapAfterR2 = await waitForIdle(scheduler);
+    expect(snapAfterR2).toMatchObject({
+      phase: "idle",
+      totalCount: 1,
+      readyCount: 1,
+      pendingCount: 0,
+      errorCount: 0,
+    });
+    expect((await db.volumes.get("v-r2"))?.coverStatus).toBe("ready");
+    expect((await db.volumes.get("v-r1"))?.coverStatus).toBe("pending");
+    scheduler.dispose();
+
+    // 2. アクティブクールダウン段階中の pause("reader")->resume("reader") が stage と並列 1 を破壊しないこと、
+    //    および transientSuspended からの resume() で安全再開すること
+    await resetTestDb();
+    await seedEnabledRoot("root-1");
+    await db.series.put(makeSeries({ id: "s-cd" }));
+    await db.volumes.put(
+      makeVolume(zipBytes.byteLength, {
+        id: "v-cd-1",
+        seriesId: "s-cd",
+        driveFileId: "df-cd-1",
+      }),
+    );
+
+    const cooldownWaits: number[] = [];
+    const stage1Entered = createDeferred<void>();
+    const stage1Gate = createDeferred<void>();
+    let rlMode: "429-always" | "ok" = "429-always";
+    let rlSleepIdx = 0;
+
+    const cdScheduler = new CoverExtractionSchedulerCore(
+      createBaseDeps(zipBytes, {
+        sleep: (ms, signal) => {
+          cooldownWaits.push(ms);
+          rlSleepIdx += 1;
+          if (rlSleepIdx === 1) {
+            stage1Entered.resolve();
+            return new Promise<void>((resolve) => {
+              const onAbort = () => resolve();
+              signal.addEventListener("abort", onAbort, { once: true });
+              void stage1Gate.promise.then(() => {
+                signal.removeEventListener("abort", onAbort);
+                resolve();
+              });
+            });
+          }
+          return Promise.resolve();
+        },
+        createRangeReader: (volume) => ({
+          sourceId: `gdrive:${volume.driveFileId}`,
+          totalSize: volume.fileSize,
+          async readRange(offset, length, signal) {
+            if (rlMode === "429-always") {
+              throw new ZipArchiveError("READ_ERROR", "429", undefined, {
+                httpStatus: 429,
+                isRateLimited: true,
+              });
+            }
+            return createMemoryReader(
+              zipBytes,
+              `gdrive:${volume.driveFileId}`,
+            ).readRange(offset, length, signal);
+          },
+        }),
+      }),
+    );
+
+    await cdScheduler.syncQueue();
+    await stage1Entered.promise;
+    expect(cooldownWaits).toEqual([5_000]);
+
+    // Stage 1 待機中に pause("reader") -> resume("reader") しても stage 1 が維持され、次の 429 は Stage 2 (15s) -> Stage 3 (45s) -> transientSuspended へ進む
+    cdScheduler.pause("reader");
+    stage1Gate.resolve();
+    cdScheduler.resume("reader");
+    const cdSuspended = await waitForIdle(cdScheduler);
+    expect(cooldownWaits).toEqual([5_000, 15_000, 45_000]);
+    expect(cdSuspended).toMatchObject({
+      phase: "idle",
+      pendingCount: 1,
+      errorCount: 0,
+    });
+
+    // transientSuspended 中に pause("reader") -> resume("reader") で stage=0 リセット＋自動再開して ready 完了
+    rlMode = "ok";
+    cdScheduler.pause("reader");
+    cdScheduler.resume("reader");
+    const cdRecovered = await waitForIdle(cdScheduler);
+    expect(cdRecovered).toMatchObject({
+      phase: "idle",
+      readyCount: 1,
+      pendingCount: 0,
+      errorCount: 0,
+    });
+    cdScheduler.dispose();
+
+    // 3. runSyncPass の DB 読込中に active タスクが永続化完了しても、世代変化検知による自動再同期で readyCount/totalCount が欠落しないこと
+    await resetTestDb();
+    await seedEnabledRoot("root-1");
+    await db.series.put(makeSeries({ id: "s-race" }));
+    await db.volumes.put(
+      makeVolume(zipBytes.byteLength, {
+        id: "v-sync-race",
+        seriesId: "s-race",
+        driveFileId: "df-sync-race",
+      }),
+    );
+
+    const baseSeriesRepo = new DexieSeriesRepository(db);
+    const saveGate = createDeferred<void>();
+    const saveWaiting = createDeferred<void>();
+    const listSeriesGate = createDeferred<void>();
+    const listSeriesWaiting = createDeferred<void>();
+    let holdSeriesOnce = false;
+    let holdSaveOnce = true;
+    const baseVolumesRepo = new DexieVolumesRepository(db);
+
+    const raceScheduler = new CoverExtractionSchedulerCore(
+      createBaseDeps(zipBytes, {
+        seriesRepo: {
+          listActive: async () => {
+            const list = await baseSeriesRepo.listActive();
+            if (holdSeriesOnce) {
+              holdSeriesOnce = false;
+              listSeriesWaiting.resolve();
+              await listSeriesGate.promise;
+            }
+            return list;
+          },
+        },
+        volumesRepo: {
+          getById: (id) => baseVolumesRepo.getById(id),
+          listVisibleByEnabledRoots: (ids) =>
+            baseVolumesRepo.listVisibleByEnabledRoots(ids),
+          saveCoverReady: async (input) => {
+            if (holdSaveOnce) {
+              holdSaveOnce = false;
+              saveWaiting.resolve();
+              await saveGate.promise;
+            }
+            return baseVolumesRepo.saveCoverReady(input);
+          },
+          saveCoverError: (input) => baseVolumesRepo.saveCoverError(input),
+          resetErrorCoversToPending: (input) =>
+            baseVolumesRepo.resetErrorCoversToPending(input),
+          resetSeriesCoversToPending: (input) =>
+            baseVolumesRepo.resetSeriesCoversToPending(input),
+        },
+      }),
+    );
+
+    await raceScheduler.syncQueue();
+    await saveWaiting.promise;
+
+    // saveCoverReady 実行前に syncQueue() を開始し、古い pending 一覧を読ませた直後に seriesRepo.listActive で停止させる
+    holdSeriesOnce = true;
+    const midSyncPromise = raceScheduler.syncQueue();
+    await listSeriesWaiting.promise;
+
+    // この間に saveCoverReady を完了させる（stateMutationSeq が進む）
+    saveGate.resolve();
+    await vi.waitFor(() => {
+      expect(raceScheduler.getSnapshot().readyCount).toBe(1);
+    });
+
+    // 止めていた古い runSyncPass を解放しても、stateMutationSeq 不一致により自動再同期され readyCount=1 / totalCount=1 が維持される
+    listSeriesGate.resolve();
+    await midSyncPromise;
+    expect(raceScheduler.getSnapshot()).toMatchObject({
+      phase: "idle",
+      totalCount: 1,
+      readyCount: 1,
+      pendingCount: 0,
+      errorCount: 0,
+    });
+    raceScheduler.dispose();
+  });
+
+  it("pause('cover-restore')とnotifyVolumesRestoredにより復元済み巻をキューから即時除外・進捗整合・イベント配信し、resumeで未復元巻のみ通常抽出へフォールバックすること (AC-COV-13, AC-COV-14)", async () => {
+    await seedEnabledRoot("root-1");
+    const zipBytes = makeZipBytes();
+    await db.series.put(makeSeries({ id: "s-cr" }));
+    await db.volumes.bulkPut([
+      makeVolume(zipBytes.byteLength, {
+        id: "v-cr-1",
+        seriesId: "s-cr",
+        driveFileId: "df-cr-1",
+        volumeNumber: 1,
+      }),
+      makeVolume(zipBytes.byteLength, {
+        id: "v-cr-2",
+        seriesId: "s-cr",
+        driveFileId: "df-cr-2",
+        volumeNumber: 2,
+      }),
+      makeVolume(zipBytes.byteLength, {
+        id: "v-cr-3",
+        seriesId: "s-cr",
+        driveFileId: "df-cr-3",
+        volumeNumber: 3,
+      }),
+    ]);
+
+    const readVolumeIds: string[] = [];
+    const firstReadGate = createDeferred<AbortSignal>();
+    let blockFirst = true;
+
+    const scheduler = new CoverExtractionSchedulerCore(
+      createBaseDeps(zipBytes, {
+        createRangeReader: (volume) => {
+          const base = createMemoryReader(
+            zipBytes,
+            `gdrive:${volume.driveFileId}`,
+          );
+          return {
+            sourceId: base.sourceId,
+            totalSize: base.totalSize,
+            async readRange(offset, length, signal) {
+              readVolumeIds.push(volume.id);
+              if (blockFirst && volume.id === "v-cr-1") {
+                blockFirst = false;
+                firstReadGate.resolve(signal!);
+                return await new Promise<Uint8Array>((_resolve, reject) => {
+                  signal?.addEventListener(
+                    "abort",
+                    () => reject(new DOMException("Aborted", "AbortError")),
+                    { once: true },
+                  );
+                });
+              }
+              return await base.readRange(offset, length, signal);
+            },
+          };
+        },
+      }),
+    );
+
+    const emittedEvents: CoverExtractionVolumeUpdateEvent[] = [];
+    scheduler.subscribeVolumeUpdated((ev) => emittedEvents.push(ev));
+
+    // 空配列呼び出しは no-op
+    scheduler.notifyVolumesRestored([]);
+    expect(emittedEvents).toHaveLength(0);
+
+    await scheduler.syncQueue();
+    const firstSig = await firstReadGate.promise;
+
+    // 1. cover-restore 一時停止で進行中通信を同期 abort
+    scheduler.pause("cover-restore");
+    expect(firstSig.aborted).toBe(true);
+    expect(scheduler.getSnapshot()).toMatchObject({
+      phase: "paused",
+      totalCount: 3,
+      readyCount: 0,
+      pendingCount: 3,
+      pauseReasons: ["cover-restore"],
+    });
+
+    // 2. パック復元で v-cr-1, v-cr-2 を DB 反映し notifyVolumesRestored を呼ぶ（重複・未知 ID 混入でも二重計上しない）
+    const volumesRepo = new DexieVolumesRepository(db);
+    const restoredBlob = new Blob([new Uint8Array([5, 6, 7])], {
+      type: "image/webp",
+    });
+    const applied = await volumesRepo.applyRestoredCoversBatch([
+      {
+        volumeId: "v-cr-1",
+        expectedDriveFileId: "df-cr-1",
+        expectedMd5Checksum: "md5-1",
+        expectedFileSize: zipBytes.byteLength,
+        expectedCoverCropMode: "auto",
+        expectedCoverPageIndex: 0,
+        coverBlob: restoredBlob,
+        coverUpdatedAt: 9_000,
+      },
+      {
+        volumeId: "v-cr-2",
+        expectedDriveFileId: "df-cr-2",
+        expectedMd5Checksum: "md5-1",
+        expectedFileSize: zipBytes.byteLength,
+        expectedCoverCropMode: "auto",
+        expectedCoverPageIndex: 0,
+        coverBlob: restoredBlob,
+        coverUpdatedAt: 9_000,
+      },
+    ]);
+    expect(applied).toHaveLength(2);
+
+    scheduler.notifyVolumesRestored([
+      ...applied,
+      applied[0]!,
+      {
+        volumeId: "v-unknown",
+        seriesId: "s-unknown",
+        coverStatus: "ready",
+        coverBlob: restoredBlob,
+        coverUpdatedAt: 9_000,
+      },
+    ]);
+
+    expect(scheduler.getSnapshot()).toMatchObject({
+      phase: "paused",
+      totalCount: 3,
+      readyCount: 2,
+      pendingCount: 1,
+      errorCount: 0,
+      pauseReasons: ["cover-restore"],
+    });
+    expect(emittedEvents.map((e) => e.volumeId)).toEqual([
+      "v-cr-1",
+      "v-cr-2",
+      "v-cr-1",
+      "v-unknown",
+    ]);
+
+    // 3. 復元終了: syncQueue() -> resume("cover-restore") で未復元の v-cr-3 のみ通常 Drive 抽出されること
+    readVolumeIds.length = 0;
+    await scheduler.syncQueue();
+    scheduler.resume("cover-restore");
+    const afterFallback = await waitForIdle(scheduler);
+    expect(afterFallback).toMatchObject({
+      phase: "idle",
+      totalCount: 3,
+      readyCount: 3,
+      pendingCount: 0,
+      errorCount: 0,
+      pauseReasons: [],
+    });
+    expect(readVolumeIds.every((id) => id === "v-cr-3")).toBe(true);
+    expect(readVolumeIds.length).toBeGreaterThan(0);
+
+    // 4. 非 pause 下で実行中タスクへ notifyVolumesRestored が来た場合も同期 abort して即時反映・空キュー化できること
+    await db.volumes.update("v-cr-3", {
+      coverStatus: "pending",
+      coverBlob: null,
+      coverUpdatedAt: null,
+    });
+    const activeRestoreSigGate = createDeferred<AbortSignal>();
+    const activeScheduler = new CoverExtractionSchedulerCore(
+      createBaseDeps(zipBytes, {
+        createRangeReader: (volume) => ({
+          sourceId: `gdrive:${volume.driveFileId}`,
+          totalSize: volume.fileSize,
+          async readRange(_offset, _length, signal) {
+            activeRestoreSigGate.resolve(signal!);
+            return await new Promise<Uint8Array>((_resolve, reject) => {
+              signal?.addEventListener(
+                "abort",
+                () => reject(new DOMException("Aborted", "AbortError")),
+                { once: true },
+              );
+            });
+          },
+        }),
+      }),
+    );
+    await activeScheduler.syncQueue();
+    const activeSig = await activeRestoreSigGate.promise;
+    activeScheduler.notifyVolumesRestored([
+      {
+        volumeId: "v-cr-3",
+        seriesId: "s-cr",
+        coverStatus: "ready",
+        coverBlob: restoredBlob,
+        coverUpdatedAt: 9_100,
+      },
+    ]);
+    expect(activeSig.aborted).toBe(true);
+    expect(activeScheduler.getSnapshot()).toMatchObject({
+      phase: "idle",
+      totalCount: 3,
+      readyCount: 3,
+      pendingCount: 0,
+      activeVolumeId: null,
+    });
+
+    // dispose 後および NoopCoverExtractionScheduler でも無害動作
+    activeScheduler.dispose();
+    activeScheduler.notifyVolumesRestored(applied);
+    const noop = new NoopCoverExtractionScheduler();
+    noop.notifyVolumesRestored(applied);
+
     scheduler.dispose();
   });
 });

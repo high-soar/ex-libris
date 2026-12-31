@@ -1114,6 +1114,12 @@ export class CoverExtractionSchedulerCore implements CoverExtractionScheduler {
     }
   }
 
+  notifyVolumesRestored(
+    _events: readonly CoverExtractionVolumeUpdateEvent[],
+  ): void {
+    void _events;
+  }
+
   getSnapshot(): CoverExtractionProgressSnapshot {
     return this.buildSnapshot();
   }
@@ -1221,6 +1227,12 @@ export class NoopCoverExtractionScheduler implements CoverExtractionScheduler {
   async notifyVolumesPending(_volumes: readonly VolumeRecord[]): Promise<void> {
     void _volumes;
     return undefined;
+  }
+
+  notifyVolumesRestored(
+    _events: readonly CoverExtractionVolumeUpdateEvent[],
+  ): void {
+    void _events;
   }
 
   getSnapshot(): CoverExtractionProgressSnapshot {
