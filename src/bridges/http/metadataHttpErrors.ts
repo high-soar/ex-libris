@@ -2,14 +2,31 @@ import { redactSensitiveText } from "../../diagnostics/diagnosticLogger";
 import type { MetadataHttpErrorCode } from "./types";
 
 export const DEFAULT_METADATA_HTTP_TIMEOUT_MS = 10_000;
-export const MAX_RETRY_AFTER_MS = 30_000;
+export const MAX_RETRY_AFTER_MS = 600_000;
+
+const EMBEDDED_HTTP_URL_PATTERN = /https?:\/\/[^\s"'<>()[\]{},;]+/gi;
 
 export function sanitizeMetadataUrl(rawUrl: string): string {
-  return redactSensitiveText(rawUrl);
+  const trimmed = rawUrl.trim();
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+      return redactSensitiveText(`${parsed.origin}${parsed.pathname}`);
+    }
+  } catch {
+    // 非 URL 文字列はフォールバック正規化へ進む
+  }
+  const cutIndex = trimmed.search(/[?#]/);
+  const stripped = cutIndex === -1 ? trimmed : trimmed.slice(0, cutIndex);
+  return redactSensitiveText(stripped);
 }
 
 export function sanitizeMetadataDiagnosticText(input: string): string {
-  return redactSensitiveText(input);
+  const withoutUrlQueries = input.replace(
+    EMBEDDED_HTTP_URL_PATTERN,
+    (matchedUrl) => sanitizeMetadataUrl(matchedUrl),
+  );
+  return redactSensitiveText(withoutUrlQueries);
 }
 
 export interface MetadataHttpErrorOptions {
@@ -40,7 +57,7 @@ export class MetadataHttpError extends Error {
     options?: MetadataHttpErrorOptions,
   ) {
     super(
-      redactSensitiveText(message),
+      sanitizeMetadataDiagnosticText(message),
       options?.cause !== undefined ? { cause: options.cause } : undefined,
     );
     this.name = "MetadataHttpError";
@@ -48,7 +65,7 @@ export class MetadataHttpError extends Error {
     this.httpStatus = options?.httpStatus;
     this.retryAfterMs = options?.retryAfterMs;
     this.url =
-      options?.url !== undefined ? redactSensitiveText(options.url) : undefined;
+      options?.url !== undefined ? sanitizeMetadataUrl(options.url) : undefined;
     this.isRetryable = options?.isRetryable ?? RETRYABLE_ERROR_CODES.has(code);
   }
 }

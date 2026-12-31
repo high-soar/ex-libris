@@ -308,7 +308,7 @@ describe("MetadataRequestController", () => {
     });
 
     let attemptsLong = 0;
-    httpClient.setResponse("https://example.com/429-long", () => {
+    httpClient.setResponse(/^https:\/\/example\.com\/429-long/, () => {
       attemptsLong += 1;
       return { status: 429, headers: { "Retry-After": "120" } };
     });

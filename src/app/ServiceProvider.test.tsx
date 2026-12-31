@@ -2708,10 +2708,6 @@ describe("ServiceProvider", () => {
         httpClient: mockHttp,
         rateLimits: { ndl: 0, anilist: 0, "google-books": 0 },
       });
-      const summarySpy = vi.spyOn(
-        customController,
-        "getBlockingCooldownSummary",
-      );
       const clearSpy = vi.spyOn(customController, "clearAllBlockingCooldowns");
 
       const captured: ServiceContextValue[] = [];
@@ -2727,7 +2723,6 @@ describe("ServiceProvider", () => {
         await captured.at(-1)!.metadataEnrichmentScheduler.syncQueue();
       });
       expect(clearSpy).toHaveBeenCalled();
-      expect(summarySpy).not.toThrow();
       unmountDefault();
     } finally {
       vi.unstubAllGlobals();

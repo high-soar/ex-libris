@@ -246,6 +246,7 @@ describe("GoogleBooksMetadataClient", () => {
   });
 
   it("API キーの変化（キーレス↔キーあり・別キー変更）を検知した際に自動で clearCooldown('google-books') を呼び出す (AC-MD-04)", async () => {
+    vi.useFakeTimers();
     let currentKey: string | null = null;
     const { httpClient, requestController, client } = createClient(
       () => currentKey,
@@ -290,9 +291,12 @@ describe("GoogleBooksMetadataClient", () => {
 
     // キー削除（キーレス復帰） -> 再び clearCooldown("google-books") 実行
     currentKey = null;
-    await expect(client.search({ title: "作品5" })).rejects.toMatchObject({
+    const keylessPromise = client.search({ title: "作品5" });
+    const keylessExpect = expect(keylessPromise).rejects.toMatchObject({
       code: "RATE_LIMITED",
     });
+    await vi.advanceTimersByTimeAsync(2_000);
+    await keylessExpect;
     expect(clearSpy).toHaveBeenCalledTimes(3);
   });
 

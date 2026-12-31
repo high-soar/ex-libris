@@ -872,11 +872,15 @@ test.describe("SCN-03: Google OAuth連携・Driveフォルダ設定・診断ロ�
 
     expect(searchCheck.recordedUrls).toHaveLength(1);
     expect(searchCheck.recordedUrls[0]).toContain(`key=${secretApiKey}`);
-    expect(searchCheck.thrownUrl).toContain("key=[REDACTED]");
+    expect(searchCheck.thrownUrl).toBe(
+      "https://www.googleapis.com/books/v1/volumes",
+    );
     expect(searchCheck.thrownUrl).not.toContain(secretApiKey);
+    expect(searchCheck.thrownUrl).not.toContain("診断マスク検証作品");
     expect(searchCheck.thrownMessage).not.toContain(secretApiKey);
+    expect(searchCheck.thrownMessage).not.toContain("診断マスク検証作品");
 
-    // 設定画面の診断ログコピーでリングバッファ内容に平文 API キーが含まれず [REDACTED] 化されていること
+    // 設定画面の診断ログコピーでリングバッファ内容に平文 API キー・作品名クエリが含まれず origin+pathname のみ出力されていること
     await page.getByTestId("settings-copy-diagnostics-button").click();
     await expect(
       page.getByTestId("settings-copy-diagnostics-status"),
@@ -886,7 +890,11 @@ test.describe("SCN-03: Google OAuth連携・Driveフォルダ設定・診断ロ�
     );
     expect(clipboardText).toContain("# ExLibris Diagnostic Report");
     expect(clipboardText).toContain("[metadata-google-books]");
-    expect(clipboardText).toContain("key=[REDACTED]");
+    expect(clipboardText).toContain(
+      "https://www.googleapis.com/books/v1/volumes",
+    );
+    expect(clipboardText).not.toContain("?q=");
+    expect(clipboardText).not.toContain("診断マスク検証作品");
     expect(clipboardText).not.toContain(secretApiKey);
 
     // 削除ボタンで「未設定（キーレス）」へ復帰し、リロード後も維持されること

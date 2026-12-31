@@ -252,7 +252,10 @@ export class AnilistMetadataClient implements MetadataProviderClient {
             variables: { search: trimmedTitle, perPage },
           }),
         },
-        { signal: query.signal },
+        {
+          signal: query.signal,
+          bypassCooldown: query.bypassCooldown,
+        },
       );
     } catch (error) {
       if (error instanceof MetadataHttpError && error.httpStatus === 404) {

@@ -133,7 +133,10 @@ export class NdlMetadataClient implements MetadataProviderClient {
         url: `${NDL_OPENSEARCH_ENDPOINT}?${params.toString()}`,
         method: "GET",
       },
-      { signal: query.signal },
+      {
+        signal: query.signal,
+        bypassCooldown: query.bypassCooldown,
+      },
     );
 
     const items = extractXmlBlocks(response.bodyText, "item");

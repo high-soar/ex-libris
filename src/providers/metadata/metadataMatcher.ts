@@ -319,6 +319,7 @@ export async function searchMergedMetadataCandidates(
   const providerQuery: MetadataSearchQuery = {
     ...options.query,
     signal,
+    bypassCooldown: true,
   };
 
   const clients: readonly [MetadataProviderId, MetadataProviderClient][] = [

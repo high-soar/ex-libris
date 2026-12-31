@@ -211,6 +211,7 @@ export function SettingsPage({
     driveSyncMetaRepo,
     driveSyncEngine,
     coverExtractionScheduler,
+    metadataRequestController,
     metadataEnrichmentScheduler,
     metadataSettingsRepo,
     readerSettingsRepo,
@@ -2127,6 +2128,7 @@ export function SettingsPage({
 
     try {
       const saved = await metadataSettingsRepo.saveGoogleBooksApiKey(trimmed);
+      metadataRequestController.clearCooldown("google-books");
       if (!isMountedRef.current) {
         return;
       }
@@ -2155,7 +2157,12 @@ export function SettingsPage({
         syncDiagnosticsFromLogger();
       }
     }
-  }, [logger, metadataSettingsRepo, syncDiagnosticsFromLogger]);
+  }, [
+    logger,
+    metadataRequestController,
+    metadataSettingsRepo,
+    syncDiagnosticsFromLogger,
+  ]);
 
   const handleClearGoogleBooksApiKey = useCallback(async () => {
     if (isSavingMetadataSettingsRef.current || isRestoringBackupRef.current) {
@@ -2170,6 +2177,7 @@ export function SettingsPage({
 
     try {
       await metadataSettingsRepo.clearGoogleBooksApiKey();
+      metadataRequestController.clearCooldown("google-books");
       if (!isMountedRef.current) {
         return;
       }
@@ -2198,7 +2206,12 @@ export function SettingsPage({
         syncDiagnosticsFromLogger();
       }
     }
-  }, [logger, metadataSettingsRepo, syncDiagnosticsFromLogger]);
+  }, [
+    logger,
+    metadataRequestController,
+    metadataSettingsRepo,
+    syncDiagnosticsFromLogger,
+  ]);
 
   const applyLocalReaderSettingsUpdate = useCallback((updater: () => void) => {
     if (

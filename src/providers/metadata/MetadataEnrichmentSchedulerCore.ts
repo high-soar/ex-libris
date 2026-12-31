@@ -26,8 +26,9 @@ import type {
 
 export const METADATA_ENRICHMENT_MAX_TRANSIENT_RETRIES = 3;
 export const METADATA_ENRICHMENT_BASE_BACKOFF_MS = 1_000;
-export const METADATA_ENRICHMENT_NETWORK_BACKOFF_STEPS_MS: readonly number[] =
-  [];
+export const METADATA_ENRICHMENT_NETWORK_BACKOFF_STEPS_MS = [
+  10_000, 30_000,
+] as const;
 
 export interface MetadataEnrichmentSchedulerDeps {
   readonly driveSyncRootsRepo: Pick<DriveSyncRootsRepository, "listActive">;
@@ -138,6 +139,7 @@ export class MetadataEnrichmentSchedulerCore implements MetadataEnrichmentSchedu
   private pendingSeriesById = new Map<string, SeriesRecord>();
   private pendingQueue: string[] = [];
   private transientErrorAttempts = 0;
+  private networkErrorAttempts = 0;
   private transientSuspended = false;
 
   private resolvedCount = 0;
@@ -238,6 +240,51 @@ export class MetadataEnrichmentSchedulerCore implements MetadataEnrichmentSchedu
     }
   }
 
+  private suspendForExhaustedCooldown(
+    exhaustedProviders: readonly MetadataProviderId[],
+  ): void {
+    this.logger.warn(
+      "metadata-enrichment",
+      `主要書誌 API の段階的クールダウン上限に達したため書誌自動補完を待機停止します（pending維持）: providers=${exhaustedProviders.join(",")}`,
+    );
+    this.transientErrorAttempts = 0;
+    this.networkErrorAttempts = 0;
+    this.transientSuspended = true;
+  }
+
+  private checkBlockingCooldownAfterSearch(
+    seriesId: string,
+  ): ProcessSeriesResult | null {
+    const summary = this.deps.requestController?.getBlockingCooldownSummary();
+    if (!summary) {
+      return null;
+    }
+    if (summary.exhausted) {
+      this.requeueFront(seriesId);
+      this.suspendForExhaustedCooldown(summary.exhaustedProviders);
+      return { backoffMs: null, aborted: false };
+    }
+    if (summary.hasActiveBlockingCooldown && summary.remainingMs > 0) {
+      this.requeueFront(seriesId);
+      this.transientErrorAttempts = 0;
+      this.networkErrorAttempts = 0;
+      return { backoffMs: summary.remainingMs, aborted: false };
+    }
+    return null;
+  }
+
+  private async waitForBackoff(ms: number): Promise<void> {
+    this.phase = "backoff";
+    this.emitProgress();
+    const backoffCtrl = new AbortController();
+    this.activeAbortController = backoffCtrl;
+    await this.sleep(ms, backoffCtrl.signal);
+    if (this.activeAbortController === backoffCtrl) {
+      this.activeAbortController = null;
+    }
+    this.phase = "idle";
+  }
+
   private handlePersistenceFailure(
     seriesId: string,
     message: string,
@@ -249,6 +296,7 @@ export class MetadataEnrichmentSchedulerCore implements MetadataEnrichmentSchedu
       formatErrorDetail(saveError),
     );
     this.transientErrorAttempts = 0;
+    this.networkErrorAttempts = 0;
     this.pendingSeriesById.delete(seriesId);
     this.pendingCount = this.pendingSeriesById.size;
     this.emitProgress();
@@ -297,10 +345,26 @@ export class MetadataEnrichmentSchedulerCore implements MetadataEnrichmentSchedu
 
   private async runLoop(epoch: number): Promise<void> {
     while (this.isEpochActive(epoch) && !this.transientSuspended) {
-      const nextSeriesId = this.pendingQueue.shift();
+      const nextSeriesId = this.pendingQueue[0];
       if (nextSeriesId === undefined) {
         break;
       }
+
+      const cooldownSummary =
+        this.deps.requestController?.getBlockingCooldownSummary();
+      if (cooldownSummary?.exhausted) {
+        this.suspendForExhaustedCooldown(cooldownSummary.exhaustedProviders);
+        break;
+      }
+      if (
+        cooldownSummary?.hasActiveBlockingCooldown &&
+        cooldownSummary.remainingMs > 0
+      ) {
+        await this.waitForBackoff(cooldownSummary.remainingMs);
+        continue;
+      }
+
+      this.pendingQueue.shift();
       this.activeSeriesId = nextSeriesId;
       this.phase = "running";
       this.emitProgress();
@@ -319,15 +383,7 @@ export class MetadataEnrichmentSchedulerCore implements MetadataEnrichmentSchedu
       }
 
       if (result.backoffMs !== null && this.isEpochActive(epoch)) {
-        this.phase = "backoff";
-        this.emitProgress();
-        const backoffCtrl = new AbortController();
-        this.activeAbortController = backoffCtrl;
-        await this.sleep(result.backoffMs, backoffCtrl.signal);
-        if (this.activeAbortController === backoffCtrl) {
-          this.activeAbortController = null;
-        }
-        this.phase = "idle";
+        await this.waitForBackoff(result.backoffMs);
       }
     }
   }
@@ -379,6 +435,7 @@ export class MetadataEnrichmentSchedulerCore implements MetadataEnrichmentSchedu
       return { backoffMs: null, aborted: true };
     }
     this.transientErrorAttempts = 0;
+    this.networkErrorAttempts = 0;
     const wasPending = this.pendingSeriesById.delete(seriesId);
     this.pendingCount = this.pendingSeriesById.size;
     if (saved !== null) {
@@ -437,7 +494,14 @@ export class MetadataEnrichmentSchedulerCore implements MetadataEnrichmentSchedu
         return { backoffMs: null, aborted: true };
       }
 
+      const postInitialCooldown =
+        this.checkBlockingCooldownAfterSearch(seriesId);
+      if (postInitialCooldown !== null) {
+        return postInitialCooldown;
+      }
+
       let transientFailureCount = 0;
+      let hasNetworkError = false;
       const pickBest = (
         outcome: PromiseSettledResult<readonly MetadataCandidate[]>,
       ): MetadataCandidate | null => {
@@ -450,6 +514,12 @@ export class MetadataEnrichmentSchedulerCore implements MetadataEnrichmentSchedu
         }
         if (isTransientEnrichmentError(outcome.reason)) {
           transientFailureCount += 1;
+          if (
+            outcome.reason instanceof MetadataHttpError &&
+            outcome.reason.code === "NETWORK_ERROR"
+          ) {
+            hasNetworkError = true;
+          }
         }
         return null;
       };
@@ -504,6 +574,12 @@ export class MetadataEnrichmentSchedulerCore implements MetadataEnrichmentSchedu
             return { backoffMs: null, aborted: true };
           }
 
+          const postFallbackCooldown =
+            this.checkBlockingCooldownAfterSearch(seriesId);
+          if (postFallbackCooldown !== null) {
+            return postFallbackCooldown;
+          }
+
           for (let i = 0; i < fallbackTargets.length; i += 1) {
             bestByProvider[fallbackTargets[i].id] = pickBest(
               fallbackOutcomes[i],
@@ -531,6 +607,29 @@ export class MetadataEnrichmentSchedulerCore implements MetadataEnrichmentSchedu
       }
 
       this.requeueFront(seriesId);
+      if (hasNetworkError) {
+        if (
+          this.networkErrorAttempts <
+          METADATA_ENRICHMENT_NETWORK_BACKOFF_STEPS_MS.length
+        ) {
+          const backoffMs =
+            METADATA_ENRICHMENT_NETWORK_BACKOFF_STEPS_MS[
+              this.networkErrorAttempts
+            ];
+          this.networkErrorAttempts += 1;
+          return { backoffMs, aborted: false };
+        }
+        this.logger.warn(
+          "metadata-enrichment",
+          `ネットワーク障害が継続しているため書誌自動補完を待機停止します（pending維持）: seriesId=${seriesId}`,
+        );
+        this.networkErrorAttempts = 0;
+        this.transientErrorAttempts = 0;
+        this.transientSuspended = true;
+        return { backoffMs: null, aborted: false };
+      }
+
+      this.networkErrorAttempts = 0;
       if (
         this.transientErrorAttempts < METADATA_ENRICHMENT_MAX_TRANSIENT_RETRIES
       ) {
@@ -546,6 +645,7 @@ export class MetadataEnrichmentSchedulerCore implements MetadataEnrichmentSchedu
         `一時的な通信障害が継続しているため書誌自動補完を待機停止します（pending維持）: seriesId=${seriesId}`,
       );
       this.transientErrorAttempts = 0;
+      this.networkErrorAttempts = 0;
       this.transientSuspended = true;
       return { backoffMs: null, aborted: false };
     } catch (error) {
@@ -621,6 +721,10 @@ export class MetadataEnrichmentSchedulerCore implements MetadataEnrichmentSchedu
     this.eligibleSeriesIds = eligibleSeriesIds;
     this.transientSuspended = false;
     this.transientErrorAttempts = 0;
+    this.networkErrorAttempts = 0;
+    if (this.pauseReasons.size === 0) {
+      this.deps.requestController?.clearAllBlockingCooldowns();
+    }
 
     let resolved = 0;
     let notFound = 0;
@@ -716,8 +820,12 @@ export class MetadataEnrichmentSchedulerCore implements MetadataEnrichmentSchedu
     if (!removed) {
       return;
     }
-    this.transientSuspended = false;
-    this.transientErrorAttempts = 0;
+    if (this.pauseReasons.size === 0) {
+      this.transientSuspended = false;
+      this.transientErrorAttempts = 0;
+      this.networkErrorAttempts = 0;
+      this.deps.requestController?.clearAllBlockingCooldowns();
+    }
     this.emitProgress();
     this.ensureLoopRunning();
   }
@@ -788,6 +896,7 @@ export class MetadataEnrichmentSchedulerCore implements MetadataEnrichmentSchedu
       this.pendingSeriesById.clear();
       this.pendingQueue = [];
       this.transientErrorAttempts = 0;
+      this.networkErrorAttempts = 0;
       this.transientSuspended = false;
       this.resolvedCount = 0;
       this.pendingCount = 0;
