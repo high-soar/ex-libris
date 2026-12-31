@@ -547,10 +547,15 @@ describe("MockDriveAppDataClient", () => {
     };
     client.seedCoverFile(seededManifest, new Uint8Array([1, 2, 3]));
     client.seedCoverFile(seededPack, new Uint8Array([4, 5, 6, 7]));
+    client.seedCoverFile(
+      { ...seededPack, fileId: "seed-aa-0", packId: "sp0" },
+      new Uint8Array([8, 9]),
+    );
     const storedB1 = client.getStoredCoverFiles({ bucket: "b1" });
     expect(storedB1.map((e) => e.metadata.fileId)).toEqual([
       "seed-cp-1",
       "seed-cm-1",
+      "seed-aa-0",
     ]);
     storedB1[0]!.bytes[0] = 99;
     expect(client.getRawCoverBytes("seed-cp-1")).toEqual(

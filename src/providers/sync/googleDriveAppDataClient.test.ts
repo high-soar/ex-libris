@@ -1210,6 +1210,8 @@ describe("GoogleDriveAppDataClient", () => {
           JSON.stringify({
             files: [
               packJson({ id: "cp-2" }),
+              packJson({ id: "cm-0" }),
+              packJson({ id: "cp-2" }),
               packJson({
                 id: "cp-0",
                 appProperties: {
@@ -1262,7 +1264,13 @@ describe("GoogleDriveAppDataClient", () => {
     });
 
     const all = await client.listCoverFiles();
-    expect(all.map((f) => f.fileId)).toEqual(["cp-2", "cm-1", "cp-0"]);
+    expect(all.map((f) => f.fileId)).toEqual([
+      "cp-2",
+      "cp-2",
+      "cm-1",
+      "cm-0",
+      "cp-0",
+    ]);
     expect(all[0]).toMatchObject({
       type: "cover-pack",
       fileId: "cp-2",
@@ -1274,7 +1282,7 @@ describe("GoogleDriveAppDataClient", () => {
       entryCount: 20,
       sha256: HASH_B,
     });
-    expect(all[1]).toMatchObject({
+    expect(all[2]).toMatchObject({
       type: "cover-manifest",
       fileId: "cm-1",
       bucket: "b0",
@@ -1413,7 +1421,7 @@ describe("GoogleDriveAppDataClient", () => {
           { status: 200 },
         ),
       )
-      // 種別不一致または破損応答 -> NETWORK_ERROR
+      // 応答メタ種別不一致・appProperties欠落・非表紙種別・不正manifest contentHash -> NETWORK_ERROR
       .mockResolvedValueOnce(
         new Response(
           JSON.stringify({
@@ -1429,6 +1437,40 @@ describe("GoogleDriveAppDataClient", () => {
               packCount: "1",
               totalPackBytes: "8",
               contentHash: HASH_A,
+            },
+          }),
+          { status: 200 },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ id: "no-props" }), { status: 200 }),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            id: "backup-type",
+            name: "b.gz",
+            size: "8",
+            appProperties: { exLibrisType: "backup" },
+          }),
+          { status: 200 },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            id: "bad-manifest-hash",
+            name: manifestInput.fileName,
+            size: "6",
+            appProperties: {
+              exLibrisType: "cover-manifest",
+              schemaVersion: "1",
+              bucket: "b1",
+              updatedAt: "5000",
+              entryCount: "1",
+              packCount: "1",
+              totalPackBytes: "10",
+              contentHash: "not-a-hash",
             },
           }),
           { status: 200 },
@@ -1516,8 +1558,17 @@ describe("GoogleDriveAppDataClient", () => {
     );
     expect(fetchFn).toHaveBeenCalledTimes(2);
 
-    // 応答メタ種別不一致 -> NETWORK_ERROR
+    // 応答メタ種別不一致・欠落・不正種別・不正マニフェストハッシュ -> NETWORK_ERROR
     await expect(client.uploadCoverFile(packInput)).rejects.toMatchObject({
+      code: "NETWORK_ERROR",
+    });
+    await expect(client.uploadCoverFile(packInput)).rejects.toMatchObject({
+      code: "NETWORK_ERROR",
+    });
+    await expect(client.uploadCoverFile(packInput)).rejects.toMatchObject({
+      code: "NETWORK_ERROR",
+    });
+    await expect(client.uploadCoverFile(manifestInput)).rejects.toMatchObject({
       code: "NETWORK_ERROR",
     });
   });

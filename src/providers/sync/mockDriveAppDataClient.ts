@@ -97,10 +97,21 @@ function matchesCoverFilter(
   return true;
 }
 
+type MockErrorOp =
+  | "list"
+  | "upload"
+  | "download"
+  | "delete"
+  | "cover-list"
+  | "cover-upload"
+  | "cover-download"
+  | "cover-delete";
+
 export class MockDriveAppDataClient implements DriveAppDataClient {
   private readonly store = new Map<string, MockBackupEntry>();
   private readonly coverStore = new Map<string, MockCoverFileEntry>();
   private readonly authBridge: MockDriveAppDataAuthSource | undefined;
+  private readonly nextOpErrors = new Map<MockErrorOp, Error>();
   private sequence = 0;
   private coverSequence = 0;
   private listBackupsCallCount = 0;
@@ -110,14 +121,6 @@ export class MockDriveAppDataClient implements DriveAppDataClient {
   private downloadCoverFileCallCount = 0;
   private deleteCoverFileCallCount = 0;
   private nextError: Error | null = null;
-  private nextListError: Error | null = null;
-  private nextUploadError: Error | null = null;
-  private nextDownloadError: Error | null = null;
-  private nextDeleteError: Error | null = null;
-  private nextCoverListError: Error | null = null;
-  private nextCoverUploadError: Error | null = null;
-  private nextCoverDownloadError: Error | null = null;
-  private nextCoverDeleteError: Error | null = null;
 
   constructor(options: MockDriveAppDataClientOptions = {}) {
     this.authBridge = options.authBridge;
@@ -130,56 +133,11 @@ export class MockDriveAppDataClient implements DriveAppDataClient {
     await ensureAppDataAuthSession(this.authBridge);
   }
 
-  private consumeError(
-    op:
-      | "list"
-      | "upload"
-      | "download"
-      | "delete"
-      | "cover-list"
-      | "cover-upload"
-      | "cover-download"
-      | "cover-delete",
-  ): void {
-    if (op === "list" && this.nextListError !== null) {
-      const err = this.nextListError;
-      this.nextListError = null;
-      throw err;
-    }
-    if (op === "upload" && this.nextUploadError !== null) {
-      const err = this.nextUploadError;
-      this.nextUploadError = null;
-      throw err;
-    }
-    if (op === "download" && this.nextDownloadError !== null) {
-      const err = this.nextDownloadError;
-      this.nextDownloadError = null;
-      throw err;
-    }
-    if (op === "delete" && this.nextDeleteError !== null) {
-      const err = this.nextDeleteError;
-      this.nextDeleteError = null;
-      throw err;
-    }
-    if (op === "cover-list" && this.nextCoverListError !== null) {
-      const err = this.nextCoverListError;
-      this.nextCoverListError = null;
-      throw err;
-    }
-    if (op === "cover-upload" && this.nextCoverUploadError !== null) {
-      const err = this.nextCoverUploadError;
-      this.nextCoverUploadError = null;
-      throw err;
-    }
-    if (op === "cover-download" && this.nextCoverDownloadError !== null) {
-      const err = this.nextCoverDownloadError;
-      this.nextCoverDownloadError = null;
-      throw err;
-    }
-    if (op === "cover-delete" && this.nextCoverDeleteError !== null) {
-      const err = this.nextCoverDeleteError;
-      this.nextCoverDeleteError = null;
-      throw err;
+  private consumeError(op: MockErrorOp): void {
+    const opError = this.nextOpErrors.get(op);
+    if (opError !== undefined) {
+      this.nextOpErrors.delete(op);
+      throw opError;
     }
     if (this.nextError !== null) {
       const err = this.nextError;
@@ -383,35 +341,35 @@ export class MockDriveAppDataClient implements DriveAppDataClient {
   }
 
   queueNextListError(error: Error): void {
-    this.nextListError = error;
+    this.nextOpErrors.set("list", error);
   }
 
   queueNextUploadError(error: Error): void {
-    this.nextUploadError = error;
+    this.nextOpErrors.set("upload", error);
   }
 
   queueNextDownloadError(error: Error): void {
-    this.nextDownloadError = error;
+    this.nextOpErrors.set("download", error);
   }
 
   queueNextDeleteError(error: Error): void {
-    this.nextDeleteError = error;
+    this.nextOpErrors.set("delete", error);
   }
 
   queueNextCoverListError(error: Error): void {
-    this.nextCoverListError = error;
+    this.nextOpErrors.set("cover-list", error);
   }
 
   queueNextCoverUploadError(error: Error): void {
-    this.nextCoverUploadError = error;
+    this.nextOpErrors.set("cover-upload", error);
   }
 
   queueNextCoverDownloadError(error: Error): void {
-    this.nextCoverDownloadError = error;
+    this.nextOpErrors.set("cover-download", error);
   }
 
   queueNextCoverDeleteError(error: Error): void {
-    this.nextCoverDeleteError = error;
+    this.nextOpErrors.set("cover-delete", error);
   }
 
   getRawBytes(fileId: string): Uint8Array | null {
@@ -487,13 +445,6 @@ export class MockDriveAppDataClient implements DriveAppDataClient {
     this.downloadCoverFileCallCount = 0;
     this.deleteCoverFileCallCount = 0;
     this.nextError = null;
-    this.nextListError = null;
-    this.nextUploadError = null;
-    this.nextDownloadError = null;
-    this.nextDeleteError = null;
-    this.nextCoverListError = null;
-    this.nextCoverUploadError = null;
-    this.nextCoverDownloadError = null;
-    this.nextCoverDeleteError = null;
+    this.nextOpErrors.clear();
   }
 }

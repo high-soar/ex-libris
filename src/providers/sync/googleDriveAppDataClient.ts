@@ -839,17 +839,18 @@ export class GoogleDriveAppDataClient implements DriveAppDataClient {
     cancelResponseBody(response);
   }
 
-  async listBackups(
+  private async listPaginatedDriveFiles(
+    baseUrl: string,
+    maxPages: number,
+    onEntry: (entry: unknown) => void,
     signal?: AbortSignal,
-  ): Promise<readonly CloudBackupMetadata[]> {
-    const results: CloudBackupMetadata[] = [];
+  ): Promise<void> {
     let pageToken: string | null = null;
-
-    for (let page = 0; page < this.maxListPages; page += 1) {
+    for (let page = 0; page < maxPages; page += 1) {
       const url =
         pageToken !== null
-          ? `${DRIVE_FILES_LIST_URL}&pageToken=${encodeURIComponent(pageToken)}`
-          : DRIVE_FILES_LIST_URL;
+          ? `${baseUrl}&pageToken=${encodeURIComponent(pageToken)}`
+          : baseUrl;
       const response = await this.requestWithAuthAndRetry(
         url,
         { method: "GET", headers: { Accept: "application/json" } },
@@ -865,23 +866,7 @@ export class GoogleDriveAppDataClient implements DriveAppDataClient {
 
       const files = Array.isArray(payload.files) ? payload.files : [];
       for (const entry of files) {
-        if (
-          !isRecord(entry) ||
-          !isRecord(entry.appProperties) ||
-          entry.appProperties.exLibrisType !== BACKUP_APP_PROPERTY_TYPE
-        ) {
-          continue;
-        }
-        const parsed = parseDriveBackupMetadata(entry);
-        if (parsed === null) {
-          this.logger.warn(
-            "backup",
-            "Skipped corrupt backup metadata",
-            "reason=invalid-app-properties",
-          );
-          continue;
-        }
-        results.push(parsed);
+        onEntry(entry);
       }
 
       const nextToken = payload.nextPageToken;
@@ -891,7 +876,36 @@ export class GoogleDriveAppDataClient implements DriveAppDataClient {
         break;
       }
     }
+  }
 
+  async listBackups(
+    signal?: AbortSignal,
+  ): Promise<readonly CloudBackupMetadata[]> {
+    const results: CloudBackupMetadata[] = [];
+    await this.listPaginatedDriveFiles(
+      DRIVE_FILES_LIST_URL,
+      this.maxListPages,
+      (entry) => {
+        if (
+          !isRecord(entry) ||
+          !isRecord(entry.appProperties) ||
+          entry.appProperties.exLibrisType !== BACKUP_APP_PROPERTY_TYPE
+        ) {
+          return;
+        }
+        const parsed = parseDriveBackupMetadata(entry);
+        if (parsed === null) {
+          this.logger.warn(
+            "backup",
+            "Skipped corrupt backup metadata",
+            "reason=invalid-app-properties",
+          );
+          return;
+        }
+        results.push(parsed);
+      },
+      signal,
+    );
     return results.sort(compareBackupMetadataDesc);
   }
 
@@ -955,48 +969,29 @@ export class GoogleDriveAppDataClient implements DriveAppDataClient {
     options?: ListCoverFilesOptions,
     signal?: AbortSignal,
   ): Promise<readonly CloudCoverFileMetadata[]> {
-    const baseUrl = buildCoverFilesListUrl(options);
     const results: CloudCoverFileMetadata[] = [];
-    let pageToken: string | null = null;
-
-    for (let page = 0; page < this.maxCoverListPages; page += 1) {
-      const url =
-        pageToken !== null
-          ? `${baseUrl}&pageToken=${encodeURIComponent(pageToken)}`
-          : baseUrl;
-      const response = await this.requestWithAuthAndRetry(
-        url,
-        { method: "GET", headers: { Accept: "application/json" } },
-        signal,
-      );
-      const payload = await this.parseJsonResponse(response, signal);
-      if (!isRecord(payload)) {
-        throw new CloudBackupError(
-          "NETWORK_ERROR",
-          getCloudBackupErrorMessage("NETWORK_ERROR"),
-        );
-      }
-
-      const files = Array.isArray(payload.files) ? payload.files : [];
-      for (const entry of files) {
+    await this.listPaginatedDriveFiles(
+      buildCoverFilesListUrl(options),
+      this.maxCoverListPages,
+      (entry) => {
         if (!isRecord(entry) || !isRecord(entry.appProperties)) {
-          continue;
+          return;
         }
         const entryType = entry.appProperties.exLibrisType;
         if (
           entryType !== COVER_MANIFEST_APP_PROPERTY_TYPE &&
           entryType !== COVER_PACK_APP_PROPERTY_TYPE
         ) {
-          continue;
+          return;
         }
         if (options?.type !== undefined && entryType !== options.type) {
-          continue;
+          return;
         }
         if (
           options?.bucket !== undefined &&
           entry.appProperties.bucket !== options.bucket
         ) {
-          continue;
+          return;
         }
         const parsed = parseDriveCoverFileMetadata(entry);
         if (parsed === null) {
@@ -1005,19 +1000,12 @@ export class GoogleDriveAppDataClient implements DriveAppDataClient {
             "Skipped corrupt cover file metadata",
             "reason=invalid-app-properties",
           );
-          continue;
+          return;
         }
         results.push(parsed);
-      }
-
-      const nextToken = payload.nextPageToken;
-      if (typeof nextToken === "string" && nextToken.length > 0) {
-        pageToken = nextToken;
-      } else {
-        break;
-      }
-    }
-
+      },
+      signal,
+    );
     return results.sort(compareCoverFileMetadataDesc);
   }
 
