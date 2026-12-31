@@ -1717,4 +1717,385 @@ describe("DexieVolumesRepository", () => {
       }),
     ]);
   });
+
+  it("applyRestoredCoversBatchが単一rwトランザクション・CASガード・updatedAt非汚染・破損削除・同一バッチ重複抑止を厳守すること (AC-COV-05, AC-COV-15)", async () => {
+    const logger = createDiagnosticLogger();
+    const clock = 50_000;
+    const repo = new DexieVolumesRepository(db, {
+      now: () => clock,
+      logger,
+    });
+
+    const blobA = new Blob([new Uint8Array([1, 2, 3])], { type: "image/webp" });
+    const blobB = new Blob([new Uint8Array([4, 5, 6])], { type: "image/webp" });
+    const blobC = new Blob([new Uint8Array([7, 8, 9])], { type: "image/webp" });
+    const existingReadyBlob = new Blob([new Uint8Array([9, 9, 9])], {
+      type: "image/webp",
+    });
+
+    // 空配列・空白 volumeId のみはトランザクションを開かず即 [] を返す
+    const txSpy = vi.spyOn(db, "transaction");
+    expect(await repo.applyRestoredCoversBatch([])).toEqual([]);
+    expect(
+      await repo.applyRestoredCoversBatch([
+        {
+          volumeId: "   ",
+          expectedMd5Checksum: "md5-1",
+          expectedFileSize: 100,
+          expectedCoverCropMode: "auto",
+          expectedCoverPageIndex: 0,
+          coverBlob: blobA,
+        },
+      ]),
+    ).toEqual([]);
+    expect(txSpy).not.toHaveBeenCalled();
+
+    await db.volumes.bulkPut([
+      createValidVolume({
+        id: "vol-match-1",
+        seriesId: "s-1",
+        driveFileId: "df-match-1",
+        md5Checksum: "md5-m1",
+        fileSize: 2048,
+        coverCropMode: "left-half",
+        coverPageIndex: 1,
+        coverStatus: "pending",
+        coverBlob: null,
+        coverUpdatedAt: null,
+        updatedAt: 1_100,
+      }),
+      createValidVolume({
+        id: "vol-match-null-md5",
+        seriesId: "s-2",
+        driveFileId: "df-match-2",
+        md5Checksum: null,
+        fileSize: 4096,
+        coverCropMode: "auto",
+        coverPageIndex: 0,
+        coverStatus: "pending",
+        coverBlob: null,
+        coverUpdatedAt: null,
+        updatedAt: 1_200,
+      }),
+      createValidVolume({
+        id: "vol-retry-second",
+        seriesId: "s-2",
+        driveFileId: "df-retry-2",
+        md5Checksum: "md5-retry",
+        fileSize: 512,
+        coverCropMode: "full",
+        coverPageIndex: 2,
+        coverStatus: "pending",
+        coverBlob: null,
+        coverUpdatedAt: null,
+        updatedAt: 1_250,
+      }),
+      createValidVolume({
+        id: "vol-already-ready",
+        seriesId: "s-1",
+        driveFileId: "df-ready",
+        md5Checksum: "md5-ready",
+        fileSize: 1024,
+        coverCropMode: "auto",
+        coverPageIndex: 0,
+        coverStatus: "ready",
+        coverBlob: existingReadyBlob,
+        coverUpdatedAt: 2_000,
+        updatedAt: 1_300,
+      }),
+      createValidVolume({
+        id: "vol-error",
+        seriesId: "s-1",
+        driveFileId: "df-error",
+        md5Checksum: "md5-err",
+        fileSize: 1024,
+        coverCropMode: "auto",
+        coverPageIndex: 0,
+        coverStatus: "error",
+        coverBlob: null,
+        coverUpdatedAt: 2_100,
+        updatedAt: 1_400,
+      }),
+      createValidVolume({
+        id: "vol-trashed",
+        seriesId: "s-1",
+        driveFileId: "df-trashed",
+        md5Checksum: "md5-trash",
+        fileSize: 1024,
+        coverCropMode: "auto",
+        coverPageIndex: 0,
+        coverStatus: "pending",
+        isTrashed: 1,
+        updatedAt: 1_500,
+      }),
+      createValidVolume({
+        id: "vol-mismatch-target",
+        seriesId: "s-1",
+        driveFileId: "df-mismatch",
+        md5Checksum: "md5-orig",
+        fileSize: 3000,
+        coverCropMode: "right-half",
+        coverPageIndex: 3,
+        coverStatus: "pending",
+        updatedAt: 1_600,
+      }),
+      createValidVolume({
+        id: "vol-corrupt",
+        seriesId: "s-1",
+        driveFileId: "df-corrupt",
+        fileSize: -1,
+        md5Checksum: "md5-corrupt",
+      }),
+    ]);
+
+    txSpy.mockClear();
+
+    const applied = await repo.applyRestoredCoversBatch([
+      // 空白 volumeId 混入（スキップ）
+      {
+        volumeId: "   ",
+        expectedMd5Checksum: "md5-m1",
+        expectedFileSize: 2048,
+        expectedCoverCropMode: "left-half",
+        expectedCoverPageIndex: 1,
+        coverBlob: blobA,
+      },
+      // 未存在（スキップ）
+      {
+        volumeId: "vol-missing",
+        expectedDriveFileId: "df-missing",
+        expectedMd5Checksum: "md5-x",
+        expectedFileSize: 100,
+        expectedCoverCropMode: "auto",
+        expectedCoverPageIndex: 0,
+        coverBlob: blobA,
+      },
+      // 破損レコード（削除＋ログ記録＋スキップ）
+      {
+        volumeId: "vol-corrupt",
+        expectedDriveFileId: "df-corrupt",
+        expectedMd5Checksum: "md5-corrupt",
+        expectedFileSize: -1,
+        expectedCoverCropMode: "auto",
+        expectedCoverPageIndex: 0,
+        coverBlob: blobA,
+      },
+      // 正常一致 #1（expectedDriveFileId・明示 coverUpdatedAt・トリム確認）
+      {
+        volumeId: " vol-match-1 ",
+        expectedDriveFileId: " df-match-1 ",
+        expectedMd5Checksum: " md5-m1 ",
+        expectedFileSize: 2048,
+        expectedCoverCropMode: "left-half",
+        expectedCoverPageIndex: 1,
+        coverBlob: blobA,
+        coverUpdatedAt: 49_999,
+      },
+      // 同一 volumeId 重複（既に #1 で ready 化済みのためスキップ・上書き禁止）
+      {
+        volumeId: "vol-match-1",
+        expectedDriveFileId: "df-match-1",
+        expectedMd5Checksum: "md5-m1",
+        expectedFileSize: 2048,
+        expectedCoverCropMode: "left-half",
+        expectedCoverPageIndex: 1,
+        coverBlob: blobC,
+        coverUpdatedAt: 60_000,
+      },
+      // 正常一致 #2（expectedDriveFileId 省略・md5 null・coverUpdatedAt 省略で now() 使用）
+      {
+        volumeId: "vol-match-null-md5",
+        expectedMd5Checksum: "   ",
+        expectedFileSize: 4096,
+        expectedCoverCropMode: "auto",
+        expectedCoverPageIndex: 0,
+        coverBlob: blobB,
+      },
+      // 同一 volumeId で 1 件目 CAS 不一致 → 2 件目 CAS 一致は 2 件目が適用されること
+      {
+        volumeId: "vol-retry-second",
+        expectedDriveFileId: "df-retry-2",
+        expectedMd5Checksum: "md5-wrong",
+        expectedFileSize: 512,
+        expectedCoverCropMode: "full",
+        expectedCoverPageIndex: 2,
+        coverBlob: blobA,
+      },
+      {
+        volumeId: "vol-retry-second",
+        expectedDriveFileId: "df-retry-2",
+        expectedMd5Checksum: "md5-retry",
+        expectedFileSize: 512,
+        expectedCoverCropMode: "full",
+        expectedCoverPageIndex: 2,
+        coverBlob: blobC,
+      },
+      // 既 ready / error / trashed（すべて非上書き）
+      {
+        volumeId: "vol-already-ready",
+        expectedDriveFileId: "df-ready",
+        expectedMd5Checksum: "md5-ready",
+        expectedFileSize: 1024,
+        expectedCoverCropMode: "auto",
+        expectedCoverPageIndex: 0,
+        coverBlob: blobA,
+      },
+      {
+        volumeId: "vol-error",
+        expectedDriveFileId: "df-error",
+        expectedMd5Checksum: "md5-err",
+        expectedFileSize: 1024,
+        expectedCoverCropMode: "auto",
+        expectedCoverPageIndex: 0,
+        coverBlob: blobA,
+      },
+      {
+        volumeId: "vol-trashed",
+        expectedDriveFileId: "df-trashed",
+        expectedMd5Checksum: "md5-trash",
+        expectedFileSize: 1024,
+        expectedCoverCropMode: "auto",
+        expectedCoverPageIndex: 0,
+        coverBlob: blobA,
+      },
+      // CAS 各フィールド個別不一致（driveFileId / md5 / fileSize / cropMode / pageIndex）
+      {
+        volumeId: "vol-mismatch-target",
+        expectedDriveFileId: "df-other",
+        expectedMd5Checksum: "md5-orig",
+        expectedFileSize: 3000,
+        expectedCoverCropMode: "right-half",
+        expectedCoverPageIndex: 3,
+        coverBlob: blobA,
+      },
+      {
+        volumeId: "vol-mismatch-target",
+        expectedDriveFileId: "df-mismatch",
+        expectedMd5Checksum: "md5-diff",
+        expectedFileSize: 3000,
+        expectedCoverCropMode: "right-half",
+        expectedCoverPageIndex: 3,
+        coverBlob: blobA,
+      },
+      {
+        volumeId: "vol-mismatch-target",
+        expectedDriveFileId: "df-mismatch",
+        expectedMd5Checksum: "md5-orig",
+        expectedFileSize: 9999,
+        expectedCoverCropMode: "right-half",
+        expectedCoverPageIndex: 3,
+        coverBlob: blobA,
+      },
+      {
+        volumeId: "vol-mismatch-target",
+        expectedDriveFileId: "df-mismatch",
+        expectedMd5Checksum: "md5-orig",
+        expectedFileSize: 3000,
+        expectedCoverCropMode: "full",
+        expectedCoverPageIndex: 3,
+        coverBlob: blobA,
+      },
+      {
+        volumeId: "vol-mismatch-target",
+        expectedDriveFileId: "df-mismatch",
+        expectedMd5Checksum: "md5-orig",
+        expectedFileSize: 3000,
+        expectedCoverCropMode: "right-half",
+        expectedCoverPageIndex: 0,
+        coverBlob: blobA,
+      },
+    ]);
+
+    // 単一 rw トランザクションのみ実行
+    expect(txSpy).toHaveBeenCalledTimes(1);
+    expect(txSpy.mock.calls[0]?.[0]).toBe("rw");
+
+    // 反映成功した 3 巻分のイベントのみ返却
+    expect(applied).toHaveLength(3);
+    expect(applied[0]).toMatchObject({
+      volumeId: "vol-match-1",
+      seriesId: "s-1",
+      coverStatus: "ready",
+      coverUpdatedAt: 49_999,
+    });
+    expect(applied[0]?.coverBlob?.size).toBe(blobA.size);
+    expect(applied[1]).toMatchObject({
+      volumeId: "vol-match-null-md5",
+      seriesId: "s-2",
+      coverStatus: "ready",
+      coverUpdatedAt: 50_000,
+    });
+    expect(applied[1]?.coverBlob?.size).toBe(blobB.size);
+    expect(applied[2]).toMatchObject({
+      volumeId: "vol-retry-second",
+      seriesId: "s-2",
+      coverStatus: "ready",
+      coverUpdatedAt: 50_000,
+    });
+    expect(applied[2]?.coverBlob?.size).toBe(blobC.size);
+
+    // DB 状態確認（updatedAt 非汚染、CAS 失敗・既存 ready/error/trashed 非上書き、破損削除）
+    expect(await db.volumes.get("vol-match-1")).toMatchObject({
+      coverStatus: "ready",
+      coverUpdatedAt: 49_999,
+      updatedAt: 1_100,
+    });
+    expect(await db.volumes.get("vol-match-null-md5")).toMatchObject({
+      coverStatus: "ready",
+      coverUpdatedAt: 50_000,
+      updatedAt: 1_200,
+    });
+    expect(await db.volumes.get("vol-retry-second")).toMatchObject({
+      coverStatus: "ready",
+      coverUpdatedAt: 50_000,
+      updatedAt: 1_250,
+    });
+    expect(await db.volumes.get("vol-already-ready")).toMatchObject({
+      coverStatus: "ready",
+      coverUpdatedAt: 2_000,
+      updatedAt: 1_300,
+    });
+    expect(await db.volumes.get("vol-error")).toMatchObject({
+      coverStatus: "error",
+      coverBlob: null,
+      coverUpdatedAt: 2_100,
+      updatedAt: 1_400,
+    });
+    expect(await db.volumes.get("vol-trashed")).toMatchObject({
+      isTrashed: 1,
+      coverStatus: "pending",
+      coverBlob: null,
+      updatedAt: 1_500,
+    });
+    expect(await db.volumes.get("vol-mismatch-target")).toMatchObject({
+      coverStatus: "pending",
+      coverBlob: null,
+      coverUpdatedAt: null,
+      updatedAt: 1_600,
+    });
+    expect(await db.volumes.get("vol-corrupt")).toBeUndefined();
+    expect(logger.getEntries()).toEqual([
+      expect.objectContaining({
+        level: "warn",
+        scope: "storage",
+        message:
+          "Storage corruption detected (table=volumes, count=1, reason=invalid-record, action=deleted)",
+      }),
+    ]);
+
+    // 1 件も CAS に一致しないバッチは bulkPut を呼ばずに [] を返す
+    const bulkPutSpy = vi.spyOn(db.volumes, "bulkPut");
+    const noMatchApplied = await repo.applyRestoredCoversBatch([
+      {
+        volumeId: "vol-already-ready",
+        expectedMd5Checksum: "md5-ready",
+        expectedFileSize: 1024,
+        expectedCoverCropMode: "auto",
+        expectedCoverPageIndex: 0,
+        coverBlob: blobA,
+      },
+    ]);
+    expect(noMatchApplied).toEqual([]);
+    expect(bulkPutSpy).not.toHaveBeenCalled();
+  });
 });

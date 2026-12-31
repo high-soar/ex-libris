@@ -1,5 +1,6 @@
 import { diagnosticLogger } from "../../diagnostics/diagnosticLogger";
 import type { DiagnosticLogger } from "../../diagnostics/types";
+import type { CoverExtractionVolumeUpdateEvent } from "../../engine/cover/types";
 import { ExLibrisDatabase, db } from "../db";
 import { logStorageCorruption } from "../storageDiagnostics";
 import type { CoverCropMode, VolumeRecord } from "../types";
@@ -61,6 +62,17 @@ export interface ResetSeriesCoversToPendingInput {
   readonly enabledRootIds: ReadonlySet<string>;
 }
 
+export interface RestoredCoverBatchEntry {
+  readonly volumeId: string;
+  readonly expectedDriveFileId?: string;
+  readonly expectedMd5Checksum: string | null;
+  readonly expectedFileSize: number;
+  readonly expectedCoverCropMode: CoverCropMode;
+  readonly expectedCoverPageIndex: number;
+  readonly coverBlob: Blob;
+  readonly coverUpdatedAt?: number;
+}
+
 export interface VolumesRepository {
   getById(id: string): Promise<VolumeRecord | null>;
   getByDriveFileId(driveFileId: string): Promise<VolumeRecord | null>;
@@ -86,6 +98,9 @@ export interface VolumesRepository {
   resetSeriesCoversToPending(
     input: ResetSeriesCoversToPendingInput,
   ): Promise<readonly VolumeRecord[]>;
+  applyRestoredCoversBatch(
+    entries: readonly RestoredCoverBatchEntry[],
+  ): Promise<readonly CoverExtractionVolumeUpdateEvent[]>;
   clearCoverBlobsByRootFolderId(rootFolderId: string): Promise<number>;
   clearAllCoverBlobs(): Promise<number>;
 }
@@ -811,6 +826,12 @@ export class DexieVolumesRepository implements VolumesRepository {
         ),
       );
     });
+  }
+
+  applyRestoredCoversBatch(
+    _entries: readonly RestoredCoverBatchEntry[],
+  ): Promise<readonly CoverExtractionVolumeUpdateEvent[]> {
+    return this.enqueue(async () => []);
   }
 
   clearAllCoverBlobs(): Promise<number> {

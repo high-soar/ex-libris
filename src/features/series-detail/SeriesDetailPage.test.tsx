@@ -307,6 +307,9 @@ function createMockVolumesRepository(
     resetSeriesCoversToPending: vi
       .fn<VolumesRepository["resetSeriesCoversToPending"]>()
       .mockResolvedValue([]),
+    applyRestoredCoversBatch: vi
+      .fn<VolumesRepository["applyRestoredCoversBatch"]>()
+      .mockResolvedValue([]),
     clearCoverBlobsByRootFolderId: vi
       .fn<VolumesRepository["clearCoverBlobsByRootFolderId"]>()
       .mockResolvedValue(0),

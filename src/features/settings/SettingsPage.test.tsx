@@ -410,6 +410,7 @@ function createMockVolumesRepo(
     resetErrorCoversToPending: vi.fn(async () => []),
     updateCoverSettings: vi.fn(async () => []),
     resetSeriesCoversToPending: vi.fn(async () => []),
+    applyRestoredCoversBatch: vi.fn(async () => []),
     clearCoverBlobsByRootFolderId: vi.fn(async () => 0),
     clearAllCoverBlobs: vi.fn(async () => 0),
     ...overrides,
