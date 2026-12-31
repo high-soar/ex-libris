@@ -329,6 +329,7 @@ export class CoverExtractionSchedulerCore implements CoverExtractionScheduler {
     if (task !== undefined) {
       this.activeTasks.delete(volumeId);
       task.controller.abort();
+      this.wakeLoop();
     }
   }
 
@@ -341,6 +342,37 @@ export class CoverExtractionSchedulerCore implements CoverExtractionScheduler {
     if (requeue) {
       for (let i = tasks.length - 1; i >= 0; i -= 1) {
         this.requeueFront(tasks[i].volumeId);
+      }
+    }
+  }
+
+  private interruptEpochAndTasks(requeue: boolean): void {
+    this.schedulerEpoch += 1;
+    this.pendingBackoffMs = null;
+    this.abortAllActiveTasks(requeue);
+    this.abortThrottleSleep();
+    this.abortBackoffSleep();
+    this.wakeLoop();
+  }
+
+  private clearTransientSuspension(): void {
+    if (this.transientSuspended) {
+      this.transientSuspended = false;
+      this.rateLimitCooldownStage = 0;
+    }
+    this.transientErrorAttempts = 0;
+  }
+
+  private recordRateLimitRecoverySuccess(): void {
+    this.rateLimitCooldownStage = 0;
+    if (this.effectiveConcurrency < ENGINE_BUDGETS.COVER_BG_MAX_CONCURRENCY) {
+      this.consecutiveRateLimitSuccesses += 1;
+      if (
+        this.consecutiveRateLimitSuccesses >=
+        ENGINE_BUDGETS.COVER_RATE_LIMIT_RECOVERY_SUCCESSES
+      ) {
+        this.effectiveConcurrency = ENGINE_BUDGETS.COVER_BG_MAX_CONCURRENCY;
+        this.consecutiveRateLimitSuccesses = 0;
       }
     }
   }
@@ -720,9 +752,7 @@ export class CoverExtractionSchedulerCore implements CoverExtractionScheduler {
     this.effectiveConcurrency = 1;
     this.consecutiveRateLimitSuccesses = 0;
     this.transientErrorAttempts = 0;
-    this.schedulerEpoch += 1;
-    this.abortAllActiveTasks(true);
-    this.abortThrottleSleep();
+    this.interruptEpochAndTasks(true);
 
     if (
       this.rateLimitCooldownStage <
@@ -739,7 +769,6 @@ export class CoverExtractionSchedulerCore implements CoverExtractionScheduler {
         `stage=${this.rateLimitCooldownStage}, cooldownMs=${cooldownMs}, concurrency=${this.effectiveConcurrency}`,
       );
       this.pendingBackoffMs = cooldownMs;
-      this.wakeLoop();
       return;
     }
 
@@ -751,13 +780,10 @@ export class CoverExtractionSchedulerCore implements CoverExtractionScheduler {
     this.transientSuspended = true;
     this.phase = "idle";
     this.emitProgress();
-    this.wakeLoop();
   }
 
   private handleTransientNetworkError(volumeId: string, error: unknown): void {
-    this.schedulerEpoch += 1;
-    this.abortAllActiveTasks(true);
-    this.abortThrottleSleep();
+    this.interruptEpochAndTasks(true);
 
     if (
       this.transientErrorAttempts < ENGINE_BUDGETS.COVER_RATE_LIMIT_MAX_RETRIES
@@ -767,7 +793,6 @@ export class CoverExtractionSchedulerCore implements CoverExtractionScheduler {
         2 ** this.transientErrorAttempts;
       this.transientErrorAttempts += 1;
       this.pendingBackoffMs = backoffMs;
-      this.wakeLoop();
       return;
     }
 
@@ -780,7 +805,6 @@ export class CoverExtractionSchedulerCore implements CoverExtractionScheduler {
     this.transientSuspended = true;
     this.phase = "idle";
     this.emitProgress();
-    this.wakeLoop();
   }
 
   private async executeVolumeExtraction(
@@ -894,19 +918,7 @@ export class CoverExtractionSchedulerCore implements CoverExtractionScheduler {
 
       if (saved !== null) {
         this.readyCount += 1;
-        this.rateLimitCooldownStage = 0;
-        if (
-          this.effectiveConcurrency < ENGINE_BUDGETS.COVER_BG_MAX_CONCURRENCY
-        ) {
-          this.consecutiveRateLimitSuccesses += 1;
-          if (
-            this.consecutiveRateLimitSuccesses >=
-            ENGINE_BUDGETS.COVER_RATE_LIMIT_RECOVERY_SUCCESSES
-          ) {
-            this.effectiveConcurrency = ENGINE_BUDGETS.COVER_BG_MAX_CONCURRENCY;
-            this.consecutiveRateLimitSuccesses = 0;
-          }
-        }
+        this.recordRateLimitRecoverySuccess();
         this.emitVolumeUpdated({
           volumeId: saved.id,
           seriesId: saved.seriesId,
@@ -1052,11 +1064,7 @@ export class CoverExtractionSchedulerCore implements CoverExtractionScheduler {
     }
 
     this.enabledRootIds = enabledRootIds;
-    if (this.transientSuspended) {
-      this.transientSuspended = false;
-      this.rateLimitCooldownStage = 0;
-    }
-    this.transientErrorAttempts = 0;
+    this.clearTransientSuspension();
 
     let ready = 0;
     let error = 0;
@@ -1152,13 +1160,8 @@ export class CoverExtractionSchedulerCore implements CoverExtractionScheduler {
     const added = !this.pauseReasons.has(reason);
     this.pauseReasons.add(reason);
     if (added) {
-      this.schedulerEpoch += 1;
-      this.pendingBackoffMs = null;
-      this.abortAllActiveTasks(true);
-      this.abortThrottleSleep();
-      this.abortBackoffSleep();
+      this.interruptEpochAndTasks(true);
       this.phase = "idle";
-      this.wakeLoop();
       this.emitProgress();
     }
   }
@@ -1172,11 +1175,7 @@ export class CoverExtractionSchedulerCore implements CoverExtractionScheduler {
       return;
     }
     if (this.pauseReasons.size === 0) {
-      if (this.transientSuspended) {
-        this.transientSuspended = false;
-        this.rateLimitCooldownStage = 0;
-      }
-      this.transientErrorAttempts = 0;
+      this.clearTransientSuspension();
     }
     this.emitProgress();
     this.ensureLoopRunning();
@@ -1329,17 +1328,12 @@ export class CoverExtractionSchedulerCore implements CoverExtractionScheduler {
   }
 
   async resetForTest(): Promise<void> {
-    this.schedulerEpoch += 1;
     this.resyncRequested = false;
-    this.pendingBackoffMs = null;
     this.pendingVolumesById.clear();
     this.viewportHighQueue = [];
     this.backgroundRepQueue = [];
     this.backgroundOtherQueue = [];
-    this.abortAllActiveTasks(false);
-    this.abortThrottleSleep();
-    this.abortBackoffSleep();
-    this.wakeLoop();
+    this.interruptEpochAndTasks(false);
 
     if (this.loopPromise !== null) {
       await this.loopPromise;
@@ -1370,13 +1364,8 @@ export class CoverExtractionSchedulerCore implements CoverExtractionScheduler {
       return;
     }
     this.disposed = true;
-    this.schedulerEpoch += 1;
     this.resyncRequested = false;
-    this.pendingBackoffMs = null;
-    this.abortAllActiveTasks(false);
-    this.abortThrottleSleep();
-    this.abortBackoffSleep();
-    this.wakeLoop();
+    this.interruptEpochAndTasks(false);
     if (this.workerClient !== null) {
       this.workerClient.dispose();
       this.workerClient = null;
