@@ -3,7 +3,7 @@ type: spec-architecture
 title: "4層＋マルチスレッドアーキテクチャと共通インターフェース契約"
 description: "Streaming & Provider・Engine Worker・Storage・Viewer & Bridge の4層責務境界、Zero-Copy 転送、メモリ予算定数、および TypeScript コア契約の正本"
 status: "Approved"
-updated: "2026-12-20"
+updated: "2026-12-31"
 tags:
   [
     architecture,
@@ -769,9 +769,9 @@ export interface ReaderRenderScene {
    - Coordinator Worker は古い世代に紐づく進行中 `fetch` の `AbortController.abort()` を即時呼び出し、Decode Worker から返却された古い世代の `ImageBitmap` は UI スレッドへ渡さずその場で `bitmap.close()` して破棄する。
 2. **閲覧最優先のバックグラウンド・プリエンプション（詳細は [cover-extraction.md](engine/cover-extraction.md)、[metadata-api.md](providers/metadata-api.md)、[cloud-backup.md](providers/cloud-backup.md)）**:
    - 表紙 WebP 抽出スケジューラ（`CoverExtractionScheduler`）は `viewport-high`（現在 `SCR-01` / `SCR-02` で `IntersectionObserver` 可視判定された `pending` 巻：待機 `0ms` 即時優先・画面外離脱時は降格）と `background-low`（①シリーズ代表表紙巻→②収録巻、最終通信完了時刻基準で最大 `2` 冊/秒）の 2 段キューを持ち、伸長・`createImageBitmap`・長辺上限 `350px` WebP 生成（`finally` 即時 `bitmap.close()`）はリーダー用 Worker とは独立した専用単一 Worker（`cover.worker.ts`）で実行する。
-   - 公開書誌 API リクエスト制御（`MetadataRequestController`）およびバックグラウンド書誌補完スケジューラ（`MetadataEnrichmentSchedulerCore`）はプロバイダ別最小間隔（NDL / Google Books `1s`・AniList `2s`）および `429`/`5xx` バックオフを管理し、`pause("reader")` 時に全進行中・待機中の書誌 API リクエストを即時 `AbortController.abort()` で中断・新規遮断する。
+   - 公開書誌 API リクエスト制御（`MetadataRequestController`）およびバックグラウンド書誌補完スケジューラ（`MetadataEnrichmentSchedulerCore`）はプロバイダ別最小間隔（NDL `3s`・AniList `2.5s`・Google Books キーあり `1.5s`/キーレス `2s`）、最大 1 回リトライ＋±20% ジッタ、プロバイダ別段階的クールダウン（`1分→3分→10分` / キーレス Google Books `15分`）、および `[metadata-http]` ログ集約・URL クエリ除去を管理し、`pause("reader")` 時に全進行中・待機中の書誌 API リクエストを即時 `AbortController.abort()` で中断・新規遮断する。
    - クラウドバックアップ自動スケジューラ（`CloudBackupSchedulerCore` / `#300`）は `"reader" | "drive-sync" | "storage-maintenance" | "unauthenticated" | "missing-scope" | "test-harness"` の一時停止集合を持ち、`SCR-03` 閲覧中・Drive 同期中・ストレージメンテナンス中・未連携・権限未許可時は進行中の自動バックアップを中断・抑止する。
-   - `CoverExtractionScheduler` は一時停止理由を `"reader" | "drive-sync" | "unauthenticated" | "storage-maintenance" | "test-harness"`（`"storage-maintenance"` は `#283` の手動キャッシュクリア／ルート論理削除時 `coverBlob` 解放中の排他保護、`"test-harness"` は WebDriver E2E 分離専用、`MetadataEnrichmentSchedulerCore` は `"reader" | "drive-sync" | "test-harness"`）の集合で管理する。ユーザーがリーダー（`SCR-03`：`/read/local` または `/read/volume/:volumeId`）へ遷移した瞬間（遷移ハンドラおよび `AppShell` `useLayoutEffect`）、または手動 Drive 同期実行中は即座に `CoverExtractionScheduler.pause(...)`・`MetadataEnrichmentScheduler.pause(...)`・`CloudBackupScheduler.pause(...)`（および `SCR-03` 遷移時は `MetadataRequestController.pause("reader")`）を同期呼び出しして進行中通信・バックオフ／レート待機タイマーを完全中断し、リーダー終了（`TR-07` / `TR-08` / `TR-10`）・同期完了時に `resume(...)` で自動再開する。
+   - `CoverExtractionScheduler` は一時停止理由を `"reader" | "drive-sync" | "unauthenticated" | "storage-maintenance" | "test-harness"`（`"storage-maintenance"` は `#283` の手動キャッシュクリア／ルート論理削除時 `coverBlob` 解放中の排他保護、`"test-harness"` は WebDriver E2E 分離専用、`MetadataEnrichmentSchedulerCore` は `"reader" | "drive-sync" | "storage-maintenance" | "offline" | "test-harness"`）の集合で管理する。ユーザーがリーダー（`SCR-03`：`/read/local` または `/read/volume/:volumeId`）へ遷移した瞬間（遷移ハンドラおよび `AppShell` `useLayoutEffect`）、または手動 Drive 同期実行中・オフライン検知中は即座に `CoverExtractionScheduler.pause(...)`・`MetadataEnrichmentScheduler.pause(...)`・`CloudBackupScheduler.pause(...)`（および `SCR-03` 遷移時は `MetadataRequestController.pause("reader")`）を同期呼び出しして進行中通信・バックオフ／レート待機タイマーを完全中断し、リーダー終了（`TR-07` / `TR-08` / `TR-10`）・同期完了・オンライン復帰時に `resume(...)` で自動再開する。
 
 ---
 
