@@ -1,5 +1,6 @@
 import { diagnosticLogger } from "../../diagnostics/diagnosticLogger";
 import type { DiagnosticLogger } from "../../diagnostics/types";
+import type { CoverExtractionVolumeUpdateEvent } from "../../engine/cover/types";
 import { ExLibrisDatabase, db } from "../db";
 import { logStorageCorruption } from "../storageDiagnostics";
 import type { CoverCropMode, VolumeRecord } from "../types";
@@ -61,6 +62,17 @@ export interface ResetSeriesCoversToPendingInput {
   readonly enabledRootIds: ReadonlySet<string>;
 }
 
+export interface RestoredCoverBatchEntry {
+  readonly volumeId: string;
+  readonly expectedDriveFileId?: string;
+  readonly expectedMd5Checksum: string | null;
+  readonly expectedFileSize: number;
+  readonly expectedCoverCropMode: CoverCropMode;
+  readonly expectedCoverPageIndex: number;
+  readonly coverBlob: Blob;
+  readonly coverUpdatedAt?: number;
+}
+
 export interface VolumesRepository {
   getById(id: string): Promise<VolumeRecord | null>;
   getByDriveFileId(driveFileId: string): Promise<VolumeRecord | null>;
@@ -86,6 +98,9 @@ export interface VolumesRepository {
   resetSeriesCoversToPending(
     input: ResetSeriesCoversToPendingInput,
   ): Promise<readonly VolumeRecord[]>;
+  applyRestoredCoversBatch(
+    entries: readonly RestoredCoverBatchEntry[],
+  ): Promise<readonly CoverExtractionVolumeUpdateEvent[]>;
   clearCoverBlobsByRootFolderId(rootFolderId: string): Promise<number>;
   clearAllCoverBlobs(): Promise<number>;
 }
@@ -130,6 +145,53 @@ function resetVolumeCoverToPending(record: VolumeRecord): VolumeRecord {
     coverStatus: "pending",
     coverUpdatedAt: null,
   };
+}
+
+interface CoverCasExpectation {
+  readonly requirePending?: boolean;
+  readonly expectedDriveFileId?: string;
+  readonly expectedMd5Checksum: string | null;
+  readonly expectedFileSize: number;
+  readonly expectedCoverCropMode?: CoverCropMode;
+  readonly expectedCoverPageIndex?: number;
+}
+
+function matchesCoverCasGuard(
+  existing: VolumeRecord,
+  expected: CoverCasExpectation,
+): boolean {
+  if (existing.isTrashed !== 0) {
+    return false;
+  }
+  if (expected.requirePending === true && existing.coverStatus !== "pending") {
+    return false;
+  }
+  if (
+    expected.expectedDriveFileId !== undefined &&
+    existing.driveFileId !== expected.expectedDriveFileId.trim()
+  ) {
+    return false;
+  }
+  if (
+    existing.md5Checksum !==
+      normalizeNullableString(expected.expectedMd5Checksum) ||
+    existing.fileSize !== expected.expectedFileSize
+  ) {
+    return false;
+  }
+  if (
+    expected.expectedCoverCropMode !== undefined &&
+    existing.coverCropMode !== expected.expectedCoverCropMode
+  ) {
+    return false;
+  }
+  if (
+    expected.expectedCoverPageIndex !== undefined &&
+    existing.coverPageIndex !== expected.expectedCoverPageIndex
+  ) {
+    return false;
+  }
+  return true;
 }
 
 export function isValidVolumeRecord(record: VolumeRecord): boolean {
@@ -536,9 +598,6 @@ export class DexieVolumesRepository implements VolumesRepository {
       if (normalizedId.length === 0) {
         return null;
       }
-      const normalizedExpectedMd5 =
-        normalizeNullableString(expectedMd5Checksum);
-
       return this.database.transaction(
         "rw",
         this.database.volumes,
@@ -553,13 +612,12 @@ export class DexieVolumesRepository implements VolumesRepository {
             return null;
           }
           if (
-            existing.isTrashed !== 0 ||
-            existing.md5Checksum !== normalizedExpectedMd5 ||
-            existing.fileSize !== expectedFileSize ||
-            (expectedCoverCropMode !== undefined &&
-              existing.coverCropMode !== expectedCoverCropMode) ||
-            (expectedCoverPageIndex !== undefined &&
-              existing.coverPageIndex !== expectedCoverPageIndex)
+            !matchesCoverCasGuard(existing, {
+              expectedMd5Checksum,
+              expectedFileSize,
+              expectedCoverCropMode,
+              expectedCoverPageIndex,
+            })
           ) {
             return null;
           }
@@ -809,6 +867,98 @@ export class DexieVolumesRepository implements VolumesRepository {
             .equals(normalizedRootId)
             .each(callback),
         ),
+      );
+    });
+  }
+
+  applyRestoredCoversBatch(
+    entries: readonly RestoredCoverBatchEntry[],
+  ): Promise<readonly CoverExtractionVolumeUpdateEvent[]> {
+    return this.enqueue(async () => {
+      const uniqueIds: string[] = [];
+      const seenIds = new Set<string>();
+      for (const entry of entries) {
+        const normalizedId = entry.volumeId.trim();
+        if (normalizedId.length > 0 && !seenIds.has(normalizedId)) {
+          seenIds.add(normalizedId);
+          uniqueIds.push(normalizedId);
+        }
+      }
+      if (uniqueIds.length === 0) {
+        return [];
+      }
+
+      return this.database.transaction(
+        "rw",
+        this.database.volumes,
+        async () => {
+          const fetched = await this.database.volumes.bulkGet(uniqueIds);
+          const validById = new Map<string, VolumeRecord>();
+          const corruptIds: string[] = [];
+
+          for (let index = 0; index < uniqueIds.length; index += 1) {
+            const existing = fetched[index];
+            if (!existing) {
+              continue;
+            }
+            if (!isValidVolumeRecord(existing)) {
+              corruptIds.push(uniqueIds[index]);
+              continue;
+            }
+            validById.set(existing.id, existing);
+          }
+
+          if (corruptIds.length > 0) {
+            await this.database.volumes.bulkDelete(corruptIds);
+            this.logCorruptDeleted(corruptIds.length);
+          }
+
+          const timestamp = this.now();
+          const recordsToPut: VolumeRecord[] = [];
+          const appliedEvents: CoverExtractionVolumeUpdateEvent[] = [];
+
+          for (const entry of entries) {
+            const normalizedId = entry.volumeId.trim();
+            if (normalizedId.length === 0) {
+              continue;
+            }
+            const existing = validById.get(normalizedId);
+            if (
+              !existing ||
+              !matchesCoverCasGuard(existing, {
+                requirePending: true,
+                expectedDriveFileId: entry.expectedDriveFileId,
+                expectedMd5Checksum: entry.expectedMd5Checksum,
+                expectedFileSize: entry.expectedFileSize,
+                expectedCoverCropMode: entry.expectedCoverCropMode,
+                expectedCoverPageIndex: entry.expectedCoverPageIndex,
+              })
+            ) {
+              continue;
+            }
+
+            const updated: VolumeRecord = {
+              ...existing,
+              coverBlob: entry.coverBlob,
+              coverStatus: "ready",
+              coverUpdatedAt: entry.coverUpdatedAt ?? timestamp,
+            };
+            validById.set(normalizedId, updated);
+            recordsToPut.push(updated);
+            appliedEvents.push({
+              volumeId: updated.id,
+              seriesId: updated.seriesId,
+              coverStatus: "ready",
+              coverBlob: updated.coverBlob,
+              coverUpdatedAt: updated.coverUpdatedAt,
+            });
+          }
+
+          if (recordsToPut.length > 0) {
+            await this.database.volumes.bulkPut(recordsToPut);
+          }
+          return appliedEvents;
+        },
       );
     });
   }

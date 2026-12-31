@@ -39,11 +39,13 @@ interface RecordedDriveMediaRequest {
 
 interface DriveMediaRouteController {
   readonly requests: RecordedDriveMediaRequest[];
+  readonly arrivedFileIds: string[];
   readonly clearRequests: () => void;
   readonly holdFileOnce: (fileId: string) => {
     readonly arrived: Promise<void>;
     readonly release: () => void;
   };
+  readonly releaseAllHolds: () => void;
 }
 
 interface SeedCatalogPayload {
@@ -147,11 +149,14 @@ async function installDriveMediaRangeRoute(
   archivesByFileId: ReadonlyMap<string, Uint8Array>,
 ): Promise<DriveMediaRouteController> {
   const requests: RecordedDriveMediaRequest[] = [];
+  const arrivedFileIds: string[] = [];
+  const activeReleases = new Set<() => void>();
   const holdOnceByFileId = new Map<
     string,
     {
       resolveArrived: () => void;
       gatePromise: Promise<void>;
+      release: () => void;
     }
   >();
 
@@ -169,6 +174,7 @@ async function installDriveMediaRangeRoute(
       const parsedUrl = new URL(request.url());
       const segments = parsedUrl.pathname.split("/").filter(Boolean);
       const fileId = decodeURIComponent(segments[segments.length - 1] ?? "");
+      arrivedFileIds.push(fileId);
 
       const pendingHold = holdOnceByFileId.get(fileId);
       if (pendingHold) {
@@ -229,8 +235,10 @@ async function installDriveMediaRangeRoute(
 
   return {
     requests,
+    arrivedFileIds,
     clearRequests: () => {
       requests.length = 0;
+      arrivedFileIds.length = 0;
     },
     holdFileOnce: (fileId: string) => {
       let resolveArrived!: () => void;
@@ -241,8 +249,20 @@ async function installDriveMediaRangeRoute(
       const gatePromise = new Promise<void>((resolve) => {
         releaseGate = resolve;
       });
-      holdOnceByFileId.set(fileId, { resolveArrived, gatePromise });
-      return { arrived, release: releaseGate };
+      const release = () => {
+        holdOnceByFileId.delete(fileId);
+        activeReleases.delete(release);
+        releaseGate();
+      };
+      activeReleases.add(release);
+      holdOnceByFileId.set(fileId, { resolveArrived, gatePromise, release });
+      return { arrived, release };
+    },
+    releaseAllHolds: () => {
+      for (const release of [...activeReleases]) {
+        release();
+      }
+      holdOnceByFileId.clear();
     },
   };
 }
@@ -2472,6 +2492,8 @@ test.describe("SCN-17: 次巻・前巻遷移(TR-06)・一言メモ付きしお�
         ["drive-v-r104-bg1", fivePageZip],
         ["drive-v-r104-bg2", fivePageZip],
         ["drive-v-r104-bg3", fivePageZip],
+        ["drive-v-r104-bg4", fivePageZip],
+        ["drive-v-r104-bg5", fivePageZip],
         ["drive-v-r104-6th", fivePageZip],
       ]),
     );
@@ -2504,6 +2526,12 @@ test.describe("SCN-17: 次巻・前巻遷移(TR-06)・一言メモ付きしお�
           }),
           makeSeries("s-r104-bg3", "背景候補三", {
             lastReadAt: base + 40_000,
+          }),
+          makeSeries("s-r104-bg4", "背景候補四", {
+            lastReadAt: base + 30_000,
+          }),
+          makeSeries("s-r104-bg5", "背景候補五", {
+            lastReadAt: base + 20_000,
           }),
           makeSeries("s-r104-6th", "六番目しおり作品", {
             lastReadAt: base + 10_000,
@@ -2542,6 +2570,20 @@ test.describe("SCN-17: 次巻・前巻遷移(TR-06)・一言メモ付きしお�
             coverStatus: "pending",
             coverUpdatedAt: null,
             updatedAt: base + 300,
+          }),
+          makeVolume("v-r104-bg4", "s-r104-bg4", "root-r104", 1, {
+            driveFileId: "drive-v-r104-bg4",
+            fileSize: fivePageZip.byteLength,
+            coverStatus: "pending",
+            coverUpdatedAt: null,
+            updatedAt: base + 340,
+          }),
+          makeVolume("v-r104-bg5", "s-r104-bg5", "root-r104", 1, {
+            driveFileId: "drive-v-r104-bg5",
+            fileSize: fivePageZip.byteLength,
+            coverStatus: "pending",
+            coverUpdatedAt: null,
+            updatedAt: base + 360,
           }),
           makeVolume("v-r104-6th", "s-r104-6th", "root-r104", 1, {
             driveFileId: "drive-v-r104-6th",
@@ -2625,13 +2667,15 @@ test.describe("SCN-17: 次巻・前巻遷移(TR-06)・一言メモ付きしお�
       // 初期折りたたみ状態の L0 DOM には pending 巻が存在しない（館ゲート top3・QuickResume とも別巻のため）
       await expect(page.locator("[data-cover-volume-id]")).toHaveCount(0);
 
-      // 背景キュー先頭の v-r104-bg1 を Route ゲートで保持した状態で自動抽出を開始
+      // 最大並列 3 スロットすべて（背景キュー先頭 3 冊 v-r104-bg1 / bg2 / bg3）を Route ゲートで保持した状態で自動抽出を開始
       const holdBg1 = routeController.holdFileOnce("drive-v-r104-bg1");
-      await setCoverExtractionAutoRun(page, true);
-      await holdBg1.arrived;
-
-      // 次の背景候補 v-r104-bg2 を事前にゲート保持し、6件目が背景キューより先に完了することを決定論的に証明
       const holdBg2 = routeController.holdFileOnce("drive-v-r104-bg2");
+      const holdBg3 = routeController.holdFileOnce("drive-v-r104-bg3");
+      await setCoverExtractionAutoRun(page, true);
+      await Promise.all([holdBg1.arrived, holdBg2.arrived, holdBg3.arrived]);
+
+      // 待機キュー先頭の次候補 v-r104-bg4 を事前にゲート保持し、6件目が後続背景キューより先に完了することを決定論的に証明
+      const holdBg4 = routeController.holdFileOnce("drive-v-r104-bg4");
 
       // 折りたたみ状態のまま先頭しおり bm-r1 を削除 -> bm-r6 (v-r104-6th) が 5 枠目へ繰り上がる
       await page
@@ -2659,7 +2703,7 @@ test.describe("SCN-17: 次巻・前巻遷移(TR-06)・一言メモ付きしお�
         bm6Card.locator('[data-cover-volume-id="v-r104-6th"]'),
       ).toBeAttached();
 
-      // DOM 更新後の IntersectionObserver 再走査フレームを確定させてから v-r104-bg1 のゲートを解放
+      // DOM 更新後の IntersectionObserver 再走査フレームを確定させてから 1 スロットのみ (v-r104-bg1) 解放
       await page.evaluate(
         () =>
           new Promise<void>((resolve) => {
@@ -2668,7 +2712,7 @@ test.describe("SCN-17: 次巻・前巻遷移(TR-06)・一言メモ付きしお�
       );
       holdBg1.release();
 
-      // holdBg2 で v-r104-bg2 を遮断したまま、v-r104-6th が viewport-high 最優先で blob: 抽出完了すること
+      // bg2/bg3/bg4 を遮断したまま、v-r104-6th が viewport-high 最優先で blob: 抽出完了すること
       await expect(
         bm6Card.getByTestId("cover-thumbnail-image"),
       ).toHaveAttribute("src", /^blob:/, { timeout: 15_000 });
@@ -2678,16 +2722,18 @@ test.describe("SCN-17: 次巻・前巻遷移(TR-06)・一言メモ付きしお�
       expect((await readVolumeFromIdb(page, "v-r104-6th"))?.updatedAt).toBe(
         base + 400,
       );
-      expect((await readVolumeFromIdb(page, "v-r104-bg2"))?.coverStatus).toBe(
+      expect((await readVolumeFromIdb(page, "v-r104-bg4"))?.coverStatus).toBe(
         "pending",
       );
-      expect((await readVolumeFromIdb(page, "v-r104-bg3"))?.coverStatus).toBe(
+      expect((await readVolumeFromIdb(page, "v-r104-bg5"))?.coverStatus).toBe(
         "pending",
       );
 
-      // 背景キューの次順 v-r104-bg2 到達を確認して解放し、残りの背景抽出も全件完了を確認
-      await holdBg2.arrived;
+      // 背景キューの次順 v-r104-bg4 到達を確認してから残りゲートを解放し、全件完了を確認
+      await holdBg4.arrived;
       holdBg2.release();
+      holdBg3.release();
+      holdBg4.release();
 
       await expect
         .poll(
@@ -2701,19 +2747,23 @@ test.describe("SCN-17: 次巻・前巻遷移(TR-06)・一言メモ付きしお�
         )
         .toBe(0);
 
-      const firstSeenOrder: string[] = [];
-      for (const req of routeController.requests) {
-        if (!firstSeenOrder.includes(req.fileId)) {
-          firstSeenOrder.push(req.fileId);
+      const firstArrivedOrder: string[] = [];
+      for (const fileId of routeController.arrivedFileIds) {
+        if (!firstArrivedOrder.includes(fileId)) {
+          firstArrivedOrder.push(fileId);
         }
       }
-      expect(firstSeenOrder).toEqual([
+      expect(firstArrivedOrder).toEqual([
         "drive-v-r104-bg1",
-        "drive-v-r104-6th",
         "drive-v-r104-bg2",
         "drive-v-r104-bg3",
+        "drive-v-r104-6th",
+        "drive-v-r104-bg4",
+        "drive-v-r104-bg5",
       ]);
     } finally {
+      routeController.releaseAllHolds();
+      await setCoverExtractionAutoRun(page, false).catch(() => {});
       externalTracker.dispose();
     }
 

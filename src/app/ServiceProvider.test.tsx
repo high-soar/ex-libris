@@ -701,6 +701,7 @@ describe("ServiceProvider", () => {
       resetErrorCoversToPending: vi.fn(async () => []),
       updateCoverSettings: vi.fn(async () => []),
       resetSeriesCoversToPending: vi.fn(async () => []),
+      applyRestoredCoversBatch: vi.fn(async () => []),
       clearCoverBlobsByRootFolderId: vi.fn(async () => 0),
       clearAllCoverBlobs: vi.fn(async () => 0),
     };
@@ -790,6 +791,7 @@ describe("ServiceProvider", () => {
       retryFailedCovers: vi.fn(async () => 0),
       reextractSeriesCovers: vi.fn(async () => 0),
       notifyVolumesPending: vi.fn(async () => {}),
+      notifyVolumesRestored: vi.fn(),
       getSnapshot: vi.fn(() => ({
         phase: "idle" as const,
         totalCount: 0,
@@ -1740,6 +1742,7 @@ describe("ServiceProvider", () => {
       retryFailedCovers: vi.fn(async () => 0),
       reextractSeriesCovers: vi.fn(async () => 0),
       notifyVolumesPending: vi.fn(async () => {}),
+      notifyVolumesRestored: vi.fn(),
       getSnapshot: vi.fn(() => initialSnapshot),
       subscribeProgress: vi.fn((listener) => {
         progressListener = listener;
@@ -1973,6 +1976,7 @@ describe("ServiceProvider", () => {
       retryFailedCovers: vi.fn(async () => 0),
       reextractSeriesCovers: vi.fn(async () => 0),
       notifyVolumesPending: vi.fn(async () => {}),
+      notifyVolumesRestored: vi.fn(),
       getSnapshot: vi.fn(() => ({
         phase: "idle" as const,
         totalCount: 1,
@@ -2026,6 +2030,7 @@ describe("ServiceProvider", () => {
       retryFailedCovers: vi.fn(async () => 0),
       reextractSeriesCovers: vi.fn(async () => 0),
       notifyVolumesPending: vi.fn(async () => {}),
+      notifyVolumesRestored: vi.fn(),
       getSnapshot: vi.fn(() => snapshot),
       subscribeProgress: vi.fn(() => () => {}),
       subscribeVolumeUpdated: vi.fn(() => () => {}),
@@ -2685,6 +2690,7 @@ describe("ServiceProvider", () => {
       retryFailedCovers: vi.fn(async () => 0),
       reextractSeriesCovers: vi.fn(async () => 0),
       notifyVolumesPending: vi.fn(async () => {}),
+      notifyVolumesRestored: vi.fn(),
       getSnapshot: vi.fn(() => ({
         phase: "idle" as const,
         totalCount: 0,

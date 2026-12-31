@@ -38,8 +38,8 @@ interface HoldGate {
   readonly release: () => void;
 }
 
-interface NextFileHoldGate {
-  readonly arrived: Promise<string>;
+interface MultiFileHoldGate {
+  readonly waitForCount: (count: number) => Promise<readonly string[]>;
   readonly release: () => void;
 }
 
@@ -50,9 +50,9 @@ interface CoverDriveMediaRouteController {
   readonly setArchive: (fileId: string, bytes: Uint8Array | null) => void;
   readonly queueFault: (fileId: string, fault: QueuedRouteFault) => void;
   readonly holdFile: (fileId: string) => HoldGate;
-  readonly holdNextFile: (
+  readonly holdAllFiles: (
     excludeFileIds?: ReadonlySet<string>,
-  ) => NextFileHoldGate;
+  ) => MultiFileHoldGate;
   readonly releaseAllHolds: () => void;
 }
 
@@ -131,10 +131,13 @@ async function installCoverDriveMediaRoute(
       release: () => void;
     }
   >();
-  let pendingNextHold: {
+  let pendingMultiHold: {
     readonly excludeFileIds: ReadonlySet<string>;
-    capturedFileId: string | null;
-    resolveArrived: (fileId: string) => void;
+    readonly heldFileIds: Set<string>;
+    readonly waiters: {
+      readonly targetCount: number;
+      readonly resolve: (fileIds: readonly string[]) => void;
+    }[];
     gatePromise: Promise<void>;
     release: () => void;
   } | null = null;
@@ -166,13 +169,18 @@ async function installCoverDriveMediaRoute(
       const rangeHeader = headers["range"] ?? null;
 
       if (
-        pendingNextHold !== null &&
-        pendingNextHold.capturedFileId === null &&
-        !pendingNextHold.excludeFileIds.has(fileId)
+        pendingMultiHold !== null &&
+        !pendingMultiHold.excludeFileIds.has(fileId)
       ) {
-        const hold = pendingNextHold;
-        hold.capturedFileId = fileId;
-        hold.resolveArrived(fileId);
+        const hold = pendingMultiHold;
+        hold.heldFileIds.add(fileId);
+        for (let i = hold.waiters.length - 1; i >= 0; i -= 1) {
+          if (hold.heldFileIds.size >= hold.waiters[i].targetCount) {
+            const waiter = hold.waiters[i];
+            hold.waiters.splice(i, 1);
+            waiter.resolve([...hold.heldFileIds]);
+          }
+        }
         await hold.gatePromise;
       }
 
@@ -324,38 +332,47 @@ async function installCoverDriveMediaRoute(
       holdsByFileId.set(fileId, { resolveArrived, gatePromise, release });
       return { arrived, release };
     },
-    holdNextFile: (
+    holdAllFiles: (
       excludeFileIds: ReadonlySet<string> = new Set(),
-    ): NextFileHoldGate => {
-      let resolveArrived!: (fileId: string) => void;
-      const arrived = new Promise<string>((resolve) => {
-        resolveArrived = resolve;
-      });
+    ): MultiFileHoldGate => {
       let resolveGate!: () => void;
       const gatePromise = new Promise<void>((resolve) => {
         resolveGate = resolve;
       });
       const holdObj = {
         excludeFileIds,
-        capturedFileId: null as string | null,
-        resolveArrived,
+        heldFileIds: new Set<string>(),
+        waiters: [] as {
+          readonly targetCount: number;
+          readonly resolve: (fileIds: readonly string[]) => void;
+        }[],
         gatePromise,
         release: () => {
-          if (pendingNextHold === holdObj) {
-            pendingNextHold = null;
+          if (pendingMultiHold === holdObj) {
+            pendingMultiHold = null;
           }
           resolveGate();
         },
       };
-      pendingNextHold = holdObj;
-      return { arrived, release: holdObj.release };
+      pendingMultiHold = holdObj;
+      return {
+        waitForCount: (count: number) => {
+          if (holdObj.heldFileIds.size >= count) {
+            return Promise.resolve([...holdObj.heldFileIds]);
+          }
+          return new Promise<readonly string[]>((resolve) => {
+            holdObj.waiters.push({ targetCount: count, resolve });
+          });
+        },
+        release: holdObj.release,
+      };
     },
     releaseAllHolds: () => {
       for (const [, hold] of holdsByFileId) {
         hold.release();
       }
       holdsByFileId.clear();
-      pendingNextHold?.release();
+      pendingMultiHold?.release();
     },
   };
 }
@@ -441,7 +458,7 @@ async function setCoverExtractionAutoRun(
 }
 
 test.describe("SCN-06: 2段優先度・表紙WebP自動抽出＆閲覧優先プリエンプション結合検証", () => {
-  test("(1) viewport-high最優先・background-low(2冊/秒)・350px WebP生成・リロード自動再開・updatedAt非汚染", async ({
+  test("(1) viewport-high最優先・background-low(最大6冊/秒・最大3並列)・350px WebP生成・リロード自動再開・updatedAt非汚染", async ({
     context,
     page,
   }) => {
@@ -560,10 +577,19 @@ test.describe("SCN-06: 2段優先度・表紙WebP自動抽出＆閲覧優先プ�
     await enterWingFromEntrance(page);
     await expect(page.getByTestId("shelf-book-tile")).toHaveCount(10);
 
-    // 並び順をタイトル昇順（A, B が画面内最上段、G〜J が画面外最下段）へ変更
+    // 並び順をタイトル昇順（A〜F が画面内、G〜J が画面外）へ変更し、
+    // IntersectionObserver がソート後レイアウトの可視判定を配信するまで 2 フレーム待機する
     await page.getByTestId("bookshelf-sort-select").selectOption("titleAsc");
     await expect(page.getByTestId("shelf-book-tile").first()).toContainText(
       "Aタイトル",
+    );
+    await page.evaluate(
+      () =>
+        new Promise<void>((resolve) => {
+          requestAnimationFrame(() => {
+            requestAnimationFrame(() => resolve());
+          });
+        }),
     );
 
     // 抽出開始前の volumes.updatedAt / series.updatedAt をスナップショット記録
@@ -653,8 +679,8 @@ test.describe("SCN-06: 2段優先度・表紙WebP自動抽出＆閲覧優先プ�
       .toBe(10);
     await expect(page.getByTestId("bookshelf-cover-status")).toHaveCount(0);
 
-    // R1-12: 同一セッション内（リロード前 seq <= seqBeforeReload）の background-low 連続実行が
-    // 全連続ペアで最大 2 冊/秒（最小間隔 500ms、タイマ誤差考慮 420ms 以上）に厳格制御されていること
+    // R1-12 / #324 (AC-COV-03): 同一セッション内（リロード前 seq <= seqBeforeReload）の background-low 連続開始が
+    // 最大 6 冊/秒（開始間隔 167ms、ネットワーク/タイマ揺らぎ考慮で各ペア 100ms 以上・全体スパン平均 140ms 以上）に制御されていること
     const bgFileIds = ["cov-j-1", "cov-i-1", "cov-h-1", "cov-g-1"];
     const bgWindowByFile = new Map<
       string,
@@ -686,11 +712,17 @@ test.describe("SCN-06: 2段優先度・表紙WebP自動抽出＆閲覧優先プ�
     );
     expect(orderedBgWindows.length).toBeGreaterThanOrEqual(3);
     for (let i = 1; i < orderedBgWindows.length; i += 1) {
-      const gapMs =
+      const startGapMs =
         orderedBgWindows[i].firstReceivedAt -
-        orderedBgWindows[i - 1].lastCompletedAt;
-      expect(gapMs).toBeGreaterThanOrEqual(420);
+        orderedBgWindows[i - 1].firstReceivedAt;
+      expect(startGapMs).toBeGreaterThanOrEqual(100);
     }
+    const totalStartSpanMs =
+      orderedBgWindows[orderedBgWindows.length - 1].firstReceivedAt -
+      orderedBgWindows[0].firstReceivedAt;
+    expect(totalStartSpanMs).toBeGreaterThanOrEqual(
+      (orderedBgWindows.length - 1) * 140,
+    );
 
     // IndexedDB 上の WebP Blob 形式・サイズ・実デコード寸法（長辺<=350px・短小画像非拡大）と updatedAt 非汚染を厳密検証
     const postCheck = await page.evaluate(async () => {
@@ -925,13 +957,13 @@ test.describe("SCN-06: 2段優先度・表紙WebP自動抽出＆閲覧優先プ�
     await enterWingFromEntrance(page);
     await expect(page.getByTestId("shelf-book-tile")).toHaveCount(3);
 
-    // 進行中表紙通信を順不同で確実に捕捉するため、読込対象巻 (preempt-op-1) 以外の最初の通信をゲート保持
+    // 並列進行中（最大3並列）の全非リーダー表紙通信を確実に捕捉するため、読込対象巻 (preempt-op-1) 以外の全通信をゲート保持
     const readerExclude = new Set(["preempt-op-1"]);
-    const holdTr02b = routeController.holdNextFile(readerExclude);
+    const holdTr02b = routeController.holdAllFiles(readerExclude);
     await setCoverExtractionAutoRun(page, true);
-    const heldFileA = await holdTr02b.arrived;
+    const heldFilesA = await holdTr02b.waitForCount(3);
 
-    // A) SCR-01 -> SCR-03 (/read/volume/:volumeId) (TR-02b): 進行中表紙通信が即時 abort され pause("reader") になること
+    // A) SCR-01 -> SCR-03 (/read/volume/:volumeId) (TR-02b): 進行中の全並列表紙通信が即時 abort され pause("reader") になること
     const seqBeforeTr02b = routeController.getLatestSeq();
     routeController.clearRequests();
     const onePieceTile = page
@@ -949,7 +981,9 @@ test.describe("SCN-06: 2段優先度・表紙WebP自動抽出＆閲覧優先プ�
         ),
       )
       .toContain("reader");
-    await expect.poll(() => abortedFileIds.includes(heldFileA)).toBe(true);
+    await expect
+      .poll(() => heldFilesA.every((id) => abortedFileIds.includes(id)))
+      .toBe(true);
     holdTr02b.release();
 
     const canvas = page.getByTestId("reader-canvas");
@@ -967,7 +1001,7 @@ test.describe("SCN-06: 2段優先度・表紙WebP自動抽出＆閲覧優先プ�
     // R1-24: page.goBack() で SCR-01 へ復帰（再開確認）したのち、UI クリックを介さない
     // page.goForward() (popstate) で AppShell useLayoutEffect 単体の同期プリエンプション (AC-COV-07) を検証
     abortedFileIds.length = 0;
-    const holdPopstate = routeController.holdNextFile(readerExclude);
+    const holdPopstate = routeController.holdAllFiles(readerExclude);
     await page.goBack();
     await expect(page).toHaveURL(/\/$/);
 
@@ -980,7 +1014,7 @@ test.describe("SCN-06: 2段優先度・表紙WebP自動抽出＆閲覧優先プ�
         ),
       )
       .not.toContain("reader");
-    const heldFilePopstate = await holdPopstate.arrived;
+    const heldFilesPopstate = await holdPopstate.waitForCount(3);
 
     // A2) popstate (page.goForward()): 遷移ハンドラを経由せず AppShell useLayoutEffect 単体で同期 pause("reader") されること
     const seqBeforePopstate = routeController.getLatestSeq();
@@ -998,7 +1032,7 @@ test.describe("SCN-06: 2段優先度・表紙WebP自動抽出＆閲覧優先プ�
       )
       .toContain("reader");
     await expect
-      .poll(() => abortedFileIds.includes(heldFilePopstate))
+      .poll(() => heldFilesPopstate.every((id) => abortedFileIds.includes(id)))
       .toBe(true);
     holdPopstate.release();
 
@@ -1014,7 +1048,7 @@ test.describe("SCN-06: 2段優先度・表紙WebP自動抽出＆閲覧優先プ�
 
     // 非リーダー (SCR-01) へ page.goBack() で復帰すると表紙抽出が自動再開することを確認し、B) TR-04 へ継続
     abortedFileIds.length = 0;
-    const holdTr04 = routeController.holdNextFile(readerExclude);
+    const holdTr04 = routeController.holdAllFiles(readerExclude);
     await page.goBack();
     await expect(page).toHaveURL(/\/$/);
 
@@ -1027,7 +1061,7 @@ test.describe("SCN-06: 2段優先度・表紙WebP自動抽出＆閲覧優先プ�
         ),
       )
       .not.toContain("reader");
-    const heldFileB = await holdTr04.arrived;
+    const heldFilesB = await holdTr04.waitForCount(3);
 
     // B) SCR-01 -> SCR-02 -> SCR-03 (/read/volume/:volumeId) (TR-04): シリーズ詳細からも即時プリエンプションされること
     await openDetailFromShelfTile(page, onePieceTile);
@@ -1050,7 +1084,9 @@ test.describe("SCN-06: 2段優先度・表紙WebP自動抽出＆閲覧優先プ�
         ),
       )
       .toContain("reader");
-    await expect.poll(() => abortedFileIds.includes(heldFileB)).toBe(true);
+    await expect
+      .poll(() => heldFilesB.every((id) => abortedFileIds.includes(id)))
+      .toBe(true);
     holdTr04.release();
 
     await expect(canvas).toHaveAttribute("data-webgl-status", "ready", {
@@ -1064,7 +1100,7 @@ test.describe("SCN-06: 2段優先度・表紙WebP自動抽出＆閲覧優先プ�
 
     // TR-07 で SCR-02 へ復帰し、さらに SCR-01 へ戻ってローカル ZIP (TR-02a) のプリエンプションを検証
     abortedFileIds.length = 0;
-    const holdTr02a = routeController.holdNextFile(readerExclude);
+    const holdTr02a = routeController.holdAllFiles(readerExclude);
     await page.keyboard.press("Escape");
     await expect(page).toHaveURL(/\/series\/.+/);
     await expect
@@ -1079,7 +1115,7 @@ test.describe("SCN-06: 2段優先度・表紙WebP自動抽出＆閲覧優先プ�
 
     await page.getByTestId("series-detail-back-button").click();
     await expect(page).toHaveURL(/\/$/);
-    const heldFileC = await holdTr02a.arrived;
+    const heldFilesC = await holdTr02a.waitForCount(3);
 
     // C) SCR-01 -> SCR-03 (/read/local) (TR-02a): ローカル ZIP 閲覧でもプリエンプションされること
     const seqBeforeTr02a = routeController.getLatestSeq();
@@ -1103,7 +1139,9 @@ test.describe("SCN-06: 2段優先度・表紙WebP自動抽出＆閲覧優先プ�
         ),
       )
       .toContain("reader");
-    await expect.poll(() => abortedFileIds.includes(heldFileC)).toBe(true);
+    await expect
+      .poll(() => heldFilesC.every((id) => abortedFileIds.includes(id)))
+      .toBe(true);
     holdTr02a.release();
 
     await expect(canvas).toHaveAttribute("data-webgl-status", "ready", {
@@ -1134,10 +1172,11 @@ test.describe("SCN-06: 2段優先度・表紙WebP自動抽出＆閲覧優先プ�
     expect(pageErrors).toEqual([]);
   });
 
-  test("(4) 429/403 Rate Limit 指数バックオフ自動回復と、破損ZIP/404エラーからの SCR-02/SCR-01/SCR-04 再試行回復", async ({
+  test("(4) 429/403 Rate Limit 適応クールダウン自動回復と、破損ZIP/404エラーからの SCR-02/SCR-01/SCR-04 再試行回復", async ({
     context,
     page,
   }) => {
+    test.setTimeout(60_000);
     const pageErrors = trackPageErrors(page);
     const validZip = buildSmallCoverArchive([60, 140, 240, 255]);
     const corruptZip = buildCorruptZipBytes();
@@ -1187,8 +1226,8 @@ test.describe("SCN-06: 2段優先度・表紙WebP自動抽出＆閲覧優先プ�
     ];
 
     // 初期状態:
-    // - rl-429-vol: 初回 429 -> 1s バックオフ後に正常 206 回復
-    // - rl-403-vol: 初回 403 (userRateLimitExceeded) -> 1s バックオフ後に正常 206 回復
+    // - rl-429-vol: 初回 429 -> 適応クールダウン(5s〜)後に正常 206 回復
+    // - rl-403-vol: 初回 403 (userRateLimitExceeded) -> 適応クールダウン(5s〜)後に正常 206 回復
     // - err-series-vol: 破損 ZIP -> coverStatus = "error"
     // - err-bookshelf-vol: 404 (archiveMap 未登録) -> coverStatus = "error"
     // - err-settings-vol: 404 (archiveMap 未登録) -> coverStatus = "error"
@@ -1233,7 +1272,7 @@ test.describe("SCN-06: 2段優先度・表紙WebP自動抽出＆閲覧優先プ�
     await enterWingFromEntrance(page);
     await expect(page.getByTestId("shelf-book-tile")).toHaveCount(5);
 
-    // 初期パス完了を待機: Rate Limit 2件は自動回復(ready)、破損/404 3件は error で停止
+    // 初期パス完了を待機: Rate Limit 2件は適応クールダウン後に自動回復(ready)、破損/404 3件は error で停止
     await expect
       .poll(
         () =>
@@ -1248,7 +1287,7 @@ test.describe("SCN-06: 2段優先度・表紙WebP自動抽出＆閲覧優先プ�
                 }
               : null;
           }),
-        { timeout: 20_000 },
+        { timeout: 30_000 },
       )
       .toEqual({ readyCount: 2, pendingCount: 0, errorCount: 3 });
 

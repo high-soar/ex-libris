@@ -210,6 +210,7 @@ function createMockCoverExtractionScheduler(
     retryFailedCovers: vi.fn(async () => 0),
     reextractSeriesCovers: vi.fn(async () => 0),
     notifyVolumesPending: vi.fn(async () => undefined),
+    notifyVolumesRestored: vi.fn(),
     getSnapshot: vi.fn(() => INITIAL_COVER_EXTRACTION_SNAPSHOT),
     subscribeProgress: vi.fn(() => () => undefined),
     subscribeVolumeUpdated: vi.fn((listener) => {
@@ -306,6 +307,9 @@ function createMockVolumesRepository(
       .mockResolvedValue([]),
     resetSeriesCoversToPending: vi
       .fn<VolumesRepository["resetSeriesCoversToPending"]>()
+      .mockResolvedValue([]),
+    applyRestoredCoversBatch: vi
+      .fn<VolumesRepository["applyRestoredCoversBatch"]>()
       .mockResolvedValue([]),
     clearCoverBlobsByRootFolderId: vi
       .fn<VolumesRepository["clearCoverBlobsByRootFolderId"]>()

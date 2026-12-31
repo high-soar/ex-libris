@@ -90,6 +90,7 @@ describe("serviceContext", () => {
       resetErrorCoversToPending: vi.fn(async () => []),
       updateCoverSettings: vi.fn(async () => []),
       resetSeriesCoversToPending: vi.fn(async () => []),
+      applyRestoredCoversBatch: vi.fn(async () => []),
       clearCoverBlobsByRootFolderId: vi.fn(async () => 0),
       clearAllCoverBlobs: vi.fn(async () => 0),
     };
@@ -250,6 +251,7 @@ describe("serviceContext", () => {
         retryFailedCovers: vi.fn(async () => 0),
         reextractSeriesCovers: vi.fn(async () => 0),
         notifyVolumesPending: vi.fn(async () => {}),
+        notifyVolumesRestored: vi.fn(),
         getSnapshot: vi.fn(() => ({
           phase: "idle" as const,
           totalCount: 0,

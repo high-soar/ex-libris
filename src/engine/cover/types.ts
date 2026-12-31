@@ -33,6 +33,7 @@ export type CoverExtractionPauseReason =
   | "drive-sync"
   | "unauthenticated"
   | "storage-maintenance"
+  | "cover-restore"
   | "test-harness";
 
 export type CoverViewportScreenKey = "bookshelf" | "series-detail";
@@ -66,7 +67,7 @@ export interface CoverExtractionScheduler {
     screen: CoverViewportScreenKey,
     volumeIds: ReadonlySet<string>,
   ): void;
-  /** 指定理由で即座に一時停止し、進行中の Range 通信・待機タイマーを同期 abort する */
+  /** 指定理由で即座に一時停止し、進行中の全並列 Range 通信・待機タイマーを同期 abort する */
   pause(reason: CoverExtractionPauseReason): void;
   /** 指定理由の一時停止を解除し、全停止理由が解消かつキュー残があれば再開する */
   resume(reason: CoverExtractionPauseReason): void;
@@ -76,6 +77,10 @@ export interface CoverExtractionScheduler {
   reextractSeriesCovers(seriesId: string): Promise<number>;
   /** 表紙設定変更後に pending 化された巻群の進行中旧設定ジョブを中断し、pending イベント配信＋再キュー投入する（#224） */
   notifyVolumesPending(volumes: readonly VolumeRecord[]): Promise<void>;
+  /** クラウド表紙パック段階復元で ready 確定した巻群を待機キューから除外し、readyCount/pendingCount 更新と単一購読経路への volumeUpdated 配信を即時反映する（#324） */
+  notifyVolumesRestored(
+    events: readonly CoverExtractionVolumeUpdateEvent[],
+  ): void;
   getSnapshot(): CoverExtractionProgressSnapshot;
   subscribeProgress(
     listener: (snapshot: CoverExtractionProgressSnapshot) => void,
