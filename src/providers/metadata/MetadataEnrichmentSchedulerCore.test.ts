@@ -2087,4 +2087,275 @@ describe("MetadataEnrichmentSchedulerCore", () => {
     );
     scheduler.dispose();
   });
+
+  it("resume('offline') と syncQueue() の並行起動中に applyAutoEnrichedMetadata が先行完了しても進捗カウントが欠落せず resolvedCount=1 を維持すること (PR #341 P2 回帰)", async () => {
+    // 1. resolveEligibleSeriesContext() の 2 段階目（volumesRepo.listVisibleByEnabledRoots）が遅延する間に
+    //    resume('offline') 起点の runLoop が applyAutoEnrichedMetadata まで完了する競合シーケンス
+    await db.driveSyncRoots.put(makeRoot());
+    await db.series.put(
+      makeSeries({
+        id: "s-online-race",
+        title: "オンライン復帰競合作品",
+        metadataStatus: "pending",
+      }),
+    );
+    await db.volumes.put(
+      makeVolume({ id: "v-online-race", seriesId: "s-online-race" }),
+    );
+
+    const baseVolumesRepo = new DexieVolumesRepository(db);
+    const baseSeriesRepo = new DexieSeriesRepository(db);
+    const volumesEntered = createDeferred<void>();
+    const volumesGate = createDeferred<readonly VolumeRecord[]>();
+    const applyCompleted = createDeferred<void>();
+    let interceptVolumesOnce = false;
+
+    const volumesRepo: MetadataEnrichmentSchedulerDeps["volumesRepo"] = {
+      listVisibleByEnabledRoots: vi.fn(async (enabledRootIds) => {
+        const result =
+          await baseVolumesRepo.listVisibleByEnabledRoots(enabledRootIds);
+        if (interceptVolumesOnce) {
+          interceptVolumesOnce = false;
+          volumesEntered.resolve();
+          return volumesGate.promise.then(() => result);
+        }
+        return result;
+      }),
+    };
+
+    const seriesRepo: MetadataEnrichmentSchedulerDeps["seriesRepo"] = {
+      getById: (id) => baseSeriesRepo.getById(id),
+      listActive: () => baseSeriesRepo.listActive(),
+      applyAutoEnrichedMetadata: async (seriesId, patch) => {
+        const saved = await baseSeriesRepo.applyAutoEnrichedMetadata(
+          seriesId,
+          patch,
+        );
+        applyCompleted.resolve();
+        return saved;
+      },
+      resetNotFoundMetadataToPending: (eligibleIds) =>
+        baseSeriesRepo.resetNotFoundMetadataToPending(eligibleIds),
+    };
+
+    const ndlClient = makeClient("ndl", async () => [
+      makeCandidate({
+        provider: "ndl",
+        externalId: "ndl-online-race",
+        title: "オンライン復帰競合作品",
+        publisher: "競合解決出版",
+      }),
+    ]);
+
+    const { scheduler } = createScheduler({
+      volumesRepo,
+      seriesRepo,
+      ndlClient,
+    });
+
+    // オフライン一時停止状態で初期キュー構築
+    scheduler.pause("offline");
+    await scheduler.syncQueue();
+    expect(scheduler.getSnapshot()).toMatchObject({
+      phase: "paused",
+      totalCount: 1,
+      pendingCount: 1,
+      resolvedCount: 0,
+      pauseReasons: ["offline"],
+    });
+
+    // handleOnline 相当: resume("offline") と syncQueue() を連続実行
+    interceptVolumesOnce = true;
+    scheduler.resume("offline");
+    const onlineSyncPromise = scheduler.syncQueue();
+
+    await volumesEntered.promise;
+    await applyCompleted.promise;
+    // runLoop の finally / activeSeriesId = null が完了した状態で遅延 volumes 読込を解放
+    await Promise.resolve();
+    volumesGate.resolve([]);
+    await onlineSyncPromise;
+
+    const finalSnap = await waitForSnapshot(
+      scheduler,
+      (s) => s.phase === "idle",
+    );
+    expect(finalSnap).toMatchObject({
+      phase: "idle",
+      totalCount: 1,
+      resolvedCount: 1,
+      pendingCount: 0,
+      notFoundCount: 0,
+      lockedCount: 0,
+    });
+    expect(ndlClient.search).toHaveBeenCalledTimes(1);
+    scheduler.dispose();
+
+    // 2. seriesRepo.listActive() が旧 pending スナップショットを保持したまま待機中に
+    //    applyAutoEnrichedMetadata が完了した場合も、persistMutationSeq 変化検知で再同期され巻き戻らないこと
+    await resetTestDb();
+    await db.driveSyncRoots.put(makeRoot());
+    const stalePending = makeSeries({
+      id: "s-stale-list",
+      title: "旧一覧競合作品",
+      metadataStatus: "pending",
+    });
+    await db.series.put(stalePending);
+    await db.volumes.put(
+      makeVolume({ id: "v-stale-list", seriesId: "s-stale-list" }),
+    );
+
+    const listStarted = createDeferred<void>();
+    const listGate = createDeferred<void>();
+    const apply2Completed = createDeferred<void>();
+    let interceptListOnce = false;
+
+    const baseSeriesRepo2 = new DexieSeriesRepository(db);
+    const seriesRepo2: MetadataEnrichmentSchedulerDeps["seriesRepo"] = {
+      getById: (id) => baseSeriesRepo2.getById(id),
+      listActive: vi.fn(async () => {
+        if (interceptListOnce) {
+          interceptListOnce = false;
+          const staleSnapshot = await baseSeriesRepo2.listActive();
+          listStarted.resolve();
+          await listGate.promise;
+          return staleSnapshot;
+        }
+        return baseSeriesRepo2.listActive();
+      }),
+      applyAutoEnrichedMetadata: async (seriesId, patch) => {
+        const saved = await baseSeriesRepo2.applyAutoEnrichedMetadata(
+          seriesId,
+          patch,
+        );
+        apply2Completed.resolve();
+        return saved;
+      },
+      resetNotFoundMetadataToPending: (eligibleIds) =>
+        baseSeriesRepo2.resetNotFoundMetadataToPending(eligibleIds),
+    };
+
+    const ndlClient2 = makeClient("ndl", async () => [
+      makeCandidate({
+        provider: "ndl",
+        externalId: "ndl-stale-list",
+        title: "旧一覧競合作品",
+      }),
+    ]);
+
+    const { scheduler: scheduler2 } = createScheduler({
+      seriesRepo: seriesRepo2,
+      ndlClient: ndlClient2,
+    });
+
+    scheduler2.pause("offline");
+    await scheduler2.syncQueue();
+
+    interceptListOnce = true;
+    const sync2Promise = scheduler2.syncQueue();
+    await listStarted.promise;
+
+    // listActive() が旧 pending を掴んだ状態でオンライン復帰して applyAutoEnrichedMetadata まで完了させる
+    scheduler2.resume("offline");
+    await apply2Completed.promise;
+    await Promise.resolve();
+    listGate.resolve();
+    await sync2Promise;
+
+    const finalSnap2 = await waitForSnapshot(
+      scheduler2,
+      (s) => s.phase === "idle",
+    );
+    expect(finalSnap2).toMatchObject({
+      phase: "idle",
+      totalCount: 1,
+      resolvedCount: 1,
+      pendingCount: 0,
+      notFoundCount: 0,
+      lockedCount: 0,
+    });
+    expect(ndlClient2.search).toHaveBeenCalledTimes(1);
+    scheduler2.dispose();
+  });
+
+  it("executeSeriesEnrichment 到達時に DB 側で既に resolved / not_found / locked / deleted へ遷移していた場合も進捗カウンタを整合維持すること (PR #341 P2 防御)", async () => {
+    await db.driveSyncRoots.put(makeRoot());
+    await db.series.bulkPut([
+      makeSeries({
+        id: "s-ext-res",
+        title: "外部解決作品",
+        metadataStatus: "pending",
+      }),
+      makeSeries({
+        id: "s-ext-nf",
+        title: "外部該当なし作品",
+        metadataStatus: "pending",
+      }),
+      makeSeries({
+        id: "s-ext-lock",
+        title: "外部ロック作品",
+        metadataStatus: "pending",
+      }),
+      makeSeries({
+        id: "s-ext-del",
+        title: "外部削除作品",
+        metadataStatus: "pending",
+      }),
+    ]);
+    await db.volumes.bulkPut([
+      makeVolume({
+        id: "v-ext-res",
+        seriesId: "s-ext-res",
+        driveFileId: "df-ext-res",
+      }),
+      makeVolume({
+        id: "v-ext-nf",
+        seriesId: "s-ext-nf",
+        driveFileId: "df-ext-nf",
+      }),
+      makeVolume({
+        id: "v-ext-lock",
+        seriesId: "s-ext-lock",
+        driveFileId: "df-ext-lock",
+      }),
+      makeVolume({
+        id: "v-ext-del",
+        seriesId: "s-ext-del",
+        driveFileId: "df-ext-del",
+      }),
+    ]);
+
+    const { scheduler, ndlClient, anilistClient, googleBooksClient } =
+      createScheduler();
+
+    scheduler.pause("reader");
+    await scheduler.syncQueue();
+    expect(scheduler.getSnapshot()).toMatchObject({
+      phase: "paused",
+      totalCount: 4,
+      pendingCount: 4,
+    });
+
+    // syncQueue() を挟まず DB 側が直接変化した状態を再現
+    await db.series.update("s-ext-res", { metadataStatus: "resolved" });
+    await db.series.update("s-ext-nf", { metadataStatus: "not_found" });
+    await db.series.update("s-ext-lock", { metadataLocked: true });
+    await db.series.update("s-ext-del", { deletedAt: 5_000 });
+
+    scheduler.resume("reader");
+    const snap = await waitForSnapshot(scheduler, (s) => s.phase === "idle");
+
+    expect(ndlClient.search).not.toHaveBeenCalled();
+    expect(anilistClient.search).not.toHaveBeenCalled();
+    expect(googleBooksClient.search).not.toHaveBeenCalled();
+    expect(snap).toMatchObject({
+      phase: "idle",
+      totalCount: 3,
+      resolvedCount: 1,
+      notFoundCount: 1,
+      lockedCount: 1,
+      pendingCount: 0,
+    });
+    scheduler.dispose();
+  });
 });

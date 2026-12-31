@@ -117,6 +117,17 @@ function isTransientEnrichmentError(error: unknown): boolean {
   );
 }
 
+function isEligibleActiveSeries(
+  series: SeriesRecord | null,
+  eligibleSeriesIds: ReadonlySet<string>,
+): series is SeriesRecord {
+  return (
+    series !== null &&
+    series.deletedAt === null &&
+    eligibleSeriesIds.has(series.id)
+  );
+}
+
 interface ProcessSeriesResult {
   readonly backoffMs: number | null;
   readonly aborted: boolean;
@@ -150,6 +161,7 @@ export class MetadataEnrichmentSchedulerCore implements MetadataEnrichmentSchedu
   private phase: MetadataEnrichmentPhase = "idle";
 
   private schedulerEpoch = 0;
+  private persistMutationSeq = 0;
   private activeAbortController: AbortController | null = null;
   private loopPromise: Promise<void> | null = null;
   private syncPromise: Promise<void> | null = null;
@@ -453,6 +465,7 @@ export class MetadataEnrichmentSchedulerCore implements MetadataEnrichmentSchedu
     const wasPending = this.pendingSeriesById.delete(seriesId);
     this.pendingCount = this.pendingSeriesById.size;
     if (saved !== null) {
+      this.persistMutationSeq += 1;
       if (wasPending && this.eligibleSeriesIds.has(saved.id)) {
         if (kind === "resolved") {
           this.resolvedCount += 1;
@@ -475,15 +488,23 @@ export class MetadataEnrichmentSchedulerCore implements MetadataEnrichmentSchedu
       const latest = await this.deps.seriesRepo.getById(seriesId);
       this.assertEpochActive(epoch, signal);
 
-      if (
-        latest === null ||
-        latest.deletedAt !== null ||
-        latest.metadataLocked ||
-        latest.metadataStatus !== "pending" ||
-        !this.eligibleSeriesIds.has(latest.id)
-      ) {
+      if (!isEligibleActiveSeries(latest, this.eligibleSeriesIds)) {
         this.pendingSeriesById.delete(seriesId);
         this.pendingCount = this.pendingSeriesById.size;
+        this.emitProgress();
+        return { backoffMs: null, aborted: false };
+      }
+
+      if (latest.metadataLocked || latest.metadataStatus !== "pending") {
+        this.pendingSeriesById.delete(seriesId);
+        this.pendingCount = this.pendingSeriesById.size;
+        if (latest.metadataLocked) {
+          this.lockedCount += 1;
+        } else if (latest.metadataStatus === "resolved") {
+          this.resolvedCount += 1;
+        } else {
+          this.notFoundCount += 1;
+        }
         this.emitProgress();
         return { backoffMs: null, aborted: false };
       }
@@ -702,13 +723,12 @@ export class MetadataEnrichmentSchedulerCore implements MetadataEnrichmentSchedu
   }
 
   private async runSyncPass(): Promise<void> {
+    const startMutationSeq = this.persistMutationSeq;
     let eligibleSeriesIds: Set<string>;
     let activeSeries: readonly SeriesRecord[];
     try {
-      const [context, loadedSeries] = await Promise.all([
-        this.resolveEligibleSeriesContext(),
-        this.deps.seriesRepo.listActive(),
-      ]);
+      const context = await this.resolveEligibleSeriesContext();
+      const loadedSeries = await this.deps.seriesRepo.listActive();
       eligibleSeriesIds = context.eligibleSeriesIds;
       activeSeries = loadedSeries;
     } catch (error) {
@@ -721,6 +741,11 @@ export class MetadataEnrichmentSchedulerCore implements MetadataEnrichmentSchedu
     }
 
     if (this.disposed || this.resetting) {
+      return;
+    }
+
+    if (this.persistMutationSeq !== startMutationSeq) {
+      this.resyncRequested = true;
       return;
     }
 
@@ -861,6 +886,7 @@ export class MetadataEnrichmentSchedulerCore implements MetadataEnrichmentSchedu
       return 0;
     }
 
+    this.persistMutationSeq += 1;
     await this.syncQueue();
     return resetCount;
   }
