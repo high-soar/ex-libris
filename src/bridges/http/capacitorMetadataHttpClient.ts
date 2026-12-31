@@ -66,11 +66,12 @@ async function raceWithAbort<T>(
   let onAbort!: () => void;
   const abortPromise = new Promise<never>((_resolve, reject) => {
     onAbort = () => {
+      const safeUrl = sanitizeMetadataUrl(url);
       reject(
         new MetadataHttpError(
           "ABORTED",
-          `書誌 API リクエストが中断されました: ${url}`,
-          { url, isRetryable: false },
+          `書誌 API リクエストが中断されました: ${safeUrl}`,
+          { url: safeUrl, isRetryable: false },
         ),
       );
     };
@@ -98,10 +99,11 @@ export class CapacitorMetadataHttpClient implements MetadataHttpClient {
 
   async request(options: MetadataHttpRequest): Promise<MetadataHttpResponse> {
     if (options.signal?.aborted) {
+      const safeUrl = sanitizeMetadataUrl(options.url);
       throw new MetadataHttpError(
         "ABORTED",
-        `書誌 API リクエストが中断されました: ${options.url}`,
-        { url: options.url, isRetryable: false },
+        `書誌 API リクエストが中断されました: ${safeUrl}`,
+        { url: safeUrl, isRetryable: false },
       );
     }
 
@@ -128,20 +130,22 @@ export class CapacitorMetadataHttpClient implements MetadataHttpClient {
         throw error;
       }
       const rawMessage = extractErrorMessage(error);
+      const safeMessage = sanitizeMetadataDiagnosticText(rawMessage);
+      const safeUrl = sanitizeMetadataUrl(options.url);
       const isTimeout = TIMEOUT_MESSAGE_PATTERN.test(rawMessage);
       const code = isTimeout ? "TIMEOUT" : "NETWORK_ERROR";
       if (options.suppressErrorLog !== true) {
         this.logger.warn(
           "metadata-http",
-          `書誌 API 通信失敗 (${code}): ${sanitizeMetadataUrl(options.url)}`,
-          sanitizeMetadataDiagnosticText(rawMessage),
+          `書誌 API 通信失敗 (${code}): ${safeUrl}`,
+          safeMessage,
         );
       }
       throw new MetadataHttpError(
         code,
-        `書誌 API 通信エラー (${code}): ${rawMessage}`,
+        `書誌 API 通信エラー (${code}): ${safeMessage}`,
         {
-          url: options.url,
+          url: safeUrl,
           isRetryable: true,
           cause: error,
         },

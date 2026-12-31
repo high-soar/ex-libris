@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MetadataHttpError } from "../../bridges/http/metadataHttpErrors";
+import { MockMetadataHttpClient } from "../../bridges/http/mockMetadataHttpClient";
 import { createDiagnosticLogger } from "../../diagnostics/diagnosticLogger";
 import { db, resetTestDb } from "../../storage/db";
 import { DexieDriveSyncRootsRepository } from "../../storage/repositories/driveSyncRootsRepository";
@@ -17,6 +18,7 @@ import {
   defaultAbortableSleep,
   type MetadataEnrichmentSchedulerDeps,
 } from "./MetadataEnrichmentSchedulerCore";
+import { MetadataRequestController } from "./metadataRequestController";
 import type {
   MetadataBlockingCooldownSummary,
   MetadataCandidate,
@@ -1494,15 +1496,19 @@ describe("MetadataEnrichmentSchedulerCore", () => {
       blockedProviders: ["ndl"],
       exhaustedProviders: [],
     };
-    const clearAllBlockingCooldowns = vi.fn(() => {
-      summary = {
-        hasActiveBlockingCooldown: false,
-        remainingMs: 0,
-        exhausted: false,
-        blockedProviders: [],
-        exhaustedProviders: [],
-      };
-    });
+    const clearAllBlockingCooldowns = vi.fn(
+      (options?: { readonly includeActive?: boolean }) => {
+        if (options?.includeActive === true || summary.exhausted) {
+          summary = {
+            hasActiveBlockingCooldown: false,
+            remainingMs: 0,
+            exhausted: false,
+            blockedProviders: [],
+            exhaustedProviders: [],
+          };
+        }
+      },
+    );
     const requestController = {
       getBlockingCooldownSummary: vi.fn(() => summary),
       clearAllBlockingCooldowns,
@@ -1518,23 +1524,7 @@ describe("MetadataEnrichmentSchedulerCore", () => {
       }),
     ]);
 
-    // 1. ループ先頭でブロッキングクールダウン中 -> キュー消費せず remainingMs 待機後に処理再開
-    // （syncQueue 直前の clearAllBlockingCooldowns が呼ばれた直後に外部要因でクールダウン中になったケースを再現）
-    let firstSummaryCall = true;
-    requestController.getBlockingCooldownSummary.mockImplementation(() => {
-      if (firstSummaryCall) {
-        firstSummaryCall = false;
-        return {
-          hasActiveBlockingCooldown: true,
-          remainingMs: 60_000,
-          exhausted: false,
-          blockedProviders: ["ndl"],
-          exhaustedProviders: [],
-        };
-      }
-      return summary;
-    });
-
+    // 1. 通常 syncQueue() ではアクティブな通常クールダウンを破棄せず、ループ先頭で remainingMs 待機後に処理再開する
     const { scheduler, seriesRepo, logger } = createScheduler({
       ndlClient,
       requestController,
@@ -1552,31 +1542,40 @@ describe("MetadataEnrichmentSchedulerCore", () => {
 
     await scheduler.syncQueue();
     await waitForSnapshot(scheduler, (s) => s.resolvedCount === 1);
-    expect(clearAllBlockingCooldowns).toHaveBeenCalledTimes(1);
+    expect(clearAllBlockingCooldowns).not.toHaveBeenCalled();
     expect(sleepCalls).toEqual([60_000]);
     expect((await seriesRepo.getById("s-cd"))?.metadataStatus).toBe("resolved");
     scheduler.dispose();
 
-    // 2. ループ先頭で exhausted === true の場合は通信せずサマリログ 1 行で transientSuspended (phase: "idle")
+    // 2. ループ先頭で exhausted === true に到達した場合は通信せずサマリログ 1 行で transientSuspended (phase: "idle") となり、
+    // 一時停止中の syncQueue / 別理由残存 resume では解除されず、全理由解除の resume / syncQueue で exhausted のみ解除されて再開する
     await resetTestDb();
     await db.driveSyncRoots.put(makeRoot());
     await db.series.put(makeSeries({ id: "s-ex", title: "上限到達作品" }));
     await db.volumes.put(makeVolume({ id: "v-ex", seriesId: "s-ex" }));
 
-    let exhaustedFlag = true;
+    let exActiveMs = 60_000;
+    let exhaustedFlag = false;
     const exController = {
       getBlockingCooldownSummary: vi.fn(
         (): MetadataBlockingCooldownSummary => ({
-          hasActiveBlockingCooldown: false,
-          remainingMs: 0,
+          hasActiveBlockingCooldown: !exhaustedFlag && exActiveMs > 0,
+          remainingMs: !exhaustedFlag ? exActiveMs : 0,
           exhausted: exhaustedFlag,
-          blockedProviders: [],
+          blockedProviders: !exhaustedFlag && exActiveMs > 0 ? ["ndl"] : [],
           exhaustedProviders: exhaustedFlag ? ["ndl"] : [],
         }),
       ),
-      clearAllBlockingCooldowns: vi.fn(() => {
-        exhaustedFlag = false;
-      }),
+      clearAllBlockingCooldowns: vi.fn(
+        (options?: { readonly includeActive?: boolean }) => {
+          if (options?.includeActive === true) {
+            exActiveMs = 0;
+            exhaustedFlag = false;
+          } else if (exhaustedFlag) {
+            exhaustedFlag = false;
+          }
+        },
+      ),
     };
     const exNdl = makeClient("ndl", async () => [
       makeCandidate({ title: "上限到達作品" }),
@@ -1589,23 +1588,14 @@ describe("MetadataEnrichmentSchedulerCore", () => {
     } = createScheduler({
       ndlClient: exNdl,
       requestController: exController,
+      sleep: async () => {
+        // 待機中に手動検索等で上限到達した実運用ケースを再現（モック迂回なし）
+        exActiveMs = 0;
+        exhaustedFlag = true;
+      },
     });
 
-    // pause("offline") 中の syncQueue は clearAllBlockingCooldowns を呼ばずループも開始しない
-    exScheduler.pause("offline");
     await exScheduler.syncQueue();
-    expect(exController.clearAllBlockingCooldowns).not.toHaveBeenCalled();
-    expect(exNdl.search).not.toHaveBeenCalled();
-
-    // pause("reader") も重ねた状態で resume("offline") -> 依然 paused のため解除・起動しない
-    exScheduler.pause("reader");
-    exScheduler.resume("offline");
-    expect(exController.clearAllBlockingCooldowns).not.toHaveBeenCalled();
-    expect(exNdl.search).not.toHaveBeenCalled();
-
-    // ここでは clearAllBlockingCooldowns を一時的に無効化してループ先頭 exhausted 分岐を踏む
-    exController.clearAllBlockingCooldowns.mockImplementationOnce(() => {});
-    exScheduler.resume("reader");
     await waitForSnapshot(exScheduler, (s) => s.phase === "idle");
 
     expect(exNdl.search).not.toHaveBeenCalled();
@@ -1623,14 +1613,208 @@ describe("MetadataEnrichmentSchedulerCore", () => {
         ),
     ).toBe(true);
 
-    // 続く syncQueue() で clearAllBlockingCooldowns() が効き、正常再開して resolved になること
+    // pause("offline") 中の syncQueue は clearAllBlockingCooldowns を呼ばずループも開始しない
+    exScheduler.pause("offline");
     await exScheduler.syncQueue();
+    expect(exController.clearAllBlockingCooldowns).not.toHaveBeenCalled();
+    expect(exNdl.search).not.toHaveBeenCalled();
+
+    // pause("reader") も重ねた状態で resume("offline") -> 依然 paused のため解除・起動しない
+    exScheduler.pause("reader");
+    exScheduler.resume("offline");
+    expect(exController.clearAllBlockingCooldowns).not.toHaveBeenCalled();
+    expect(exNdl.search).not.toHaveBeenCalled();
+
+    // 最後の pauseReason ("reader") を解除すると transientSuspended / exhausted 復帰として既定 clearAllBlockingCooldowns() が呼ばれ再開する
+    exScheduler.resume("reader");
     await waitForSnapshot(exScheduler, (s) => s.resolvedCount === 1);
+    expect(exController.clearAllBlockingCooldowns).toHaveBeenCalledTimes(1);
+    expect(exController.clearAllBlockingCooldowns).toHaveBeenCalledWith();
     expect((await exSeriesRepo.getById("s-ex"))?.metadataStatus).toBe(
       "resolved",
     );
     expect(logger.getEntries()).toBeDefined();
     exScheduler.dispose();
+  });
+
+  it("アクティブな段階的クールダウン待機中に pause('reader')→resume('reader') や通常 syncQueue() が発生しても stage・remainingMs を破棄せず残余待機を継続し、resume('offline') 時のみブロッキングを解除（キーレス GB は維持）すること (PR #340 P1 回帰)", async () => {
+    await db.driveSyncRoots.put(makeRoot());
+    await db.series.put(
+      makeSeries({ id: "s-keep", title: "クールダウン保持作品" }),
+    );
+    await db.volumes.put(makeVolume({ id: "v-keep", seriesId: "s-keep" }));
+
+    let currentTime = 5_000_000;
+    const httpClient = new MockMetadataHttpClient();
+    let ndlHttpCount = 0;
+    let ndlHealthy = false;
+    httpClient.setResponse(/^https:\/\/ndl/, () => {
+      ndlHttpCount += 1;
+      if (!ndlHealthy) {
+        return { status: 429, headers: { "Retry-After": "60" } };
+      }
+      return { status: 200, bodyText: "ok" };
+    });
+    httpClient.setResponse(/^https:\/\/gb/, { status: 429 });
+
+    const realController = new MetadataRequestController({
+      httpClient,
+      now: () => currentTime,
+      rateLimits: { ndl: 0, anilist: 0, "google-books": 0 },
+      logger: createDiagnosticLogger(20),
+    });
+
+    // 事前に NDL を Stage 1 (60s) ブロッキングクールダウン、Google Books を 15 分キーレス非ブロッキングクールダウンへ入れる
+    await expect(
+      realController.request("ndl", { url: "https://ndl/init", method: "GET" }),
+    ).rejects.toMatchObject({ code: "RATE_LIMITED" });
+    await expect(
+      realController.request(
+        "google-books",
+        { url: "https://gb/init", method: "GET" },
+        { cooldownPolicy: "keyless-quota", shouldRetry: () => false },
+      ),
+    ).rejects.toMatchObject({ code: "RATE_LIMITED" });
+    expect(ndlHttpCount).toBe(1);
+    expect(realController.getProviderCooldownState("ndl")).toMatchObject({
+      stage: 1,
+      remainingMs: 60_000,
+      exhausted: false,
+    });
+    expect(
+      realController.getProviderCooldownState("google-books"),
+    ).toMatchObject({
+      nonBlocking: true,
+      remainingMs: 900_000,
+    });
+
+    const sleepHistory: number[] = [];
+    const waitSleep = (ms: number, signal: AbortSignal): Promise<void> => {
+      sleepHistory.push(ms);
+      return new Promise<void>((resolve) => {
+        if (signal.aborted) {
+          resolve();
+          return;
+        }
+        signal.addEventListener("abort", () => resolve(), { once: true });
+      });
+    };
+
+    const ndlClient = makeClient("ndl", async (query) => {
+      await realController.request(
+        "ndl",
+        { url: "https://ndl/search", method: "GET" },
+        { signal: query.signal },
+      );
+      return [
+        makeCandidate({
+          provider: "ndl",
+          externalId: `ndl-keep-ok-${query.title}`,
+          title: query.title,
+          publisher: "保持出版",
+        }),
+      ];
+    });
+
+    const { scheduler, seriesRepo } = createScheduler({
+      ndlClient,
+      requestController: realController,
+      sleep: waitSleep,
+    });
+
+    // 1. 初期 syncQueue() -> Stage 1 残余 60s のまま backoff 待機に入り、NDL へ追加通信しない
+    await scheduler.syncQueue();
+    await waitForSnapshot(scheduler, (s) => s.phase === "backoff");
+    expect(sleepHistory).toEqual([60_000]);
+    expect(ndlHttpCount).toBe(1);
+
+    // 2. 15 秒経過後にリーダー開閉 (pause("reader") -> resume("reader")) -> Stage 1・残余 45s を保持し再送信しない
+    currentTime += 15_000;
+    scheduler.pause("reader");
+    expect(scheduler.getSnapshot().phase).toBe("paused");
+    scheduler.resume("reader");
+    await waitForSnapshot(scheduler, (s) => s.phase === "backoff");
+    expect(realController.getProviderCooldownState("ndl")).toMatchObject({
+      stage: 1,
+      remainingMs: 45_000,
+    });
+    expect(sleepHistory).toEqual([60_000, 45_000]);
+    expect(ndlHttpCount).toBe(1);
+
+    // 3. さらに 10 秒経過後に他作品編集相当の通常 syncQueue() -> Stage 1・残余 35s を保持し再送信しない
+    currentTime += 10_000;
+    await scheduler.syncQueue();
+    await waitForSnapshot(scheduler, (s) => s.phase === "backoff");
+    expect(realController.getProviderCooldownState("ndl")).toMatchObject({
+      stage: 1,
+      remainingMs: 35_000,
+    });
+    expect(sleepHistory).toEqual([60_000, 45_000, 35_000]);
+    expect(ndlHttpCount).toBe(1);
+
+    // 4. 対象 0 件になった通常 syncQueue() では idle へ戻るが NDL クールダウンは維持される
+    await db.series.update("s-keep", { metadataLocked: true });
+    await scheduler.syncQueue();
+    await waitForSnapshot(
+      scheduler,
+      (s) => s.phase === "idle" && s.pendingCount === 0,
+    );
+    expect(realController.getProviderCooldownState("ndl")).toMatchObject({
+      stage: 1,
+      remainingMs: 35_000,
+    });
+
+    // 5. 対象復帰後、pause("offline") -> resume("offline") でアクティブなブロッキングクールダウンが解除され即時回復し、
+    // キーレス Google Books の非ブロッキングクールダウンは維持される
+    await db.series.update("s-keep", { metadataLocked: false });
+    ndlHealthy = true;
+    scheduler.pause("offline");
+    await scheduler.syncQueue();
+    scheduler.resume("offline");
+    await waitForSnapshot(scheduler, (s) => s.resolvedCount === 1);
+
+    expect(ndlHttpCount).toBe(2);
+    expect((await seriesRepo.getById("s-keep"))?.metadataStatus).toBe(
+      "resolved",
+    );
+    expect(
+      realController.getProviderCooldownState("google-books"),
+    ).toMatchObject({
+      nonBlocking: true,
+      remainingMs: 875_000,
+    });
+
+    // 6. transientSuspended === false のまま外部要因で exhausted === true になった場合も、
+    // 通常 syncQueue() で exhausted が解除されて再開できること
+    await db.series.put(
+      makeSeries({ id: "s-keep-2", title: "外部上限復帰作品" }),
+    );
+    await db.volumes.put(
+      makeVolume({
+        id: "v-keep-2",
+        driveFileId: "file-keep-2",
+        seriesId: "s-keep-2",
+      }),
+    );
+    ndlHealthy = false;
+    for (const waitMs of [0, 60_000, 180_000, 600_000]) {
+      currentTime += waitMs;
+      await expect(
+        realController.request("ndl", {
+          url: "https://ndl/ext-ex",
+          method: "GET",
+        }),
+      ).rejects.toMatchObject({ code: "RATE_LIMITED" });
+    }
+    expect(realController.getProviderCooldownState("ndl").exhausted).toBe(true);
+    ndlHealthy = true;
+    await scheduler.syncQueue();
+    await waitForSnapshot(scheduler, (s) => s.resolvedCount === 2);
+    expect(realController.getProviderCooldownState("ndl").exhausted).toBe(
+      false,
+    );
+
+    scheduler.dispose();
   });
 
   it("シリーズ処理中（初回・副題フォールバック）に主要プロバイダがブロッキングクールダウンまたは exhausted に到達したら他 API 一致でも resolved 保存せず pending 維持すること (AC-MD-16)", async () => {

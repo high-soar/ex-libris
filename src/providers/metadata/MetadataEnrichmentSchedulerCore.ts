@@ -245,6 +245,16 @@ export class MetadataEnrichmentSchedulerCore implements MetadataEnrichmentSchedu
     this.networkErrorAttempts = 0;
   }
 
+  private clearExhaustedBlockingCooldownsIfNeeded(): void {
+    if (
+      this.deps.requestController &&
+      (this.transientSuspended ||
+        this.deps.requestController.getBlockingCooldownSummary().exhausted)
+    ) {
+      this.deps.requestController.clearAllBlockingCooldowns();
+    }
+  }
+
   private suspendForTransientFailure(message: string): void {
     this.logger.warn("metadata-enrichment", message);
     this.resetRetryCounters();
@@ -715,10 +725,10 @@ export class MetadataEnrichmentSchedulerCore implements MetadataEnrichmentSchedu
     }
 
     this.eligibleSeriesIds = eligibleSeriesIds;
-    this.transientSuspended = false;
-    this.resetRetryCounters();
     if (this.pauseReasons.size === 0) {
-      this.deps.requestController?.clearAllBlockingCooldowns();
+      this.clearExhaustedBlockingCooldownsIfNeeded();
+      this.transientSuspended = false;
+      this.resetRetryCounters();
     }
 
     let resolved = 0;
@@ -816,9 +826,15 @@ export class MetadataEnrichmentSchedulerCore implements MetadataEnrichmentSchedu
       return;
     }
     if (this.pauseReasons.size === 0) {
+      if (reason === "offline") {
+        this.deps.requestController?.clearAllBlockingCooldowns({
+          includeActive: true,
+        });
+      } else {
+        this.clearExhaustedBlockingCooldownsIfNeeded();
+      }
       this.transientSuspended = false;
       this.resetRetryCounters();
-      this.deps.requestController?.clearAllBlockingCooldowns();
     }
     this.emitProgress();
     this.ensureLoopRunning();

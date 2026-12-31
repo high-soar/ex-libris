@@ -131,11 +131,16 @@ export interface MetadataRequestControllerOptions {
   readonly logger?: DiagnosticLogger;
 }
 
+export interface ClearAllBlockingCooldownsOptions {
+  readonly includeActive?: boolean;
+}
+
 function createAbortedError(url: string): MetadataHttpError {
+  const safeUrl = sanitizeMetadataUrl(url);
   return new MetadataHttpError(
     "ABORTED",
-    `書誌 API リクエストが中断されました: ${url}`,
-    { url, isRetryable: false },
+    `書誌 API リクエストが中断されました: ${safeUrl}`,
+    { url: safeUrl, isRetryable: false },
   );
 }
 
@@ -210,10 +215,15 @@ export class MetadataRequestController implements MetadataRequestGate {
     this.logStates.delete(providerId);
   }
 
-  clearAllBlockingCooldowns(): void {
+  clearAllBlockingCooldowns(options?: ClearAllBlockingCooldownsOptions): void {
+    const includeActive = options?.includeActive === true;
     for (const [providerId, state] of this.cooldownStates) {
-      if (!state.nonBlocking) {
+      if (state.nonBlocking) {
+        continue;
+      }
+      if (includeActive || state.exhausted) {
         this.cooldownStates.delete(providerId);
+        this.logStates.delete(providerId);
       }
     }
   }
@@ -360,17 +370,18 @@ export class MetadataRequestController implements MetadataRequestGate {
     if (this.isOnline()) {
       return;
     }
+    const safeUrl = sanitizeMetadataUrl(url);
     const logState = this.recordLogErrorCode(providerId, "NETWORK_ERROR");
     if (logState.suppressedCount === 0) {
       this.logger.warn(
         "metadata-http",
-        `オフラインのため書誌 API リクエストをスキップしました (${providerId}): ${sanitizeMetadataUrl(url)}`,
+        `オフラインのため書誌 API リクエストをスキップしました (${providerId}): ${safeUrl}`,
       );
     }
     throw new MetadataHttpError(
       "NETWORK_ERROR",
-      `オフラインのため書誌 API リクエストをスキップしました: ${url}`,
-      { url, isRetryable: true },
+      `オフラインのため書誌 API リクエストをスキップしました: ${safeUrl}`,
+      { url: safeUrl, isRetryable: true },
     );
   }
 
@@ -581,13 +592,14 @@ export class MetadataRequestController implements MetadataRequestGate {
     ) {
       const remainingCooldownMs = activeCooldown.cooldownUntil - this.now();
       if (remainingCooldownMs > 0) {
+        const safeUrl = sanitizeMetadataUrl(request.url);
         throw new MetadataHttpError(
           "RATE_LIMITED",
-          `書誌 API クールダウン中のためリクエストをスキップしました (${providerId}): ${request.url}`,
+          `書誌 API クールダウン中のためリクエストをスキップしました (${providerId}): ${safeUrl}`,
           {
             httpStatus: 429,
             retryAfterMs: remainingCooldownMs,
-            url: request.url,
+            url: safeUrl,
             isRetryable: !activeCooldown.nonBlocking,
           },
         );

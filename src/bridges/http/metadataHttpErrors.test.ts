@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  classifyHttpStatusError,
   DEFAULT_METADATA_HTTP_TIMEOUT_MS,
   MAX_RETRY_AFTER_MS,
   MetadataHttpError,
@@ -55,6 +56,59 @@ describe("metadataHttpErrors", () => {
       expect(sanitized).not.toContain("AIzaSecret");
       expect(sanitized).not.toContain("ya29.abc123");
       expect(sanitized).not.toContain("raw_secret");
+    });
+
+    it("クエリ内に括弧・カンマ・セミコロンを含む URL や外側括弧・文末句読点で囲まれた URL でもクエリを残さず外側文脈記号のみ復元する (AC-MD-06)", () => {
+      expect(
+        sanitizeMetadataDiagnosticText(
+          "(https://ndlsearch.ndl.go.jp/api/opensearch?title=秘密作品(完全版)&creator=秘密著者)",
+        ),
+      ).toBe("(https://ndlsearch.ndl.go.jp/api/opensearch)");
+
+      expect(
+        sanitizeMetadataDiagnosticText(
+          "エラー詳細: https://ndlsearch.ndl.go.jp/api/opensearch?title=秘密作品(完全版),特別編&creator=秘密著者;A",
+        ),
+      ).toBe("エラー詳細: https://ndlsearch.ndl.go.jp/api/opensearch");
+
+      expect(
+        sanitizeMetadataDiagnosticText(
+          "失敗一覧: [https://www.googleapis.com/books/v1/volumes?q=intitle:秘密(1),2;3&key=AIzaSecret].",
+        ),
+      ).toBe("失敗一覧: [https://www.googleapis.com/books/v1/volumes].");
+
+      expect(
+        sanitizeMetadataDiagnosticText(
+          "対象={https://ndlsearch.ndl.go.jp/api/opensearch?title=秘密(A)}, 次=ok;",
+        ),
+      ).toBe("対象={https://ndlsearch.ndl.go.jp/api/opensearch}, 次=ok;");
+
+      // 閉じ括弧がクエリ内括弧と対応している裸 URL では閉じ括弧を復元せず完全除去する
+      expect(
+        sanitizeMetadataDiagnosticText(
+          "https://ndlsearch.ndl.go.jp/api/opensearch?title=秘密作品(完全版)",
+        ),
+      ).toBe("https://ndlsearch.ndl.go.jp/api/opensearch");
+    });
+
+    it("classifyHttpStatusError は空白・括弧・カンマを含む未エンコード URL でも error.url と error.message のサニタイズ結果を完全一致させる (AC-MD-06)", () => {
+      const rawUrl =
+        "https://www.googleapis.com/books/v1/volumes?q=intitle:秘密作品 (完全版), inauthor:秘密著者&key=AIzaRawSecret";
+      const err429 = classifyHttpStatusError(429, rawUrl, {});
+      const err503 = classifyHttpStatusError(503, rawUrl, {});
+      const err400 = classifyHttpStatusError(400, rawUrl, {});
+      const err199 = classifyHttpStatusError(199, rawUrl, {});
+
+      for (const err of [err429, err503, err400, err199]) {
+        expect(err.url).toBe("https://www.googleapis.com/books/v1/volumes");
+        expect(err.message).toContain(
+          "https://www.googleapis.com/books/v1/volumes",
+        );
+        expect(err.message).not.toContain("秘密作品");
+        expect(err.message).not.toContain("完全版");
+        expect(err.message).not.toContain("秘密著者");
+        expect(err.message).not.toContain("AIzaRawSecret");
+      }
     });
   });
 

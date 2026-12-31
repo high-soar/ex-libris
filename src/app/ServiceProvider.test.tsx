@@ -2552,8 +2552,18 @@ describe("ServiceProvider", () => {
       });
       syncQueue.mockClear();
 
-      // online で resume("offline") -> syncQueue() の順に 1 回だけ呼ばれる
+      // online で clearAllBlockingCooldowns({ includeActive: true }) -> resume("offline") -> syncQueue() の順に 1 回だけ呼ばれる
       const callOrder: string[] = [];
+      const customController = new MetadataRequestController({
+        httpClient: new MockMetadataHttpClient(),
+      });
+      const clearSpy = vi
+        .spyOn(customController, "clearAllBlockingCooldowns")
+        .mockImplementation((options) => {
+          callOrder.push(
+            `clearAllBlockingCooldowns:${options?.includeActive === true ? "all" : "exhausted"}`,
+          );
+        });
       vi.mocked(scheduler.resume).mockImplementation((reason) => {
         callOrder.push(`resume:${reason}`);
       });
@@ -2561,22 +2571,43 @@ describe("ServiceProvider", () => {
         callOrder.push("syncQueue");
       });
 
+      unmount();
+      const { unmount: unmountWithController } = render(
+        <ServiceProvider
+          metadataEnrichmentScheduler={scheduler}
+          metadataRequestController={customController}
+        >
+          <div>meta-resume-controller</div>
+        </ServiceProvider>,
+      );
+      await act(async () => {
+        await Promise.resolve();
+      });
+      syncQueue.mockClear();
+      clearSpy.mockClear();
+      callOrder.length = 0;
+
       window.dispatchEvent(new Event("offline"));
       expect(scheduler.pause).toHaveBeenCalledWith("offline");
 
       window.dispatchEvent(new Event("online"));
       expect(syncQueue).toHaveBeenCalledTimes(1);
-      expect(callOrder).toEqual(["resume:offline", "syncQueue"]);
+      expect(callOrder).toEqual([
+        "clearAllBlockingCooldowns:all",
+        "resume:offline",
+        "syncQueue",
+      ]);
 
       // hidden 時は発火しない
       setVisibility("hidden");
       document.dispatchEvent(new Event("visibilitychange"));
       expect(syncQueue).toHaveBeenCalledTimes(1);
 
-      // visible かつ idle・pending > 0・pauseReasons 空なら自動再開
+      // visible かつ idle・pending > 0・pauseReasons 空なら自動再開（clearAllBlockingCooldowns は直接呼ばない）
       setVisibility("visible");
       document.dispatchEvent(new Event("visibilitychange"));
       expect(syncQueue).toHaveBeenCalledTimes(2);
+      expect(clearSpy).toHaveBeenCalledTimes(1);
 
       // running 中・pending 0・pause 中は再同期しない
       snapshot = { ...snapshot, phase: "running" };
@@ -2599,12 +2630,13 @@ describe("ServiceProvider", () => {
         pendingCount: 1,
         pauseReasons: [],
       };
-      unmount();
+      unmountWithController();
       vi.mocked(scheduler.pause).mockClear();
       window.dispatchEvent(new Event("offline"));
       window.dispatchEvent(new Event("online"));
       document.dispatchEvent(new Event("visibilitychange"));
       expect(scheduler.pause).not.toHaveBeenCalled();
+      expect(clearSpy).toHaveBeenCalledTimes(1);
       expect(syncQueue).toHaveBeenCalledTimes(2);
     } finally {
       if (originalVisibility) {
@@ -2701,13 +2733,19 @@ describe("ServiceProvider", () => {
       expect(customEnrichment.pause).not.toHaveBeenCalledWith("offline");
       unmountNoNav();
 
-      // 3. デフォルト MetadataEnrichmentSchedulerCore へ resolvedMetadataRequestController が注入されていること
+      // 3. デフォルト MetadataEnrichmentSchedulerCore へ resolvedMetadataRequestController が注入されており、
+      // 通常 syncQueue では getBlockingCooldownSummary を参照しつつアクティブクールダウンを破棄せず、
+      // online イベント時にのみ includeActive: true で解除すること
       vi.stubGlobal("navigator", { onLine: true, webdriver: false });
       const mockHttp = new MockMetadataHttpClient();
       const customController = new MetadataRequestController({
         httpClient: mockHttp,
         rateLimits: { ndl: 0, anilist: 0, "google-books": 0 },
       });
+      const summarySpy = vi.spyOn(
+        customController,
+        "getBlockingCooldownSummary",
+      );
       const clearSpy = vi.spyOn(customController, "clearAllBlockingCooldowns");
 
       const captured: ServiceContextValue[] = [];
@@ -2722,7 +2760,13 @@ describe("ServiceProvider", () => {
       await act(async () => {
         await captured.at(-1)!.metadataEnrichmentScheduler.syncQueue();
       });
-      expect(clearSpy).toHaveBeenCalled();
+      expect(summarySpy).toHaveBeenCalled();
+      expect(clearSpy).not.toHaveBeenCalled();
+
+      act(() => {
+        window.dispatchEvent(new Event("online"));
+      });
+      expect(clearSpy).toHaveBeenCalledWith({ includeActive: true });
       unmountDefault();
     } finally {
       vi.unstubAllGlobals();

@@ -4,7 +4,50 @@ import type { MetadataHttpErrorCode } from "./types";
 export const DEFAULT_METADATA_HTTP_TIMEOUT_MS = 10_000;
 export const MAX_RETRY_AFTER_MS = 600_000;
 
-const EMBEDDED_HTTP_URL_PATTERN = /https?:\/\/[^\s"'<>()[\]{},;]+/gi;
+const EMBEDDED_HTTP_URL_PATTERN = /https?:\/\/[^\s"'<>]+/gi;
+const TRAILING_PUNCTUATION_PATTERN = /[,;.]$/;
+const CLOSING_TO_OPENING_BRACKET: Readonly<Record<string, string>> = {
+  ")": "(",
+  "]": "[",
+  "}": "{",
+};
+
+function countChar(text: string, target: string): number {
+  let count = 0;
+  for (const ch of text) {
+    if (ch === target) {
+      count += 1;
+    }
+  }
+  return count;
+}
+
+function splitTrailingUrlContext(matchedUrl: string): {
+  readonly url: string;
+  readonly suffix: string;
+} {
+  let url = matchedUrl;
+  let suffix = "";
+
+  for (;;) {
+    const lastChar = url[url.length - 1];
+    if (TRAILING_PUNCTUATION_PATTERN.test(lastChar)) {
+      suffix = `${lastChar}${suffix}`;
+      url = url.slice(0, -1);
+      continue;
+    }
+    const opener = CLOSING_TO_OPENING_BRACKET[lastChar];
+    if (
+      opener !== undefined &&
+      countChar(url, lastChar) > countChar(url, opener)
+    ) {
+      suffix = `${lastChar}${suffix}`;
+      url = url.slice(0, -1);
+      continue;
+    }
+    return { url, suffix };
+  }
+}
 
 export function sanitizeMetadataUrl(rawUrl: string): string {
   const trimmed = rawUrl.trim();
@@ -24,7 +67,10 @@ export function sanitizeMetadataUrl(rawUrl: string): string {
 export function sanitizeMetadataDiagnosticText(input: string): string {
   const withoutUrlQueries = input.replace(
     EMBEDDED_HTTP_URL_PATTERN,
-    (matchedUrl) => sanitizeMetadataUrl(matchedUrl),
+    (matchedUrl) => {
+      const { url, suffix } = splitTrailingUrlContext(matchedUrl);
+      return `${sanitizeMetadataUrl(url)}${suffix}`;
+    },
   );
   return redactSensitiveText(withoutUrlQueries);
 }
@@ -118,15 +164,16 @@ export function classifyHttpStatusError(
   headers: Readonly<Record<string, string>>,
   now: () => number = Date.now,
 ): MetadataHttpError {
+  const safeUrl = sanitizeMetadataUrl(url);
   if (status === 429) {
     const retryAfterMs = parseRetryAfterMs(headers, now);
     return new MetadataHttpError(
       "RATE_LIMITED",
-      `書誌 API レート制限 (HTTP 429): ${url}`,
+      `書誌 API レート制限 (HTTP 429): ${safeUrl}`,
       {
         httpStatus: 429,
         retryAfterMs,
-        url,
+        url: safeUrl,
         isRetryable: true,
       },
     );
@@ -135,10 +182,10 @@ export function classifyHttpStatusError(
   if (status >= 500) {
     return new MetadataHttpError(
       "SERVER_ERROR",
-      `書誌 API サーバーエラー (HTTP ${status}): ${url}`,
+      `書誌 API サーバーエラー (HTTP ${status}): ${safeUrl}`,
       {
         httpStatus: status,
-        url,
+        url: safeUrl,
         isRetryable: true,
       },
     );
@@ -147,10 +194,10 @@ export function classifyHttpStatusError(
   if (status >= 400) {
     return new MetadataHttpError(
       "CLIENT_ERROR",
-      `書誌 API クライアントエラー (HTTP ${status}): ${url}`,
+      `書誌 API クライアントエラー (HTTP ${status}): ${safeUrl}`,
       {
         httpStatus: status,
-        url,
+        url: safeUrl,
         isRetryable: false,
       },
     );
@@ -158,10 +205,10 @@ export function classifyHttpStatusError(
 
   return new MetadataHttpError(
     "NETWORK_ERROR",
-    `書誌 API 予期しない応答ステータス (HTTP ${status}): ${url}`,
+    `書誌 API 予期しない応答ステータス (HTTP ${status}): ${safeUrl}`,
     {
       httpStatus: status,
-      url,
+      url: safeUrl,
       isRetryable: true,
     },
   );

@@ -1109,6 +1109,9 @@ export function ServiceProvider({
       resolvedMetadataEnrichmentScheduler.pause("offline");
     };
     const handleOnline = (): void => {
+      resolvedMetadataRequestController.clearAllBlockingCooldowns({
+        includeActive: true,
+      });
       resolvedMetadataEnrichmentScheduler.resume("offline");
       void resolvedMetadataEnrichmentScheduler.syncQueue();
     };
@@ -1118,7 +1121,7 @@ export function ServiceProvider({
       window.removeEventListener("offline", handleOffline);
       window.removeEventListener("online", handleOnline);
     };
-  }, [resolvedMetadataEnrichmentScheduler]);
+  }, [resolvedMetadataEnrichmentScheduler, resolvedMetadataRequestController]);
 
   useEffect(() => {
     const applySnapshot =

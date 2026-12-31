@@ -1,4 +1,7 @@
-import { MetadataHttpError } from "../../bridges/http/metadataHttpErrors";
+import {
+  MetadataHttpError,
+  sanitizeMetadataDiagnosticText,
+} from "../../bridges/http/metadataHttpErrors";
 import { isAbortError } from "../../engine/zip/errors";
 import type {
   PublicationStatus,
@@ -291,10 +294,11 @@ function toProviderSearchError(
       isRetryable: reason.isRetryable,
     };
   }
+  const rawMessage = reason instanceof Error ? reason.message : String(reason);
   return {
     provider,
     code: "NETWORK_ERROR",
-    message: reason instanceof Error ? reason.message : String(reason),
+    message: sanitizeMetadataDiagnosticText(rawMessage),
     isRetryable: true,
   };
 }

@@ -734,8 +734,21 @@ describe("MetadataRequestController", () => {
       exhaustedProviders: [],
     });
 
-    // clearAllBlockingCooldowns() はブロッキングのみ解除し、キーレス非ブロッキングは維持する
+    // 既定 clearAllBlockingCooldowns() はアクティブな通常クールダウン（exhausted=false）を保持する
     controller.clearAllBlockingCooldowns();
+    expect(controller.getBlockingCooldownSummary()).toEqual({
+      hasActiveBlockingCooldown: true,
+      remainingMs: 180_000,
+      exhausted: false,
+      blockedProviders: ["ndl", "anilist"],
+      exhaustedProviders: [],
+    });
+    expect(
+      controller.getProviderCooldownState("google-books").remainingMs,
+    ).toBe(840_000);
+
+    // clearAllBlockingCooldowns({ includeActive: true }) はアクティブなブロッキングを解除しつつ、キーレス非ブロッキングは維持する
+    controller.clearAllBlockingCooldowns({ includeActive: true });
     expect(controller.getBlockingCooldownSummary()).toEqual({
       hasActiveBlockingCooldown: false,
       remainingMs: 0,
@@ -746,6 +759,62 @@ describe("MetadataRequestController", () => {
     expect(
       controller.getProviderCooldownState("google-books").remainingMs,
     ).toBe(840_000);
+
+    // exhausted 状態のブロッキングとアクティブな通常クールダウン・キーレス非ブロッキングが混在するケース:
+    // 既定 clearAllBlockingCooldowns() は exhausted のみ解除し、該当プロバイダの logStates もリセットする
+    for (const waitMs of [0, 90_000, 180_000, 600_000]) {
+      currentTime += waitMs;
+      await expect(
+        controller.request("ndl", { url: "https://ndl/ex", method: "GET" }),
+      ).rejects.toMatchObject({ code: "RATE_LIMITED" });
+    }
+    expect(controller.getProviderCooldownState("ndl").exhausted).toBe(true);
+    await expect(
+      controller.request("anilist", {
+        url: "https://anilist/active",
+        method: "POST",
+      }),
+    ).rejects.toMatchObject({ code: "RATE_LIMITED" });
+    await expect(
+      controller.request(
+        "google-books",
+        {
+          url: "https://www.googleapis.com/books/v1/volumes?q=intitle:再設定",
+          method: "GET",
+        },
+        { cooldownPolicy: "keyless-quota", shouldRetry: () => false },
+      ),
+    ).rejects.toMatchObject({ code: "RATE_LIMITED" });
+
+    controller.clearAllBlockingCooldowns();
+    expect(controller.getProviderCooldownState("ndl")).toEqual({
+      providerId: "ndl",
+      consecutiveFailures: 0,
+      stage: 0,
+      cooldownUntil: null,
+      remainingMs: 0,
+      nonBlocking: false,
+      exhausted: false,
+    });
+    // anilist のアクティブ Stage 1 と google-books のキーレス非ブロッキングは維持
+    expect(controller.getBlockingCooldownSummary()).toEqual({
+      hasActiveBlockingCooldown: true,
+      remainingMs: 180_000,
+      exhausted: false,
+      blockedProviders: ["anilist"],
+      exhaustedProviders: [],
+    });
+    expect(
+      controller.getProviderCooldownState("google-books").remainingMs,
+    ).toBe(900_000);
+
+    // ndl の logStates がリセット済みのため、次回の失敗は suppressed=0 で新規記録されること
+    const entriesBeforeNdlRetry = logger.getEntries().length;
+    await expect(
+      controller.request("ndl", { url: "https://ndl/after", method: "GET" }),
+    ).rejects.toMatchObject({ code: "RATE_LIMITED" });
+    expect(logger.getEntries().length).toBe(entriesBeforeNdlRetry + 1);
+    expect(logger.getEntries().at(-1)?.detail).toContain("suppressed=0");
 
     // clearCooldown("google-books") でキーレスクールダウンも解除される
     controller.clearCooldown("google-books");
