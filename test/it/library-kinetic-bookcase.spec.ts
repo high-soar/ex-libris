@@ -80,6 +80,7 @@ interface HoldGate {
 
 interface DriveMediaRouteController {
   readonly requests: RecordedDriveMediaRequest[];
+  readonly arrivedFileIds: string[];
   readonly holdFile: (fileId: string) => HoldGate;
   readonly releaseAllHolds: () => void;
 }
@@ -89,6 +90,7 @@ async function installDriveMediaRangeRoute(
   archivesByFileId: ReadonlyMap<string, Uint8Array>,
 ): Promise<DriveMediaRouteController> {
   const requests: RecordedDriveMediaRequest[] = [];
+  const arrivedFileIds: string[] = [];
   let seqCounter = 0;
   const holdsByFileId = new Map<
     string,
@@ -113,6 +115,7 @@ async function installDriveMediaRangeRoute(
       const parsedUrl = new URL(request.url());
       const segments = parsedUrl.pathname.split("/").filter(Boolean);
       const fileId = decodeURIComponent(segments[segments.length - 1] ?? "");
+      arrivedFileIds.push(fileId);
 
       const hold = holdsByFileId.get(fileId);
       if (hold) {
@@ -166,6 +169,7 @@ async function installDriveMediaRangeRoute(
 
   return {
     requests,
+    arrivedFileIds,
     holdFile: (fileId: string): HoldGate => {
       let resolveArrived!: () => void;
       const arrived = new Promise<void>((resolve) => {
@@ -1428,6 +1432,8 @@ test.describe("SCN-11: 90°回転集密書架・左右 2 分割ナビ・階層�
       context,
       new Map([
         ["drive-v-cov-action", archiveBytes],
+        ["drive-v-cov-bg1", archiveBytes],
+        ["drive-v-cov-bg2", archiveBytes],
         ["drive-v-cov-mystery", archiveBytes],
         ["drive-v-cov-sf", archiveBytes],
       ]),
@@ -1451,6 +1457,16 @@ test.describe("SCN-11: 90°回転集密書架・左右 2 分割ナビ・階層�
           makeSeries("s-cov-action", "アクション作品", {
             titleReading: "あくしょんさくひん",
             tags: ["アクション"],
+            lastReadAt: now + 5_000,
+          }),
+          makeSeries("s-cov-bg1", "コメディ作品", {
+            titleReading: "こめでぃさくひん",
+            tags: ["コメディ"],
+            lastReadAt: now + 4_000,
+          }),
+          makeSeries("s-cov-bg2", "ファンタジー作品", {
+            titleReading: "ふぁんたじーさくひん",
+            tags: ["ファンタジー"],
             lastReadAt: now + 3_000,
           }),
           makeSeries("s-cov-mystery", "ミステリー作品", {
@@ -1467,6 +1483,18 @@ test.describe("SCN-11: 90°回転集密書架・左右 2 分割ナビ・階層�
         volumes: [
           makeVolume("v-cov-action", "s-cov-action", "root-cov", 1, {
             driveFileId: "drive-v-cov-action",
+            fileSize: archiveBytes.byteLength,
+            coverStatus: "pending",
+            coverUpdatedAt: null,
+          }),
+          makeVolume("v-cov-bg1", "s-cov-bg1", "root-cov", 1, {
+            driveFileId: "drive-v-cov-bg1",
+            fileSize: archiveBytes.byteLength,
+            coverStatus: "pending",
+            coverUpdatedAt: null,
+          }),
+          makeVolume("v-cov-bg2", "s-cov-bg2", "root-cov", 1, {
+            driveFileId: "drive-v-cov-bg2",
             fileSize: archiveBytes.byteLength,
             coverStatus: "pending",
             coverUpdatedAt: null,
@@ -1531,7 +1559,7 @@ test.describe("SCN-11: 90°回転集密書架・左右 2 分割ナビ・階層�
       );
       await waitForStageAnimationsSettled(page);
 
-      // 正面書架 (genre:アクション) のみ data-cover-volume-id が付与され、待機書架 (ミステリー / SF) は一切付与されないこと
+      // 正面書架 (genre:アクション) のみ data-cover-volume-id が付与され、待機書架 (コメディ / ファンタジー / ミステリー / SF) は一切付与されないこと
       const activeObservedIds = await page.evaluate(() =>
         Array.from(document.querySelectorAll("[data-cover-volume-id]")).map(
           (el) => el.getAttribute("data-cover-volume-id"),
@@ -1551,10 +1579,13 @@ test.describe("SCN-11: 90°回転集密書架・左右 2 分割ナビ・階層�
         )
         .toEqual(["v-cov-action"]);
 
-      // 正面書架 v-cov-action の通信をホールドした状態で自動抽出を有効化し、最優先 (viewport-high) で通信開始されることを確認
+      // 最大並列 3 スロットすべて（正面 v-cov-action ＋ 先行背景 2 冊 v-cov-bg1 / v-cov-bg2）をホールドして占有し、
+      // 待機キューに v-cov-mystery と v-cov-sf が控えた状態で自動抽出を有効化する
       const actionHold = routeController.holdFile("drive-v-cov-action");
+      const bg1Hold = routeController.holdFile("drive-v-cov-bg1");
+      const bg2Hold = routeController.holdFile("drive-v-cov-bg2");
       await setCoverExtractionAutoRun(page, true);
-      await actionHold.arrived;
+      await Promise.all([actionHold.arrived, bg1Hold.arrived, bg2Hold.arrived]);
 
       // この時点で待機書架の v-cov-sf へ直接切替（ミステリーをスキップ）→ scanKey 変更による再走査で DOM 監視対象と viewport-high 昇格が v-cov-sf のみへ切替わる
       await page
@@ -1581,7 +1612,7 @@ test.describe("SCN-11: 90°回転集密書架・左右 2 分割ナビ・階層�
         )
         .toEqual(["v-cov-sf"]);
 
-      // ホールド解除 → v-cov-action 完了直後に、新正面書架の v-cov-sf が待機書架 v-cov-mystery より先に抽出・描画されること
+      // 1 スロットのみ解放（actionHold）→ v-cov-action 完了直後に、新正面書架の v-cov-sf が待機書架 v-cov-mystery より先に抽出・描画されること
       actionHold.release();
 
       const sfCardImg = page
@@ -1589,24 +1620,34 @@ test.describe("SCN-11: 90°回転集密書架・左右 2 分割ナビ・階層�
         .locator('img[src^="blob:"]');
       await expect(sfCardImg).toBeVisible({ timeout: 30_000 });
 
-      // リクエスト順で drive-v-cov-action → drive-v-cov-sf が drive-v-cov-mystery より先に処理されたことを検証
-      const firstRequestSeqByFile = new Map<string, number>();
-      for (const req of routeController.requests) {
-        if (!firstRequestSeqByFile.has(req.fileId)) {
-          firstRequestSeqByFile.set(req.fileId, req.seq);
+      // 残り 2 スロットを解放して全件完了を確認し、到着順（リクエスト開始順）で
+      // drive-v-cov-action → drive-v-cov-sf が drive-v-cov-mystery より先に開始されたことを検証
+      bg1Hold.release();
+      bg2Hold.release();
+      await expect
+        .poll(
+          () =>
+            page.evaluate(
+              () =>
+                window.__exLibrisServices?.coverExtractionScheduler?.getSnapshot()
+                  .pendingCount ?? -1,
+            ),
+          { timeout: 15_000 },
+        )
+        .toBe(0);
+
+      const firstArrivalOrder: string[] = [];
+      for (const fileId of routeController.arrivedFileIds) {
+        if (!firstArrivalOrder.includes(fileId)) {
+          firstArrivalOrder.push(fileId);
         }
       }
-      const actionSeq = firstRequestSeqByFile.get("drive-v-cov-action");
-      const sfSeq = firstRequestSeqByFile.get("drive-v-cov-sf");
-      const mysterySeq = firstRequestSeqByFile.get("drive-v-cov-mystery");
-      expect(actionSeq).toBeDefined();
-      expect(sfSeq).toBeDefined();
-      if (actionSeq !== undefined && sfSeq !== undefined) {
-        expect(actionSeq).toBeLessThan(sfSeq);
-      }
-      if (sfSeq !== undefined && mysterySeq !== undefined) {
-        expect(sfSeq).toBeLessThan(mysterySeq);
-      }
+      const actionIdx = firstArrivalOrder.indexOf("drive-v-cov-action");
+      const sfIdx = firstArrivalOrder.indexOf("drive-v-cov-sf");
+      const mysteryIdx = firstArrivalOrder.indexOf("drive-v-cov-mystery");
+      expect(actionIdx).toBeGreaterThanOrEqual(0);
+      expect(sfIdx).toBeGreaterThan(actionIdx);
+      expect(mysteryIdx).toBeGreaterThan(sfIdx);
     } finally {
       routeController.releaseAllHolds();
       await setCoverExtractionAutoRun(page, false).catch(() => {});
