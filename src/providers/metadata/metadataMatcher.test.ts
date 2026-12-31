@@ -746,15 +746,29 @@ describe("metadataMatcher", () => {
       expect(ndlClient.search).toHaveBeenCalledTimes(2);
       expect(ndlClient.search).toHaveBeenNthCalledWith(
         1,
-        expect.objectContaining({ title: "キングダム -KINGDOM-" }),
+        expect.objectContaining({
+          title: "キングダム -KINGDOM-",
+          bypassCooldown: true,
+        }),
       );
       expect(ndlClient.search).toHaveBeenNthCalledWith(
         2,
-        expect.objectContaining({ title: "キングダム" }),
+        expect.objectContaining({
+          title: "キングダム",
+          bypassCooldown: true,
+        }),
       );
       expect(anilistClient.search).toHaveBeenCalledTimes(2);
+      expect(anilistClient.search).toHaveBeenNthCalledWith(
+        1,
+        expect.objectContaining({ bypassCooldown: true }),
+      );
       // 初回で rejected だった Google Books には再検索しない
       expect(googleBooksClient.search).toHaveBeenCalledTimes(1);
+      expect(googleBooksClient.search).toHaveBeenNthCalledWith(
+        1,
+        expect.objectContaining({ bypassCooldown: true }),
+      );
 
       expect(result.candidates).toHaveLength(1);
       expect(result.candidates[0]).toMatchObject({

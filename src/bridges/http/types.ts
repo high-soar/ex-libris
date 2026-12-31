@@ -9,6 +9,11 @@ export interface MetadataHttpRequest {
   /** 接続・読取タイムアウト（ms、既定 10_000） */
   readonly timeoutMs?: number;
   readonly signal?: AbortSignal;
+  /**
+   * true の場合、HTTP クライアント自身による個別失敗診断ログ出力を抑止し、
+   * 上位 MetadataRequestController の集約ログに委譲する（既定 false）。
+   */
+  readonly suppressErrorLog?: boolean;
 }
 
 export interface MetadataHttpResponse {

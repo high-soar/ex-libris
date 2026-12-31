@@ -11,12 +11,14 @@ import type {
   VolumeRecord,
 } from "../../storage/types";
 import {
+  METADATA_ENRICHMENT_NETWORK_BACKOFF_STEPS_MS,
   MetadataEnrichmentSchedulerCore,
   NoopMetadataEnrichmentScheduler,
   defaultAbortableSleep,
   type MetadataEnrichmentSchedulerDeps,
 } from "./MetadataEnrichmentSchedulerCore";
 import type {
+  MetadataBlockingCooldownSummary,
   MetadataCandidate,
   MetadataEnrichmentProgressSnapshot,
   MetadataEnrichmentSeriesUpdateEvent,
@@ -1472,5 +1474,433 @@ describe("MetadataEnrichmentSchedulerCore", () => {
     expect(xmenNdl.search).toHaveBeenCalledTimes(1);
     expect((await repo4.getById("s-xmen"))?.metadataStatus).toBe("not_found");
     s4.dispose();
+  });
+
+  it("ループ先頭のブロッキングクールダウン待機（キュー非消費）・exhausted 長期停止・syncQueue/resume でのブロッキング解除が契約どおり動作すること (AC-MD-16, AC-MD-17)", async () => {
+    expect(METADATA_ENRICHMENT_NETWORK_BACKOFF_STEPS_MS).toEqual([
+      10_000, 30_000,
+    ]);
+
+    await db.driveSyncRoots.put(makeRoot());
+    await db.series.put(
+      makeSeries({ id: "s-cd", title: "クールダウン待機作品" }),
+    );
+    await db.volumes.put(makeVolume({ id: "v-cd", seriesId: "s-cd" }));
+
+    let summary: MetadataBlockingCooldownSummary = {
+      hasActiveBlockingCooldown: true,
+      remainingMs: 60_000,
+      exhausted: false,
+      blockedProviders: ["ndl"],
+      exhaustedProviders: [],
+    };
+    const clearAllBlockingCooldowns = vi.fn(() => {
+      summary = {
+        hasActiveBlockingCooldown: false,
+        remainingMs: 0,
+        exhausted: false,
+        blockedProviders: [],
+        exhaustedProviders: [],
+      };
+    });
+    const requestController = {
+      getBlockingCooldownSummary: vi.fn(() => summary),
+      clearAllBlockingCooldowns,
+    };
+
+    const sleepCalls: number[] = [];
+    const ndlClient = makeClient("ndl", async () => [
+      makeCandidate({
+        provider: "ndl",
+        externalId: "ndl-cd-ok",
+        title: "クールダウン待機作品",
+        publisher: "待機出版",
+      }),
+    ]);
+
+    // 1. ループ先頭でブロッキングクールダウン中 -> キュー消費せず remainingMs 待機後に処理再開
+    // （syncQueue 直前の clearAllBlockingCooldowns が呼ばれた直後に外部要因でクールダウン中になったケースを再現）
+    let firstSummaryCall = true;
+    requestController.getBlockingCooldownSummary.mockImplementation(() => {
+      if (firstSummaryCall) {
+        firstSummaryCall = false;
+        return {
+          hasActiveBlockingCooldown: true,
+          remainingMs: 60_000,
+          exhausted: false,
+          blockedProviders: ["ndl"],
+          exhaustedProviders: [],
+        };
+      }
+      return summary;
+    });
+
+    const { scheduler, seriesRepo, logger } = createScheduler({
+      ndlClient,
+      requestController,
+      sleep: async (ms) => {
+        sleepCalls.push(ms);
+        summary = {
+          hasActiveBlockingCooldown: false,
+          remainingMs: 0,
+          exhausted: false,
+          blockedProviders: [],
+          exhaustedProviders: [],
+        };
+      },
+    });
+
+    await scheduler.syncQueue();
+    await waitForSnapshot(scheduler, (s) => s.resolvedCount === 1);
+    expect(clearAllBlockingCooldowns).toHaveBeenCalledTimes(1);
+    expect(sleepCalls).toEqual([60_000]);
+    expect((await seriesRepo.getById("s-cd"))?.metadataStatus).toBe("resolved");
+    scheduler.dispose();
+
+    // 2. ループ先頭で exhausted === true の場合は通信せずサマリログ 1 行で transientSuspended (phase: "idle")
+    await resetTestDb();
+    await db.driveSyncRoots.put(makeRoot());
+    await db.series.put(makeSeries({ id: "s-ex", title: "上限到達作品" }));
+    await db.volumes.put(makeVolume({ id: "v-ex", seriesId: "s-ex" }));
+
+    let exhaustedFlag = true;
+    const exController = {
+      getBlockingCooldownSummary: vi.fn(
+        (): MetadataBlockingCooldownSummary => ({
+          hasActiveBlockingCooldown: false,
+          remainingMs: 0,
+          exhausted: exhaustedFlag,
+          blockedProviders: [],
+          exhaustedProviders: exhaustedFlag ? ["ndl"] : [],
+        }),
+      ),
+      clearAllBlockingCooldowns: vi.fn(() => {
+        exhaustedFlag = false;
+      }),
+    };
+    const exNdl = makeClient("ndl", async () => [
+      makeCandidate({ title: "上限到達作品" }),
+    ]);
+
+    const {
+      scheduler: exScheduler,
+      seriesRepo: exSeriesRepo,
+      logger: exLogger,
+    } = createScheduler({
+      ndlClient: exNdl,
+      requestController: exController,
+    });
+
+    // pause("offline") 中の syncQueue は clearAllBlockingCooldowns を呼ばずループも開始しない
+    exScheduler.pause("offline");
+    await exScheduler.syncQueue();
+    expect(exController.clearAllBlockingCooldowns).not.toHaveBeenCalled();
+    expect(exNdl.search).not.toHaveBeenCalled();
+
+    // pause("reader") も重ねた状態で resume("offline") -> 依然 paused のため解除・起動しない
+    exScheduler.pause("reader");
+    exScheduler.resume("offline");
+    expect(exController.clearAllBlockingCooldowns).not.toHaveBeenCalled();
+    expect(exNdl.search).not.toHaveBeenCalled();
+
+    // ここでは clearAllBlockingCooldowns を一時的に無効化してループ先頭 exhausted 分岐を踏む
+    exController.clearAllBlockingCooldowns.mockImplementationOnce(() => {});
+    exScheduler.resume("reader");
+    await waitForSnapshot(exScheduler, (s) => s.phase === "idle");
+
+    expect(exNdl.search).not.toHaveBeenCalled();
+    expect((await exSeriesRepo.getById("s-ex"))?.metadataStatus).toBe(
+      "pending",
+    );
+    expect(
+      exLogger
+        .getEntries()
+        .some(
+          (entry) =>
+            entry.level === "warn" &&
+            entry.scope === "metadata-enrichment" &&
+            entry.message.includes("ndl"),
+        ),
+    ).toBe(true);
+
+    // 続く syncQueue() で clearAllBlockingCooldowns() が効き、正常再開して resolved になること
+    await exScheduler.syncQueue();
+    await waitForSnapshot(exScheduler, (s) => s.resolvedCount === 1);
+    expect((await exSeriesRepo.getById("s-ex"))?.metadataStatus).toBe(
+      "resolved",
+    );
+    expect(logger.getEntries()).toBeDefined();
+    exScheduler.dispose();
+  });
+
+  it("シリーズ処理中（初回・副題フォールバック）に主要プロバイダがブロッキングクールダウンまたは exhausted に到達したら他 API 一致でも resolved 保存せず pending 維持すること (AC-MD-16)", async () => {
+    // 1. 初回検索で AniList 一致・NDL がブロッキングクールダウン突入 -> resolved 保存せず 60s 待機後に両方一致で保存
+    await db.driveSyncRoots.put(makeRoot());
+    await db.series.put(makeSeries({ id: "s-prot", title: "保護対象作品" }));
+    await db.volumes.put(makeVolume({ id: "v-prot", seriesId: "s-prot" }));
+
+    let ndlBlocked = false;
+    let ndlCallCount = 0;
+    const sleepCalls: number[] = [];
+    const rc = {
+      getBlockingCooldownSummary: vi.fn(
+        (): MetadataBlockingCooldownSummary => ({
+          hasActiveBlockingCooldown: ndlBlocked,
+          remainingMs: ndlBlocked ? 60_000 : 0,
+          exhausted: false,
+          blockedProviders: ndlBlocked ? ["ndl"] : [],
+          exhaustedProviders: [],
+        }),
+      ),
+      clearAllBlockingCooldowns: vi.fn(() => {
+        ndlBlocked = false;
+      }),
+    };
+
+    const ndlClient = makeClient("ndl", async () => {
+      ndlCallCount += 1;
+      if (ndlCallCount === 1) {
+        ndlBlocked = true;
+        throw new MetadataHttpError("RATE_LIMITED", "429", {
+          httpStatus: 429,
+          isRetryable: true,
+        });
+      }
+      return [
+        makeCandidate({
+          provider: "ndl",
+          externalId: "ndl-prot",
+          title: "保護対象作品",
+          titleReading: "ほごたいしょうさくひん",
+          publisher: "保護出版",
+        }),
+      ];
+    });
+    const anilistClient = makeClient("anilist", async () => [
+      makeCandidate({
+        provider: "anilist",
+        externalId: "ani-prot",
+        title: "保護対象作品",
+        tags: ["アクション"],
+      }),
+    ]);
+
+    const { scheduler, seriesRepo } = createScheduler({
+      ndlClient,
+      anilistClient,
+      requestController: rc,
+      sleep: async (ms) => {
+        sleepCalls.push(ms);
+        // 待機中は DB が pending のまま汚染されていないことを検証
+        expect((await seriesRepo.getById("s-prot"))?.metadataStatus).toBe(
+          "pending",
+        );
+        ndlBlocked = false;
+      },
+    });
+
+    await scheduler.syncQueue();
+    await waitForSnapshot(scheduler, (s) => s.resolvedCount === 1);
+    expect(sleepCalls).toEqual([60_000]);
+    expect(await seriesRepo.getById("s-prot")).toMatchObject({
+      metadataStatus: "resolved",
+      publisher: "保護出版",
+      tags: ["アクション"],
+      externalIds: { ndlId: "ndl-prot", anilistId: "ani-prot" },
+    });
+    scheduler.dispose();
+
+    // 2. 初回検索で exhausted 到達時は他 API 一致でも resolved 保存せず transientSuspended
+    await resetTestDb();
+    await db.driveSyncRoots.put(makeRoot());
+    await db.series.put(makeSeries({ id: "s-ex2", title: "処理中上限作品" }));
+    await db.volumes.put(makeVolume({ id: "v-ex2", seriesId: "s-ex2" }));
+
+    let hitExhausted = false;
+    const rcEx = {
+      getBlockingCooldownSummary: vi.fn(
+        (): MetadataBlockingCooldownSummary => ({
+          hasActiveBlockingCooldown: false,
+          remainingMs: 0,
+          exhausted: hitExhausted,
+          blockedProviders: [],
+          exhaustedProviders: hitExhausted ? ["ndl"] : [],
+        }),
+      ),
+      clearAllBlockingCooldowns: vi.fn(() => {
+        hitExhausted = false;
+      }),
+    };
+    const { scheduler: sEx, seriesRepo: repoEx } = createScheduler({
+      ndlClient: makeClient("ndl", async () => {
+        hitExhausted = true;
+        throw new MetadataHttpError("SERVER_ERROR", "503", { httpStatus: 503 });
+      }),
+      anilistClient: makeClient("anilist", async () => [
+        makeCandidate({
+          provider: "anilist",
+          externalId: "ani-ex2",
+          title: "処理中上限作品",
+        }),
+      ]),
+      requestController: rcEx,
+    });
+    await sEx.syncQueue();
+    await waitForSnapshot(sEx, (s) => s.phase === "idle");
+    expect((await repoEx.getById("s-ex2"))?.metadataStatus).toBe("pending");
+    sEx.dispose();
+
+    // 3. 副題フォールバック検索中に主要プロバイダがブロッキングクールダウンへ突入した場合も resolved 保存しない
+    await resetTestDb();
+    await db.driveSyncRoots.put(makeRoot());
+    await db.series.put(
+      makeSeries({
+        id: "s-fb-cd",
+        title: "キングダム -KINGDOM-",
+        authors: ["原泰久"],
+      }),
+    );
+    await db.volumes.put(makeVolume({ id: "v-fb-cd", seriesId: "s-fb-cd" }));
+
+    let fbBlocked = false;
+    let fbAttempts = 0;
+    const fbSleepCalls: number[] = [];
+    const rcFb = {
+      getBlockingCooldownSummary: vi.fn(
+        (): MetadataBlockingCooldownSummary => ({
+          hasActiveBlockingCooldown: fbBlocked,
+          remainingMs: fbBlocked ? 60_000 : 0,
+          exhausted: false,
+          blockedProviders: fbBlocked ? ["anilist"] : [],
+          exhaustedProviders: [],
+        }),
+      ),
+      clearAllBlockingCooldowns: vi.fn(() => {
+        fbBlocked = false;
+      }),
+    };
+    const { scheduler: sFb, seriesRepo: repoFb } = createScheduler({
+      ndlClient: makeClient("ndl", async (q) =>
+        q.title === "キングダム -KINGDOM-"
+          ? [
+              makeCandidate({
+                provider: "ndl",
+                externalId: "ndl-k-fb",
+                title: "キングダム -KINGDOM-",
+                authors: ["原泰久"],
+              }),
+            ]
+          : [],
+      ),
+      anilistClient: makeClient("anilist", async (q) => {
+        if (q.title === "キングダム") {
+          fbAttempts += 1;
+          if (fbAttempts === 1) {
+            fbBlocked = true;
+            throw new MetadataHttpError("RATE_LIMITED", "429", {
+              httpStatus: 429,
+              isRetryable: true,
+            });
+          }
+          return [
+            makeCandidate({
+              provider: "anilist",
+              externalId: "ani-k-fb",
+              title: "キングダム",
+              authors: ["原泰久"],
+              tags: ["歴史"],
+            }),
+          ];
+        }
+        return [];
+      }),
+      requestController: rcFb,
+      sleep: async (ms) => {
+        fbSleepCalls.push(ms);
+        expect((await repoFb.getById("s-fb-cd"))?.metadataStatus).toBe(
+          "pending",
+        );
+        fbBlocked = false;
+      },
+    });
+
+    await sFb.syncQueue();
+    await waitForSnapshot(sFb, (s) => s.resolvedCount === 1);
+    expect(fbSleepCalls).toEqual([60_000]);
+    expect(await repoFb.getById("s-fb-cd")).toMatchObject({
+      metadataStatus: "resolved",
+      externalIds: { ndlId: "ndl-k-fb", anilistId: "ani-k-fb" },
+    });
+    sFb.dispose();
+  });
+
+  it("一致 0 件かつ NETWORK_ERROR 継続時は 10s → 30s（最大 2 回）で早期に待機停止し、再開時にカウンタをリセットすること (AC-MD-13)", async () => {
+    await db.driveSyncRoots.put(makeRoot());
+    await db.series.put(
+      makeSeries({
+        id: "s-net",
+        title: "ネットワーク断作品",
+        metadataStatus: "pending",
+      }),
+    );
+    await db.volumes.put(makeVolume({ id: "v-net", seriesId: "s-net" }));
+
+    let attempts = 0;
+    const sleepCalls: number[] = [];
+    const ndlClient = makeClient("ndl", async () => {
+      attempts += 1;
+      if (attempts <= 3) {
+        throw new MetadataHttpError("NETWORK_ERROR", "dns failed", {
+          isRetryable: true,
+        });
+      }
+      return [
+        makeCandidate({
+          provider: "ndl",
+          externalId: "ndl-net-ok",
+          title: "ネットワーク断作品",
+        }),
+      ];
+    });
+
+    const { scheduler, seriesRepo, logger } = createScheduler({
+      ndlClient,
+      sleep: async (ms) => {
+        sleepCalls.push(ms);
+      },
+    });
+
+    await scheduler.syncQueue();
+    const suspendedSnap = await waitForSnapshot(
+      scheduler,
+      (s) => s.phase === "idle",
+    );
+
+    expect(attempts).toBe(3);
+    expect(sleepCalls).toEqual([10_000, 30_000]);
+    expect(suspendedSnap).toMatchObject({
+      phase: "idle",
+      pendingCount: 1,
+      notFoundCount: 0,
+    });
+    expect((await seriesRepo.getById("s-net"))?.metadataStatus).toBe("pending");
+    expect(
+      logger
+        .getEntries()
+        .some(
+          (entry) =>
+            entry.level === "warn" &&
+            entry.scope === "metadata-enrichment" &&
+            entry.message.includes("ネットワーク"),
+        ),
+    ).toBe(true);
+
+    // 再開時は正常に解決する
+    await scheduler.syncQueue();
+    await waitForSnapshot(scheduler, (s) => s.resolvedCount === 1);
+    expect((await seriesRepo.getById("s-net"))?.metadataStatus).toBe(
+      "resolved",
+    );
+    scheduler.dispose();
   });
 });

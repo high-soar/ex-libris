@@ -174,18 +174,18 @@ describe("CapacitorMetadataHttpClient", () => {
     expect(okRemoveSpy).toHaveBeenCalledWith("abort", expect.any(Function));
   });
 
-  it("429・5xx・4xx・その他非2xxステータスを正しく分類しマスク済み診断ログを記録する (AC-MD-01, AC-MD-06)", async () => {
+  it("429・5xx・4xx・その他非2xxステータスを正しく分類し URL クエリ除去済みの診断ログを記録する (AC-MD-01, AC-MD-06)", async () => {
     const logger = createDiagnosticLogger(20);
     const fixedNow = () => Date.UTC(2026, 10, 28, 12, 0, 0);
     const client = new CapacitorMetadataHttpClient({ logger, now: fixedNow });
     const secretUrl =
-      "https://www.googleapis.com/books/v1/volumes?q=test&key=AIzaSecret999";
+      "https://www.googleapis.com/books/v1/volumes?q=intitle:秘密作品&key=AIzaSecret999";
 
     mockCapacitorHttpRequest
       .mockResolvedValueOnce({
         status: 429,
         url: secretUrl,
-        headers: { "Retry-After": "4" },
+        headers: { "Retry-After": "120" },
         data: "Too Many Requests",
       })
       .mockResolvedValueOnce({
@@ -212,9 +212,9 @@ describe("CapacitorMetadataHttpClient", () => {
     ).rejects.toMatchObject({
       code: "RATE_LIMITED",
       httpStatus: 429,
-      retryAfterMs: 4_000,
+      retryAfterMs: 120_000,
       isRetryable: true,
-      url: "https://www.googleapis.com/books/v1/volumes?q=test&key=[REDACTED]",
+      url: "https://www.googleapis.com/books/v1/volumes",
     });
 
     await expect(
@@ -243,18 +243,24 @@ describe("CapacitorMetadataHttpClient", () => {
 
     const report = logger.formatReport();
     expect(report).not.toContain("AIzaSecret999");
-    expect(report).toContain("key=[REDACTED]");
+    expect(report).not.toContain("秘密作品");
+    expect(report).not.toContain("?q=");
+    expect(report).toContain("https://www.googleapis.com/books/v1/volumes");
     expect(logger.getEntries()).toHaveLength(4);
   });
 
-  it("ネイティブ例外を TIMEOUT / NETWORK_ERROR へ分類し機密をマスクする (AC-MD-01, AC-MD-06)", async () => {
+  it("ネイティブ例外を TIMEOUT / NETWORK_ERROR へ分類し URL クエリと機密を除去する (AC-MD-01, AC-MD-06)", async () => {
     const logger = createDiagnosticLogger(20);
     const client = new CapacitorMetadataHttpClient({ logger });
     const secretUrl =
-      "https://www.googleapis.com/books/v1/volumes?q=test&key=AIzaTimeoutKey";
+      "https://www.googleapis.com/books/v1/volumes?q=intitle:秘密作品B&key=AIzaTimeoutKey";
 
     mockCapacitorHttpRequest
-      .mockRejectedValueOnce(new Error("Socket timed out while reading"))
+      .mockRejectedValueOnce(
+        new Error(
+          `Socket timed out while reading ${secretUrl} with Bearer ya29.native_secret`,
+        ),
+      )
       .mockRejectedValueOnce("Connection reset by peer");
 
     const timeoutErr = await client
@@ -264,7 +270,16 @@ describe("CapacitorMetadataHttpClient", () => {
     expect((timeoutErr as MetadataHttpError).code).toBe("TIMEOUT");
     expect((timeoutErr as MetadataHttpError).isRetryable).toBe(true);
     expect((timeoutErr as MetadataHttpError).url).toBe(
-      "https://www.googleapis.com/books/v1/volumes?q=test&key=[REDACTED]",
+      "https://www.googleapis.com/books/v1/volumes",
+    );
+    expect((timeoutErr as MetadataHttpError).message).not.toContain(
+      "秘密作品B",
+    );
+    expect((timeoutErr as MetadataHttpError).message).not.toContain(
+      "AIzaTimeoutKey",
+    );
+    expect((timeoutErr as MetadataHttpError).message).toContain(
+      "Bearer [REDACTED]",
     );
 
     const networkErr = await client
@@ -276,6 +291,43 @@ describe("CapacitorMetadataHttpClient", () => {
 
     const report = logger.formatReport();
     expect(report).not.toContain("AIzaTimeoutKey");
-    expect(report).toContain("key=[REDACTED]");
+    expect(report).not.toContain("秘密作品B");
+    expect(report).not.toContain("ya29.native_secret");
+    expect(report).toContain("https://www.googleapis.com/books/v1/volumes");
+    expect(report).toContain("Bearer [REDACTED]");
+  });
+
+  it("suppressErrorLog: true 指定時は HTTP ステータスエラー・ネイティブ例外とも個別診断ログを抑止する (AC-MD-01, AC-MD-06)", async () => {
+    const logger = createDiagnosticLogger(20);
+    const client = new CapacitorMetadataHttpClient({ logger });
+    const url =
+      "https://ndlsearch.ndl.go.jp/api/opensearch?title=秘密タイトル&creator=秘密著者";
+
+    mockCapacitorHttpRequest
+      .mockResolvedValueOnce({
+        status: 429,
+        url,
+        headers: { "Retry-After": "90" },
+        data: "Too Many Requests",
+      })
+      .mockRejectedValueOnce(new Error("Socket timed out"));
+
+    await expect(
+      client.request({ url, method: "GET", suppressErrorLog: true }),
+    ).rejects.toMatchObject({
+      code: "RATE_LIMITED",
+      httpStatus: 429,
+      retryAfterMs: 90_000,
+      url: "https://ndlsearch.ndl.go.jp/api/opensearch",
+    });
+
+    await expect(
+      client.request({ url, method: "GET", suppressErrorLog: true }),
+    ).rejects.toMatchObject({
+      code: "TIMEOUT",
+      url: "https://ndlsearch.ndl.go.jp/api/opensearch",
+    });
+
+    expect(logger.getEntries()).toHaveLength(0);
   });
 });

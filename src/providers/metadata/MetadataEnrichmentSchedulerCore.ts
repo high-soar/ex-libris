@@ -6,6 +6,7 @@ import type { DriveSyncRootsRepository } from "../../storage/repositories/driveS
 import type { SeriesRepository } from "../../storage/repositories/seriesRepository";
 import type { VolumesRepository } from "../../storage/repositories/volumesRepository";
 import type { SeriesRecord, VolumeRecord } from "../../storage/types";
+import type { MetadataRequestController } from "./metadataRequestController";
 import {
   mergeAutoEnrichmentPatch,
   resolveSubtitleFallbackTitle,
@@ -25,6 +26,8 @@ import type {
 
 export const METADATA_ENRICHMENT_MAX_TRANSIENT_RETRIES = 3;
 export const METADATA_ENRICHMENT_BASE_BACKOFF_MS = 1_000;
+export const METADATA_ENRICHMENT_NETWORK_BACKOFF_STEPS_MS: readonly number[] =
+  [];
 
 export interface MetadataEnrichmentSchedulerDeps {
   readonly driveSyncRootsRepo: Pick<DriveSyncRootsRepository, "listActive">;
@@ -39,6 +42,10 @@ export interface MetadataEnrichmentSchedulerDeps {
   readonly ndlClient: MetadataProviderClient;
   readonly anilistClient: MetadataProviderClient;
   readonly googleBooksClient: MetadataProviderClient;
+  readonly requestController?: Pick<
+    MetadataRequestController,
+    "getBlockingCooldownSummary" | "clearAllBlockingCooldowns"
+  >;
   readonly logger?: DiagnosticLogger;
   readonly now?: () => number;
   readonly sleep?: (ms: number, signal: AbortSignal) => Promise<void>;

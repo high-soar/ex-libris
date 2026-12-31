@@ -17,6 +17,7 @@ import {
   vi,
 } from "vitest";
 import { ServiceProvider } from "../../app/ServiceProvider";
+import { MockMetadataHttpClient } from "../../bridges/http/mockMetadataHttpClient";
 import { GoogleAuthError } from "../../bridges/oauth/googleAuthErrors";
 import type {
   AuthSessionListener,
@@ -35,6 +36,7 @@ import type {
   DriveFolderPage,
   DriveSyncEngine,
 } from "../../providers/gdrive/types";
+import { MetadataRequestController } from "../../providers/metadata/metadataRequestController";
 import type { MetadataEnrichmentScheduler } from "../../providers/metadata/types";
 import * as cloudBackupRestoreModule from "../../providers/sync/cloudBackupRestore";
 import { CloudBackupError } from "../../providers/sync/cloudBackupErrors";
@@ -755,6 +757,7 @@ describe("SettingsPage", () => {
       readonly syncMetaRepo?: DriveSyncMetaRepository;
       readonly syncEngine?: DriveSyncEngine;
       readonly coverExtractionScheduler?: CoverExtractionScheduler;
+      readonly metadataRequestController?: MetadataRequestController;
       readonly metadataEnrichmentScheduler?: MetadataEnrichmentScheduler;
       readonly metadataSettingsRepo?: MetadataSettingsRepository;
       readonly readerSettingsRepo?: ReaderSettingsRepository;
@@ -787,6 +790,7 @@ describe("SettingsPage", () => {
         coverExtractionScheduler={
           deps.coverExtractionScheduler ?? createMockCoverExtractionScheduler()
         }
+        metadataRequestController={deps.metadataRequestController}
         metadataEnrichmentScheduler={
           deps.metadataEnrichmentScheduler ??
           createMockMetadataEnrichmentScheduler()
@@ -2670,10 +2674,18 @@ describe("SettingsPage", () => {
     });
     const blockedHistory: boolean[] = [];
     const logger = createDiagnosticLogger();
+    const metadataRequestController = new MetadataRequestController({
+      httpClient: new MockMetadataHttpClient(),
+    });
+    const clearCooldownSpy = vi.spyOn(
+      metadataRequestController,
+      "clearCooldown",
+    );
 
     const { unmount } = await renderSettings(
       {
         metadataSettingsRepo,
+        metadataRequestController,
         routerProbe: (blocked) => blockedHistory.push(blocked),
       },
       { logger },
@@ -2720,6 +2732,8 @@ describe("SettingsPage", () => {
       feedbackMessage: "Google Books API キーを端末ローカルに保存しました。",
       errorMessage: null,
     });
+    expect(clearCooldownSpy).toHaveBeenCalledTimes(1);
+    expect(clearCooldownSpy).toHaveBeenCalledWith("google-books");
     expect(getHeaderProps().isBackBlocked).toBe(false);
     // 診断ログに平文キーが露出していないこと
     expect(logger.formatReport()).not.toContain("AIzaSy-new-secret");
@@ -2730,7 +2744,7 @@ describe("SettingsPage", () => {
     });
     expect(getMetadataProviderProps().feedbackMessage).toBeNull();
 
-    // 保存失敗時はエラーメッセージを表示し入力は残す
+    // 保存失敗時はエラーメッセージを表示し入力は残す（clearCooldown は呼ばれない）
     await act(async () => {
       getMetadataProviderProps().onSaveApiKey();
       await flushMicrotasks();
@@ -2739,6 +2753,7 @@ describe("SettingsPage", () => {
       isSaving: false,
       errorMessage: "Google Books API キーの保存に失敗しました。",
     });
+    expect(clearCooldownSpy).toHaveBeenCalledTimes(1);
 
     // 削除実行 -> 処理中は isBackBlocked=true -> 完了後は未設定へ復帰
     act(() => {
@@ -2759,9 +2774,11 @@ describe("SettingsPage", () => {
         "Google Books API キーを削除しました（キーレスモードへ復帰）。",
       errorMessage: null,
     });
+    expect(clearCooldownSpy).toHaveBeenCalledTimes(2);
+    expect(clearCooldownSpy).toHaveBeenLastCalledWith("google-books");
     expect(getHeaderProps().isBackBlocked).toBe(false);
 
-    // 削除失敗時はエラーメッセージ表示
+    // 削除失敗時はエラーメッセージ表示（clearCooldown は呼ばれない）
     await act(async () => {
       getMetadataProviderProps().onClearApiKey();
       await flushMicrotasks();
@@ -2770,6 +2787,7 @@ describe("SettingsPage", () => {
       isSaving: false,
       errorMessage: "Google Books API キーの削除に失敗しました。",
     });
+    expect(clearCooldownSpy).toHaveBeenCalledTimes(2);
 
     unmount();
 

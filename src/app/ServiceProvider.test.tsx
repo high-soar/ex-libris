@@ -2552,9 +2552,21 @@ describe("ServiceProvider", () => {
       });
       syncQueue.mockClear();
 
-      // online で再開
+      // online で resume("offline") -> syncQueue() の順に 1 回だけ呼ばれる
+      const callOrder: string[] = [];
+      vi.mocked(scheduler.resume).mockImplementation((reason) => {
+        callOrder.push(`resume:${reason}`);
+      });
+      syncQueue.mockImplementation(async () => {
+        callOrder.push("syncQueue");
+      });
+
+      window.dispatchEvent(new Event("offline"));
+      expect(scheduler.pause).toHaveBeenCalledWith("offline");
+
       window.dispatchEvent(new Event("online"));
       expect(syncQueue).toHaveBeenCalledTimes(1);
+      expect(callOrder).toEqual(["resume:offline", "syncQueue"]);
 
       // hidden 時は発火しない
       setVisibility("hidden");
@@ -2588,8 +2600,11 @@ describe("ServiceProvider", () => {
         pauseReasons: [],
       };
       unmount();
+      vi.mocked(scheduler.pause).mockClear();
+      window.dispatchEvent(new Event("offline"));
       window.dispatchEvent(new Event("online"));
       document.dispatchEvent(new Event("visibilitychange"));
+      expect(scheduler.pause).not.toHaveBeenCalled();
       expect(syncQueue).toHaveBeenCalledTimes(2);
     } finally {
       if (originalVisibility) {
@@ -2598,6 +2613,124 @@ describe("ServiceProvider", () => {
         delete (document as unknown as { visibilityState?: unknown })
           .visibilityState;
       }
+    }
+  });
+
+  it("初期マウント時 navigator.onLine === false で metadataEnrichmentScheduler.pause('offline') を同期実行し、デフォルトスケジューラへ metadataRequestController を注入すること (AC-MD-14, AC-MD-16)", async () => {
+    const events: string[] = [];
+    const customEnrichment: MetadataEnrichmentScheduler = {
+      syncQueue: vi.fn(async () => {
+        events.push("enrichment:syncQueue");
+      }),
+      pause: vi.fn((reason) => {
+        events.push(`enrichment:pause:${reason}`);
+      }),
+      resume: vi.fn((reason) => {
+        events.push(`enrichment:resume:${reason}`);
+      }),
+      retryNotFoundMetadata: vi.fn(async () => 0),
+      getSnapshot: vi.fn(() => ({
+        phase: "idle" as const,
+        totalCount: 0,
+        resolvedCount: 0,
+        pendingCount: 0,
+        notFoundCount: 0,
+        lockedCount: 0,
+        activeSeriesId: null,
+        pauseReasons: [],
+      })),
+      subscribeProgress: vi.fn(() => () => {}),
+      subscribeSeriesUpdated: vi.fn(() => () => {}),
+      resetForTest: vi.fn(async () => {}),
+      dispose: vi.fn(),
+    };
+    const customCoverPause = vi.fn();
+    const customCover: CoverExtractionScheduler = {
+      syncQueue: vi.fn(async () => {}),
+      setViewportVolumeIds: vi.fn(),
+      pause: customCoverPause,
+      resume: vi.fn(),
+      retryFailedCovers: vi.fn(async () => 0),
+      reextractSeriesCovers: vi.fn(async () => 0),
+      notifyVolumesPending: vi.fn(async () => {}),
+      getSnapshot: vi.fn(() => ({
+        phase: "idle" as const,
+        totalCount: 0,
+        readyCount: 0,
+        pendingCount: 0,
+        errorCount: 0,
+        activeVolumeId: null,
+        pauseReasons: [],
+      })),
+      subscribeProgress: vi.fn(() => () => {}),
+      subscribeVolumeUpdated: vi.fn(() => () => {}),
+      resetForTest: vi.fn(async () => {}),
+      dispose: vi.fn(),
+    };
+
+    try {
+      // 1. 初期オフライン状態: syncQueue より前に pause("offline") が呼ばれ、CoverExtractionScheduler には影響しない
+      vi.stubGlobal("navigator", { onLine: false, webdriver: false });
+      const { unmount: unmountOffline } = render(
+        <ServiceProvider
+          coverExtractionScheduler={customCover}
+          metadataEnrichmentScheduler={customEnrichment}
+        >
+          <div>initial-offline</div>
+        </ServiceProvider>,
+      );
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(events[0]).toBe("enrichment:pause:offline");
+      expect(events).toContain("enrichment:syncQueue");
+      expect(customCoverPause).not.toHaveBeenCalledWith("offline");
+      unmountOffline();
+
+      // 2. navigator が undefined でも例外なくオンライン扱いとなる
+      vi.stubGlobal("navigator", undefined);
+      vi.mocked(customEnrichment.pause).mockClear();
+      const { unmount: unmountNoNav } = render(
+        <ServiceProvider metadataEnrichmentScheduler={customEnrichment}>
+          <div>no-navigator</div>
+        </ServiceProvider>,
+      );
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(customEnrichment.pause).not.toHaveBeenCalledWith("offline");
+      unmountNoNav();
+
+      // 3. デフォルト MetadataEnrichmentSchedulerCore へ resolvedMetadataRequestController が注入されていること
+      vi.stubGlobal("navigator", { onLine: true, webdriver: false });
+      const mockHttp = new MockMetadataHttpClient();
+      const customController = new MetadataRequestController({
+        httpClient: mockHttp,
+        rateLimits: { ndl: 0, anilist: 0, "google-books": 0 },
+      });
+      const summarySpy = vi.spyOn(
+        customController,
+        "getBlockingCooldownSummary",
+      );
+      const clearSpy = vi.spyOn(customController, "clearAllBlockingCooldowns");
+
+      const captured: ServiceContextValue[] = [];
+      const { unmount: unmountDefault } = render(
+        <ServiceProvider
+          metadataHttpClient={mockHttp}
+          metadataRequestController={customController}
+        >
+          <ServicesProbe onCapture={(svc) => captured.push(svc)} />
+        </ServiceProvider>,
+      );
+      await act(async () => {
+        await captured.at(-1)!.metadataEnrichmentScheduler.syncQueue();
+      });
+      expect(clearSpy).toHaveBeenCalled();
+      expect(summarySpy).not.toThrow();
+      unmountDefault();
+    } finally {
+      vi.unstubAllGlobals();
     }
   });
 

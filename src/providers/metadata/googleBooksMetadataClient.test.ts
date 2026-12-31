@@ -22,13 +22,15 @@ describe("GoogleBooksMetadataClient", () => {
     const requestController = new MetadataRequestController({
       httpClient,
       rateLimits: { "google-books": 0 },
+      random: () => 0.5,
+      logger,
     });
     const client = new GoogleBooksMetadataClient({
       requestController,
       getApiKey,
       logger,
     });
-    return { httpClient, logger, client };
+    return { httpClient, requestController, logger, client };
   };
 
   it("空タイトル時は通信せず即座に空配列を返す (AC-MD-04)", async () => {
@@ -148,9 +150,9 @@ describe("GoogleBooksMetadataClient", () => {
     ]);
   });
 
-  it("キー未設定時は key パラメータを付けず、429 / 403 応答をリトライせず isRetryable: false の RATE_LIMITED へ正規化する (AC-MD-04)", async () => {
+  it("キー未設定時は最小間隔 2s・key なし・429/403 で 15 分非ブロッキングクールダウンへ入り、bypassCooldown で直接試行できる (AC-MD-04, AC-MD-16)", async () => {
     vi.useFakeTimers();
-    const { httpClient, client } = createClient();
+    const { httpClient, requestController, client } = createClient();
     let calls429 = 0;
     let calls403 = 0;
     let calls503 = 0;
@@ -187,35 +189,114 @@ describe("GoogleBooksMetadataClient", () => {
       },
     );
 
+    // 1. キーレス 429 -> リトライせず 15 分非ブロッキングクールダウンへ突入
     await expect(client.search({ title: "quota429" })).rejects.toMatchObject({
       code: "RATE_LIMITED",
       httpStatus: 429,
       retryAfterMs: 10_000,
       isRetryable: false,
+      url: "https://www.googleapis.com/books/v1/volumes",
     });
     expect(calls429).toBe(1);
+    expect(
+      requestController.getProviderCooldownState("google-books"),
+    ).toMatchObject({
+      nonBlocking: true,
+      remainingMs: 900_000,
+      exhausted: false,
+    });
 
+    // クールダウン中の通常検索は通信せず即時 isRetryable: false の RATE_LIMITED
     await expect(client.search({ title: "quota403" })).rejects.toMatchObject({
+      code: "RATE_LIMITED",
+      httpStatus: 429,
+      isRetryable: false,
+    });
+    expect(calls403).toBe(0);
+
+    // bypassCooldown: true はクールダウンをバイパスし 403 を直接試行・isRetryable: false で失敗
+    await vi.advanceTimersByTimeAsync(2_000);
+    await expect(
+      client.search({ title: "quota403", bypassCooldown: true }),
+    ).rejects.toMatchObject({
       code: "RATE_LIMITED",
       httpStatus: 403,
       isRetryable: false,
     });
     expect(calls403).toBe(1);
 
-    // キー未設定でも 503 は通常リトライされること
+    // クールダウン解除後、503 は通常リトライ（キーレス最小間隔 2s 順守）されること
+    requestController.clearCooldown("google-books");
+    await vi.advanceTimersByTimeAsync(2_000);
     const retry503Promise = client.search({ title: "server503" });
-    await vi.advanceTimersByTimeAsync(1_000);
+    await vi.advanceTimersByTimeAsync(1_999);
+    expect(calls503).toBe(1);
+    await vi.advanceTimersByTimeAsync(1);
     expect(await retry503Promise).toEqual([]);
     expect(calls503).toBe(2);
 
-    expect(await client.search({ title: "empty" })).toEqual([]);
+    // キーレス連続検索は 2000ms の最小間隔を空けて実行されること
+    const emptyPromise = client.search({ title: "empty" });
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(await emptyPromise).toEqual([]);
     const lastUrl = new URL(
       httpClient.getRequests()[httpClient.getRequests().length - 1].url,
     );
     expect(lastUrl.searchParams.get("key")).toBeNull();
   });
 
-  it("任意 API キー設定時は 429 に対して通常バックオフリトライを許可し、不正 JSON・非オブジェクト時はマスク済みログで SERVER_ERROR を送出する (AC-MD-04, AC-MD-06)", async () => {
+  it("API キーの変化（キーレス↔キーあり・別キー変更）を検知した際に自動で clearCooldown('google-books') を呼び出す (AC-MD-04)", async () => {
+    let currentKey: string | null = null;
+    const { httpClient, requestController, client } = createClient(
+      () => currentKey,
+    );
+    const clearSpy = vi.spyOn(requestController, "clearCooldown");
+
+    httpClient.setResponse(
+      /^https:\/\/www\.googleapis\.com\/books\/v1\/volumes/,
+      (req) =>
+        req.url.includes("key=")
+          ? { status: 200, bodyText: GOOGLE_BOOKS_EMPTY_JSON }
+          : { status: 429 },
+    );
+
+    // 初回（キーレス）は clearCooldown を呼ばず、429 で 15 分クールダウン突入
+    await expect(client.search({ title: "作品1" })).rejects.toMatchObject({
+      code: "RATE_LIMITED",
+      isRetryable: false,
+    });
+    expect(clearSpy).not.toHaveBeenCalled();
+    expect(
+      requestController.getProviderCooldownState("google-books").remainingMs,
+    ).toBeGreaterThan(0);
+
+    // 同一キー状態（依然 null）では clearCooldown を呼ばない
+    await expect(client.search({ title: "作品2" })).rejects.toMatchObject({
+      code: "RATE_LIMITED",
+      isRetryable: false,
+    });
+    expect(clearSpy).not.toHaveBeenCalled();
+
+    // キー追加を検知 -> clearCooldown("google-books") が自動実行されて即時成功
+    currentKey = "AIzaNewKey1";
+    expect(await client.search({ title: "作品3" })).toEqual([]);
+    expect(clearSpy).toHaveBeenCalledTimes(1);
+    expect(clearSpy).toHaveBeenCalledWith("google-books");
+
+    // 別キーへ変更 -> 再び clearCooldown("google-books") 実行
+    currentKey = "AIzaNewKey2";
+    expect(await client.search({ title: "作品4" })).toEqual([]);
+    expect(clearSpy).toHaveBeenCalledTimes(2);
+
+    // キー削除（キーレス復帰） -> 再び clearCooldown("google-books") 実行
+    currentKey = null;
+    await expect(client.search({ title: "作品5" })).rejects.toMatchObject({
+      code: "RATE_LIMITED",
+    });
+    expect(clearSpy).toHaveBeenCalledTimes(3);
+  });
+
+  it("任意 API キー設定時は 429 に対して通常バックオフリトライを許可し、不正 JSON・非オブジェクト時は URL クエリ除去ログで SERVER_ERROR を送出する (AC-MD-04, AC-MD-06)", async () => {
     vi.useFakeTimers();
     const { httpClient, logger, client } = createClient(
       async () => "AIzaSuperSecretKey",
@@ -261,14 +342,14 @@ describe("GoogleBooksMetadataClient", () => {
       code: "SERVER_ERROR",
       httpStatus: 200,
       isRetryable: false,
-      url: expect.stringContaining("key=[REDACTED]"),
+      url: "https://www.googleapis.com/books/v1/volumes",
     });
 
     await expect(client.search({ title: "array" })).rejects.toMatchObject({
       code: "SERVER_ERROR",
       httpStatus: 200,
       isRetryable: false,
-      url: expect.stringContaining("key=[REDACTED]"),
+      url: "https://www.googleapis.com/books/v1/volumes",
     });
 
     await expect(client.search({ title: "404" })).rejects.toMatchObject({
@@ -278,7 +359,9 @@ describe("GoogleBooksMetadataClient", () => {
 
     const report = logger.formatReport();
     expect(report).not.toContain("AIzaSuperSecretKey");
-    expect(report).toContain("key=[REDACTED]");
+    expect(report).not.toContain("intitle");
+    expect(report).not.toContain("?q=");
+    expect(report).toContain("https://www.googleapis.com/books/v1/volumes");
   });
 
   it("items 配列に null・プリミティブ・不正型の id/volumeInfo/authors/industryIdentifiers が混在しても TypeError を送出せず安全にスキップする (R1-14, AC-MD-04)", async () => {

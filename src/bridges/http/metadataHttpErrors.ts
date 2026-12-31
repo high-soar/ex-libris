@@ -4,6 +4,14 @@ import type { MetadataHttpErrorCode } from "./types";
 export const DEFAULT_METADATA_HTTP_TIMEOUT_MS = 10_000;
 export const MAX_RETRY_AFTER_MS = 30_000;
 
+export function sanitizeMetadataUrl(rawUrl: string): string {
+  return redactSensitiveText(rawUrl);
+}
+
+export function sanitizeMetadataDiagnosticText(input: string): string {
+  return redactSensitiveText(input);
+}
+
 export interface MetadataHttpErrorOptions {
   readonly httpStatus?: number;
   readonly retryAfterMs?: number;

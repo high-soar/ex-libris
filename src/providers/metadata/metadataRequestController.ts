@@ -4,9 +4,12 @@ import type {
   MetadataHttpRequest,
   MetadataHttpResponse,
 } from "../../bridges/http/types";
+import type { DiagnosticLogger } from "../../diagnostics/types";
 import type {
+  MetadataBlockingCooldownSummary,
   MetadataExecuteOptions,
   MetadataPauseReason,
+  MetadataProviderCooldownState,
   MetadataProviderId,
   MetadataRequestGate,
 } from "./types";
@@ -18,6 +21,8 @@ export const METADATA_RATE_LIMITS: Readonly<
   anilist: 2_000,
   "google-books": 1_000,
 };
+
+export const GOOGLE_BOOKS_KEYLESS_MIN_INTERVAL_MS = 0;
 
 export const METADATA_REQUEST_TIMEOUTS: Readonly<
   Record<MetadataProviderId, number>
@@ -32,6 +37,11 @@ export const MAX_METADATA_RETRIES = 2;
 export const BASE_METADATA_BACKOFF_MS = 1_000;
 export const RATE_LIMITED_METADATA_BACKOFF_MS = 3_000;
 export const MAX_METADATA_BACKOFF_MS = 30_000;
+export const MAX_IN_REQUEST_RETRY_BACKOFF_MS = 0;
+export const METADATA_RETRY_JITTER_RATIO = 0;
+export const PROVIDER_COOLDOWN_FAILURE_THRESHOLD = 0;
+export const PROVIDER_COOLDOWN_STEPS_MS: readonly number[] = [];
+export const KEYLESS_GOOGLE_BOOKS_COOLDOWN_MS = 0;
 export const DEFAULT_METADATA_MAX_RESULTS = 5;
 
 function computeRetryBackoffMs(
@@ -61,6 +71,9 @@ export interface MetadataRequestControllerOptions {
   readonly httpClient: MetadataHttpClient;
   readonly now?: () => number;
   readonly rateLimits?: Partial<Record<MetadataProviderId, number>>;
+  readonly random?: () => number;
+  readonly isOnline?: () => boolean;
+  readonly logger?: DiagnosticLogger;
 }
 
 function createAbortedError(url: string): MetadataHttpError {
@@ -121,6 +134,38 @@ export class MetadataRequestController implements MetadataRequestGate {
 
   isPaused(): boolean {
     return this.pauseReasons.size > 0;
+  }
+
+  clearCooldown(_providerId: MetadataProviderId): void {
+    void _providerId;
+  }
+
+  clearAllBlockingCooldowns(): void {
+    // Red stub
+  }
+
+  getProviderCooldownState(
+    providerId: MetadataProviderId,
+  ): MetadataProviderCooldownState {
+    return {
+      providerId,
+      consecutiveFailures: 0,
+      stage: 0,
+      cooldownUntil: null,
+      remainingMs: 0,
+      nonBlocking: false,
+      exhausted: false,
+    };
+  }
+
+  getBlockingCooldownSummary(): MetadataBlockingCooldownSummary {
+    return {
+      hasActiveBlockingCooldown: false,
+      remainingMs: 0,
+      exhausted: false,
+      blockedProviders: [],
+      exhaustedProviders: [],
+    };
   }
 
   resetForTest(): void {
