@@ -51,6 +51,24 @@ export interface CoverExtractionSchedulerDeps {
   readonly sleep?: (ms: number, signal: AbortSignal) => Promise<void>;
 }
 
+interface ActiveCoverTask {
+  readonly volumeId: string;
+  readonly seriesId: string;
+  readonly epoch: number;
+  readonly controller: AbortController;
+}
+
+interface QueuedEncodeRequest {
+  readonly signal: AbortSignal;
+  readonly compressedSlice: Uint8Array;
+  readonly compressionMethod: ZipPageEntry["compressionMethod"];
+  readonly expectedUncompressedSize: number;
+  readonly cropMode: VolumeRecord["coverCropMode"];
+  readonly onAbort: () => void;
+  readonly resolve: (result: EncodeCoverWebpResult) => void;
+  readonly reject: (error: unknown) => void;
+}
+
 const EMPTY_SNAPSHOT: CoverExtractionProgressSnapshot = {
   phase: "idle",
   totalCount: 0,
@@ -104,12 +122,6 @@ function isTransientNetworkError(error: unknown): boolean {
     return true;
   }
   return error.httpStatus >= 500 && error.httpStatus < 600;
-}
-
-function prependUnique(queue: string[], volumeId: string): void {
-  if (!queue.includes(volumeId)) {
-    queue.unshift(volumeId);
-  }
 }
 
 interface OrderedSeriesCoverEntry extends SortableSeriesFields {
@@ -220,6 +232,8 @@ export class CoverExtractionSchedulerCore implements CoverExtractionScheduler {
   private readonly volumeListeners = new Set<
     (event: CoverExtractionVolumeUpdateEvent) => void
   >();
+  private readonly activeTasks = new Map<string, ActiveCoverTask>();
+  private readonly encodeQueue = new Set<QueuedEncodeRequest>();
 
   private enabledRootIds = new Set<string>();
   private pendingVolumesById = new Map<string, VolumeRecord>();
@@ -230,21 +244,27 @@ export class CoverExtractionSchedulerCore implements CoverExtractionScheduler {
   private viewportHighQueue: string[] = [];
   private backgroundRepQueue: string[] = [];
   private backgroundOtherQueue: string[] = [];
-  private rateLimitAttempts = new Map<string, number>();
+
+  private effectiveConcurrency: number =
+    ENGINE_BUDGETS.COVER_BG_MAX_CONCURRENCY;
+  private rateLimitCooldownStage = 0;
+  private consecutiveRateLimitSuccesses = 0;
   private transientErrorAttempts = 0;
   private transientSuspended = false;
+  private pendingBackoffMs: number | null = null;
+  private encodeInFlight = false;
 
   private readyCount = 0;
   private pendingCount = 0;
   private errorCount = 0;
-  private activeVolumeId: string | null = null;
-  private activeVolumeSeriesId: string | null = null;
   private phase: CoverExtractionPhase = "idle";
-  private lastNetworkCompletedAt: number | null = null;
+  private lastBackgroundStartAt: number | null = null;
 
   private schedulerEpoch = 0;
-  private activeAbortController: AbortController | null = null;
+  private stateMutationSeq = 0;
   private throttleAbortController: AbortController | null = null;
+  private backoffAbortController: AbortController | null = null;
+  private loopWakeResolve: (() => void) | null = null;
   private loopPromise: Promise<void> | null = null;
   private syncPromise: Promise<void> | null = null;
   private resyncRequested = false;
@@ -276,6 +296,20 @@ export class CoverExtractionSchedulerCore implements CoverExtractionScheduler {
     );
   }
 
+  private wakeLoop(): void {
+    if (this.loopWakeResolve !== null) {
+      const resolve = this.loopWakeResolve;
+      this.loopWakeResolve = null;
+      resolve();
+    }
+  }
+
+  private waitForLoopSignal(): Promise<void> {
+    return new Promise<void>((resolve) => {
+      this.loopWakeResolve = resolve;
+    });
+  }
+
   private abortThrottleSleep(): void {
     if (this.throttleAbortController !== null) {
       this.throttleAbortController.abort();
@@ -283,37 +317,65 @@ export class CoverExtractionSchedulerCore implements CoverExtractionScheduler {
     }
   }
 
-  private abortActiveOperation(): void {
-    if (this.activeAbortController !== null) {
-      this.activeAbortController.abort();
-      this.activeAbortController = null;
+  private abortBackoffSleep(): void {
+    if (this.backoffAbortController !== null) {
+      this.backoffAbortController.abort();
+      this.backoffAbortController = null;
     }
-    this.abortThrottleSleep();
   }
 
-  private shouldIncrementCompletedCount(
-    wasPending: boolean,
-    rootFolderId: string,
-  ): boolean {
-    return this.enabledRootIds.has(rootFolderId) && wasPending;
+  private abortTaskById(volumeId: string): void {
+    const task = this.activeTasks.get(volumeId);
+    if (task !== undefined) {
+      this.activeTasks.delete(volumeId);
+      task.controller.abort();
+    }
+  }
+
+  private abortAllActiveTasks(requeue: boolean): void {
+    const tasks = [...this.activeTasks.values()];
+    this.activeTasks.clear();
+    for (const task of tasks) {
+      task.controller.abort();
+    }
+    if (requeue) {
+      for (let i = tasks.length - 1; i >= 0; i -= 1) {
+        this.requeueFront(tasks[i].volumeId);
+      }
+    }
+  }
+
+  private clearActiveTask(task: ActiveCoverTask): void {
+    if (this.activeTasks.get(task.volumeId) === task) {
+      this.activeTasks.delete(task.volumeId);
+    }
+  }
+
+  private isTaskStillCurrent(epoch: number, signal: AbortSignal): boolean {
+    return !this.disposed && epoch === this.schedulerEpoch && !signal.aborted;
+  }
+
+  private assertTaskActive(epoch: number, signal: AbortSignal): void {
+    if (!this.isTaskStillCurrent(epoch, signal)) {
+      throw new DOMException("Aborted", "AbortError");
+    }
   }
 
   private handlePersistenceFailure(
-    volumeId: string,
-    epoch: number,
+    task: ActiveCoverTask,
     message: string,
     saveError: unknown,
-  ): null {
-    if (this.disposed || epoch !== this.schedulerEpoch) {
-      return null;
+  ): boolean {
+    if (!this.isTaskStillCurrent(task.epoch, task.controller.signal)) {
+      return false;
     }
+    this.clearActiveTask(task);
+    this.stateMutationSeq += 1;
     this.logger.error("cover", message, formatErrorDetail(saveError));
-    this.rateLimitAttempts.delete(volumeId);
     this.transientErrorAttempts = 0;
-    this.pendingVolumesById.delete(volumeId);
+    this.pendingVolumesById.delete(task.volumeId);
     this.pendingCount = this.pendingVolumesById.size;
-    this.emitProgress();
-    return null;
+    return true;
   }
 
   private computePhase(): CoverExtractionPhase {
@@ -326,7 +388,7 @@ export class CoverExtractionSchedulerCore implements CoverExtractionScheduler {
     if (this.transientSuspended) {
       return "idle";
     }
-    if (this.activeVolumeId !== null || this.hasQueuedWork()) {
+    if (this.activeTasks.size > 0 || this.hasQueuedWork()) {
       return "running";
     }
     return "idle";
@@ -340,7 +402,7 @@ export class CoverExtractionSchedulerCore implements CoverExtractionScheduler {
       readyCount: this.readyCount,
       pendingCount: this.pendingCount,
       errorCount: this.errorCount,
-      activeVolumeId: this.activeVolumeId,
+      activeVolumeId: this.activeTasks.keys().next().value ?? null,
       pauseReasons: [...this.pauseReasons],
     };
   }
@@ -365,7 +427,7 @@ export class CoverExtractionSchedulerCore implements CoverExtractionScheduler {
     const nextBgOther: string[] = [];
 
     for (const id of this.representativeOrder) {
-      if (id === this.activeVolumeId || !this.pendingVolumesById.has(id)) {
+      if (this.activeTasks.has(id) || !this.pendingVolumesById.has(id)) {
         continue;
       }
       if (activeViewportIds.has(id)) {
@@ -376,7 +438,7 @@ export class CoverExtractionSchedulerCore implements CoverExtractionScheduler {
     }
 
     for (const id of this.otherOrder) {
-      if (id === this.activeVolumeId || !this.pendingVolumesById.has(id)) {
+      if (this.activeTasks.has(id) || !this.pendingVolumesById.has(id)) {
         continue;
       }
       if (activeViewportIds.has(id)) {
@@ -392,19 +454,16 @@ export class CoverExtractionSchedulerCore implements CoverExtractionScheduler {
   }
 
   private requeueFront(volumeId: string): void {
-    if (!this.pendingVolumesById.has(volumeId)) {
-      return;
-    }
     const activeViewportIds = this.getActiveViewportIds();
     if (activeViewportIds.has(volumeId)) {
-      prependUnique(this.viewportHighQueue, volumeId);
+      this.viewportHighQueue.unshift(volumeId);
       return;
     }
     if (this.representativeSet.has(volumeId)) {
-      prependUnique(this.backgroundRepQueue, volumeId);
+      this.backgroundRepQueue.unshift(volumeId);
       return;
     }
-    prependUnique(this.backgroundOtherQueue, volumeId);
+    this.backgroundOtherQueue.unshift(volumeId);
   }
 
   private ensureWorkerClient(): CoverWorkerClientHandle {
@@ -418,18 +477,81 @@ export class CoverExtractionSchedulerCore implements CoverExtractionScheduler {
     return this.workerClient;
   }
 
+  private enqueueEncodeCoverWebp(
+    epoch: number,
+    signal: AbortSignal,
+    compressedSlice: Uint8Array,
+    compressionMethod: ZipPageEntry["compressionMethod"],
+    expectedUncompressedSize: number,
+    cropMode: VolumeRecord["coverCropMode"],
+  ): Promise<EncodeCoverWebpResult> {
+    this.assertTaskActive(epoch, signal);
+
+    return new Promise<EncodeCoverWebpResult>((resolve, reject) => {
+      const onAbort = () => {
+        this.encodeQueue.delete(entry);
+        reject(new DOMException("Aborted", "AbortError"));
+      };
+      const entry: QueuedEncodeRequest = {
+        signal,
+        compressedSlice,
+        compressionMethod,
+        expectedUncompressedSize,
+        cropMode,
+        onAbort,
+        resolve,
+        reject,
+      };
+      signal.addEventListener("abort", onAbort, { once: true });
+      this.encodeQueue.add(entry);
+      this.drainEncodeQueue();
+    });
+  }
+
+  private drainEncodeQueue(): void {
+    if (this.encodeInFlight) {
+      return;
+    }
+    const next = this.encodeQueue.values().next().value;
+    if (next === undefined) {
+      return;
+    }
+    this.encodeQueue.delete(next);
+    next.signal.removeEventListener("abort", next.onAbort);
+    this.encodeInFlight = true;
+
+    const workerClient = this.ensureWorkerClient();
+    void workerClient.api
+      .encodeCoverWebp(next.compressedSlice, next.compressionMethod, {
+        expectedUncompressedSize: next.expectedUncompressedSize,
+        cropMode: next.cropMode,
+      })
+      .then(
+        (result) => {
+          this.encodeInFlight = false;
+          next.resolve(result);
+          this.drainEncodeQueue();
+        },
+        (error) => {
+          this.encodeInFlight = false;
+          next.reject(error);
+          this.drainEncodeQueue();
+        },
+      );
+  }
+
   private ensureLoopRunning(): void {
     if (
       this.disposed ||
       this.transientSuspended ||
       this.pauseReasons.size > 0 ||
       this.loopPromise !== null ||
-      !this.hasQueuedWork()
+      (!this.hasQueuedWork() && this.activeTasks.size === 0)
     ) {
       return;
     }
-    const epoch = this.schedulerEpoch;
-    const promise = this.runLoop(epoch)
+    const loopEpoch = this.schedulerEpoch;
+    const promise = this.runLoop(loopEpoch)
       .catch((error) => {
         this.logger.error(
           "cover",
@@ -445,7 +567,7 @@ export class CoverExtractionSchedulerCore implements CoverExtractionScheduler {
           !this.disposed &&
           !this.transientSuspended &&
           this.pauseReasons.size === 0 &&
-          this.hasQueuedWork()
+          (this.hasQueuedWork() || this.activeTasks.size > 0)
         ) {
           this.ensureLoopRunning();
         } else {
@@ -456,38 +578,83 @@ export class CoverExtractionSchedulerCore implements CoverExtractionScheduler {
     this.loopPromise = promise;
   }
 
-  private isEpochActive(epoch: number, signal?: AbortSignal): boolean {
-    return (
-      !this.disposed &&
-      epoch === this.schedulerEpoch &&
-      this.pauseReasons.size === 0 &&
-      !(signal?.aborted ?? false)
-    );
-  }
-
-  private assertEpochActive(epoch: number, signal: AbortSignal): void {
-    if (!this.isEpochActive(epoch, signal)) {
-      throw new DOMException("Aborted", "AbortError");
+  private shiftNextVolumeId(): string {
+    if (this.viewportHighQueue.length > 0) {
+      return this.viewportHighQueue.shift()!;
     }
+    if (this.backgroundRepQueue.length > 0) {
+      return this.backgroundRepQueue.shift()!;
+    }
+    return this.backgroundOtherQueue.shift()!;
   }
 
-  private takeNextVolumeId(): string | undefined {
-    return (
-      this.viewportHighQueue.shift() ??
-      this.backgroundRepQueue.shift() ??
-      this.backgroundOtherQueue.shift()
-    );
+  private launchVolumeTask(volume: VolumeRecord): void {
+    const epoch = this.schedulerEpoch;
+    const controller = new AbortController();
+    this.lastBackgroundStartAt = this.now();
+
+    const task: ActiveCoverTask = {
+      volumeId: volume.id,
+      seriesId: volume.seriesId,
+      epoch,
+      controller,
+    };
+    this.activeTasks.set(volume.id, task);
+    this.phase = "running";
+    this.emitProgress();
+
+    void this.runVolumeTask(task);
   }
 
-  private async runLoop(epoch: number): Promise<void> {
-    while (this.isEpochActive(epoch) && !this.transientSuspended) {
-      if (this.viewportHighQueue.length === 0 && this.hasQueuedWork()) {
+  private async runVolumeTask(task: ActiveCoverTask): Promise<void> {
+    const shouldEmitProgress = await this.executeVolumeExtraction(task);
+    this.clearActiveTask(task);
+    if (shouldEmitProgress) {
+      this.emitProgress();
+    }
+    this.wakeLoop();
+  }
+
+  private async runLoop(loopEpoch: number): Promise<void> {
+    while (
+      !this.disposed &&
+      !this.transientSuspended &&
+      this.pauseReasons.size === 0 &&
+      loopEpoch === this.schedulerEpoch
+    ) {
+      if (this.pendingBackoffMs !== null) {
+        const backoffMs = this.pendingBackoffMs;
+        this.pendingBackoffMs = null;
+        this.phase = "backoff";
+        this.emitProgress();
+        const backoffCtrl = new AbortController();
+        this.backoffAbortController = backoffCtrl;
+        await this.sleep(backoffMs, backoffCtrl.signal);
+        if (this.backoffAbortController === backoffCtrl) {
+          this.backoffAbortController = null;
+        }
+        this.phase = "idle";
+        continue;
+      }
+
+      if (
+        this.activeTasks.size >= this.effectiveConcurrency ||
+        !this.hasQueuedWork()
+      ) {
+        if (this.activeTasks.size === 0) {
+          break;
+        }
+        await this.waitForLoopSignal();
+        continue;
+      }
+
+      if (this.viewportHighQueue.length === 0) {
         const waitMs =
-          this.lastNetworkCompletedAt === null
+          this.lastBackgroundStartAt === null
             ? 0
             : Math.max(
                 0,
-                this.lastNetworkCompletedAt + BG_MIN_INTERVAL_MS - this.now(),
+                this.lastBackgroundStartAt + BG_MIN_INTERVAL_MS - this.now(),
               );
         if (waitMs > 0) {
           const throttleCtrl = new AbortController();
@@ -496,53 +663,22 @@ export class CoverExtractionSchedulerCore implements CoverExtractionScheduler {
           if (this.throttleAbortController === throttleCtrl) {
             this.throttleAbortController = null;
           }
-          if (!this.isEpochActive(epoch) || !this.hasQueuedWork()) {
-            break;
-          }
-          if (this.viewportHighQueue.length > 0) {
+          if (
+            this.disposed ||
+            this.transientSuspended ||
+            this.pauseReasons.size > 0 ||
+            loopEpoch !== this.schedulerEpoch ||
+            !this.hasQueuedWork() ||
+            this.viewportHighQueue.length > 0
+          ) {
             continue;
           }
         }
       }
 
-      const nextVolumeId = this.takeNextVolumeId();
-      const nextVolume =
-        nextVolumeId !== undefined
-          ? this.pendingVolumesById.get(nextVolumeId)
-          : undefined;
-      if (nextVolume === undefined) {
-        break;
-      }
-      this.activeVolumeId = nextVolume.id;
-      this.activeVolumeSeriesId = nextVolume.seriesId;
-      this.phase = "running";
-      this.emitProgress();
-
-      let backoffMs: number | null;
-      try {
-        backoffMs = await this.processVolume(nextVolume.id, epoch);
-      } finally {
-        if (this.activeVolumeId === nextVolume.id) {
-          this.activeVolumeId = null;
-          this.activeVolumeSeriesId = null;
-        }
-      }
-
-      if (this.transientSuspended) {
-        break;
-      }
-
-      if (backoffMs !== null && this.isEpochActive(epoch)) {
-        this.phase = "backoff";
-        this.emitProgress();
-        const backoffCtrl = new AbortController();
-        this.activeAbortController = backoffCtrl;
-        await this.sleep(backoffMs, backoffCtrl.signal);
-        if (this.activeAbortController === backoffCtrl) {
-          this.activeAbortController = null;
-        }
-        this.phase = "idle";
-      }
+      const nextVolumeId = this.shiftNextVolumeId();
+      const nextVolume = this.pendingVolumesById.get(nextVolumeId)!;
+      this.launchVolumeTask(nextVolume);
     }
   }
 
@@ -565,58 +701,98 @@ export class CoverExtractionSchedulerCore implements CoverExtractionScheduler {
       targetEntry,
       signal,
     );
-    this.assertEpochActive(epoch, signal);
+    this.assertTaskActive(epoch, signal);
 
-    const workerClient = this.ensureWorkerClient();
-    const encoded = await workerClient.api.encodeCoverWebp(
+    const encoded = await this.enqueueEncodeCoverWebp(
+      epoch,
+      signal,
       compressedSlice,
       targetEntry.compressionMethod,
-      {
-        expectedUncompressedSize: targetEntry.uncompressedSize,
-        cropMode: volume.coverCropMode,
-      },
+      targetEntry.uncompressedSize,
+      volume.coverCropMode,
     );
-    this.assertEpochActive(epoch, signal);
+    this.assertTaskActive(epoch, signal);
 
     return encoded;
   }
 
-  private async processVolume(
-    volumeId: string,
-    epoch: number,
-  ): Promise<number | null> {
-    const controller = new AbortController();
-    this.activeAbortController = controller;
-    const networkState = { didRead: false };
+  private handleRateLimit(): void {
+    this.effectiveConcurrency = 1;
+    this.consecutiveRateLimitSuccesses = 0;
+    this.transientErrorAttempts = 0;
+    this.schedulerEpoch += 1;
+    this.abortAllActiveTasks(true);
+    this.abortThrottleSleep();
 
-    try {
-      return await this.executeVolumeExtraction(
-        volumeId,
-        epoch,
-        controller.signal,
-        networkState,
+    if (
+      this.rateLimitCooldownStage <
+      ENGINE_BUDGETS.COVER_RATE_LIMIT_COOLDOWN_MS.length
+    ) {
+      this.rateLimitCooldownStage += 1;
+      const cooldownMs =
+        ENGINE_BUDGETS.COVER_RATE_LIMIT_COOLDOWN_MS[
+          this.rateLimitCooldownStage - 1
+        ];
+      this.logger.warn(
+        "cover",
+        "表紙抽出でレート制限を検知したため並列数を1へ減速しクールダウン待機します",
+        `stage=${this.rateLimitCooldownStage}, cooldownMs=${cooldownMs}, concurrency=${this.effectiveConcurrency}`,
       );
-    } finally {
-      if (this.activeAbortController === controller) {
-        this.activeAbortController = null;
-      }
-      if (networkState.didRead) {
-        this.lastNetworkCompletedAt = this.now();
-      }
+      this.pendingBackoffMs = cooldownMs;
+      this.wakeLoop();
+      return;
     }
+
+    this.logger.warn(
+      "cover",
+      "表紙抽出のレート制限クールダウン上限を超過したため一時待機停止します（pending維持）",
+      "reason=rate-limit-exhausted",
+    );
+    this.transientSuspended = true;
+    this.phase = "idle";
+    this.emitProgress();
+    this.wakeLoop();
+  }
+
+  private handleTransientNetworkError(volumeId: string, error: unknown): void {
+    this.schedulerEpoch += 1;
+    this.abortAllActiveTasks(true);
+    this.abortThrottleSleep();
+
+    if (
+      this.transientErrorAttempts < ENGINE_BUDGETS.COVER_RATE_LIMIT_MAX_RETRIES
+    ) {
+      const backoffMs =
+        ENGINE_BUDGETS.COVER_RATE_LIMIT_BASE_BACKOFF_MS *
+        2 ** this.transientErrorAttempts;
+      this.transientErrorAttempts += 1;
+      this.pendingBackoffMs = backoffMs;
+      this.wakeLoop();
+      return;
+    }
+
+    this.logger.warn(
+      "cover",
+      `一時的な通信障害が継続しているため表紙抽出を待機停止します（pending維持）: volumeId=${volumeId}`,
+      formatErrorDetail(error),
+    );
+    this.transientErrorAttempts = 0;
+    this.transientSuspended = true;
+    this.phase = "idle";
+    this.emitProgress();
+    this.wakeLoop();
   }
 
   private async executeVolumeExtraction(
-    volumeId: string,
-    epoch: number,
-    signal: AbortSignal,
-    networkState: { didRead: boolean },
-  ): Promise<number | null> {
+    task: ActiveCoverTask,
+  ): Promise<boolean> {
+    const { volumeId, epoch } = task;
+    const signal = task.controller.signal;
     let latest: VolumeRecord | null = null;
 
     try {
       latest = await this.deps.volumesRepo.getById(volumeId);
-      this.assertEpochActive(epoch, signal);
+      this.assertTaskActive(epoch, signal);
 
       if (
         latest === null ||
@@ -624,24 +800,14 @@ export class CoverExtractionSchedulerCore implements CoverExtractionScheduler {
         latest.isTrashed !== 0 ||
         !this.enabledRootIds.has(latest.rootFolderId)
       ) {
+        this.clearActiveTask(task);
         this.pendingVolumesById.delete(volumeId);
-        this.rateLimitAttempts.delete(volumeId);
         this.pendingCount = this.pendingVolumesById.size;
-        this.emitProgress();
-        return null;
+        return true;
       }
 
-      const baseReader = this.deps.createRangeReader(latest);
-      const trackedReader: RandomAccessReader = {
-        sourceId: baseReader.sourceId,
-        totalSize: baseReader.totalSize,
-        readRange: async (offset, length, readSignal) => {
-          networkState.didRead = true;
-          return baseReader.readRange(offset, length, readSignal);
-        },
-      };
-
-      const isExactSizeReader = trackedReader.totalSize === latest.fileSize;
+      const reader = this.deps.createRangeReader(latest);
+      const isExactSizeReader = reader.totalSize === latest.fileSize;
       const cacheKey = buildZipIndexCacheKey(latest);
       let fromIndexCache = false;
       let entries: readonly ZipPageEntry[];
@@ -649,14 +815,14 @@ export class CoverExtractionSchedulerCore implements CoverExtractionScheduler {
       const cachedEntries = isExactSizeReader
         ? await this.deps.zipIndexCacheRepo.get(cacheKey)
         : null;
-      this.assertEpochActive(epoch, signal);
+      this.assertTaskActive(epoch, signal);
 
       if (cachedEntries !== null && validateZipIndexEntries(cachedEntries)) {
         entries = cachedEntries;
         fromIndexCache = true;
       } else {
-        entries = await parseZipDirectory(trackedReader, signal);
-        this.assertEpochActive(epoch, signal);
+        entries = await parseZipDirectory(reader, signal);
+        this.assertTaskActive(epoch, signal);
         if (isExactSizeReader) {
           void this.deps.zipIndexCacheRepo
             .put(cacheKey, entries)
@@ -668,7 +834,7 @@ export class CoverExtractionSchedulerCore implements CoverExtractionScheduler {
       try {
         encoded = await this.extractAndEncode(
           latest,
-          trackedReader,
+          reader,
           entries,
           signal,
           epoch,
@@ -681,15 +847,15 @@ export class CoverExtractionSchedulerCore implements CoverExtractionScheduler {
             extractError.code === "DECODE_FAILED")
         ) {
           await this.deps.zipIndexCacheRepo.delete(cacheKey);
-          this.assertEpochActive(epoch, signal);
-          const freshEntries = await parseZipDirectory(trackedReader, signal);
-          this.assertEpochActive(epoch, signal);
+          this.assertTaskActive(epoch, signal);
+          const freshEntries = await parseZipDirectory(reader, signal);
+          this.assertTaskActive(epoch, signal);
           void this.deps.zipIndexCacheRepo
             .put(cacheKey, freshEntries)
             .catch(() => undefined);
           encoded = await this.extractAndEncode(
             latest,
-            trackedReader,
+            reader,
             freshEntries,
             signal,
             epoch,
@@ -711,25 +877,35 @@ export class CoverExtractionSchedulerCore implements CoverExtractionScheduler {
         });
       } catch (saveError) {
         return this.handlePersistenceFailure(
-          volumeId,
-          epoch,
+          task,
           `表紙WebPの保存に失敗したため当該セッションではスキップします: volumeId=${volumeId}`,
           saveError,
         );
       }
-      if (this.disposed || epoch !== this.schedulerEpoch) {
-        return null;
+      if (!this.isTaskStillCurrent(epoch, signal)) {
+        return false;
       }
-      this.rateLimitAttempts.delete(volumeId);
+
+      this.clearActiveTask(task);
+      this.stateMutationSeq += 1;
       this.transientErrorAttempts = 0;
-      const wasPending = this.pendingVolumesById.delete(volumeId);
+      this.pendingVolumesById.delete(volumeId);
       this.pendingCount = this.pendingVolumesById.size;
 
       if (saved !== null) {
+        this.readyCount += 1;
+        this.rateLimitCooldownStage = 0;
         if (
-          this.shouldIncrementCompletedCount(wasPending, saved.rootFolderId)
+          this.effectiveConcurrency < ENGINE_BUDGETS.COVER_BG_MAX_CONCURRENCY
         ) {
-          this.readyCount += 1;
+          this.consecutiveRateLimitSuccesses += 1;
+          if (
+            this.consecutiveRateLimitSuccesses >=
+            ENGINE_BUDGETS.COVER_RATE_LIMIT_RECOVERY_SUCCESSES
+          ) {
+            this.effectiveConcurrency = ENGINE_BUDGETS.COVER_BG_MAX_CONCURRENCY;
+            this.consecutiveRateLimitSuccesses = 0;
+          }
         }
         this.emitVolumeUpdated({
           volumeId: saved.id,
@@ -739,23 +915,21 @@ export class CoverExtractionSchedulerCore implements CoverExtractionScheduler {
           coverUpdatedAt: saved.coverUpdatedAt,
         });
       }
-      this.emitProgress();
-      return null;
+      return true;
     } catch (error) {
-      if (!this.isEpochActive(epoch, signal) || isAbortError(error)) {
+      if (!this.isTaskStillCurrent(epoch, signal)) {
+        return false;
+      }
+
+      if (isAbortError(error)) {
+        this.clearActiveTask(task);
         this.requeueFront(volumeId);
-        return null;
+        return false;
       }
 
       if (error instanceof ZipArchiveError && error.isRateLimited === true) {
-        const attempts = this.rateLimitAttempts.get(volumeId) ?? 0;
-        if (attempts < ENGINE_BUDGETS.COVER_RATE_LIMIT_MAX_RETRIES) {
-          this.rateLimitAttempts.set(volumeId, attempts + 1);
-          this.requeueFront(volumeId);
-          return (
-            ENGINE_BUDGETS.COVER_RATE_LIMIT_BASE_BACKOFF_MS * 2 ** attempts
-          );
-        }
+        this.handleRateLimit();
+        return false;
       }
 
       if (
@@ -764,31 +938,13 @@ export class CoverExtractionSchedulerCore implements CoverExtractionScheduler {
         (this.deps.googleAuthBridge.getCachedSession() === null ||
           error.httpStatus !== 401)
       ) {
-        this.requeueFront(volumeId);
         this.pause("unauthenticated");
-        return null;
+        return false;
       }
 
       if (isTransientNetworkError(error)) {
-        this.requeueFront(volumeId);
-        if (
-          this.transientErrorAttempts <
-          ENGINE_BUDGETS.COVER_RATE_LIMIT_MAX_RETRIES
-        ) {
-          const backoffMs =
-            ENGINE_BUDGETS.COVER_RATE_LIMIT_BASE_BACKOFF_MS *
-            2 ** this.transientErrorAttempts;
-          this.transientErrorAttempts += 1;
-          return backoffMs;
-        }
-        this.logger.warn(
-          "cover",
-          `一時的な通信障害が継続しているため表紙抽出を待機停止します（pending維持）: volumeId=${volumeId}`,
-          formatErrorDetail(error),
-        );
-        this.transientErrorAttempts = 0;
-        this.transientSuspended = true;
-        return null;
+        this.handleTransientNetworkError(volumeId, error);
+        return false;
       }
 
       this.logger.warn(
@@ -796,7 +952,6 @@ export class CoverExtractionSchedulerCore implements CoverExtractionScheduler {
         `表紙抽出に失敗したためエラーとして確定します: volumeId=${volumeId}`,
         formatErrorDetail(error),
       );
-      this.rateLimitAttempts.delete(volumeId);
       this.transientErrorAttempts = 0;
 
       if (latest !== null) {
@@ -811,23 +966,20 @@ export class CoverExtractionSchedulerCore implements CoverExtractionScheduler {
           });
         } catch (saveError) {
           return this.handlePersistenceFailure(
-            volumeId,
-            epoch,
+            task,
             `表紙抽出エラー状態の保存に失敗しました: volumeId=${volumeId}`,
             saveError,
           );
         }
-        if (this.disposed || epoch !== this.schedulerEpoch) {
-          return null;
+        if (!this.isTaskStillCurrent(epoch, signal)) {
+          return false;
         }
-        const wasPending = this.pendingVolumesById.delete(volumeId);
+        this.clearActiveTask(task);
+        this.stateMutationSeq += 1;
+        this.pendingVolumesById.delete(volumeId);
         this.pendingCount = this.pendingVolumesById.size;
         if (saved !== null) {
-          if (
-            this.shouldIncrementCompletedCount(wasPending, saved.rootFolderId)
-          ) {
-            this.errorCount += 1;
-          }
+          this.errorCount += 1;
           this.emitVolumeUpdated({
             volumeId: saved.id,
             seriesId: saved.seriesId,
@@ -837,11 +989,11 @@ export class CoverExtractionSchedulerCore implements CoverExtractionScheduler {
           });
         }
       } else {
+        this.clearActiveTask(task);
         this.pendingVolumesById.delete(volumeId);
         this.pendingCount = this.pendingVolumesById.size;
       }
-      this.emitProgress();
-      return null;
+      return true;
     }
   }
 
@@ -856,7 +1008,6 @@ export class CoverExtractionSchedulerCore implements CoverExtractionScheduler {
 
   private emitPendingReset(volumes: readonly VolumeRecord[]): void {
     for (const volume of volumes) {
-      this.rateLimitAttempts.delete(volume.id);
       this.emitVolumeUpdated({
         volumeId: volume.id,
         seriesId: volume.seriesId,
@@ -872,6 +1023,7 @@ export class CoverExtractionSchedulerCore implements CoverExtractionScheduler {
       this.pauseReasons.delete("unauthenticated");
     }
 
+    const seqBefore = this.stateMutationSeq;
     let enabledRootIds: Set<string>;
     let visibleVolumes: readonly VolumeRecord[];
     let activeSeries: readonly SeriesRecord[];
@@ -894,8 +1046,16 @@ export class CoverExtractionSchedulerCore implements CoverExtractionScheduler {
       return;
     }
 
+    if (this.stateMutationSeq !== seqBefore) {
+      this.resyncRequested = true;
+      return;
+    }
+
     this.enabledRootIds = enabledRootIds;
-    this.transientSuspended = false;
+    if (this.transientSuspended) {
+      this.transientSuspended = false;
+      this.rateLimitCooldownStage = 0;
+    }
     this.transientErrorAttempts = 0;
 
     let ready = 0;
@@ -911,14 +1071,16 @@ export class CoverExtractionSchedulerCore implements CoverExtractionScheduler {
       }
     }
 
-    if (
-      this.activeVolumeId !== null &&
-      !nextPendingMap.has(this.activeVolumeId)
-    ) {
-      this.interruptActiveVolume();
-    } else if (this.phase === "backoff") {
+    for (const activeId of [...this.activeTasks.keys()]) {
+      if (!nextPendingMap.has(activeId)) {
+        this.abortTaskById(activeId);
+      }
+    }
+
+    if (this.phase === "backoff" || this.pendingBackoffMs !== null) {
       this.schedulerEpoch += 1;
-      this.abortActiveOperation();
+      this.pendingBackoffMs = null;
+      this.abortBackoffSleep();
       this.phase = "idle";
     }
 
@@ -940,14 +1102,8 @@ export class CoverExtractionSchedulerCore implements CoverExtractionScheduler {
       this.abortThrottleSleep();
     }
     this.emitProgress();
+    this.wakeLoop();
     this.ensureLoopRunning();
-  }
-
-  private interruptActiveVolume(): void {
-    this.schedulerEpoch += 1;
-    this.abortActiveOperation();
-    this.activeVolumeId = null;
-    this.activeVolumeSeriesId = null;
   }
 
   syncQueue(): Promise<void> {
@@ -997,8 +1153,12 @@ export class CoverExtractionSchedulerCore implements CoverExtractionScheduler {
     this.pauseReasons.add(reason);
     if (added) {
       this.schedulerEpoch += 1;
-      this.abortActiveOperation();
+      this.pendingBackoffMs = null;
+      this.abortAllActiveTasks(true);
+      this.abortThrottleSleep();
+      this.abortBackoffSleep();
       this.phase = "idle";
+      this.wakeLoop();
       this.emitProgress();
     }
   }
@@ -1011,8 +1171,13 @@ export class CoverExtractionSchedulerCore implements CoverExtractionScheduler {
     if (!removed) {
       return;
     }
-    this.transientSuspended = false;
-    this.transientErrorAttempts = 0;
+    if (this.pauseReasons.size === 0) {
+      if (this.transientSuspended) {
+        this.transientSuspended = false;
+        this.rateLimitCooldownStage = 0;
+      }
+      this.transientErrorAttempts = 0;
+    }
     this.emitProgress();
     this.ensureLoopRunning();
   }
@@ -1048,11 +1213,10 @@ export class CoverExtractionSchedulerCore implements CoverExtractionScheduler {
     if (this.disposed) {
       return 0;
     }
-    if (
-      this.activeVolumeId !== null &&
-      this.activeVolumeSeriesId === seriesId
-    ) {
-      this.interruptActiveVolume();
+    for (const task of [...this.activeTasks.values()]) {
+      if (task.seriesId === seriesId) {
+        this.abortTaskById(task.volumeId);
+      }
     }
     let resetVolumes: readonly VolumeRecord[];
     try {
@@ -1078,9 +1242,8 @@ export class CoverExtractionSchedulerCore implements CoverExtractionScheduler {
     if (this.disposed || volumes.length === 0) {
       return;
     }
-    const targetIds = new Set(volumes.map((volume) => volume.id));
-    if (this.activeVolumeId !== null && targetIds.has(this.activeVolumeId)) {
-      this.interruptActiveVolume();
+    for (const volume of volumes) {
+      this.abortTaskById(volume.id);
     }
 
     this.emitPendingReset(volumes);
@@ -1115,9 +1278,32 @@ export class CoverExtractionSchedulerCore implements CoverExtractionScheduler {
   }
 
   notifyVolumesRestored(
-    _events: readonly CoverExtractionVolumeUpdateEvent[],
+    events: readonly CoverExtractionVolumeUpdateEvent[],
   ): void {
-    void _events;
+    if (this.disposed || events.length === 0) {
+      return;
+    }
+
+    let removedAnyPending = false;
+    for (const event of events) {
+      this.abortTaskById(event.volumeId);
+      if (this.pendingVolumesById.delete(event.volumeId)) {
+        this.readyCount += 1;
+        removedAnyPending = true;
+      }
+      this.emitVolumeUpdated(event);
+    }
+
+    if (removedAnyPending) {
+      this.stateMutationSeq += 1;
+      this.pendingCount = this.pendingVolumesById.size;
+      this.rebuildQueuesFromOrders();
+      if (!this.hasQueuedWork()) {
+        this.abortThrottleSleep();
+      }
+      this.wakeLoop();
+    }
+    this.emitProgress();
   }
 
   getSnapshot(): CoverExtractionProgressSnapshot {
@@ -1145,7 +1331,15 @@ export class CoverExtractionSchedulerCore implements CoverExtractionScheduler {
   async resetForTest(): Promise<void> {
     this.schedulerEpoch += 1;
     this.resyncRequested = false;
-    this.abortActiveOperation();
+    this.pendingBackoffMs = null;
+    this.pendingVolumesById.clear();
+    this.viewportHighQueue = [];
+    this.backgroundRepQueue = [];
+    this.backgroundOtherQueue = [];
+    this.abortAllActiveTasks(false);
+    this.abortThrottleSleep();
+    this.abortBackoffSleep();
+    this.wakeLoop();
 
     if (this.loopPromise !== null) {
       await this.loopPromise;
@@ -1154,23 +1348,20 @@ export class CoverExtractionSchedulerCore implements CoverExtractionScheduler {
     this.pauseReasons.clear();
     this.viewportByScreen.clear();
     this.enabledRootIds.clear();
-    this.pendingVolumesById.clear();
     this.representativeOrder = [];
     this.otherOrder = [];
     this.representativeSet.clear();
-    this.viewportHighQueue = [];
-    this.backgroundRepQueue = [];
-    this.backgroundOtherQueue = [];
-    this.rateLimitAttempts.clear();
+    this.effectiveConcurrency = ENGINE_BUDGETS.COVER_BG_MAX_CONCURRENCY;
+    this.rateLimitCooldownStage = 0;
+    this.consecutiveRateLimitSuccesses = 0;
     this.transientErrorAttempts = 0;
     this.transientSuspended = false;
     this.readyCount = 0;
     this.pendingCount = 0;
     this.errorCount = 0;
-    this.activeVolumeId = null;
-    this.activeVolumeSeriesId = null;
     this.phase = "idle";
-    this.lastNetworkCompletedAt = null;
+    this.lastBackgroundStartAt = null;
+    this.stateMutationSeq = 0;
     this.emitProgress();
   }
 
@@ -1181,7 +1372,11 @@ export class CoverExtractionSchedulerCore implements CoverExtractionScheduler {
     this.disposed = true;
     this.schedulerEpoch += 1;
     this.resyncRequested = false;
-    this.abortActiveOperation();
+    this.pendingBackoffMs = null;
+    this.abortAllActiveTasks(false);
+    this.abortThrottleSleep();
+    this.abortBackoffSleep();
+    this.wakeLoop();
     if (this.workerClient !== null) {
       this.workerClient.dispose();
       this.workerClient = null;

@@ -3241,23 +3241,30 @@ describe("CoverExtractionSchedulerCore", () => {
     const stage1Gate = createDeferred<void>();
     let rlMode: "429-always" | "ok" = "429-always";
     let rlSleepIdx = 0;
+    let cdNowMs = 1_000;
 
     const cdScheduler = new CoverExtractionSchedulerCore(
       createBaseDeps(zipBytes, {
+        now: () => cdNowMs,
         sleep: (ms, signal) => {
           cooldownWaits.push(ms);
           rlSleepIdx += 1;
           if (rlSleepIdx === 1) {
             stage1Entered.resolve();
             return new Promise<void>((resolve) => {
-              const onAbort = () => resolve();
+              const onAbort = () => {
+                cdNowMs += 500;
+                resolve();
+              };
               signal.addEventListener("abort", onAbort, { once: true });
               void stage1Gate.promise.then(() => {
                 signal.removeEventListener("abort", onAbort);
+                cdNowMs += ms;
                 resolve();
               });
             });
           }
+          cdNowMs += ms;
           return Promise.resolve();
         },
         createRangeReader: (volume) => ({
