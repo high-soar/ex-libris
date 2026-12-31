@@ -1,9 +1,9 @@
 ---
 type: spec-db-schema
 title: "Dexie.js（IndexedDB）ローカルDBスキーマ・インデックス定義"
-description: "仮想本棚、指定ルートフォルダ同期、ZIP目次キャッシュ、ローカル一時ZIP共用レジューム、および appDataFolder LWW 端末間同期を支える全9テーブル定義の正本"
+description: "仮想本棚、指定ルートフォルダ同期、ZIP目次キャッシュ、ローカル一時ZIP共用レジューム、appDataFolder メタ/表紙差分パックバックアップ、および LWW 端末間同期を支える全9テーブル定義の正本"
 status: "Approved"
-updated: "2026-12-20"
+updated: "2026-12-31"
 tags:
   [
     database,
@@ -16,6 +16,7 @@ tags:
     bookmarks,
     storage-protection,
     backup,
+    cover-pack,
   ]
 related_specs:
   - docs/index.md
@@ -122,17 +123,17 @@ erDiagram
     SYNC_META }o--|| DRIVE_SYNC_ROOTS : "driveStartPageToken 等"
 ```
 
-|  #  | テーブル名              | 主キー・インデックス定義（Dexie `stores` 記法）                                                                                |    導入時期    |                   `appDataFolder` 同期対象                   |
-| :-: | :---------------------- | :----------------------------------------------------------------------------------------------------------------------------- | :------------: | :----------------------------------------------------------: |
-|  1  | **`syncMeta`**          | `"key"`                                                                                                                        | `Phase 1` (済) |                    ローカル固有（対象外）                    |
-|  2  | **`zipIndexCache`**     | `"cacheKey, cachedAt"`                                                                                                         |     `v0.1`     |                     キャッシュ（対象外）                     |
-|  3  | **`readingProgress`**   | `"targetKey, volumeId, readStatus, lastReadAt, updatedAt"`                                                                     |     `v0.1`     |        **`vol:*` のみ同期対象**（`local:*` は対象外）        |
-|  4  | **`driveSyncRoots`**    | `"folderId, enabled, metadataFetchEnabled, updatedAt, deletedAt"`                                                              |     `v0.2`     |                     **同期対象（LWW）**                      |
-|  5  | **`series`**            | `"id, title, titleReading, *authors, publisher, label, *tags, publicationStatus, lastReadAt, addedAt, updatedAt, deletedAt"`   |     `v0.2`     |                     **同期対象（LWW）**                      |
-|  6  | **`volumes`**           | `"id, seriesId, [seriesId+volumeNumber], &driveFileId, rootFolderId, md5Checksum, coverStatus, isTrashed, addedAt, updatedAt"` |     `v0.2`     | **メタ設定のみ同期対象**（`coverBlob` バイナリは各端末抽出） |
-|  7  | **`collections`**       | `"id, kind, sortOrder, updatedAt, deletedAt"`                                                                                  |     `v0.3`     |                     **同期対象（LWW）**                      |
-|  8  | **`seriesCollections`** | `"id, collectionId, seriesId, updatedAt, deletedAt"`                                                                           |     `v0.3`     |                     **同期対象（LWW）**                      |
-|  9  | **`bookmarks`**         | `"id, volumeId, [volumeId+pageIndex], updatedAt, deletedAt"`                                                                   |     `v0.6`     |                     **同期対象（LWW）**                      |
+|  #  | テーブル名              | 主キー・インデックス定義（Dexie `stores` 記法）                                                                                |    導入時期    |                            `appDataFolder` 同期対象                            |
+| :-: | :---------------------- | :----------------------------------------------------------------------------------------------------------------------------- | :------------: | :----------------------------------------------------------------------------: |
+|  1  | **`syncMeta`**          | `"key"`                                                                                                                        | `Phase 1` (済) |                             ローカル固有（対象外）                             |
+|  2  | **`zipIndexCache`**     | `"cacheKey, cachedAt"`                                                                                                         |     `v0.1`     |                              キャッシュ（対象外）                              |
+|  3  | **`readingProgress`**   | `"targetKey, volumeId, readStatus, lastReadAt, updatedAt"`                                                                     |     `v0.1`     |                 **`vol:*` のみ同期対象**（`local:*` は対象外）                 |
+|  4  | **`driveSyncRoots`**    | `"folderId, enabled, metadataFetchEnabled, updatedAt, deletedAt"`                                                              |     `v0.2`     |                              **同期対象（LWW）**                               |
+|  5  | **`series`**            | `"id, title, titleReading, *authors, publisher, label, *tags, publicationStatus, lastReadAt, addedAt, updatedAt, deletedAt"`   |     `v0.2`     |                              **同期対象（LWW）**                               |
+|  6  | **`volumes`**           | `"id, seriesId, [seriesId+volumeNumber], &driveFileId, rootFolderId, md5Checksum, coverStatus, isTrashed, addedAt, updatedAt"` |     `v0.2`     | **メタ設定は `.json.gz` 対象**（`coverBlob` は `#324` 分離差分パックで別管理） |
+|  7  | **`collections`**       | `"id, kind, sortOrder, updatedAt, deletedAt"`                                                                                  |     `v0.3`     |                              **同期対象（LWW）**                               |
+|  8  | **`seriesCollections`** | `"id, collectionId, seriesId, updatedAt, deletedAt"`                                                                           |     `v0.3`     |                              **同期対象（LWW）**                               |
+|  9  | **`bookmarks`**         | `"id, volumeId, [volumeId+pageIndex], updatedAt, deletedAt"`                                                                   |     `v0.6`     |                              **同期対象（LWW）**                               |
 
 ---
 
@@ -140,10 +141,10 @@ erDiagram
 
 ### 3.1 `syncMeta`（同期トークン・端末ローカル制御メタ情報 / `Phase 1`〜）
 
-| カラム名 | 型       | Indexed | 説明                                                                                                                                                                                                              |
-| :------- | :------- | :-----: | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `key`    | `string` | **PK**  | `'driveStartPageToken'` / `'lastDriveSyncAt'` / `'syncedRootFolderIds'` / `'syncedFolderIds'` / `'lastAppDataSyncAt'` / `'defaultReaderSettingsJson'` / `'metadataSettingsJson'` / `'cloudBackupSettingsJson'` 等 |
-| `value`  | `string` |    -    | JSON 文字列またはトークン文字列                                                                                                                                                                                   |
+| カラム名 | 型       | Indexed | 説明                                                                                                                                                                                                                                                                               |
+| :------- | :------- | :-----: | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `key`    | `string` | **PK**  | `'driveStartPageToken'` / `'lastDriveSyncAt'` / `'syncedRootFolderIds'` / `'syncedFolderIds'` / `'lastAppDataSyncAt'` / `'defaultReaderSettingsJson'` / `'metadataSettingsJson'` / `'cloudBackupSettingsJson'` / `'coverBackupLocalManifestJson'` / `'pendingCoverRestoreJson'` 等 |
+| `value`  | `string` |    -    | JSON 文字列またはトークン文字列                                                                                                                                                                                                                                                    |
 
 - **`'defaultReaderSettingsJson'` 保存・正規化契約（`ReaderSettingsRepository` / `v0.1`〜`v0.6`）**:
   - `version: 3`（`#268`〜）：保存形式は `{ version: 3, readingDirection, spreadMode, splitSpreadPages, autoCrop, shader, input: { tapPreset, customTapGrid, volumeKeyPagingMode } }`（`ReaderSettings` 5 要素と端末共通操作設定 `ReaderInputSettings` のバンドル JSON 文字列）とする。
@@ -152,16 +153,22 @@ erDiagram
 - **`'metadataSettingsJson'` 保存・正規化契約（`MetadataSettingsRepository` / `v0.3 [1/4]`〜）**:
   - 保存形式は `{ version: 1, googleBooksApiKey: string | null }` の JSON 文字列とする（端末ローカル固有、`appDataFolder` 同期対象外）。
   - 内部 Promise キューで FIFO 直列実行し、未保存・JSON 破損・非プレーンオブジェクト・`googleBooksApiKey` の不正型時は破損レコードを `syncMeta` から自動削除して `{ googleBooksApiKey: null }` へフォールバックする（詳細は [metadata-api.md §5](providers/metadata-api.md#5-google-books-任意-api-キー永続化契約metadatasettingsrepository)）。
-- **`'cloudBackupSettingsJson'` 保存・正規化契約（`CloudBackupSettingsRepository` / `v0.7 [2/3]` `#300`〜）**:
-  - 保存形式は `{ version: 1, autoBackupEnabled: boolean, includeSecretWings: boolean, lastSuccessAt: number | null, lastSuccessKind: "auto" | "manual" | null, lastSuccessByteSize: number | null, lastSuccessContentHash: string | null, lastSuccessCounts: CloudBackupCounts | null }` の JSON 文字列とする（端末ローカル固有、`appDataFolder` バックアップ対象外）。
-  - 既定値は `{ autoBackupEnabled: true, includeSecretWings: true, lastSuccessAt: null, lastSuccessKind: null, lastSuccessByteSize: null, lastSuccessContentHash: null, lastSuccessCounts: null }` とする。
-  - 内部 Promise キューで FIFO 直列実行し、未保存時は既定値を返し、JSON 破損・非プレーンオブジェクト・不正スキーマ時は `logStorageCorruption({ table: "syncMeta", count: 1, reason: "invalid-json" | "invalid-schema", action: "deleted" })` を記録した上でキーを削除し既定値へフォールバックする（詳細は [cloud-backup.md §1・§4](providers/cloud-backup.md)）。
+- **`'cloudBackupSettingsJson'` 保存・正規化契約（`CloudBackupSettingsRepository` / `v0.7 [2/3]` `#300`〜・`v0.8` `#324` 後方互換拡張）**:
+  - 保存形式は `{ version: 1, autoBackupEnabled: boolean, includeSecretWings: boolean, coverBackupEnabled: boolean, lastSuccessAt: number | null, lastSuccessKind: "auto" | "manual" | null, lastSuccessByteSize: number | null, lastSuccessContentHash: string | null, lastSuccessCounts: CloudBackupCounts | null, lastCoverBackupAt: number | null, lastCoverBackupCount: number | null, lastCoverBackupBytes: number | null }` の JSON 文字列とする（端末ローカル固有、`appDataFolder` バックアップ対象外）。
+  - 既定値は `{ autoBackupEnabled: true, includeSecretWings: true, coverBackupEnabled: true, lastSuccessAt: null, lastSuccessKind: null, lastSuccessByteSize: null, lastSuccessContentHash: null, lastSuccessCounts: null, lastCoverBackupAt: null, lastCoverBackupCount: null, lastCoverBackupBytes: null }` とする。
+  - **後方互換透過補完（`#324`）**: 既存 `v0.7` レコードで `coverBackupEnabled` / `lastCoverBackupAt` / `lastCoverBackupCount` / `lastCoverBackupBytes` が未定義（`undefined`）の場合は、破損削除せず既定値（`true` / `null` / `null` / `null`）へ透過正規化して返す。
+  - 内部 Promise キューで FIFO 直列実行し、未保存時は既定値を返し、JSON 破損・非プレーンオブジェクト・不正スキーマ時は `logStorageCorruption({ table: "syncMeta", count: 1, reason: "invalid-json" | "invalid-schema", action: "deleted" })` を記録した上でキーを削除し既定値へフォールバックする（詳細は [cloud-backup.md §1・§4・§5](providers/cloud-backup.md)）。
+- **`'coverBackupLocalManifestJson'` ＆ `'pendingCoverRestoreJson'` 保存・正規化契約（`CoverBackupMetaRepository` / `src/storage/repositories/coverBackupMetaRepository.ts` / `v0.8` `#324`）**:
+  - Dexie `version(5)` を維持したまま表紙差分パックの 0 RTT ローカル差分判定とアプリ再起動跨ぎの段階復元レジュームを実現する端末ローカル専用メタキー（`appDataFolder` メタバックアップ対象外・メタ復元時は保持しつつ直後に新 `pendingCoverRestoreJson` を設定）。
+  - `'coverBackupLocalManifestJson'`: `{ version: 1, accountKey: string | null, buckets: { b0?: LocalCoverBucketManifestCache, b1?: LocalCoverBucketManifestCache } }`（各バケットの最新 `manifestFileId`・`updatedAt`・`packs`・`entries`）。サインアウト・別 Google アカウント切替・クラウド表紙データ削除時にクリアする。
+  - `'pendingCoverRestoreJson'`: `{ version: 1, includeSecretBucket: boolean, requestedAt: number, source: "meta-restore" | "manual" }`（未完了復元がない場合はキー不在＝`null`）。メタ復元完了直後または手動表紙復元開始時に保存し、全パック復元完了・ユーザー中止/スキップ・キャッシュクリア・サインアウト／アカウント切替時に削除する。
+  - 内部 Promise キューで FIFO 直列実行し、JSON 破損・禁止キー（`__proto__`/`constructor`/`prototype`）・不正スキーマ時は `logStorageCorruption({ table: "syncMeta", count: 1, reason: "invalid-json" | "invalid-schema", action: "deleted" })` を記録してキー削除＋安全な空状態（`null`）へフォールバックする。
 - **Google Drive 同期メタ契約（`DriveSyncMetaRepository` / `src/storage/repositories/driveSyncMetaRepository.ts` / `v0.2 [2/4]`〜）**:
   - `'driveStartPageToken'`: 非空トークン文字列（未保存・空白のみの場合は `null`）。
   - `'lastDriveSyncAt'`: 有限 UNIX ms 数値の文字列表現（非数値・破損時はキーを削除して `null` へフォールバック）。
   - `'syncedRootFolderIds'`: 同期完了済みの `driveSyncRoots.folderId` 配列の JSON 文字列（JSON 破損・非配列・空要素混入時はキーを削除して `[]` へフォールバックし、次回同期で安全にフルスキャンを誘発する）。
   - `'syncedFolderIds'`: 有効ルート配下で既知となった全サブフォルダ ID（ルート自身を除く、多段中間フォルダ含む）配列の JSON 文字列（未保存・アップグレード直後・JSON 破損・非配列・空要素混入時はキーを削除して `null` へフォールバックし、空配列 `[]`［サブフォルダ 0 件で同期済み］と厳格区別して次回同期で安全にフルスキャンを誘発する）。
-  - 内部 Promise キューで FIFO 直列実行し、`saveSyncState({ startPageToken, lastDriveSyncAt, syncedRootFolderIds, syncedFolderIds })` は 4 キーを単一 `rw` トランザクションで原子保存する（`syncedFolderIds === null` 時はキーを削除）。また `v0.7 [3/3]` `#301` の原子的復元時は、`ExLibrisDatabase` `version(5)` を維持したまま単一 `rw` トランザクションで対象 7 テーブル（`readingProgress` は `vol:*` のみ、`volumes` は `coverBlob: null, coverStatus: "pending", coverUpdatedAt: null` 初期化）および `'defaultReaderSettingsJson'`（`null` 時削除）を置換し、上記 Drive 同期カーソル 4 キーを削除する（`zipIndexCache`・`readingProgress` `local:*`・`'metadataSettingsJson'`・`'cloudBackupSettingsJson'` は保持する）。
+  - 内部 Promise キューで FIFO 直列実行し、`saveSyncState({ startPageToken, lastDriveSyncAt, syncedRootFolderIds, syncedFolderIds })` は 4 キーを単一 `rw` トランザクションで原子保存する（`syncedFolderIds === null` 時はキーを削除）。また `v0.7 [3/3]` `#301` の原子的復元時は、`ExLibrisDatabase` `version(5)` を維持したまま単一 `rw` トランザクションで対象 7 テーブル（`readingProgress` は `vol:*` のみ、`volumes` は `coverBlob: null, coverStatus: "pending", coverUpdatedAt: null` 初期化）および `'defaultReaderSettingsJson'`（`null` 時削除）を置換し、上記 Drive 同期カーソル 4 キーを削除する（`zipIndexCache`・`readingProgress` `local:*`・`'metadataSettingsJson'`・`'cloudBackupSettingsJson'`・`'coverBackupLocalManifestJson'` は保持する）。
 
 ### 3.2 `zipIndexCache`（ZIP Central Directory 解析済み目次キャッシュ / `v0.1`〜）
 
@@ -305,6 +312,8 @@ erDiagram
   - **表紙設定変更 ＆ シリーズ一括再抽出（`v0.5 [3/4]` `#224`）**:
     - `updateCoverSettings({ volumeId, coverCropMode, coverPageIndex, applyToSeries?, enabledRootIds? })`: `coverCropMode`（4 種）および `coverPageIndex`（0 以上の安全整数）を検証し（不正時は例外送出）、単一 `rw` トランザクション内で対象巻（`applyToSeries === true` 時は基準巻と同一 `seriesId` かつ `isTrashed === 0`・`enabledRootIds` 指定時は有効ルート所属の全巻、`false`/未指定時は基準巻単独）の `coverCropMode`・`coverPageIndex` を更新しつつ `coverBlob = null`, `coverStatus = "pending"`, `coverUpdatedAt = null` へリセットする。設定値（`coverCropMode` または `coverPageIndex`）が実際に変化した巻のみ **`updatedAt = now`** を更新し（未変更時は `updatedAt` 維持）、表示順ソート済み配列を返す（基準巻未存在・破損・ゴミ箱時は `[]`）。
     - `resetSeriesCoversToPending({ seriesId, enabledRootIds })`: 単一 `rw` トランザクション内で `seriesId` 一致・`isTrashed === 0`・`enabledRootIds.has(rootFolderId)` の全有効巻（`ready`/`error`/`pending` 問わず）を `coverBlob = null`, `coverStatus = "pending"`, `coverUpdatedAt = null` へ一括リセットし（**`record.updatedAt` は一切更新しない**）、表示順ソート済み配列を返す。
+  - **クラウド表紙パック段階復元のバッチ適用（`applyRestoredCoversBatch` / `v0.8` `#324`）**:
+    - `applyRestoredCoversBatch(entries: readonly RestoredCoverBatchEntry[])`: 単一 `rw` トランザクション内で各エントリ `{ volumeId, expectedMd5Checksum, expectedFileSize, expectedCoverCropMode, expectedCoverPageIndex, coverBlob, coverUpdatedAt? }` に対し、対象行が有効かつ **`isTrashed === 0 && coverStatus === "pending"`** かつ `md5Checksum === expectedMd5Checksum && fileSize === expectedFileSize && coverCropMode === expectedCoverCropMode && coverPageIndex === expectedCoverPageIndex` をすべて満たす場合のみ `{ ...existing, coverBlob, coverStatus: "ready", coverUpdatedAt: coverUpdatedAt ?? now }` へ更新する（既 `ready`・設定変更済み・ゴミ箱巻は非上書き、**`existing.updatedAt` は一切変更しない**）。更新できた巻の `CoverExtractionVolumeUpdateEvent[]` を返却し、`CoverExtractionScheduler.notifyVolumesRestored` によるリアルタイム UI 反映へ接続する。
 
 ### 3.7 `collections` / `seriesCollections` / `bookmarks`（`v0.3`〜`v0.6`）
 
@@ -347,19 +356,19 @@ erDiagram
    - `v0.1` で `version(2)`（`zipIndexCache`, `readingProgress`）を先行定義し、`#19` で `ZipIndexCacheRepository` による `zipIndexCache` 読み書き・LRU 整理を有効化し、`#22` で `readingProgress` の Repository / UI 利用を有効化する。
    - `v0.2` では第 1 弾の `#23` で `version(3)`（`driveSyncRoots`, `series`, `volumes`）の 3 テーブル定義を先行確定させて `DriveSyncRootsRepository`（および `SCR-04` ルートフォルダ管理 UI）を有効化し、続く `#24` で `series` / `volumes` の Repository および Drive スキャン・差分同期を有効化する。
    - `v0.3` では第 1 弾の `#123` で `version(4)`（`driveSyncRoots` への `metadataFetchEnabled` インデックス拡張および `collections`, `seriesCollections` の 2 テーブル先行定義）を加算定義し、`.upgrade()` で既存 `version(3)` の `driveSyncRoots` 行へ `metadataFetchEnabled: 1` を `updatedAt` 非汚染で補完する（`collections` / `seriesCollections` の `CollectionsRepository` および UI は `#126` で有効化）。`v0.4`（`#127`）では `version(4)` を維持したまま `driveSyncRoots` へ館表示メタ 3 属性（`displayName`, `iconPreset`, `themePreset`）を非インデックス後方互換拡張として追加し（読み取り時透過正規化）、`v0.6`（`#269`）で **`version(5)`（`bookmarks: "id, volumeId, [volumeId+pageIndex], updatedAt, deletedAt"`）** を加算的に定義する（新規テーブル追加のみのため `.upgrade()` は不要）。
-   - `v0.7`（`#283` / `#300`）では大量 `coverBlob` を伴う不要な移行リスクを回避するため **現行 `version(5)` をそのまま維持** し、`src/storage/db.test.ts` にて実データ投入済みの `v1 → v5` および `v4 → v5` マイグレーション保護テスト（全テーブル既存レコード非消失）および移行・オープン失敗時の自動削除非実行テストを常設検証する。
+   - `v0.7`（`#283` / `#300` / `#301`）および **`v0.8`（`#324`）** では大量 `coverBlob` を伴う不要な移行リスクを回避するため **現行 `version(5)` をそのまま維持** し（表紙バックアップ設定・ローカルマニフェストキャッシュ・未完了復元マーカーは `syncMeta` 専用キーへ格納）、`src/storage/db.test.ts` にて実データ投入済みの `v1 → v5` および `v4 → v5` マイグレーション保護テスト（全テーブル既存レコード非消失）および移行・オープン失敗時の自動削除非実行テストを常設検証する。
 2. **`resetTestDb()` の不変契約**:
    - `resetTestDb(targetDb = db)` は、その時点で `ExLibrisDatabase` に定義されている **`targetDb.tables` 全件に対して `table.clear()` をトランザクションまたは並列で実行** し、テスト間の状態汚染を完全にゼロにする。
-   - `ServiceProvider` による `window.__exLibrisServices` テスト用フック（`resetTestDb`・`collectionsRepo`・`bookmarksRepo`・`cloudBackupSettingsRepo`・`cloudBackupScheduler`・`mockDriveAppDataClient`・`setTestCloudBackupAutoRun`［`syncQueue()` を呼ぶ `createTestAutoRunToggle` は流用せず `requestAutoBackup("app-resume")` を呼ぶ専用ヘルパー］・`coverExtractionScheduler`・`setTestCoverExtractionAutoRun`・`metadataEnrichmentScheduler`・`setTestMetadataEnrichmentAutoRun`・`mockMetadataHttpClient`・`metadataRequestController` 等）の公開は `!Capacitor.isNativePlatform() && (import.meta.env.DEV || import.meta.env.MODE === "test" || navigator.webdriver === true)`（`shouldExposeResetTestDb`）を満たす開発・テスト・E2E（WebDriver）環境のみに限定し（`resetTestDb` ではモックアダプタ［`mockGoogleAuthAdapter` / `mockDriveFolderClient` / `mockDriveSyncClient` / `mockDriveAppDataClient` / `mockMetadataHttpClient`］・`sessionStorage` テストフラグ初期化に加えて `await coverExtractionScheduler.resetForTest()`・`await metadataEnrichmentScheduler.resetForTest()`・`await cloudBackupScheduler.resetForTest()`［WebDriver 環境では既定の `pause("test-harness")` も再適用］・`metadataRequestController.resetForTest()`・`resetCoverExtractionState()`・`resetMetadataEnrichmentState()`・`resetCloudBackupState()`・`resetBookshelfUiState()`・`resetDriveSyncState()`・`resetSecretModeState()`・`resetReaderNavigationIntent()`・`resetStorageHealthState()` を同時実行して進行中バックグラウンドジョブとオンメモリ UI/同期/表紙/書誌/バックアップ/シークレット表示/リーダー遷移意図/ストレージ健全性状態を完全初期化する）、Android ネイティブ実機および通常の本番ブラウザ環境ではプロパティを省略（`undefined`）して誤削除・テスト制御経路を公開しない。
+   - `ServiceProvider` による `window.__exLibrisServices` テスト用フック（`resetTestDb`・`collectionsRepo`・`bookmarksRepo`・`cloudBackupSettingsRepo`・`coverBackupMetaRepo`・`cloudBackupScheduler`・`coverBackupScheduler`・`mockDriveAppDataClient`・`setTestCloudBackupAutoRun`・`setTestCoverBackupAutoRun`・`coverExtractionScheduler`・`setTestCoverExtractionAutoRun`・`metadataEnrichmentScheduler`・`setTestMetadataEnrichmentAutoRun`・`mockMetadataHttpClient`・`metadataRequestController` 等）の公開は `!Capacitor.isNativePlatform() && (import.meta.env.DEV || import.meta.env.MODE === "test" || navigator.webdriver === true)`（`shouldExposeResetTestDb`）を満たす開発・テスト・E2E（WebDriver）環境のみに限定し（`resetTestDb` ではモックアダプタ・`sessionStorage` テストフラグ初期化に加えて `await coverExtractionScheduler.resetForTest()`・`await metadataEnrichmentScheduler.resetForTest()`・`await cloudBackupScheduler.resetForTest()`・`await coverBackupScheduler.resetForTest()`［WebDriver 環境では既定の `pause("test-harness")` も再適用］・`metadataRequestController.resetForTest()`・`resetCoverExtractionState()`・`resetMetadataEnrichmentState()`・`resetCloudBackupState()`・`resetCoverBackupState()`・`resetBookshelfUiState()`・`resetDriveSyncState()`・`resetSecretModeState()`・`resetReaderNavigationIntent()`・`resetStorageHealthState()` を同時実行して進行中バックグラウンドジョブとオンメモリ状態を完全初期化する）、Android ネイティブ実機および通常の本番ブラウザ環境ではプロパティを省略（`undefined`）して誤削除・テスト制御経路を公開しない。
 
 ---
 
 ## 5. ストレージ保護・破損可視化・DB 初期化安全ガード・空/異常 DB 検知契約（`v0.7 [1/3]` `#283`）
 
-### 5.1 全 11 Repository 共通破損可視化契約（無言削除廃止 / `src/storage/storageDiagnostics.ts`）
+### 5.1 全 12 Repository 共通破損可視化契約（無言削除廃止 / `src/storage/storageDiagnostics.ts`）
 
 1. **共通ロギングヘルパー契約（`logStorageCorruption`）**:
-   - `src/storage/storageDiagnostics.ts` に `logStorageCorruption({ logger, table, count, reason, action })` を定義し、全 11 Repository（`bookmarks`, `cloudBackupSettings`, `collections`［`collections`・`seriesCollections`］, `driveSyncMeta`, `driveSyncRoots`, `metadataSettings`, `readerSettings`, `readingProgress`, `series`, `volumes`, `zipIndexCache`）へ DI 可能（既定は `diagnosticLogger`）な共通インターフェースとして組み込む。
+   - `src/storage/storageDiagnostics.ts` に `logStorageCorruption({ logger, table, count, reason, action })` を定義し、全 12 Repository（`bookmarks`, `cloudBackupSettings`, `coverBackupMeta`, `collections`［`collections`・`seriesCollections`］, `driveSyncMeta`, `driveSyncRoots`, `metadataSettings`, `readerSettings`, `readingProgress`, `series`, `volumes`, `zipIndexCache`）へ DI 可能（既定は `diagnosticLogger`）な共通インターフェースとして組み込む。
    - **破損検出時の振る舞い**: 既存の自動フォールバック削除（`action: "deleted"`）または安全スキップ（`action: "skipped"`：`readingProgressRepository.listRecentLocal` 等）の動作自体は維持しつつ、**無言削除・無言スキップを全面廃止** し、必ず `logger.warn("storage", ...)` を 1 行記録する（`metadataSettingsRepository` の既存 `"metadata"` スコープも `"storage"` スコープへ統一する）。
    - **機密・プライバシー非出力原則**: ログ出力に含めてよい情報は **テーブル名（`table`）・件数（`count`）・固定理由コード（`reason`：例 `invalid-record`, `invalid-json`, `invalid-schema`, `corrupt-entry`, `invalid-sync-meta`）・対処区分（`action`: `"deleted" | "skipped"`）のみ** とし、レコード ID・フォルダ ID・作品タイトル・コレクション名・ファイル名・しおりメモ・API キー・トークン等の機密／プライバシー情報は一切含めない。
    - **JSON 埋め込みカラム（`series.readerPresetJson`・`collections.smartFilterJson`）の非破壊可視化契約**:
@@ -435,18 +444,20 @@ erDiagram
 ### 5.5 再生成可能キャッシュ一括解放調停（`SCR-04` 手動キャッシュクリア）
 
 1. **実行順序と排他保護（再開前同期＆無条件 `resume` 保証）**:
-   - `CoverExtractionScheduler.pause("storage-maintenance")` を同期呼び出しして進行中の表紙抽出ジョブ・DB 書込レースを遮断する。
+   - `CoverExtractionScheduler.pause("storage-maintenance")`・`CloudBackupScheduler.pause("storage-maintenance")`・**`CoverBackupScheduler.pause("storage-maintenance")`**（`#324`）を同期呼び出しして進行中の表紙抽出・バックアップ・表紙パック復元ジョブによる DB 書込レースを遮断する。
    - `try` ブロック内で以下を **`"storage-maintenance"` 一時停止を維持したまま** 順番に実行する：
-     1. `volumesRepo.clearAllCoverBlobs()`（`coverBlob !== null || coverStatus === "ready"` のみ解放、`error` 巻・`updatedAt`・蔵書メタ/進捗/しおりは非変更）および `zipIndexCacheRepo.clearAll()` を実行し、解放件数を取得する。
-     2. `diagnosticLogger.info("storage", ...)` に解放件数（`covers`, `zipCache` のみ、非機密）を記録する。
-     3. 停止維持のまま **`await coverExtractionScheduler.syncQueue()`**（`pauseReasons.size > 0` の間はワーカーを起動せずキューと件数のみ最新化）および **ストレージ診断スナップショット再取得（`refreshStorageDiagnostics()`）** を完了させ、再開直後の表紙抽出書込によるスナップショット汚染レースを遮断する。
-   - `finally` ブロックでは **`isMountedRef.current` 等の UI マウント状態に依存せず、無条件に `coverExtractionScheduler.resume("storage-maintenance")` を呼び出す**（画面離脱・アンマウント競合時でも `"storage-maintenance"` が残留して表紙抽出が永久停止しないことを保証）。
+     1. 進行中表紙パック復元があれば中断待機し `pendingCoverRestoreJson` を消去して `"cover-restore"` 一時停止を解除する（クラウド上の表紙パック自体は削除せず、クリア直後に自動パック復元を暴発させない、`#324`）。
+     2. `volumesRepo.clearAllCoverBlobs()`（`coverBlob !== null || coverStatus === "ready"` のみ解放、`error` 巻・`updatedAt`・蔵書メタ/進捗/しおりは非変更）および `zipIndexCacheRepo.clearAll()` を実行し、解放件数を取得する。
+     3. `diagnosticLogger.info("storage", ...)` に解放件数（`covers`, `zipCache` のみ、非機密）を記録する。
+     4. 停止維持のまま **`await coverExtractionScheduler.syncQueue()`**（`pauseReasons.size > 0` の間はワーカーを起動せずキューと件数のみ最新化）および **ストレージ診断スナップショット再取得（`refreshStorageDiagnostics()`）** を完了させ、再開直後の表紙抽出書込によるスナップショット汚染レースを遮断する。
+   - `finally` ブロックでは **`isMountedRef.current` 等の UI マウント状態に依存せず、無条件に 3 スケジューラの `resume("storage-maintenance")` を呼び出す**（画面離脱・アンマウント競合時でも `"storage-maintenance"` が残留して永久停止しないことを保証）。
 
 ---
 
-## 6. `appDataFolder` クラウドバックアップ対象マッピング（`v0.7 [2/3]` `#300`）
+## 6. `appDataFolder` クラウドバックアップ対象マッピング（`v0.7 [2/3]` `#300`・`v0.8` `#324`）
 
-Dexie `version(5)` のローカル DB から Google Drive `appDataFolder`（`.json.gz` / `schemaVersion: 1`）へ保存する対象・除外ポリシーの詳細契約（シークレット館除外ルール・SHA-256 `contentHash`・Prototype Pollution 防御パーサー・世代上限［自動 3 / 手動 2］・スロットリング）は [providers/cloud-backup.md](providers/cloud-backup.md) を正本とする。
+Dexie `version(5)` のローカル DB から Google Drive `appDataFolder` へ保存する軽量メタ（`.json.gz` / `schemaVersion: 1`）および分離表紙差分パック（`ELCP` v1 ＋ マニフェスト）の詳細契約は [providers/cloud-backup.md](providers/cloud-backup.md) を正本とする。
 
-- **バックアップ対象**: `driveSyncRoots`・`series`・`volumes`（`coverBlob` / `coverStatus` / `coverUpdatedAt` を除く全メタ行）・`readingProgress`（`vol:*` のみ）・`collections`・`seriesCollections`・`bookmarks`（以上 Tombstone 込）・`syncMeta['defaultReaderSettingsJson']`。
-- **バックアップ除外**: `volumes.coverBlob`・`zipIndexCache`・`readingProgress`（`local:*`）・`syncMeta['metadataSettingsJson']`（Google Books API キー）・Drive 同期カーソル（`driveStartPageToken` 等）・`syncMeta['cloudBackupSettingsJson']`・OAuth トークン。
+- **軽量メタ `.json.gz` バックアップ対象**: `driveSyncRoots`・`series`・`volumes`（`coverBlob` / `coverStatus` / `coverUpdatedAt` を除く全メタ行）・`readingProgress`（`vol:*` のみ）・`collections`・`seriesCollections`・`bookmarks`（以上 Tombstone 込）・`syncMeta['defaultReaderSettingsJson']`。
+- **分離表紙差分パック（`ELCP` v1）対象（`#324`）**: 有効ルート所属・非ゴミ箱かつ `coverStatus === "ready" && coverBlob !== null` の全 `volumes.coverBlob`（`b0` 通常館／`b1` シークレット館へ物理分離、代表巻優先）。
+- **クラウドバックアップ完全除外**: `zipIndexCache`・`readingProgress`（`local:*`）・`syncMeta['metadataSettingsJson']`（Google Books API キー）・Drive 同期カーソル（`driveStartPageToken` 等）・`syncMeta['cloudBackupSettingsJson']`・`syncMeta['coverBackupLocalManifestJson']`・`syncMeta['pendingCoverRestoreJson']`・OAuth トークン。
