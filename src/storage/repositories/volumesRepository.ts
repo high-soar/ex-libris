@@ -147,6 +147,53 @@ function resetVolumeCoverToPending(record: VolumeRecord): VolumeRecord {
   };
 }
 
+interface CoverCasExpectation {
+  readonly requirePending?: boolean;
+  readonly expectedDriveFileId?: string;
+  readonly expectedMd5Checksum: string | null;
+  readonly expectedFileSize: number;
+  readonly expectedCoverCropMode?: CoverCropMode;
+  readonly expectedCoverPageIndex?: number;
+}
+
+function matchesCoverCasGuard(
+  existing: VolumeRecord,
+  expected: CoverCasExpectation,
+): boolean {
+  if (existing.isTrashed !== 0) {
+    return false;
+  }
+  if (expected.requirePending === true && existing.coverStatus !== "pending") {
+    return false;
+  }
+  if (
+    expected.expectedDriveFileId !== undefined &&
+    existing.driveFileId !== expected.expectedDriveFileId.trim()
+  ) {
+    return false;
+  }
+  if (
+    existing.md5Checksum !==
+      normalizeNullableString(expected.expectedMd5Checksum) ||
+    existing.fileSize !== expected.expectedFileSize
+  ) {
+    return false;
+  }
+  if (
+    expected.expectedCoverCropMode !== undefined &&
+    existing.coverCropMode !== expected.expectedCoverCropMode
+  ) {
+    return false;
+  }
+  if (
+    expected.expectedCoverPageIndex !== undefined &&
+    existing.coverPageIndex !== expected.expectedCoverPageIndex
+  ) {
+    return false;
+  }
+  return true;
+}
+
 export function isValidVolumeRecord(record: VolumeRecord): boolean {
   return (
     isNonEmptyString(record.id) &&
@@ -551,9 +598,6 @@ export class DexieVolumesRepository implements VolumesRepository {
       if (normalizedId.length === 0) {
         return null;
       }
-      const normalizedExpectedMd5 =
-        normalizeNullableString(expectedMd5Checksum);
-
       return this.database.transaction(
         "rw",
         this.database.volumes,
@@ -568,13 +612,12 @@ export class DexieVolumesRepository implements VolumesRepository {
             return null;
           }
           if (
-            existing.isTrashed !== 0 ||
-            existing.md5Checksum !== normalizedExpectedMd5 ||
-            existing.fileSize !== expectedFileSize ||
-            (expectedCoverCropMode !== undefined &&
-              existing.coverCropMode !== expectedCoverCropMode) ||
-            (expectedCoverPageIndex !== undefined &&
-              existing.coverPageIndex !== expectedCoverPageIndex)
+            !matchesCoverCasGuard(existing, {
+              expectedMd5Checksum,
+              expectedFileSize,
+              expectedCoverCropMode,
+              expectedCoverPageIndex,
+            })
           ) {
             return null;
           }
@@ -880,26 +923,16 @@ export class DexieVolumesRepository implements VolumesRepository {
               continue;
             }
             const existing = validById.get(normalizedId);
-            if (!existing) {
-              continue;
-            }
-            const normalizedExpectedMd5 = normalizeNullableString(
-              entry.expectedMd5Checksum,
-            );
-            const expectedDriveFileId =
-              entry.expectedDriveFileId !== undefined
-                ? entry.expectedDriveFileId.trim()
-                : undefined;
-
             if (
-              existing.isTrashed !== 0 ||
-              existing.coverStatus !== "pending" ||
-              (expectedDriveFileId !== undefined &&
-                existing.driveFileId !== expectedDriveFileId) ||
-              existing.md5Checksum !== normalizedExpectedMd5 ||
-              existing.fileSize !== entry.expectedFileSize ||
-              existing.coverCropMode !== entry.expectedCoverCropMode ||
-              existing.coverPageIndex !== entry.expectedCoverPageIndex
+              !existing ||
+              !matchesCoverCasGuard(existing, {
+                requirePending: true,
+                expectedDriveFileId: entry.expectedDriveFileId,
+                expectedMd5Checksum: entry.expectedMd5Checksum,
+                expectedFileSize: entry.expectedFileSize,
+                expectedCoverCropMode: entry.expectedCoverCropMode,
+                expectedCoverPageIndex: entry.expectedCoverPageIndex,
+              })
             ) {
               continue;
             }
