@@ -321,6 +321,10 @@ describe("serviceContext", () => {
         uploadBackup: vi.fn(),
         downloadBackup: vi.fn(async () => new Uint8Array()),
         deleteBackup: vi.fn(async () => {}),
+        listCoverFiles: vi.fn(async () => []),
+        uploadCoverFile: vi.fn(),
+        downloadCoverFile: vi.fn(async () => new Uint8Array()),
+        deleteCoverFile: vi.fn(async () => {}),
       },
       cloudBackupScheduler: {
         getSnapshot: vi.fn(() => ({

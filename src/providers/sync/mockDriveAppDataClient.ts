@@ -5,6 +5,11 @@ import {
   ensureAppDataAuthSession,
   getCloudBackupErrorMessage,
 } from "./cloudBackupErrors";
+import type {
+  CloudCoverFileMetadata,
+  ListCoverFilesOptions,
+  UploadCoverFileInput,
+} from "./coverPackTypes";
 import {
   BACKUP_MAX_COMPRESSED_BYTES,
   type CloudBackupMetadata,
@@ -17,6 +22,11 @@ export interface MockBackupEntry {
   readonly gzipBytes: Uint8Array;
 }
 
+export interface MockCoverFileEntry {
+  readonly metadata: CloudCoverFileMetadata;
+  readonly bytes: Uint8Array;
+}
+
 export type MockDriveAppDataAuthSource = BackupAuthSessionProvider;
 
 export interface MockDriveAppDataClientOptions {
@@ -26,6 +36,13 @@ export interface MockDriveAppDataClientOptions {
 export interface MockDriveAppDataCallCounts {
   readonly listBackups: number;
   readonly uploadBackup: number;
+}
+
+export interface MockDriveAppDataCoverCallCounts {
+  readonly listCoverFiles: number;
+  readonly uploadCoverFile: number;
+  readonly downloadCoverFile: number;
+  readonly deleteCoverFile: number;
 }
 
 function cloneMetadata(meta: CloudBackupMetadata): CloudBackupMetadata {
@@ -169,6 +186,32 @@ export class MockDriveAppDataClient implements DriveAppDataClient {
     this.store.delete(fileId);
   }
 
+  async listCoverFiles(
+    _options?: ListCoverFilesOptions,
+    _signal?: AbortSignal,
+  ): Promise<readonly CloudCoverFileMetadata[]> {
+    throw new Error("Not implemented");
+  }
+
+  async uploadCoverFile(
+    _input: UploadCoverFileInput,
+    _signal?: AbortSignal,
+  ): Promise<CloudCoverFileMetadata> {
+    throw new Error("Not implemented");
+  }
+
+  async downloadCoverFile(
+    _fileId: string,
+    _options: { readonly maxBytes: number },
+    _signal?: AbortSignal,
+  ): Promise<Uint8Array> {
+    throw new Error("Not implemented");
+  }
+
+  async deleteCoverFile(_fileId: string, _signal?: AbortSignal): Promise<void> {
+    throw new Error("Not implemented");
+  }
+
   queueNextError(error: Error): void {
     this.nextError = error;
   }
@@ -189,9 +232,29 @@ export class MockDriveAppDataClient implements DriveAppDataClient {
     this.nextDeleteError = error;
   }
 
+  queueNextCoverListError(_error: Error): void {
+    throw new Error("Not implemented");
+  }
+
+  queueNextCoverUploadError(_error: Error): void {
+    throw new Error("Not implemented");
+  }
+
+  queueNextCoverDownloadError(_error: Error): void {
+    throw new Error("Not implemented");
+  }
+
+  queueNextCoverDeleteError(_error: Error): void {
+    throw new Error("Not implemented");
+  }
+
   getRawBytes(fileId: string): Uint8Array | null {
     const entry = this.store.get(fileId);
     return entry !== undefined ? new Uint8Array(entry.gzipBytes) : null;
+  }
+
+  getRawCoverBytes(_fileId: string): Uint8Array | null {
+    throw new Error("Not implemented");
   }
 
   getStoredEntries(): readonly MockBackupEntry[] {
@@ -203,6 +266,12 @@ export class MockDriveAppDataClient implements DriveAppDataClient {
       .sort((a, b) => compareBackupMetadataDesc(a.metadata, b.metadata));
   }
 
+  getStoredCoverFiles(
+    _options?: ListCoverFilesOptions,
+  ): readonly MockCoverFileEntry[] {
+    throw new Error("Not implemented");
+  }
+
   getCallCounts(): MockDriveAppDataCallCounts {
     return {
       listBackups: this.listBackupsCallCount,
@@ -210,11 +279,19 @@ export class MockDriveAppDataClient implements DriveAppDataClient {
     };
   }
 
+  getCoverCallCounts(): MockDriveAppDataCoverCallCounts {
+    throw new Error("Not implemented");
+  }
+
   seedBackup(metadata: CloudBackupMetadata, gzipBytes: Uint8Array): void {
     this.store.set(metadata.fileId, {
       metadata: cloneMetadata(metadata),
       gzipBytes: new Uint8Array(gzipBytes),
     });
+  }
+
+  seedCoverFile(_metadata: CloudCoverFileMetadata, _bytes: Uint8Array): void {
+    throw new Error("Not implemented");
   }
 
   reset(): void {

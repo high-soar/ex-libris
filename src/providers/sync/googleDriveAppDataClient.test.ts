@@ -6,6 +6,11 @@ import type {
 } from "../../bridges/oauth/types";
 import { createDiagnosticLogger } from "../../diagnostics/diagnosticLogger";
 import { CloudBackupError } from "./cloudBackupErrors";
+import { COVER_PACK_HARD_MAX_BYTES } from "./coverPackFormat";
+import type {
+  UploadCoverManifestFileInput,
+  UploadCoverPackFileInput,
+} from "./coverPackTypes";
 import { GoogleDriveAppDataClient } from "./googleDriveAppDataClient";
 import {
   BACKUP_MAX_COMPRESSED_BYTES,
@@ -1117,5 +1122,468 @@ describe("GoogleDriveAppDataClient", () => {
       );
     }
     expect(fetchFn).not.toHaveBeenCalled();
+  });
+
+  it("listBackupsがexLibrisType='backup'クエリ条件を付与して表紙ファイルと完全分離すること (AC-BK-06)", async () => {
+    const fetchFn = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ files: [] }), { status: 200 }),
+      );
+    const client = new GoogleDriveAppDataClient({
+      authBridge: makeAuthBridge(),
+      fetchFn,
+    });
+
+    await client.listBackups();
+    const calledUrl = String(fetchFn.mock.calls[0]?.[0] ?? "");
+    expect(calledUrl).toContain(
+      "q=trashed%3Dfalse%20and%20appProperties%20has%20%7B%20key%3D'exLibrisType'%20and%20value%3D'backup'%20%7D",
+    );
+  });
+
+  it("listCoverFilesが種別・バケット別クエリ分離・ページング上限・破損個別スキップ・タイムスタンプ降順ソートを行うこと (AC-BK-06, AC-BK-10)", async () => {
+    const logger = createDiagnosticLogger(30);
+    const manifestJson = (overrides: Record<string, unknown> = {}) => ({
+      id: "cm-1",
+      name: "ex-libris-cover-manifest-b0-3000-abcd1234.json.gz",
+      size: "512",
+      appProperties: {
+        exLibrisType: "cover-manifest",
+        schemaVersion: "1",
+        bucket: "b0",
+        updatedAt: "3000",
+        entryCount: "40",
+        packCount: "2",
+        totalPackBytes: "2048000",
+        contentHash: HASH_A,
+      },
+      ...overrides,
+    });
+    const packJson = (overrides: Record<string, unknown> = {}) => ({
+      id: "cp-1",
+      name: "ex-libris-cover-pack-b0-rep-p1.bin",
+      size: "1024000",
+      appProperties: {
+        exLibrisType: "cover-pack",
+        schemaVersion: "1",
+        bucket: "b0",
+        tier: "rep",
+        packId: "p1",
+        createdAt: "3000",
+        entryCount: "20",
+        sha256: HASH_B,
+      },
+      ...overrides,
+    });
+
+    const fetchFn = vi
+      .fn<typeof fetch>()
+      // 1. フィルタなし（2ページ）
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            nextPageToken: "cp-page-2",
+            files: [
+              null,
+              {
+                id: "backup-ignore",
+                name: "b.gz",
+                appProperties: { exLibrisType: "backup" },
+              },
+              manifestJson({ id: "cm-corrupt", size: "bad" }),
+              packJson({
+                id: "cp-corrupt",
+                appProperties: {
+                  ...(packJson().appProperties as Record<string, string>),
+                  tier: "invalid-tier",
+                },
+              }),
+              manifestJson({ id: "cm-1" }),
+            ],
+          }),
+          { status: 200 },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            files: [
+              packJson({ id: "cp-2" }),
+              packJson({
+                id: "cp-0",
+                appProperties: {
+                  ...(packJson().appProperties as Record<string, string>),
+                  createdAt: "1000",
+                  bucket: "b1",
+                },
+              }),
+            ],
+          }),
+          { status: 200 },
+        ),
+      )
+      // 2. type=cover-manifest, bucket=b1
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            files: [
+              manifestJson({ id: "cm-b0-mismatch" }),
+              packJson({ id: "cp-type-mismatch" }),
+              manifestJson({
+                id: "cm-b1",
+                appProperties: {
+                  ...(manifestJson().appProperties as Record<string, string>),
+                  bucket: "b1",
+                },
+              }),
+            ],
+          }),
+          { status: 200 },
+        ),
+      )
+      // 3. type=cover-pack のみ
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ files: [packJson({ id: "cp-only" })] }), {
+          status: 200,
+        }),
+      )
+      // 4. 非オブジェクト応答 -> NETWORK_ERROR
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify("not-object"), { status: 200 }),
+      )
+      // 5. files 非配列 -> []
+      .mockResolvedValueOnce(new Response(JSON.stringify({}), { status: 200 }));
+
+    const client = new GoogleDriveAppDataClient({
+      authBridge: makeAuthBridge(),
+      fetchFn,
+      logger,
+    });
+
+    const all = await client.listCoverFiles();
+    expect(all.map((f) => f.fileId)).toEqual(["cp-2", "cm-1", "cp-0"]);
+    expect(all[0]).toMatchObject({
+      type: "cover-pack",
+      fileId: "cp-2",
+      bucket: "b0",
+      tier: "rep",
+      packId: "p1",
+      createdAt: 3000,
+      byteSize: 1024000,
+      entryCount: 20,
+      sha256: HASH_B,
+    });
+    expect(all[1]).toMatchObject({
+      type: "cover-manifest",
+      fileId: "cm-1",
+      bucket: "b0",
+      updatedAt: 3000,
+      entryCount: 40,
+      packCount: 2,
+      totalPackBytes: 2048000,
+      contentHash: HASH_A,
+    });
+
+    const allUrl = String(fetchFn.mock.calls[0]?.[0] ?? "");
+    expect(decodeURIComponent(allUrl)).toContain(
+      "q=trashed=false and (appProperties has { key='exLibrisType' and value='cover-manifest' } or appProperties has { key='exLibrisType' and value='cover-pack' })",
+    );
+    expect(String(fetchFn.mock.calls[1]?.[0] ?? "")).toContain(
+      "pageToken=cp-page-2",
+    );
+
+    const warns = logger.getEntries().filter((e) => e.level === "warn");
+    expect(warns).toHaveLength(2);
+    expect(JSON.stringify(warns)).not.toMatch(
+      /b0|b1|cm-corrupt|cp-corrupt|secret/i,
+    );
+
+    const filtered = await client.listCoverFiles({
+      type: "cover-manifest",
+      bucket: "b1",
+    });
+    expect(filtered.map((f) => f.fileId)).toEqual(["cm-b1"]);
+    const filteredUrl = decodeURIComponent(
+      String(fetchFn.mock.calls[2]?.[0] ?? ""),
+    );
+    expect(filteredUrl).toContain(
+      "q=trashed=false and appProperties has { key='exLibrisType' and value='cover-manifest' } and appProperties has { key='bucket' and value='b1' }",
+    );
+
+    const packOnly = await client.listCoverFiles({ type: "cover-pack" });
+    expect(packOnly.map((f) => f.fileId)).toEqual(["cp-only"]);
+    expect(
+      decodeURIComponent(String(fetchFn.mock.calls[3]?.[0] ?? "")),
+    ).toContain(
+      "q=trashed=false and appProperties has { key='exLibrisType' and value='cover-pack' }",
+    );
+
+    await expect(client.listCoverFiles()).rejects.toMatchObject({
+      code: "NETWORK_ERROR",
+    });
+    expect(await client.listCoverFiles()).toEqual([]);
+
+    // maxCoverListPages 上限でページングが打ち切られること
+    const infiniteFetch = vi.fn<typeof fetch>().mockImplementation(
+      async () =>
+        new Response(
+          JSON.stringify({
+            nextPageToken: "next",
+            files: [packJson({ id: "p-inf" })],
+          }),
+          { status: 200 },
+        ),
+    );
+    const pagedClient = new GoogleDriveAppDataClient({
+      authBridge: makeAuthBridge(),
+      fetchFn: infiniteFetch,
+      maxCoverListPages: 2,
+    });
+    expect(await pagedClient.listCoverFiles()).toHaveLength(2);
+    expect(infiniteFetch).toHaveBeenCalledTimes(2);
+  });
+
+  it("uploadCoverFileがcover-manifest(20MiB上限)およびcover-pack(5MiB上限)をバイナリ安全multipart/relatedと非機密8キーappPropertiesで送信すること (AC-BK-06, AC-BK-10)", async () => {
+    const logger = createDiagnosticLogger(20);
+    const manifestInput: UploadCoverManifestFileInput = {
+      type: "cover-manifest",
+      fileName: "ex-libris-cover-manifest-b1-5000-11223344.json.gz",
+      bytes: new Uint8Array([0x1f, 0x8b, 0x08, 0x00, 0xfe, 0xff]),
+      schemaVersion: 1,
+      bucket: "b1",
+      updatedAt: 5000,
+      entryCount: 12,
+      packCount: 1,
+      totalPackBytes: 65536,
+      contentHash: HASH_A,
+    };
+    const packInput: UploadCoverPackFileInput = {
+      type: "cover-pack",
+      fileName: "ex-libris-cover-pack-b0-rep-pack001.bin",
+      bytes: new Uint8Array([0x45, 0x4c, 0x43, 0x50, 0x00, 0x01, 0x80, 0xff]),
+      schemaVersion: 1,
+      bucket: "b0",
+      tier: "rep",
+      packId: "pack001",
+      createdAt: 6000,
+      entryCount: 12,
+      sha256: HASH_B,
+    };
+
+    const fetchFn = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            id: "uploaded-manifest-1",
+            name: manifestInput.fileName,
+            size: String(manifestInput.bytes.byteLength),
+            appProperties: {
+              exLibrisType: "cover-manifest",
+              schemaVersion: "1",
+              bucket: "b1",
+              updatedAt: "5000",
+              entryCount: "12",
+              packCount: "1",
+              totalPackBytes: "65536",
+              contentHash: HASH_A,
+            },
+          }),
+          { status: 200 },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            id: "uploaded-pack-1",
+            name: packInput.fileName,
+            size: String(packInput.bytes.byteLength),
+            appProperties: {
+              exLibrisType: "cover-pack",
+              schemaVersion: "1",
+              bucket: "b0",
+              tier: "rep",
+              packId: "pack001",
+              createdAt: "6000",
+              entryCount: "12",
+              sha256: HASH_B,
+            },
+          }),
+          { status: 200 },
+        ),
+      )
+      // 種別不一致または破損応答 -> NETWORK_ERROR
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            id: "wrong-type",
+            name: packInput.fileName,
+            size: "8",
+            appProperties: {
+              exLibrisType: "cover-manifest",
+              schemaVersion: "1",
+              bucket: "b0",
+              updatedAt: "6000",
+              entryCount: "1",
+              packCount: "1",
+              totalPackBytes: "8",
+              contentHash: HASH_A,
+            },
+          }),
+          { status: 200 },
+        ),
+      );
+
+    const client = new GoogleDriveAppDataClient({
+      authBridge: makeAuthBridge(),
+      fetchFn,
+      logger,
+      boundaryGenerator: () => "cover-boundary",
+    });
+
+    const uploadedManifest = await client.uploadCoverFile(manifestInput);
+    expect(uploadedManifest).toMatchObject({
+      type: "cover-manifest",
+      fileId: "uploaded-manifest-1",
+      bucket: "b1",
+      packCount: 1,
+    });
+
+    const manifestBody = fetchFn.mock.calls[0]?.[1]?.body as Uint8Array;
+    expect(findSubarray(manifestBody, manifestInput.bytes)).toBeGreaterThan(0);
+    const manifestText = new TextDecoder("latin1").decode(manifestBody);
+    expect(manifestText).toContain("Content-Type: application/gzip\r\n\r\n");
+    expect(manifestText.toLowerCase()).not.toContain("secret");
+
+    const uploadedPack = await client.uploadCoverFile(packInput);
+    expect(uploadedPack).toMatchObject({
+      type: "cover-pack",
+      fileId: "uploaded-pack-1",
+      bucket: "b0",
+      tier: "rep",
+      packId: "pack001",
+    });
+
+    const packBody = fetchFn.mock.calls[1]?.[1]?.body as Uint8Array;
+    expect(findSubarray(packBody, packInput.bytes)).toBeGreaterThan(0);
+    const packText = new TextDecoder("latin1").decode(packBody);
+    expect(packText).toContain(
+      "Content-Type: application/octet-stream\r\n\r\n",
+    );
+    const packJsonStart = packText.indexOf("{");
+    const packJsonEnd = packText.indexOf(
+      "\r\n--cover-boundary\r\nContent-Type: application/octet-stream",
+    );
+    const packMetaPart = JSON.parse(
+      packText.slice(packJsonStart, packJsonEnd),
+    ) as {
+      parents: string[];
+      mimeType: string;
+      appProperties: Record<string, string>;
+    };
+    expect(packMetaPart.parents).toEqual(["appDataFolder"]);
+    expect(packMetaPart.mimeType).toBe("application/octet-stream");
+    expect(Object.keys(packMetaPart.appProperties).sort()).toEqual([
+      "bucket",
+      "createdAt",
+      "entryCount",
+      "exLibrisType",
+      "packId",
+      "schemaVersion",
+      "sha256",
+      "tier",
+    ]);
+
+    // 送信前サイズ上限ガード（cover-pack > 5 MiB, cover-manifest > 20 MiB）
+    await expect(
+      client.uploadCoverFile({
+        ...packInput,
+        bytes: new Uint8Array(COVER_PACK_HARD_MAX_BYTES + 1),
+      }),
+    ).rejects.toSatisfy(
+      (err: unknown) =>
+        err instanceof CloudBackupError && err.code === "PAYLOAD_INVALID",
+    );
+    await expect(
+      client.uploadCoverFile({
+        ...manifestInput,
+        bytes: new Uint8Array(BACKUP_MAX_COMPRESSED_BYTES + 1),
+      }),
+    ).rejects.toSatisfy(
+      (err: unknown) =>
+        err instanceof CloudBackupError && err.code === "PAYLOAD_INVALID",
+    );
+    expect(fetchFn).toHaveBeenCalledTimes(2);
+
+    // 応答メタ種別不一致 -> NETWORK_ERROR
+    await expect(client.uploadCoverFile(packInput)).rejects.toMatchObject({
+      code: "NETWORK_ERROR",
+    });
+  });
+
+  it("downloadCoverFileとdeleteCoverFileが逐次maxBytes上限遮断・404 NOT_FOUND/冪等削除・AbortSignalを満たすこと (AC-BK-06)", async () => {
+    const cancelSpy = vi.fn().mockResolvedValue(undefined);
+    const overflowStream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new Uint8Array([1, 2, 3]));
+        controller.enqueue(new Uint8Array([4, 5, 6]));
+        controller.close();
+      },
+      cancel: cancelSpy,
+    });
+
+    const fetchFn = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        new Response(new Uint8Array([0x45, 0x4c, 0x43, 0x50]), {
+          status: 200,
+          headers: { "content-length": "4" },
+        }),
+      )
+      .mockResolvedValueOnce(new Response(overflowStream, { status: 200 }))
+      .mockResolvedValueOnce(new Response("", { status: 404 }))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+      .mockResolvedValueOnce(new Response(null, { status: 404 }));
+
+    const client = new GoogleDriveAppDataClient({
+      authBridge: makeAuthBridge(),
+      fetchFn,
+    });
+
+    // 不正な maxBytes は通信前に PAYLOAD_INVALID
+    await expect(
+      client.downloadCoverFile("cf-1", { maxBytes: 0 }),
+    ).rejects.toMatchObject({ code: "PAYLOAD_INVALID" });
+    await expect(
+      client.downloadCoverFile("cf-1", { maxBytes: 1.5 }),
+    ).rejects.toMatchObject({ code: "PAYLOAD_INVALID" });
+    expect(fetchFn).not.toHaveBeenCalled();
+
+    expect(await client.downloadCoverFile("cf/1", { maxBytes: 16 })).toEqual(
+      new Uint8Array([0x45, 0x4c, 0x43, 0x50]),
+    );
+    expect(fetchFn.mock.calls[0]?.[0]).toBe(
+      "https://www.googleapis.com/drive/v3/files/cf%2F1?alt=media",
+    );
+
+    // maxBytes=5 をストリーム逐次超過 -> reader.cancel() & PAYLOAD_INVALID
+    await expect(
+      client.downloadCoverFile("cf-overflow", { maxBytes: 5 }),
+    ).rejects.toMatchObject({ code: "PAYLOAD_INVALID" });
+    expect(cancelSpy).toHaveBeenCalledTimes(1);
+
+    // 404 -> NOT_FOUND
+    await expect(
+      client.downloadCoverFile("cf-missing", { maxBytes: 1024 }),
+    ).rejects.toMatchObject({ code: "NOT_FOUND" });
+
+    // deleteCoverFile: 204 & 404 冪等成功
+    await expect(client.deleteCoverFile("cf/del")).resolves.toBeUndefined();
+    await expect(client.deleteCoverFile("cf/404")).resolves.toBeUndefined();
+    expect(fetchFn.mock.calls[3]?.[0]).toBe(
+      "https://www.googleapis.com/drive/v3/files/cf%2Fdel",
+    );
+    expect(fetchFn.mock.calls[3]?.[1]?.method).toBe("DELETE");
   });
 });

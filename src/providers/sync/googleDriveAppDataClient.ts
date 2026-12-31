@@ -16,6 +16,11 @@ import {
   getCloudBackupErrorMessage,
   mapGoogleAuthErrorToCloudBackupError,
 } from "./cloudBackupErrors";
+import type {
+  CloudCoverFileMetadata,
+  ListCoverFilesOptions,
+  UploadCoverFileInput,
+} from "./coverPackTypes";
 import {
   BACKUP_APP_PROPERTY_TYPE,
   BACKUP_MAX_COMPRESSED_BYTES,
@@ -50,6 +55,7 @@ export interface GoogleDriveAppDataClientOptions {
   readonly maxRetries?: number;
   readonly baseBackoffMs?: number;
   readonly maxListPages?: number;
+  readonly maxCoverListPages?: number;
   readonly sleepFn?: SleepFn;
   readonly boundaryGenerator?: () => string;
 }
@@ -710,5 +716,31 @@ export class GoogleDriveAppDataClient implements DriveAppDataClient {
       true,
     );
     cancelResponseBody(response);
+  }
+
+  async listCoverFiles(
+    _options?: ListCoverFilesOptions,
+    _signal?: AbortSignal,
+  ): Promise<readonly CloudCoverFileMetadata[]> {
+    throw new Error("Not implemented");
+  }
+
+  async uploadCoverFile(
+    _input: UploadCoverFileInput,
+    _signal?: AbortSignal,
+  ): Promise<CloudCoverFileMetadata> {
+    throw new Error("Not implemented");
+  }
+
+  async downloadCoverFile(
+    _fileId: string,
+    _options: { readonly maxBytes: number },
+    _signal?: AbortSignal,
+  ): Promise<Uint8Array> {
+    throw new Error("Not implemented");
+  }
+
+  async deleteCoverFile(_fileId: string, _signal?: AbortSignal): Promise<void> {
+    throw new Error("Not implemented");
   }
 }

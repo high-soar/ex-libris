@@ -2912,6 +2912,10 @@ describe("ServiceProvider", () => {
       uploadBackup: vi.fn(),
       downloadBackup: vi.fn(async () => new Uint8Array()),
       deleteBackup: vi.fn(async () => {}),
+      listCoverFiles: vi.fn(async () => []),
+      uploadCoverFile: vi.fn(),
+      downloadCoverFile: vi.fn(async () => new Uint8Array()),
+      deleteCoverFile: vi.fn(async () => {}),
     };
     const mockAuthAdapter = new MockGoogleAuthAdapter();
     const authBridge = new GoogleAuthTokenManager(mockAuthAdapter);
