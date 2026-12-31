@@ -3943,6 +3943,7 @@ describe("CoverExtractionSchedulerCore", () => {
     let virtualNow = 10_000;
     const sleepCalls: number[] = [];
     const firstSleepStarted = createDeferred<void>();
+    const firstReadStarted = createDeferred<void>();
     const firstReadGate = createDeferred<void>();
     const startTimesByVol = new Map<string, number>();
 
@@ -3973,6 +3974,7 @@ describe("CoverExtractionSchedulerCore", () => {
                 startTimesByVol.set(volume.id, virtualNow);
               }
               if (volume.id === "v-th-1") {
+                firstReadStarted.resolve();
                 await firstReadGate.promise;
               }
               return await base.readRange(offset, length, signal);
@@ -3983,7 +3985,7 @@ describe("CoverExtractionSchedulerCore", () => {
     );
 
     await scheduler.syncQueue();
-    await firstSleepStarted.promise;
+    await Promise.all([firstReadStarted.promise, firstSleepStarted.promise]);
     expect(sleepCalls).toEqual([167]);
 
     // 50ms のみ経過した時点で viewport-high 昇格（スロットル中断）→ 同一ターン内で即降格（空集合）

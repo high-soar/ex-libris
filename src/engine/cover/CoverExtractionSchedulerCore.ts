@@ -355,6 +355,15 @@ export class CoverExtractionSchedulerCore implements CoverExtractionScheduler {
     this.wakeLoop();
   }
 
+  private cancelPendingBackoff(): void {
+    if (this.phase === "backoff" || this.pendingBackoffMs !== null) {
+      this.schedulerEpoch += 1;
+      this.pendingBackoffMs = null;
+      this.abortBackoffSleep();
+      this.phase = "idle";
+    }
+  }
+
   private clearTransientSuspension(): void {
     if (this.transientSuspended) {
       this.transientSuspended = false;
@@ -541,24 +550,33 @@ export class CoverExtractionSchedulerCore implements CoverExtractionScheduler {
   }
 
   private drainEncodeQueue(): void {
-    if (this.encodeInFlight) {
-      return;
-    }
-    const next = this.encodeQueue.values().next().value;
-    if (next === undefined) {
-      return;
-    }
-    this.encodeQueue.delete(next);
-    next.signal.removeEventListener("abort", next.onAbort);
-    this.encodeInFlight = true;
+    while (!this.encodeInFlight) {
+      const next = this.encodeQueue.values().next().value;
+      if (next === undefined) {
+        return;
+      }
+      this.encodeQueue.delete(next);
+      next.signal.removeEventListener("abort", next.onAbort);
+      this.encodeInFlight = true;
 
-    const workerClient = this.ensureWorkerClient();
-    void workerClient.api
-      .encodeCoverWebp(next.compressedSlice, next.compressionMethod, {
-        expectedUncompressedSize: next.expectedUncompressedSize,
-        cropMode: next.cropMode,
-      })
-      .then(
+      let encodePromise: Promise<EncodeCoverWebpResult>;
+      try {
+        const workerClient = this.ensureWorkerClient();
+        encodePromise = workerClient.api.encodeCoverWebp(
+          next.compressedSlice,
+          next.compressionMethod,
+          {
+            expectedUncompressedSize: next.expectedUncompressedSize,
+            cropMode: next.cropMode,
+          },
+        );
+      } catch (syncError) {
+        this.encodeInFlight = false;
+        next.reject(syncError);
+        continue;
+      }
+
+      void encodePromise.then(
         (result) => {
           this.encodeInFlight = false;
           next.resolve(result);
@@ -570,6 +588,7 @@ export class CoverExtractionSchedulerCore implements CoverExtractionScheduler {
           this.drainEncodeQueue();
         },
       );
+    }
   }
 
   private ensureLoopRunning(): void {
@@ -701,7 +720,8 @@ export class CoverExtractionSchedulerCore implements CoverExtractionScheduler {
             this.pauseReasons.size > 0 ||
             loopEpoch !== this.schedulerEpoch ||
             !this.hasQueuedWork() ||
-            this.viewportHighQueue.length > 0
+            this.viewportHighQueue.length > 0 ||
+            throttleCtrl.signal.aborted
           ) {
             continue;
           }
@@ -1085,12 +1105,7 @@ export class CoverExtractionSchedulerCore implements CoverExtractionScheduler {
       }
     }
 
-    if (this.phase === "backoff" || this.pendingBackoffMs !== null) {
-      this.schedulerEpoch += 1;
-      this.pendingBackoffMs = null;
-      this.abortBackoffSleep();
-      this.phase = "idle";
-    }
+    this.cancelPendingBackoff();
 
     const { representativeIds, otherIds } = buildPriorityOrder(
       activeSeries,
@@ -1283,6 +1298,8 @@ export class CoverExtractionSchedulerCore implements CoverExtractionScheduler {
       return;
     }
 
+    this.stateMutationSeq += 1;
+
     let removedAnyPending = false;
     for (const event of events) {
       this.abortTaskById(event.volumeId);
@@ -1294,11 +1311,11 @@ export class CoverExtractionSchedulerCore implements CoverExtractionScheduler {
     }
 
     if (removedAnyPending) {
-      this.stateMutationSeq += 1;
       this.pendingCount = this.pendingVolumesById.size;
       this.rebuildQueuesFromOrders();
       if (!this.hasQueuedWork()) {
         this.abortThrottleSleep();
+        this.cancelPendingBackoff();
       }
       this.wakeLoop();
     }
