@@ -2828,7 +2828,7 @@ test.describe("SCN-07: 書誌自動名寄せ・SCR-02候補再検索/手動編�
 
       expect(pageErrors).toEqual([]);
     } finally {
-      await context.setOffline(false);
+      await context.setOffline(false).catch(() => {});
     }
   });
 });
