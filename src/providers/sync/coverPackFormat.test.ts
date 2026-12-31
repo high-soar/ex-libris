@@ -1219,5 +1219,270 @@ describe("coverPackFormat", () => {
         splitPlan.stage2CompactionTasks[1]!.sourcePacks.length,
       ).toBeGreaterThanOrEqual(2);
     });
+
+    it("ヘッダ長上限・必須キー欠落・GC同率タイブレーク・極小2個未満結合停止の境界条件を網羅すること (AC-BK-17, AC-BK-20)", async () => {
+      const sampleBytes = makeWebpBytes(7, 32);
+
+      // buildCoverPack の maxHeaderBytes 超過
+      await expect(
+        buildCoverPack({
+          packId: "hdr-limit",
+          tier: "rep",
+          createdAt: 1,
+          maxHeaderBytes: 10,
+          entries: [{ coverKey: "k1", bytes: sampleBytes }],
+        }),
+      ).rejects.toMatchObject({ code: "PAYLOAD_INVALID" });
+
+      // packCoverEntriesIntoPacks: 複数エントリを 1 パックにまとめる経路＋maxHeaderBytes での分割経路
+      const multiInOne = await packCoverEntriesIntoPacks({
+        tier: "rep",
+        createdAt: 1,
+        targetMaxBytes: 10_000,
+        entries: [
+          { coverKey: "m1", bytes: sampleBytes },
+          { coverKey: "m2", bytes: sampleBytes },
+        ],
+      });
+      expect(multiInOne.packs).toHaveLength(1);
+      expect(multiInOne.packs[0]?.entries).toHaveLength(2);
+
+      const splitByHeader = await packCoverEntriesIntoPacks({
+        tier: "rep",
+        createdAt: 1,
+        targetMaxBytes: 100_000,
+        maxHeaderBytes: 300,
+        packIdGenerator: (i) => `h-${i}`,
+        entries: [
+          { coverKey: "long-key-1-" + "a".repeat(40), bytes: sampleBytes },
+          { coverKey: "long-key-2-" + "b".repeat(40), bytes: sampleBytes },
+        ],
+      });
+      expect(splitByHeader.packs).toHaveLength(2);
+
+      // selectNextCoverPackBatch: maxEntriesPerPack と maxHeaderBytes 境界
+      const byCount = selectNextCoverPackBatch(
+        [
+          { coverKey: "c1", byteSize: 32 },
+          { coverKey: "c2", byteSize: 32 },
+        ],
+        { maxEntriesPerPack: 1 },
+      );
+      expect(byCount.selected).toHaveLength(1);
+      expect(byCount.remaining).toHaveLength(1);
+
+      const byHeader = selectNextCoverPackBatch(
+        [
+          { coverKey: "hdr-1-" + "x".repeat(40), byteSize: 32 },
+          { coverKey: "hdr-2-" + "y".repeat(40), byteSize: 32 },
+        ],
+        { maxHeaderBytes: 300 },
+      );
+      expect(byHeader.selected).toHaveLength(1);
+      expect(byHeader.remaining).toHaveLength(1);
+
+      // parseCoverPack: 必須ルートキー欠落・非オブジェクトエントリ・エントリ必須キー欠落
+      expect(() =>
+        parseCoverPack(
+          encodeRawElcpPacket({ format: COVER_PACK_FORMAT_ID }, sampleBytes),
+        ),
+      ).toThrow(CloudBackupError);
+      expect(() =>
+        parseCoverPack(
+          encodeRawElcpPacket(
+            {
+              format: COVER_PACK_FORMAT_ID,
+              schemaVersion: 1,
+              packId: "p1",
+              tier: "rep",
+              createdAt: 1,
+              entries: [null],
+            },
+            sampleBytes,
+          ),
+        ),
+      ).toThrow(CloudBackupError);
+      expect(() =>
+        parseCoverPack(
+          encodeRawElcpPacket(
+            {
+              format: COVER_PACK_FORMAT_ID,
+              schemaVersion: 1,
+              packId: "p1",
+              tier: "rep",
+              createdAt: 1,
+              entries: [{ coverKey: "k1" }],
+            },
+            sampleBytes,
+          ),
+        ),
+      ).toThrow(CloudBackupError);
+
+      // parseCoverManifest: packs / entries キー欠落、validateCoverManifestPacksAndEntries: 非オブジェクト・キー欠落
+      expect(() =>
+        parseCoverManifest(
+          JSON.stringify({
+            format: COVER_MANIFEST_FORMAT_ID,
+            schemaVersion: 1,
+            bucket: "b0",
+            updatedAt: 1,
+          }),
+        ),
+      ).toThrow(CloudBackupError);
+      expect(() =>
+        parseCoverManifest(
+          JSON.stringify({
+            format: COVER_MANIFEST_FORMAT_ID,
+            schemaVersion: 1,
+            bucket: "b0",
+            updatedAt: 1,
+            packs: [],
+          }),
+        ),
+      ).toThrow(CloudBackupError);
+      expect(validateCoverManifestPacksAndEntries([null], [])).toBeNull();
+      expect(
+        validateCoverManifestPacksAndEntries([{ packId: "p1" }], []),
+      ).toBeNull();
+      expect(
+        validateCoverManifestPacksAndEntries([makePackRecord()], [null]),
+      ).toBeNull();
+      expect(
+        validateCoverManifestPacksAndEntries(
+          [makePackRecord()],
+          [{ coverKey: "k1" }],
+        ),
+      ).toBeNull();
+
+      // normalizeCoverManifest: 同一キー比較（compareStringsAsc の 0 返却経路）
+      const sameKeyNormalized = normalizeCoverManifest(
+        makeManifest({
+          packs: [
+            makePackRecord({ packId: "same" }),
+            makePackRecord({ packId: "same" }),
+          ],
+          entries: [
+            makeEntryRecord({ coverKey: "same-k", packId: "same" }),
+            makeEntryRecord({ coverKey: "same-k", packId: "same" }),
+          ],
+        }),
+      );
+      expect(sameKeyNormalized.packs).toHaveLength(2);
+      expect(sameKeyNormalized.entries).toHaveLength(2);
+
+      // planCoverBackupGc Stage 2a 同率有効率タイブレーク（rep 優先 -> createdAt 昇順 -> packId 昇順）
+      const tiedDegradedPacks: CoverManifestPackRecord[] = [
+        makePackRecord({
+          packId: "p-other-old",
+          fileId: "f-oo",
+          tier: "other",
+          totalEntryCount: 10,
+          createdAt: 100,
+        }),
+        makePackRecord({
+          packId: "p-rep-b",
+          fileId: "f-rb",
+          tier: "rep",
+          totalEntryCount: 10,
+          createdAt: 200,
+        }),
+        makePackRecord({
+          packId: "p-rep-a",
+          fileId: "f-ra",
+          tier: "rep",
+          totalEntryCount: 10,
+          createdAt: 200,
+        }),
+        makePackRecord({
+          packId: "p-rep-earlier",
+          fileId: "f-re",
+          tier: "rep",
+          totalEntryCount: 10,
+          createdAt: 150,
+        }),
+        makePackRecord({
+          packId: "p-other-newer",
+          fileId: "f-on",
+          tier: "other",
+          totalEntryCount: 10,
+          createdAt: 250,
+        }),
+      ];
+      const tiedEntries = tiedDegradedPacks.map((p) =>
+        makeEntryRecord({ coverKey: `k-${p.packId}`, packId: p.packId }),
+      );
+      const tiePlan = planCoverBackupGc({
+        manifest: makeManifest({
+          packs: tiedDegradedPacks,
+          entries: tiedEntries,
+        }),
+        activeCoverKeys: new Set(tiedEntries.map((e) => e.coverKey)),
+        maxCompactPacksPerRun: 5,
+      });
+      expect(
+        tiePlan.stage2CompactionTasks.map((t) => t.sourcePacks[0]?.packId),
+      ).toEqual([
+        "p-rep-earlier",
+        "p-rep-a",
+        "p-rep-b",
+        "p-other-old",
+        "p-other-newer",
+      ]);
+
+      // planCoverBackupGc Stage 2b 同 createdAt タイブレーク（packId 昇順）と targetPackMaxBytes 極小時の 2 パック未満停止
+      const sameTimeTinyPacks: CoverManifestPackRecord[] = [
+        makePackRecord({
+          packId: "tiny-c",
+          fileId: "ft-c",
+          tier: "rep",
+          byteSize: 100_000,
+          totalEntryCount: 1,
+          createdAt: 500,
+        }),
+        makePackRecord({
+          packId: "tiny-a",
+          fileId: "ft-a",
+          tier: "rep",
+          byteSize: 100_000,
+          totalEntryCount: 1,
+          createdAt: 500,
+        }),
+        makePackRecord({
+          packId: "tiny-b",
+          fileId: "ft-b",
+          tier: "rep",
+          byteSize: 100_000,
+          totalEntryCount: 1,
+          createdAt: 500,
+        }),
+      ];
+      const sameTimeTinyEntries = sameTimeTinyPacks.map((p) =>
+        makeEntryRecord({
+          coverKey: `tk-${p.packId}`,
+          packId: p.packId,
+          byteSize: 50_000,
+        }),
+      );
+      const sameTimePlan = planCoverBackupGc({
+        manifest: makeManifest({
+          packs: sameTimeTinyPacks,
+          entries: sameTimeTinyEntries,
+        }),
+        activeCoverKeys: new Set(sameTimeTinyEntries.map((e) => e.coverKey)),
+      });
+      expect(
+        sameTimePlan.stage2CompactionTasks[0]?.sourcePacks.map((p) => p.packId),
+      ).toEqual(["tiny-a", "tiny-b", "tiny-c"]);
+
+      const cannotCoalescePlan = planCoverBackupGc({
+        manifest: makeManifest({
+          packs: sameTimeTinyPacks,
+          entries: sameTimeTinyEntries,
+        }),
+        activeCoverKeys: new Set(sameTimeTinyEntries.map((e) => e.coverKey)),
+        targetPackMaxBytes: 60_000, // 2 パック入らないため結合タスクを出さない
+      });
+      expect(cannotCoalescePlan.stage2CompactionTasks).toEqual([]);
+    });
   });
 });

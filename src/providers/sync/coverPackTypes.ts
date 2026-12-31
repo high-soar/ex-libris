@@ -51,6 +51,7 @@ export interface BuildCoverPackInput {
   readonly createdAt: number;
   readonly entries: readonly CoverPackInputEntry[];
   readonly maxPackBytes?: number;
+  readonly maxHeaderBytes?: number;
 }
 
 /** 梱包結果エントリメタ情報 */
@@ -81,6 +82,7 @@ export interface PackCoverEntriesInput {
   readonly targetMaxBytes?: number;
   readonly hardMaxBytes?: number;
   readonly maxEntriesPerPack?: number;
+  readonly maxHeaderBytes?: number;
   readonly packIdGenerator?: (packIndex: number) => string;
 }
 

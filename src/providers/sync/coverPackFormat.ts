@@ -175,6 +175,63 @@ function estimateHeaderEntryBytes(
   );
 }
 
+interface PackSizeState {
+  readonly entryCount: number;
+  readonly headerBytes: number;
+  readonly payloadBytes: number;
+  readonly totalBytes: number;
+}
+
+function createInitialPackSizeState(
+  packId: string,
+  tier: CoverPackTier,
+  createdAt: number,
+): PackSizeState {
+  const headerBytes = estimateBaseHeaderBytes(packId, tier, createdAt);
+  return {
+    entryCount: 0,
+    headerBytes,
+    payloadBytes: 0,
+    totalBytes: ELCP_PREFIX_BYTES + headerBytes,
+  };
+}
+
+function appendEntryToPackSize(
+  state: PackSizeState,
+  coverKey: string,
+  byteSize: number,
+): PackSizeState {
+  const entryHeaderBytes = estimateHeaderEntryBytes(
+    coverKey,
+    state.payloadBytes,
+    byteSize,
+  );
+  const commaBytes = state.entryCount > 0 ? 1 : 0;
+  const headerBytes = state.headerBytes + commaBytes + entryHeaderBytes;
+  const payloadBytes = state.payloadBytes + byteSize;
+  return {
+    entryCount: state.entryCount + 1,
+    headerBytes,
+    payloadBytes,
+    totalBytes: ELCP_PREFIX_BYTES + headerBytes + payloadBytes,
+  };
+}
+
+function exceedsPackCapacity(
+  nextState: PackSizeState,
+  limits: {
+    readonly maxTotalBytes: number;
+    readonly maxEntries: number;
+    readonly maxHeaderBytes: number;
+  },
+): boolean {
+  return (
+    nextState.totalBytes > limits.maxTotalBytes ||
+    nextState.entryCount > limits.maxEntries ||
+    nextState.headerBytes > limits.maxHeaderBytes
+  );
+}
+
 export function buildCoverFileFingerprint(
   md5Checksum: string | null,
   fileSize: number,
@@ -246,22 +303,21 @@ export function selectNextCoverPackBatch<
   options: SelectCoverPackBatchOptions = {},
 ): SelectCoverPackBatchResult<T> {
   const tier = options.tier ?? "rep";
-  const targetMaxBytes = options.targetMaxBytes ?? COVER_PACK_TARGET_MAX_BYTES;
+  const maxTotalBytes = options.targetMaxBytes ?? COVER_PACK_TARGET_MAX_BYTES;
   const maxSingleEntryBytes =
     options.maxSingleEntryBytes ?? COVER_PACK_MAX_SINGLE_ENTRY_BYTES;
-  const maxEntriesPerPack =
+  const maxEntries =
     options.maxEntriesPerPack ?? COVER_PACK_MAX_ENTRIES_PER_PACK;
   const maxHeaderBytes = options.maxHeaderBytes ?? COVER_PACK_MAX_HEADER_BYTES;
 
   const selected: T[] = [];
   let remaining: readonly T[] = [];
   let skippedInvalidCount = 0;
-  let headerBytes = estimateBaseHeaderBytes(
+  let sizeState = createInitialPackSizeState(
     PLACEHOLDER_PACK_ID,
     tier,
     PLACEHOLDER_CREATED_AT,
   );
-  let payloadBytes = 0;
   let estimatedPackBytes = 0;
 
   for (let i = 0; i < candidates.length; i += 1) {
@@ -275,31 +331,26 @@ export function selectNextCoverPackBatch<
       continue;
     }
 
-    const entryHeaderBytes = estimateHeaderEntryBytes(
+    const nextState = appendEntryToPackSize(
+      sizeState,
       candidate.coverKey,
-      payloadBytes,
       candidate.byteSize,
     );
-    const commaBytes = selected.length > 0 ? 1 : 0;
-    const nextHeaderBytes = headerBytes + commaBytes + entryHeaderBytes;
-    const nextPayloadBytes = payloadBytes + candidate.byteSize;
-    const nextTotalBytes =
-      ELCP_PREFIX_BYTES + nextHeaderBytes + nextPayloadBytes;
-
     if (
       selected.length > 0 &&
-      (nextTotalBytes > targetMaxBytes ||
-        selected.length >= maxEntriesPerPack ||
-        nextHeaderBytes > maxHeaderBytes)
+      exceedsPackCapacity(nextState, {
+        maxTotalBytes,
+        maxEntries,
+        maxHeaderBytes,
+      })
     ) {
       remaining = candidates.slice(i);
       break;
     }
 
     selected.push(candidate);
-    headerBytes = nextHeaderBytes;
-    payloadBytes = nextPayloadBytes;
-    estimatedPackBytes = nextTotalBytes;
+    sizeState = nextState;
+    estimatedPackBytes = nextState.totalBytes;
   }
 
   return {
@@ -316,6 +367,7 @@ export async function buildCoverPack(
 ): Promise<BuiltCoverPack> {
   const logger = options.logger ?? diagnosticLogger;
   const maxPackBytes = input.maxPackBytes ?? COVER_PACK_HARD_MAX_BYTES;
+  const maxHeaderBytes = input.maxHeaderBytes ?? COVER_PACK_MAX_HEADER_BYTES;
 
   if (!isNonEmptyString(input.packId)) {
     throwPayloadInvalid("Invalid cover pack packId");
@@ -389,7 +441,7 @@ export async function buildCoverPack(
   };
 
   const headerBytes = TEXT_ENCODER.encode(JSON.stringify(header));
-  if (headerBytes.byteLength > COVER_PACK_MAX_HEADER_BYTES) {
+  if (headerBytes.byteLength > maxHeaderBytes) {
     throwPayloadInvalid("Cover pack header exceeds maximum allowed bytes");
   }
 
@@ -436,10 +488,10 @@ export async function packCoverEntriesIntoPacks(
   options: { readonly logger?: DiagnosticLogger } = {},
 ): Promise<PackCoverEntriesResult> {
   const logger = options.logger ?? diagnosticLogger;
-  const targetMaxBytes = input.targetMaxBytes ?? COVER_PACK_TARGET_MAX_BYTES;
+  const maxTotalBytes = input.targetMaxBytes ?? COVER_PACK_TARGET_MAX_BYTES;
   const hardMaxBytes = input.hardMaxBytes ?? COVER_PACK_HARD_MAX_BYTES;
-  const maxEntriesPerPack =
-    input.maxEntriesPerPack ?? COVER_PACK_MAX_ENTRIES_PER_PACK;
+  const maxEntries = input.maxEntriesPerPack ?? COVER_PACK_MAX_ENTRIES_PER_PACK;
+  const maxHeaderBytes = input.maxHeaderBytes ?? COVER_PACK_MAX_HEADER_BYTES;
   const packIdGenerator = input.packIdGenerator ?? (() => buildCoverPackId());
 
   const validEntries: CoverPackInputEntry[] = [];
@@ -464,12 +516,11 @@ export async function packCoverEntriesIntoPacks(
   const packs: BuiltCoverPack[] = [];
   let currentEntries: CoverPackInputEntry[] = [];
   let currentPackId = packIdGenerator(0);
-  let headerBytes = estimateBaseHeaderBytes(
+  let sizeState = createInitialPackSizeState(
     currentPackId,
     input.tier,
     input.createdAt,
   );
-  let payloadBytes = 0;
 
   const flushPack = async () => {
     const built = await buildCoverPack(
@@ -479,6 +530,7 @@ export async function packCoverEntriesIntoPacks(
         createdAt: input.createdAt,
         entries: currentEntries,
         maxPackBytes: hardMaxBytes,
+        maxHeaderBytes,
       },
       { logger },
     );
@@ -486,41 +538,35 @@ export async function packCoverEntriesIntoPacks(
   };
 
   for (const entry of validEntries) {
-    const entryHeaderBytes = estimateHeaderEntryBytes(
+    let nextState = appendEntryToPackSize(
+      sizeState,
       entry.coverKey,
-      payloadBytes,
       entry.bytes.byteLength,
     );
-    const commaBytes = currentEntries.length > 0 ? 1 : 0;
-    const nextHeaderBytes = headerBytes + commaBytes + entryHeaderBytes;
-    const nextPayloadBytes = payloadBytes + entry.bytes.byteLength;
-    const nextTotalBytes =
-      ELCP_PREFIX_BYTES + nextHeaderBytes + nextPayloadBytes;
-
     if (
       currentEntries.length > 0 &&
-      (nextTotalBytes > targetMaxBytes ||
-        currentEntries.length >= maxEntriesPerPack ||
-        nextHeaderBytes > COVER_PACK_MAX_HEADER_BYTES)
+      exceedsPackCapacity(nextState, {
+        maxTotalBytes,
+        maxEntries,
+        maxHeaderBytes,
+      })
     ) {
       await flushPack();
       currentEntries = [];
       currentPackId = packIdGenerator(packs.length);
-      headerBytes = estimateBaseHeaderBytes(
+      sizeState = createInitialPackSizeState(
         currentPackId,
         input.tier,
         input.createdAt,
       );
-      payloadBytes = 0;
+      nextState = appendEntryToPackSize(
+        sizeState,
+        entry.coverKey,
+        entry.bytes.byteLength,
+      );
     }
 
-    const addedHeaderBytes = estimateHeaderEntryBytes(
-      entry.coverKey,
-      payloadBytes,
-      entry.bytes.byteLength,
-    );
-    headerBytes += (currentEntries.length > 0 ? 1 : 0) + addedHeaderBytes;
-    payloadBytes += entry.bytes.byteLength;
+    sizeState = nextState;
     currentEntries.push(entry);
   }
 
@@ -1126,45 +1172,37 @@ export function planCoverBackupGc(
     ) {
       const batchPacks: CoverManifestPackRecord[] = [];
       const batchEntries: CoverManifestEntryRecord[] = [];
-      let headerBytes = estimateBaseHeaderBytes(
+      let sizeState = createInitialPackSizeState(
         PLACEHOLDER_PACK_ID,
         tier,
         PLACEHOLDER_CREATED_AT,
       );
-      let payloadBytes = 0;
 
       for (const pack of tinyPool) {
         const packEntries = liveEntriesByPackId.get(pack.packId)!;
-        let nextHeaderBytes = headerBytes;
-        let nextPayloadBytes = payloadBytes;
-        let nextEntryCount = batchEntries.length;
-
+        let nextState = sizeState;
         for (const entry of packEntries) {
-          const entryHeaderBytes = estimateHeaderEntryBytes(
+          nextState = appendEntryToPackSize(
+            nextState,
             entry.coverKey,
-            nextPayloadBytes,
             entry.byteSize,
           );
-          nextHeaderBytes += (nextEntryCount > 0 ? 1 : 0) + entryHeaderBytes;
-          nextPayloadBytes += entry.byteSize;
-          nextEntryCount += 1;
         }
 
-        const nextTotalBytes =
-          ELCP_PREFIX_BYTES + nextHeaderBytes + nextPayloadBytes;
         if (
           batchPacks.length > 0 &&
-          (nextTotalBytes > targetPackMaxBytes ||
-            nextEntryCount > COVER_PACK_MAX_ENTRIES_PER_PACK ||
-            nextHeaderBytes > COVER_PACK_MAX_HEADER_BYTES)
+          exceedsPackCapacity(nextState, {
+            maxTotalBytes: targetPackMaxBytes,
+            maxEntries: COVER_PACK_MAX_ENTRIES_PER_PACK,
+            maxHeaderBytes: COVER_PACK_MAX_HEADER_BYTES,
+          })
         ) {
           break;
         }
 
         batchPacks.push(pack);
         batchEntries.push(...packEntries);
-        headerBytes = nextHeaderBytes;
-        payloadBytes = nextPayloadBytes;
+        sizeState = nextState;
       }
 
       if (batchPacks.length < 2) {
