@@ -240,16 +240,23 @@ export class MetadataEnrichmentSchedulerCore implements MetadataEnrichmentSchedu
     }
   }
 
+  private resetRetryCounters(): void {
+    this.transientErrorAttempts = 0;
+    this.networkErrorAttempts = 0;
+  }
+
+  private suspendForTransientFailure(message: string): void {
+    this.logger.warn("metadata-enrichment", message);
+    this.resetRetryCounters();
+    this.transientSuspended = true;
+  }
+
   private suspendForExhaustedCooldown(
     exhaustedProviders: readonly MetadataProviderId[],
   ): void {
-    this.logger.warn(
-      "metadata-enrichment",
+    this.suspendForTransientFailure(
       `主要書誌 API の段階的クールダウン上限に達したため書誌自動補完を待機停止します（pending維持）: providers=${exhaustedProviders.join(",")}`,
     );
-    this.transientErrorAttempts = 0;
-    this.networkErrorAttempts = 0;
-    this.transientSuspended = true;
   }
 
   private checkBlockingCooldownAfterSearch(
@@ -266,8 +273,7 @@ export class MetadataEnrichmentSchedulerCore implements MetadataEnrichmentSchedu
     }
     if (summary.hasActiveBlockingCooldown && summary.remainingMs > 0) {
       this.requeueFront(seriesId);
-      this.transientErrorAttempts = 0;
-      this.networkErrorAttempts = 0;
+      this.resetRetryCounters();
       return { backoffMs: summary.remainingMs, aborted: false };
     }
     return null;
@@ -295,8 +301,7 @@ export class MetadataEnrichmentSchedulerCore implements MetadataEnrichmentSchedu
       message,
       formatErrorDetail(saveError),
     );
-    this.transientErrorAttempts = 0;
-    this.networkErrorAttempts = 0;
+    this.resetRetryCounters();
     this.pendingSeriesById.delete(seriesId);
     this.pendingCount = this.pendingSeriesById.size;
     this.emitProgress();
@@ -434,8 +439,7 @@ export class MetadataEnrichmentSchedulerCore implements MetadataEnrichmentSchedu
     if (this.disposed) {
       return { backoffMs: null, aborted: true };
     }
-    this.transientErrorAttempts = 0;
-    this.networkErrorAttempts = 0;
+    this.resetRetryCounters();
     const wasPending = this.pendingSeriesById.delete(seriesId);
     this.pendingCount = this.pendingSeriesById.size;
     if (saved !== null) {
@@ -619,13 +623,9 @@ export class MetadataEnrichmentSchedulerCore implements MetadataEnrichmentSchedu
           this.networkErrorAttempts += 1;
           return { backoffMs, aborted: false };
         }
-        this.logger.warn(
-          "metadata-enrichment",
+        this.suspendForTransientFailure(
           `ネットワーク障害が継続しているため書誌自動補完を待機停止します（pending維持）: seriesId=${seriesId}`,
         );
-        this.networkErrorAttempts = 0;
-        this.transientErrorAttempts = 0;
-        this.transientSuspended = true;
         return { backoffMs: null, aborted: false };
       }
 
@@ -640,13 +640,9 @@ export class MetadataEnrichmentSchedulerCore implements MetadataEnrichmentSchedu
         return { backoffMs, aborted: false };
       }
 
-      this.logger.warn(
-        "metadata-enrichment",
+      this.suspendForTransientFailure(
         `一時的な通信障害が継続しているため書誌自動補完を待機停止します（pending維持）: seriesId=${seriesId}`,
       );
-      this.transientErrorAttempts = 0;
-      this.networkErrorAttempts = 0;
-      this.transientSuspended = true;
       return { backoffMs: null, aborted: false };
     } catch (error) {
       if (!this.isEpochActive(epoch, signal) || isAbortError(error)) {
@@ -720,8 +716,7 @@ export class MetadataEnrichmentSchedulerCore implements MetadataEnrichmentSchedu
 
     this.eligibleSeriesIds = eligibleSeriesIds;
     this.transientSuspended = false;
-    this.transientErrorAttempts = 0;
-    this.networkErrorAttempts = 0;
+    this.resetRetryCounters();
     if (this.pauseReasons.size === 0) {
       this.deps.requestController?.clearAllBlockingCooldowns();
     }
@@ -822,8 +817,7 @@ export class MetadataEnrichmentSchedulerCore implements MetadataEnrichmentSchedu
     }
     if (this.pauseReasons.size === 0) {
       this.transientSuspended = false;
-      this.transientErrorAttempts = 0;
-      this.networkErrorAttempts = 0;
+      this.resetRetryCounters();
       this.deps.requestController?.clearAllBlockingCooldowns();
     }
     this.emitProgress();
@@ -895,8 +889,7 @@ export class MetadataEnrichmentSchedulerCore implements MetadataEnrichmentSchedu
       this.eligibleSeriesIds.clear();
       this.pendingSeriesById.clear();
       this.pendingQueue = [];
-      this.transientErrorAttempts = 0;
-      this.networkErrorAttempts = 0;
+      this.resetRetryCounters();
       this.transientSuspended = false;
       this.resolvedCount = 0;
       this.pendingCount = 0;

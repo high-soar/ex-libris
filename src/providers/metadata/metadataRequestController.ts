@@ -43,8 +43,8 @@ export const DEFAULT_METADATA_REQUEST_TIMEOUT_MS = 10_000;
 export const MAX_METADATA_RETRIES = 1;
 export const BASE_METADATA_BACKOFF_MS = 1_000;
 export const RATE_LIMITED_METADATA_BACKOFF_MS = 3_000;
-export const MAX_METADATA_BACKOFF_MS = 30_000;
 export const MAX_IN_REQUEST_RETRY_BACKOFF_MS = 30_000;
+export const MAX_METADATA_BACKOFF_MS = MAX_IN_REQUEST_RETRY_BACKOFF_MS;
 export const METADATA_RETRY_JITTER_RATIO = 0.2;
 export const PROVIDER_COOLDOWN_FAILURE_THRESHOLD = 2;
 export const PROVIDER_COOLDOWN_STEPS_MS = [60_000, 180_000, 600_000] as const;
@@ -62,6 +62,13 @@ interface MutableProviderCooldownState {
 interface MutableProviderLogState {
   lastErrorCode: MetadataHttpErrorCode | null;
   suppressedCount: number;
+}
+
+interface CooldownTransitionResult {
+  readonly kind: "none" | "cooldown" | "exhausted";
+  readonly durationMs: number;
+  readonly stage: number;
+  readonly nonBlocking: boolean;
 }
 
 function defaultIsOnline(): boolean {
@@ -331,13 +338,20 @@ export class MetadataRequestController implements MetadataRequestGate {
     }
   }
 
-  private getOrCreateLogState(
+  private recordLogErrorCode(
     providerId: MetadataProviderId,
+    code: MetadataHttpErrorCode,
   ): MutableProviderLogState {
     let logState = this.logStates.get(providerId);
     if (!logState) {
       logState = { lastErrorCode: null, suppressedCount: 0 };
       this.logStates.set(providerId, logState);
+    }
+    if (logState.lastErrorCode === code) {
+      logState.suppressedCount += 1;
+    } else {
+      logState.lastErrorCode = code;
+      logState.suppressedCount = 0;
     }
     return logState;
   }
@@ -346,16 +360,11 @@ export class MetadataRequestController implements MetadataRequestGate {
     if (this.isOnline()) {
       return;
     }
-    const safeUrl = sanitizeMetadataUrl(url);
-    const logState = this.getOrCreateLogState(providerId);
-    if (logState.lastErrorCode === "NETWORK_ERROR") {
-      logState.suppressedCount += 1;
-    } else {
-      logState.lastErrorCode = "NETWORK_ERROR";
-      logState.suppressedCount = 0;
+    const logState = this.recordLogErrorCode(providerId, "NETWORK_ERROR");
+    if (logState.suppressedCount === 0) {
       this.logger.warn(
         "metadata-http",
-        `オフラインのため書誌 API リクエストをスキップしました (${providerId}): ${safeUrl}`,
+        `オフラインのため書誌 API リクエストをスキップしました (${providerId}): ${sanitizeMetadataUrl(url)}`,
       );
     }
     throw new MetadataHttpError(
@@ -386,26 +395,12 @@ export class MetadataRequestController implements MetadataRequestGate {
     this.logStates.delete(providerId);
   }
 
-  private recordProviderFailure(
+  private updateCooldownStateForFailure(
     providerId: MetadataProviderId,
     error: MetadataHttpError,
-    url: string,
     cooldownPolicy: MetadataCooldownPolicy,
-  ): void {
-    const safeUrl = sanitizeMetadataUrl(url);
+  ): CooldownTransitionResult {
     const now = this.now();
-    const logState = this.getOrCreateLogState(providerId);
-    if (logState.lastErrorCode === error.code) {
-      logState.suppressedCount += 1;
-    } else {
-      logState.lastErrorCode = error.code;
-      logState.suppressedCount = 0;
-    }
-
-    let transition: "none" | "cooldown" | "exhausted" = "none";
-    let cooldownDurationMs = 0;
-    let loggedStage = 0;
-    let loggedNonBlocking = false;
     const existingState = this.cooldownStates.get(providerId);
 
     if (cooldownPolicy === "keyless-quota") {
@@ -418,69 +413,109 @@ export class MetadataRequestController implements MetadataRequestGate {
           exhausted: false,
         };
         this.cooldownStates.set(providerId, nextState);
-        transition = "cooldown";
-        cooldownDurationMs = KEYLESS_GOOGLE_BOOKS_COOLDOWN_MS;
-        loggedStage = nextState.stage;
-        loggedNonBlocking = true;
+        return {
+          kind: "cooldown",
+          durationMs: KEYLESS_GOOGLE_BOOKS_COOLDOWN_MS,
+          stage: nextState.stage,
+          nonBlocking: true,
+        };
       }
-    } else if (
-      error.code === "RATE_LIMITED" ||
-      error.code === "TIMEOUT" ||
-      error.code === "SERVER_ERROR"
-    ) {
-      const nextState: MutableProviderCooldownState = existingState ?? {
-        consecutiveFailures: 0,
-        stage: 0,
-        cooldownUntil: null,
-        nonBlocking: false,
-        exhausted: false,
-      };
-      nextState.nonBlocking = false;
-      nextState.consecutiveFailures += 1;
-      const shouldEnterCooldown =
-        nextState.consecutiveFailures >= PROVIDER_COOLDOWN_FAILURE_THRESHOLD ||
-        (error.code === "RATE_LIMITED" &&
-          (error.retryAfterMs ?? 0) > MAX_IN_REQUEST_RETRY_BACKOFF_MS);
-      const isCooldownActive =
-        nextState.cooldownUntil !== null && now < nextState.cooldownUntil;
-
-      if (shouldEnterCooldown && !isCooldownActive) {
-        if (nextState.stage >= PROVIDER_COOLDOWN_STEPS_MS.length) {
-          nextState.exhausted = true;
-          nextState.cooldownUntil = null;
-          transition = "exhausted";
-          loggedStage = nextState.stage;
-        } else {
-          const nextStage = nextState.stage + 1;
-          const stepMs = PROVIDER_COOLDOWN_STEPS_MS[nextStage - 1];
-          cooldownDurationMs = Math.min(
-            MAX_RETRY_AFTER_MS,
-            Math.max(stepMs, error.retryAfterMs ?? 0),
-          );
-          nextState.stage = nextStage;
-          nextState.cooldownUntil = now + cooldownDurationMs;
-          nextState.exhausted = false;
-          transition = "cooldown";
-          loggedStage = nextStage;
-        }
-      }
-      this.cooldownStates.set(providerId, nextState);
+      return { kind: "none", durationMs: 0, stage: 0, nonBlocking: false };
     }
 
-    if (transition === "exhausted") {
+    if (
+      error.code !== "RATE_LIMITED" &&
+      error.code !== "TIMEOUT" &&
+      error.code !== "SERVER_ERROR"
+    ) {
+      return { kind: "none", durationMs: 0, stage: 0, nonBlocking: false };
+    }
+
+    const nextState: MutableProviderCooldownState = existingState ?? {
+      consecutiveFailures: 0,
+      stage: 0,
+      cooldownUntil: null,
+      nonBlocking: false,
+      exhausted: false,
+    };
+    nextState.nonBlocking = false;
+    nextState.consecutiveFailures += 1;
+
+    const shouldEnterCooldown =
+      nextState.consecutiveFailures >= PROVIDER_COOLDOWN_FAILURE_THRESHOLD ||
+      (error.code === "RATE_LIMITED" &&
+        (error.retryAfterMs ?? 0) > MAX_IN_REQUEST_RETRY_BACKOFF_MS);
+    const isCooldownActive =
+      nextState.cooldownUntil !== null && now < nextState.cooldownUntil;
+
+    let transition: CooldownTransitionResult = {
+      kind: "none",
+      durationMs: 0,
+      stage: 0,
+      nonBlocking: false,
+    };
+
+    if (shouldEnterCooldown && !isCooldownActive) {
+      if (nextState.stage >= PROVIDER_COOLDOWN_STEPS_MS.length) {
+        nextState.exhausted = true;
+        nextState.cooldownUntil = null;
+        transition = {
+          kind: "exhausted",
+          durationMs: 0,
+          stage: nextState.stage,
+          nonBlocking: false,
+        };
+      } else {
+        const nextStage = nextState.stage + 1;
+        const stepMs = PROVIDER_COOLDOWN_STEPS_MS[nextStage - 1];
+        const durationMs = Math.min(
+          MAX_RETRY_AFTER_MS,
+          Math.max(stepMs, error.retryAfterMs ?? 0),
+        );
+        nextState.stage = nextStage;
+        nextState.cooldownUntil = now + durationMs;
+        nextState.exhausted = false;
+        transition = {
+          kind: "cooldown",
+          durationMs,
+          stage: nextStage,
+          nonBlocking: false,
+        };
+      }
+    }
+
+    this.cooldownStates.set(providerId, nextState);
+    return transition;
+  }
+
+  private recordProviderFailure(
+    providerId: MetadataProviderId,
+    error: MetadataHttpError,
+    url: string,
+    cooldownPolicy: MetadataCooldownPolicy,
+  ): void {
+    const safeUrl = sanitizeMetadataUrl(url);
+    const logState = this.recordLogErrorCode(providerId, error.code);
+    const transition = this.updateCooldownStateForFailure(
+      providerId,
+      error,
+      cooldownPolicy,
+    );
+
+    if (transition.kind === "exhausted") {
       this.logger.warn(
         "metadata-http",
         `書誌 API クールダウン上限到達 (${providerId} / ${error.code}): ${safeUrl}`,
-        `stage=${loggedStage}, suppressed=${logState.suppressedCount}`,
+        `stage=${transition.stage}, suppressed=${logState.suppressedCount}`,
       );
       return;
     }
 
-    if (transition === "cooldown") {
-      const waitSec = Math.ceil(cooldownDurationMs / 1_000);
-      const modeLabel = loggedNonBlocking
+    if (transition.kind === "cooldown") {
+      const waitSec = Math.ceil(transition.durationMs / 1_000);
+      const modeLabel = transition.nonBlocking
         ? "non-blocking"
-        : `stage=${loggedStage}`;
+        : `stage=${transition.stage}`;
       this.logger.warn(
         "metadata-http",
         `書誌 API クールダウン開始 (${providerId} / ${error.code} / ${waitSec}s): ${safeUrl}`,
