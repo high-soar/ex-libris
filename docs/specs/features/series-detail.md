@@ -3,7 +3,7 @@ type: spec-feature
 title: "シリーズ詳細・巻一覧画面仕様書（SCR-02: Series Detail）"
 description: "SCR-02（/series/:seriesId）の作品サマリ、続きを読むクイック起動、書誌メタデータ表示・候補再検索・手動編集・ロック制御、所属カスタムコレクションチップ＆コレクション設定モーダル、単巻＋合本混在の収録巻木製本棚コレクション表示（館照明連動・本棚/リスト切替・表紙調整モード・タップ即リーダー起動）、巻の表紙設定モーダル（見開き半裁クロップ・表紙ページ変更・全巻一括適用・代表表紙選択）、ビューポート優先表紙抽出連携・エラー再試行導線、未存在/0件エンプティ案内、およびTR-01/TR-04/TR-05/TR-07・スクロール復元・優先度1/2/4戻る制御の正本"
 status: "Approved"
-updated: "2026-12-15"
+updated: "2026-12-31"
 tags:
   [
     feature,
@@ -15,6 +15,7 @@ tags:
     webp,
     reading-progress,
     google-drive,
+    cloud-backup,
     metadata,
     collections,
     reader-preset,
@@ -35,6 +36,7 @@ related_specs:
   - docs/specs/features/reader.md
   - docs/specs/features/settings.md
   - docs/specs/providers/google-drive.md
+  - docs/specs/providers/cloud-backup.md
   - docs/specs/providers/filename-parser.md
   - docs/specs/providers/metadata-api.md
   - docs/guidelines/testing.md
@@ -104,7 +106,7 @@ related_tests:
    - **表紙 WebP 自動抽出・書誌自動補完とのリアルタイム連携（`initialSnapshot === undefined` 時）**:
      - `CoverExtractionScheduler.subscribeVolumeUpdated` を購読し、`event.seriesId === seriesId` の表紙更新イベントを受信した際は IndexedDB 全件再クエリを行わず、該当 `volumeId` の `coverBlob` / `coverStatus` / `coverUpdatedAt` のみをインプレースで差分更新する。
      - `MetadataEnrichmentScheduler.subscribeSeriesUpdated` を購読し、`event.series.id === seriesId` の書誌更新イベントを受信した際は、保持中の `viewModel.series` のみをインプレースで最新化する（巻配列の `Blob` 参照同一性とスクロール位置を保護）。
-     - `useViewportVolumeObserver`（`IntersectionObserver` `rootMargin: "200px 0px"`、`scanKey: `${seriesId}:${seriesVolumeDisplayMode}`` で本棚↔リスト表示切替・作品切替時の DOM 差し替えを再走査）により、可視領域内の `coverStatus === "pending"` 巻を `CoverExtractionScheduler.setViewportVolumeIds("series-detail", visibleIds)` へ登録する。
+     - `useViewportVolumeObserver`（`IntersectionObserver` `rootMargin: "200px 0px"`、`scanKey: `${seriesId}:${seriesVolumeDisplayMode}`` で本棚↔リスト表示切替・作品切替時の DOM 差し替えを再走査）により、可視領域内の `coverStatus === "pending"` 巻を `CoverExtractionScheduler.setViewportVolumeIds("series-detail", visibleIds)` および `CoverBackupScheduler.setViewportVolumeIds("series-detail", visibleIds)`（`secondaryScheduler`）へ同時登録する（表紙パック段階復元中の可視巻パック最優先ダウンロード連動、`#324`）。
    - IndexedDB 読み取りで例外が発生した場合は `diagnosticLogger.warn("series-detail", ...)` へ記録し、`isSettled = true` として安全な案内状態へフォールバックする。
 4. **作品サマリカード（`SeriesSummaryCard`：`isSettled && activeSeries !== null && visibleVolumes.length > 0` 時）**:
    - **代表表紙サムネイル（`CoverThumbnail`）**:
@@ -175,7 +177,7 @@ related_tests:
      - **表紙ページ番号（`coverPageIndex`：UI は 1 始まり表示 `pageNumber = coverPageIndex + 1`）**: `1P`〜`5P` クイックボタン（`cover-page-preset-1`〜`5`、既知総ページ数超過分は `disabled`）＋ 数値ステッパー（`cover-page-decrement` / `cover-page-input` / `cover-page-increment`）。モーダル起動時に `item.progress?.totalPageCount` およびローカル `zipIndexCacheRepo.get(...)` から総ページ数が判明している場合は上限 `全 ${knownTotalPages} ページ` を表示する（通信ゼロ）。不正整数または既知総ページ数超過時はインラインエラー（`role="alert"`, `data-testid="volume-cover-settings-error"`）で送信抑止する。
      - **シリーズ全巻一括適用チェックボックス**（`volumeCount > 1` 時のみ表示、`data-testid="cover-apply-to-series-checkbox"`、初期値 `false`）：ON の場合、同一シリーズの全有効巻へ同じ `coverCropMode`・`coverPageIndex` を一括適用する。
      - **作品の代表表紙設定チェックボックス**（`data-testid="cover-set-representative-checkbox"`、初期値 `series.representativeVolumeId === volume.id`）：ON で当該巻を作品の代表表紙へ固定、現在代表巻を OFF で `null`（自動＝先頭巻）へ戻す。
-   - **保存 ＆ 即時反映**: 「保存して反映」（`data-testid="volume-cover-settings-save-button"`）押下時は `isSavingCoverSettings = true`（優先度 1 ブロック）として、①クロップ／ページ変更・全巻一括適用・未抽出巻の場合は `VolumesRepository.updateCoverSettings(...)`（設定変更があった巻の `updatedAt` 更新）＋ `CoverExtractionScheduler.notifyVolumesPending(updatedVolumes)`（進行中旧設定ジョブ中断＋`"pending"` 即時配信＋`viewport-high` 再抽出）、②代表表紙フラグ変更時は `SeriesRepository.setRepresentativeVolumeId(seriesId, nextRepId)`（`series.updatedAt` 更新）を実行し、成功時に即座にモーダルを閉じて `SCR-02` 表示（サマリ代表表紙および本棚タイル）へインプレース反映する（失敗時は `role="alert"` `data-testid="volume-cover-settings-error"` を表示）。
+   - **保存 ＆ 即時反映**: 「保存して反映」（`data-testid="volume-cover-settings-save-button"`）押下時は `isSavingCoverSettings = true`（優先度 1 ブロック）として、①クロップ／ページ変更・全巻一括適用・未抽出巻の場合は `VolumesRepository.updateCoverSettings(...)`（設定変更があった巻の `updatedAt` 更新）＋ `CoverExtractionScheduler.notifyVolumesPending(updatedVolumes)`（進行中旧設定ジョブ中断＋`"pending"` 即時配信＋`viewport-high` 再抽出）、②代表表紙フラグ変更時は `SeriesRepository.setRepresentativeVolumeId(seriesId, nextRepId)`（`series.updatedAt` 更新）を実行し、成功時に `cloudBackupScheduler.notifyDataChanged()` および **`coverBackupScheduler.notifyCoversChanged()`** を通知した上で即座にモーダルを閉じて `SCR-02` 表示（サマリ代表表紙および本棚タイル）へインプレース反映する（失敗時は `role="alert"` `data-testid="volume-cover-settings-error"` を表示）。
 10. **未存在・表示可能巻 0 件時のエンプティ案内（`SeriesDetailEmptyState`：`data-testid="series-detail-empty"`、`isSettled && (activeSeries === null || visibleVolumes.length === 0)` 時）**:
 
 - 案内見出し「シリーズを表示できません」と説明文、および **「本棚へ戻る」ボタン**（`data-testid="series-detail-empty-back-button"`, `TR-05` 実行）を表示する。
@@ -188,7 +190,7 @@ related_tests:
    - `SCR-01`（館内 L1・L2 3D 書架の本引き抜きプレビュー `BookPulloutPreviewModal`「詳細・巻一覧」・全館横断絞り込み `SeriesCard`・検索モーダル）でシリーズ詳細を選択した際、`bookshelfUiStateStore` に `SCR-01` の現在表示モード（`viewMode`）・館内階層パス（`wingNavigation`）・ソート順・選択コレクション・適用フィルタと表示モード／書架対応のスクロール位置（`entranceScrollY` / `wingScrollY` / `shelfScrollPositions`）を保持しつつ（開いていたプレビュー／検索モーダルは閉じた状態へ戻し）`clearSeriesDetailScroll()` で未消費詳細スクロールをクリアして `/series/:seriesId` へ遷移する（`TR-01`）。
    - `SCR-02` でヘッダー戻る・エンプティ戻る・ブラウザ戻る・Android ハードウェア戻る（優先度 4：`router.back()`）を実行した際、`/` へ復帰して `SCR-01` の表示モード・館内 L1/L2 書架位置（消滅 L2 は親 L1 へ安全浮上）・ソート順・選択コレクション・適用フィルタ・スクロール位置を復元する（`TR-05`）。
 2. **`TR-04`（`SCR-02` → `SCR-03`）同期プリエンプションと `TR-07`（`SCR-03` → `SCR-02`）スクロール位置復元**:
-   - サマリ CTA または巻タイル／巻行タップで `/read/volume/:volumeId` へ遷移する直前に `bookshelfUiStateStore.saveSeriesDetailScroll(seriesId, window.scrollY)` を記録し、**即座に `coverExtractionScheduler.pause("reader")`・`metadataRequestController.pause("reader")`・`metadataEnrichmentScheduler.pause("reader")` を同期呼び出し** した上で遷移する（`TR-04`）。
+   - サマリ CTA または巻タイル／巻行タップで `/read/volume/:volumeId` へ遷移する直前に `bookshelfUiStateStore.saveSeriesDetailScroll(seriesId, window.scrollY)` を記録し、**即座に `coverExtractionScheduler.pause("reader")`・`metadataRequestController.pause("reader")`・`metadataEnrichmentScheduler.pause("reader")`・`cloudBackupScheduler.pause("reader")`・`coverBackupScheduler.pause("reader")` を同期呼び出し** した上で遷移する（`TR-04`）。
    - `SCR-03` から `TR-07` で `/series/:seriesId` へ戻った際、`AppShell` で `resume("reader")` が実行され、`isSettled === true` の時点で `seriesDetailScroll` を復元・消費クリアする（`seriesVolumeDisplayMode` はセッション内保持により維持される）。
 3. **Android ハードウェア戻るボタン ＆ `Escape` キー優先度（[screen-transitions.md §4](../screen-transitions.md#4-android-ハードウェア戻るボタンback-button優先制御契約) 準拠）**:
    - **優先度 1（書誌/コレクション/表紙設定/作品別設定リセット保存・ロック切替中のブロック：`isBackBlocked = isSavingMetadata || isSavingCollections || isSavingCoverSettings || isSavingReaderPreset`）**: 候補適用・手動編集保存・ロック切替・コレクション作成/所属保存・表紙設定/代表表紙保存・作品別リーダー設定リセットの DB 書き込み中は `setBackBlocked(true)` を設定し、ヘッダー戻る `disabled`・モーダル閉鎖抑止・ブラウザ `popstate` 抑止・Android `backButton` 無視を一貫適用する。
@@ -211,7 +213,7 @@ related_tests:
 | `SeriesVolumeListSection`   | `src/features/series-detail/SeriesVolumeListSection.tsx`  | 本棚（既定：木製棚板 3/4/5 列・館照明連動・通常タップ即リーダー起動・表紙調整モード・作品一括再抽出）↔リスト（ファイル名/サイズ/詳細進捗・常設表紙設定ボタン）切替＆エラー再試行バー                         |
 | `SeriesDetailEmptyState`    | `src/features/series-detail/SeriesDetailEmptyState.tsx`   | 未存在 `seriesId` または有効巻 0 件時の案内カード＋「本棚へ戻る」ボタン（Pure Presentational）                                                                                                               |
 | `CoverThumbnail`            | `src/shared/ui/CoverThumbnail.tsx`                        | `SCR-01` / `SCR-02` 共用の表紙 `Blob` `ObjectURL` 表示（厳格 `revokeObjectURL`）・`error` バッジ・タイポグラフィプレースホルダコンポーネント                                                                 |
-| `useViewportVolumeObserver` | `src/shared/ui/useViewportVolumeObserver.ts`              | `SCR-01` / `SCR-02` 共用の `data-cover-volume-id` 要素 `IntersectionObserver` 監視による `viewport-high` 表紙抽出優先度同期フック                                                                            |
+| `useViewportVolumeObserver` | `src/shared/ui/useViewportVolumeObserver.ts`              | `SCR-01` / `SCR-02` 共用の `data-cover-volume-id` 要素 `IntersectionObserver` 監視による `viewport-high` 表紙抽出および表紙パック優先復元（`secondaryScheduler`）同期フック                                  |
 
 - **親子分離 UT**: 親 `SeriesDetailPage` の単体テストでは直下の子コンポーネント（`SeriesDetailHeader`, `SeriesSummaryCard`, `MetadataSearchModal`, `SeriesMetadataEditModal`, `SeriesCollectionsModal`, `VolumeCoverSettingsModal`, `SeriesVolumeListSection`, `SeriesDetailEmptyState`）をすべて `vi.spyOn(...).mockImplementation(() => null)` で完全分離する。同様に `SeriesSummaryCard` / `SeriesVolumeListSection` / `VolumeCoverSettingsModal` の単体テストでは `CoverThumbnail` を `vi.spyOn` で分離する。
 - **Storybook / VRT 決定論性保証**: `SeriesDetailPageProps` の `initialSnapshot?: SeriesDetailPageInitialSnapshot`（`loading` / `ready`［`series` + 巻配列 + オプショナルな `wingThemePreset` / `volumeDisplayMode` / `isCoverEditMode` / `isGoogleConnected` / `isSyncing` / `manualCollections` / `assignedCollectionIds` / `searchModalState` / `editModalState` / `collectionsModalState` / `coverSettingsModalState`］/ `empty`）により、タブレット縦 `768px` / スマホ縦 `375px` VRT を 100% 決定論的に描画する。
