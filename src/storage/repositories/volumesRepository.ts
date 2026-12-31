@@ -829,9 +829,105 @@ export class DexieVolumesRepository implements VolumesRepository {
   }
 
   applyRestoredCoversBatch(
-    _entries: readonly RestoredCoverBatchEntry[],
+    entries: readonly RestoredCoverBatchEntry[],
   ): Promise<readonly CoverExtractionVolumeUpdateEvent[]> {
-    return this.enqueue(async () => []);
+    return this.enqueue(async () => {
+      const uniqueIds: string[] = [];
+      const seenIds = new Set<string>();
+      for (const entry of entries) {
+        const normalizedId = entry.volumeId.trim();
+        if (normalizedId.length > 0 && !seenIds.has(normalizedId)) {
+          seenIds.add(normalizedId);
+          uniqueIds.push(normalizedId);
+        }
+      }
+      if (uniqueIds.length === 0) {
+        return [];
+      }
+
+      return this.database.transaction(
+        "rw",
+        this.database.volumes,
+        async () => {
+          const fetched = await this.database.volumes.bulkGet(uniqueIds);
+          const validById = new Map<string, VolumeRecord>();
+          const corruptIds: string[] = [];
+
+          for (let index = 0; index < uniqueIds.length; index += 1) {
+            const existing = fetched[index];
+            if (!existing) {
+              continue;
+            }
+            if (!isValidVolumeRecord(existing)) {
+              corruptIds.push(uniqueIds[index]);
+              continue;
+            }
+            validById.set(existing.id, existing);
+          }
+
+          if (corruptIds.length > 0) {
+            await this.database.volumes.bulkDelete(corruptIds);
+            this.logCorruptDeleted(corruptIds.length);
+          }
+
+          const timestamp = this.now();
+          const recordsToPut: VolumeRecord[] = [];
+          const appliedEvents: CoverExtractionVolumeUpdateEvent[] = [];
+
+          for (const entry of entries) {
+            const normalizedId = entry.volumeId.trim();
+            if (normalizedId.length === 0) {
+              continue;
+            }
+            const existing = validById.get(normalizedId);
+            if (!existing) {
+              continue;
+            }
+            const normalizedExpectedMd5 = normalizeNullableString(
+              entry.expectedMd5Checksum,
+            );
+            const expectedDriveFileId =
+              entry.expectedDriveFileId !== undefined
+                ? entry.expectedDriveFileId.trim()
+                : undefined;
+
+            if (
+              existing.isTrashed !== 0 ||
+              existing.coverStatus !== "pending" ||
+              (expectedDriveFileId !== undefined &&
+                existing.driveFileId !== expectedDriveFileId) ||
+              existing.md5Checksum !== normalizedExpectedMd5 ||
+              existing.fileSize !== entry.expectedFileSize ||
+              existing.coverCropMode !== entry.expectedCoverCropMode ||
+              existing.coverPageIndex !== entry.expectedCoverPageIndex
+            ) {
+              continue;
+            }
+
+            const updated: VolumeRecord = {
+              ...existing,
+              coverBlob: entry.coverBlob,
+              coverStatus: "ready",
+              coverUpdatedAt: entry.coverUpdatedAt ?? timestamp,
+            };
+            validById.set(normalizedId, updated);
+            recordsToPut.push(updated);
+            appliedEvents.push({
+              volumeId: updated.id,
+              seriesId: updated.seriesId,
+              coverStatus: "ready",
+              coverBlob: updated.coverBlob,
+              coverUpdatedAt: updated.coverUpdatedAt,
+            });
+          }
+
+          if (recordsToPut.length > 0) {
+            await this.database.volumes.bulkPut(recordsToPut);
+          }
+          return appliedEvents;
+        },
+      );
+    });
   }
 
   clearAllCoverBlobs(): Promise<number> {
