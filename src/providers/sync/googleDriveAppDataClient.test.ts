@@ -1524,11 +1524,14 @@ describe("GoogleDriveAppDataClient", () => {
 
   it("downloadCoverFileとdeleteCoverFileが逐次maxBytes上限遮断・404 NOT_FOUND/冪等削除・AbortSignalを満たすこと (AC-BK-06)", async () => {
     const cancelSpy = vi.fn().mockResolvedValue(undefined);
+    let pullCount = 0;
     const overflowStream = new ReadableStream<Uint8Array>({
-      start(controller) {
+      pull(controller) {
+        pullCount += 1;
         controller.enqueue(new Uint8Array([1, 2, 3]));
-        controller.enqueue(new Uint8Array([4, 5, 6]));
-        controller.close();
+        if (pullCount >= 3) {
+          controller.close();
+        }
       },
       cancel: cancelSpy,
     });

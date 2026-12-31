@@ -5,6 +5,7 @@ import {
   ensureAppDataAuthSession,
   getCloudBackupErrorMessage,
 } from "./cloudBackupErrors";
+import { COVER_PACK_HARD_MAX_BYTES } from "./coverPackFormat";
 import type {
   CloudCoverFileMetadata,
   ListCoverFilesOptions,
@@ -52,6 +53,12 @@ function cloneMetadata(meta: CloudBackupMetadata): CloudBackupMetadata {
   };
 }
 
+function cloneCoverFileMetadata(
+  meta: CloudCoverFileMetadata,
+): CloudCoverFileMetadata {
+  return { ...meta };
+}
+
 function compareBackupMetadataDesc(
   a: CloudBackupMetadata,
   b: CloudBackupMetadata,
@@ -62,17 +69,55 @@ function compareBackupMetadataDesc(
   return a.fileId > b.fileId ? -1 : 1;
 }
 
+function getCoverTimestamp(meta: CloudCoverFileMetadata): number {
+  return meta.type === "cover-manifest" ? meta.updatedAt : meta.createdAt;
+}
+
+function compareCoverFileMetadataDesc(
+  a: CloudCoverFileMetadata,
+  b: CloudCoverFileMetadata,
+): number {
+  const diff = getCoverTimestamp(b) - getCoverTimestamp(a);
+  if (diff !== 0) {
+    return diff;
+  }
+  return a.fileId > b.fileId ? -1 : 1;
+}
+
+function matchesCoverFilter(
+  meta: CloudCoverFileMetadata,
+  options?: ListCoverFilesOptions,
+): boolean {
+  if (options?.type !== undefined && meta.type !== options.type) {
+    return false;
+  }
+  if (options?.bucket !== undefined && meta.bucket !== options.bucket) {
+    return false;
+  }
+  return true;
+}
+
 export class MockDriveAppDataClient implements DriveAppDataClient {
   private readonly store = new Map<string, MockBackupEntry>();
+  private readonly coverStore = new Map<string, MockCoverFileEntry>();
   private readonly authBridge: MockDriveAppDataAuthSource | undefined;
   private sequence = 0;
+  private coverSequence = 0;
   private listBackupsCallCount = 0;
   private uploadBackupCallCount = 0;
+  private listCoverFilesCallCount = 0;
+  private uploadCoverFileCallCount = 0;
+  private downloadCoverFileCallCount = 0;
+  private deleteCoverFileCallCount = 0;
   private nextError: Error | null = null;
   private nextListError: Error | null = null;
   private nextUploadError: Error | null = null;
   private nextDownloadError: Error | null = null;
   private nextDeleteError: Error | null = null;
+  private nextCoverListError: Error | null = null;
+  private nextCoverUploadError: Error | null = null;
+  private nextCoverDownloadError: Error | null = null;
+  private nextCoverDeleteError: Error | null = null;
 
   constructor(options: MockDriveAppDataClientOptions = {}) {
     this.authBridge = options.authBridge;
@@ -85,7 +130,17 @@ export class MockDriveAppDataClient implements DriveAppDataClient {
     await ensureAppDataAuthSession(this.authBridge);
   }
 
-  private consumeError(op: "list" | "upload" | "download" | "delete"): void {
+  private consumeError(
+    op:
+      | "list"
+      | "upload"
+      | "download"
+      | "delete"
+      | "cover-list"
+      | "cover-upload"
+      | "cover-download"
+      | "cover-delete",
+  ): void {
     if (op === "list" && this.nextListError !== null) {
       const err = this.nextListError;
       this.nextListError = null;
@@ -104,6 +159,26 @@ export class MockDriveAppDataClient implements DriveAppDataClient {
     if (op === "delete" && this.nextDeleteError !== null) {
       const err = this.nextDeleteError;
       this.nextDeleteError = null;
+      throw err;
+    }
+    if (op === "cover-list" && this.nextCoverListError !== null) {
+      const err = this.nextCoverListError;
+      this.nextCoverListError = null;
+      throw err;
+    }
+    if (op === "cover-upload" && this.nextCoverUploadError !== null) {
+      const err = this.nextCoverUploadError;
+      this.nextCoverUploadError = null;
+      throw err;
+    }
+    if (op === "cover-download" && this.nextCoverDownloadError !== null) {
+      const err = this.nextCoverDownloadError;
+      this.nextCoverDownloadError = null;
+      throw err;
+    }
+    if (op === "cover-delete" && this.nextCoverDeleteError !== null) {
+      const err = this.nextCoverDeleteError;
+      this.nextCoverDeleteError = null;
       throw err;
     }
     if (this.nextError !== null) {
@@ -187,29 +262,120 @@ export class MockDriveAppDataClient implements DriveAppDataClient {
   }
 
   async listCoverFiles(
-    _options?: ListCoverFilesOptions,
-    _signal?: AbortSignal,
+    options?: ListCoverFilesOptions,
+    signal?: AbortSignal,
   ): Promise<readonly CloudCoverFileMetadata[]> {
-    throw new Error("Not implemented");
+    throwIfAborted(signal);
+    this.listCoverFilesCallCount += 1;
+    await this.ensureSessionWithScope();
+    throwIfAborted(signal);
+    this.consumeError("cover-list");
+    return [...this.coverStore.values()]
+      .filter((entry) => matchesCoverFilter(entry.metadata, options))
+      .map((entry) => cloneCoverFileMetadata(entry.metadata))
+      .sort(compareCoverFileMetadataDesc);
   }
 
   async uploadCoverFile(
-    _input: UploadCoverFileInput,
-    _signal?: AbortSignal,
+    input: UploadCoverFileInput,
+    signal?: AbortSignal,
   ): Promise<CloudCoverFileMetadata> {
-    throw new Error("Not implemented");
+    const maxBytes =
+      input.type === "cover-pack"
+        ? COVER_PACK_HARD_MAX_BYTES
+        : BACKUP_MAX_COMPRESSED_BYTES;
+    if (input.bytes.byteLength > maxBytes) {
+      throw new CloudBackupError(
+        "PAYLOAD_INVALID",
+        getCloudBackupErrorMessage("PAYLOAD_INVALID"),
+      );
+    }
+    throwIfAborted(signal);
+    this.uploadCoverFileCallCount += 1;
+    await this.ensureSessionWithScope();
+    throwIfAborted(signal);
+    this.consumeError("cover-upload");
+
+    this.coverSequence += 1;
+    const prefix =
+      input.type === "cover-manifest"
+        ? "mock-cover-manifest"
+        : "mock-cover-pack";
+    const fileId = `${prefix}-${String(this.coverSequence).padStart(4, "0")}`;
+    const bytesCopy = new Uint8Array(input.bytes);
+    const metadata: CloudCoverFileMetadata =
+      input.type === "cover-manifest"
+        ? {
+            type: "cover-manifest",
+            fileId,
+            name: input.fileName,
+            schemaVersion: input.schemaVersion,
+            bucket: input.bucket,
+            updatedAt: input.updatedAt,
+            byteSize: bytesCopy.byteLength,
+            entryCount: input.entryCount,
+            packCount: input.packCount,
+            totalPackBytes: input.totalPackBytes,
+            contentHash: input.contentHash,
+          }
+        : {
+            type: "cover-pack",
+            fileId,
+            name: input.fileName,
+            schemaVersion: input.schemaVersion,
+            bucket: input.bucket,
+            tier: input.tier,
+            packId: input.packId,
+            createdAt: input.createdAt,
+            byteSize: bytesCopy.byteLength,
+            entryCount: input.entryCount,
+            sha256: input.sha256,
+          };
+
+    this.coverStore.set(fileId, { metadata, bytes: bytesCopy });
+    return cloneCoverFileMetadata(metadata);
   }
 
   async downloadCoverFile(
-    _fileId: string,
-    _options: { readonly maxBytes: number },
-    _signal?: AbortSignal,
+    fileId: string,
+    options: { readonly maxBytes: number },
+    signal?: AbortSignal,
   ): Promise<Uint8Array> {
-    throw new Error("Not implemented");
+    if (!Number.isSafeInteger(options.maxBytes) || options.maxBytes < 1) {
+      throw new CloudBackupError(
+        "PAYLOAD_INVALID",
+        getCloudBackupErrorMessage("PAYLOAD_INVALID"),
+      );
+    }
+    throwIfAborted(signal);
+    this.downloadCoverFileCallCount += 1;
+    await this.ensureSessionWithScope();
+    throwIfAborted(signal);
+    this.consumeError("cover-download");
+
+    const entry = this.coverStore.get(fileId);
+    if (entry === undefined) {
+      throw new CloudBackupError(
+        "NOT_FOUND",
+        getCloudBackupErrorMessage("NOT_FOUND"),
+      );
+    }
+    if (entry.bytes.byteLength > options.maxBytes) {
+      throw new CloudBackupError(
+        "PAYLOAD_INVALID",
+        getCloudBackupErrorMessage("PAYLOAD_INVALID"),
+      );
+    }
+    return new Uint8Array(entry.bytes);
   }
 
-  async deleteCoverFile(_fileId: string, _signal?: AbortSignal): Promise<void> {
-    throw new Error("Not implemented");
+  async deleteCoverFile(fileId: string, signal?: AbortSignal): Promise<void> {
+    throwIfAborted(signal);
+    this.deleteCoverFileCallCount += 1;
+    await this.ensureSessionWithScope();
+    throwIfAborted(signal);
+    this.consumeError("cover-delete");
+    this.coverStore.delete(fileId);
   }
 
   queueNextError(error: Error): void {
@@ -232,20 +398,20 @@ export class MockDriveAppDataClient implements DriveAppDataClient {
     this.nextDeleteError = error;
   }
 
-  queueNextCoverListError(_error: Error): void {
-    throw new Error("Not implemented");
+  queueNextCoverListError(error: Error): void {
+    this.nextCoverListError = error;
   }
 
-  queueNextCoverUploadError(_error: Error): void {
-    throw new Error("Not implemented");
+  queueNextCoverUploadError(error: Error): void {
+    this.nextCoverUploadError = error;
   }
 
-  queueNextCoverDownloadError(_error: Error): void {
-    throw new Error("Not implemented");
+  queueNextCoverDownloadError(error: Error): void {
+    this.nextCoverDownloadError = error;
   }
 
-  queueNextCoverDeleteError(_error: Error): void {
-    throw new Error("Not implemented");
+  queueNextCoverDeleteError(error: Error): void {
+    this.nextCoverDeleteError = error;
   }
 
   getRawBytes(fileId: string): Uint8Array | null {
@@ -253,8 +419,9 @@ export class MockDriveAppDataClient implements DriveAppDataClient {
     return entry !== undefined ? new Uint8Array(entry.gzipBytes) : null;
   }
 
-  getRawCoverBytes(_fileId: string): Uint8Array | null {
-    throw new Error("Not implemented");
+  getRawCoverBytes(fileId: string): Uint8Array | null {
+    const entry = this.coverStore.get(fileId);
+    return entry !== undefined ? new Uint8Array(entry.bytes) : null;
   }
 
   getStoredEntries(): readonly MockBackupEntry[] {
@@ -267,9 +434,15 @@ export class MockDriveAppDataClient implements DriveAppDataClient {
   }
 
   getStoredCoverFiles(
-    _options?: ListCoverFilesOptions,
+    options?: ListCoverFilesOptions,
   ): readonly MockCoverFileEntry[] {
-    throw new Error("Not implemented");
+    return [...this.coverStore.values()]
+      .filter((entry) => matchesCoverFilter(entry.metadata, options))
+      .map((entry) => ({
+        metadata: cloneCoverFileMetadata(entry.metadata),
+        bytes: new Uint8Array(entry.bytes),
+      }))
+      .sort((a, b) => compareCoverFileMetadataDesc(a.metadata, b.metadata));
   }
 
   getCallCounts(): MockDriveAppDataCallCounts {
@@ -280,7 +453,12 @@ export class MockDriveAppDataClient implements DriveAppDataClient {
   }
 
   getCoverCallCounts(): MockDriveAppDataCoverCallCounts {
-    throw new Error("Not implemented");
+    return {
+      listCoverFiles: this.listCoverFilesCallCount,
+      uploadCoverFile: this.uploadCoverFileCallCount,
+      downloadCoverFile: this.downloadCoverFileCallCount,
+      deleteCoverFile: this.deleteCoverFileCallCount,
+    };
   }
 
   seedBackup(metadata: CloudBackupMetadata, gzipBytes: Uint8Array): void {
@@ -290,19 +468,32 @@ export class MockDriveAppDataClient implements DriveAppDataClient {
     });
   }
 
-  seedCoverFile(_metadata: CloudCoverFileMetadata, _bytes: Uint8Array): void {
-    throw new Error("Not implemented");
+  seedCoverFile(metadata: CloudCoverFileMetadata, bytes: Uint8Array): void {
+    this.coverStore.set(metadata.fileId, {
+      metadata: cloneCoverFileMetadata(metadata),
+      bytes: new Uint8Array(bytes),
+    });
   }
 
   reset(): void {
     this.store.clear();
+    this.coverStore.clear();
     this.sequence = 0;
+    this.coverSequence = 0;
     this.listBackupsCallCount = 0;
     this.uploadBackupCallCount = 0;
+    this.listCoverFilesCallCount = 0;
+    this.uploadCoverFileCallCount = 0;
+    this.downloadCoverFileCallCount = 0;
+    this.deleteCoverFileCallCount = 0;
     this.nextError = null;
     this.nextListError = null;
     this.nextUploadError = null;
     this.nextDownloadError = null;
     this.nextDeleteError = null;
+    this.nextCoverListError = null;
+    this.nextCoverUploadError = null;
+    this.nextCoverDownloadError = null;
+    this.nextCoverDeleteError = null;
   }
 }

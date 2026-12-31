@@ -16,8 +16,17 @@ import {
   getCloudBackupErrorMessage,
   mapGoogleAuthErrorToCloudBackupError,
 } from "./cloudBackupErrors";
+import {
+  COVER_MANIFEST_APP_PROPERTY_TYPE,
+  COVER_MANIFEST_MIME_TYPE,
+  COVER_PACK_APP_PROPERTY_TYPE,
+  COVER_PACK_HARD_MAX_BYTES,
+  COVER_PACK_MIME_TYPE,
+} from "./coverPackFormat";
 import type {
   CloudCoverFileMetadata,
+  CoverBackupBucket,
+  CoverPackTier,
   ListCoverFilesOptions,
   UploadCoverFileInput,
 } from "./coverPackTypes";
@@ -32,15 +41,19 @@ import {
   type UploadBackupInput,
 } from "./types";
 
-const DRIVE_FILES_LIST_URL =
-  "https://www.googleapis.com/drive/v3/files?spaces=appDataFolder&pageSize=100&orderBy=createdTime%20desc&q=trashed%3Dfalse&fields=nextPageToken,files(id,name,size,createdTime,modifiedTime,appProperties)";
+const DRIVE_FILES_BASE_URL = "https://www.googleapis.com/drive/v3/files";
+const DRIVE_FILES_LIST_FIELDS =
+  "nextPageToken,files(id,name,size,createdTime,modifiedTime,appProperties)";
+const DRIVE_FILES_LIST_URL = `${DRIVE_FILES_BASE_URL}?spaces=appDataFolder&pageSize=100&orderBy=createdTime%20desc&q=${encodeURIComponent(
+  `trashed=false and appProperties has { key='exLibrisType' and value='${BACKUP_APP_PROPERTY_TYPE}' }`,
+)}&fields=${DRIVE_FILES_LIST_FIELDS}`;
 const DRIVE_FILES_UPLOAD_URL =
   "https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name,size,createdTime,modifiedTime,appProperties";
-const DRIVE_FILES_BASE_URL = "https://www.googleapis.com/drive/v3/files";
 
 const DEFAULT_MAX_RETRIES = 3;
 const DEFAULT_BASE_BACKOFF_MS = 500;
 const DEFAULT_MAX_LIST_PAGES = 10;
+const DEFAULT_MAX_COVER_LIST_PAGES = 20;
 const NON_NEGATIVE_INT_PATTERN = /^\d+$/;
 const CONTENT_HASH_PATTERN = /^[0-9a-f]{64}$/;
 const RATE_LIMIT_REASONS: ReadonlySet<string> = new Set([
@@ -136,6 +149,14 @@ function parseNonNegativeSafeIntString(value: unknown): number | null {
   return Number.isSafeInteger(num) ? num : null;
 }
 
+function isCoverBucket(value: unknown): value is CoverBackupBucket {
+  return value === "b0" || value === "b1";
+}
+
+function isCoverTier(value: unknown): value is CoverPackTier {
+  return value === "rep" || value === "other";
+}
+
 function parseDriveBackupMetadata(entry: unknown): CloudBackupMetadata | null {
   if (!isRecord(entry) || !isRecord(entry.appProperties)) {
     return null;
@@ -211,6 +232,102 @@ function parseDriveBackupMetadata(entry: unknown): CloudBackupMetadata | null {
   };
 }
 
+function parseDriveCoverFileMetadata(
+  entry: unknown,
+): CloudCoverFileMetadata | null {
+  if (!isRecord(entry) || !isRecord(entry.appProperties)) {
+    return null;
+  }
+  const props = entry.appProperties;
+  const exLibrisType = props.exLibrisType;
+  if (
+    exLibrisType !== COVER_MANIFEST_APP_PROPERTY_TYPE &&
+    exLibrisType !== COVER_PACK_APP_PROPERTY_TYPE
+  ) {
+    return null;
+  }
+
+  const fileId = entry.id;
+  const name = entry.name;
+  const byteSize = parseNonNegativeSafeIntString(entry.size);
+  const schemaVersion = parseNonNegativeSafeIntString(props.schemaVersion);
+  const bucket = props.bucket;
+  const entryCount = parseNonNegativeSafeIntString(props.entryCount);
+
+  if (
+    typeof fileId !== "string" ||
+    fileId.trim().length === 0 ||
+    typeof name !== "string" ||
+    name.trim().length === 0 ||
+    byteSize === null ||
+    schemaVersion === null ||
+    schemaVersion < 1 ||
+    !isCoverBucket(bucket) ||
+    entryCount === null
+  ) {
+    return null;
+  }
+
+  if (exLibrisType === COVER_MANIFEST_APP_PROPERTY_TYPE) {
+    const updatedAt = parseNonNegativeSafeIntString(props.updatedAt);
+    const packCount = parseNonNegativeSafeIntString(props.packCount);
+    const totalPackBytes = parseNonNegativeSafeIntString(props.totalPackBytes);
+    const contentHash = props.contentHash;
+    if (
+      updatedAt === null ||
+      packCount === null ||
+      totalPackBytes === null ||
+      typeof contentHash !== "string" ||
+      !CONTENT_HASH_PATTERN.test(contentHash)
+    ) {
+      return null;
+    }
+    return {
+      type: "cover-manifest",
+      fileId,
+      name,
+      schemaVersion,
+      bucket,
+      updatedAt,
+      byteSize,
+      entryCount,
+      packCount,
+      totalPackBytes,
+      contentHash,
+    };
+  }
+
+  const tier = props.tier;
+  const packId = props.packId;
+  const createdAt = parseNonNegativeSafeIntString(props.createdAt);
+  const sha256 = props.sha256;
+  if (
+    !isCoverTier(tier) ||
+    typeof packId !== "string" ||
+    packId.trim().length === 0 ||
+    createdAt === null ||
+    entryCount < 1 ||
+    typeof sha256 !== "string" ||
+    !CONTENT_HASH_PATTERN.test(sha256)
+  ) {
+    return null;
+  }
+
+  return {
+    type: "cover-pack",
+    fileId,
+    name,
+    schemaVersion,
+    bucket,
+    tier,
+    packId,
+    createdAt,
+    byteSize,
+    entryCount,
+    sha256,
+  };
+}
+
 function compareBackupMetadataDesc(
   a: CloudBackupMetadata,
   b: CloudBackupMetadata,
@@ -221,48 +338,145 @@ function compareBackupMetadataDesc(
   return a.fileId > b.fileId ? -1 : a.fileId < b.fileId ? 1 : 0;
 }
 
-function buildMultipartRelatedBody(
-  input: UploadBackupInput,
+function getCoverFileTimestamp(meta: CloudCoverFileMetadata): number {
+  return meta.type === "cover-manifest" ? meta.updatedAt : meta.createdAt;
+}
+
+function compareCoverFileMetadataDesc(
+  a: CloudCoverFileMetadata,
+  b: CloudCoverFileMetadata,
+): number {
+  const diff = getCoverFileTimestamp(b) - getCoverFileTimestamp(a);
+  if (diff !== 0) {
+    return diff;
+  }
+  return a.fileId > b.fileId ? -1 : a.fileId < b.fileId ? 1 : 0;
+}
+
+function buildCoverFilesListUrl(options?: ListCoverFilesOptions): string {
+  const clauses: string[] = ["trashed=false"];
+  if (options?.type !== undefined) {
+    clauses.push(
+      `appProperties has { key='exLibrisType' and value='${options.type}' }`,
+    );
+  } else {
+    clauses.push(
+      `(appProperties has { key='exLibrisType' and value='${COVER_MANIFEST_APP_PROPERTY_TYPE}' } or appProperties has { key='exLibrisType' and value='${COVER_PACK_APP_PROPERTY_TYPE}' })`,
+    );
+  }
+  if (options?.bucket !== undefined) {
+    clauses.push(
+      `appProperties has { key='bucket' and value='${options.bucket}' }`,
+    );
+  }
+  const query = clauses.join(" and ");
+  return `${DRIVE_FILES_BASE_URL}?spaces=appDataFolder&pageSize=100&orderBy=createdTime%20desc&q=${encodeURIComponent(query)}&fields=${DRIVE_FILES_LIST_FIELDS}`;
+}
+
+function buildMultipartRelatedPayload(
+  metadata: Record<string, unknown>,
+  mimeType: string,
+  binaryBytes: Uint8Array,
   boundary: string,
 ): Uint8Array<ArrayBuffer> {
-  const metadataJson = JSON.stringify({
-    name: input.fileName,
-    parents: ["appDataFolder"],
-    mimeType: BACKUP_MIME_TYPE,
-    appProperties: {
-      exLibrisType: BACKUP_APP_PROPERTY_TYPE,
-      schemaVersion: String(input.schemaVersion),
-      kind: input.kind,
-      createdAt: String(input.createdAt),
-      appVersion: input.appVersion,
-      contentHash: input.contentHash,
-      rootCount: String(input.counts.roots),
-      seriesCount: String(input.counts.series),
-      volumeCount: String(input.counts.volumes),
-      progressCount: String(input.counts.progress),
-      collectionCount: String(input.counts.collections),
-      seriesCollectionCount: String(input.counts.seriesCollections),
-      bookmarkCount: String(input.counts.bookmarks),
-    },
-  });
-
+  const metadataJson = JSON.stringify(metadata);
   const encoder = new TextEncoder();
   const preamble = encoder.encode(
     `--${boundary}\r\n` +
       `Content-Type: application/json; charset=UTF-8\r\n\r\n` +
       `${metadataJson}\r\n` +
       `--${boundary}\r\n` +
-      `Content-Type: ${BACKUP_MIME_TYPE}\r\n\r\n`,
+      `Content-Type: ${mimeType}\r\n\r\n`,
   );
   const epilogue = encoder.encode(`\r\n--${boundary}--\r\n`);
 
   const body = new Uint8Array(
-    preamble.byteLength + input.gzipBytes.byteLength + epilogue.byteLength,
+    preamble.byteLength + binaryBytes.byteLength + epilogue.byteLength,
   );
   body.set(preamble, 0);
-  body.set(input.gzipBytes, preamble.byteLength);
-  body.set(epilogue, preamble.byteLength + input.gzipBytes.byteLength);
+  body.set(binaryBytes, preamble.byteLength);
+  body.set(epilogue, preamble.byteLength + binaryBytes.byteLength);
   return body;
+}
+
+function buildMultipartRelatedBody(
+  input: UploadBackupInput,
+  boundary: string,
+): Uint8Array<ArrayBuffer> {
+  return buildMultipartRelatedPayload(
+    {
+      name: input.fileName,
+      parents: ["appDataFolder"],
+      mimeType: BACKUP_MIME_TYPE,
+      appProperties: {
+        exLibrisType: BACKUP_APP_PROPERTY_TYPE,
+        schemaVersion: String(input.schemaVersion),
+        kind: input.kind,
+        createdAt: String(input.createdAt),
+        appVersion: input.appVersion,
+        contentHash: input.contentHash,
+        rootCount: String(input.counts.roots),
+        seriesCount: String(input.counts.series),
+        volumeCount: String(input.counts.volumes),
+        progressCount: String(input.counts.progress),
+        collectionCount: String(input.counts.collections),
+        seriesCollectionCount: String(input.counts.seriesCollections),
+        bookmarkCount: String(input.counts.bookmarks),
+      },
+    },
+    BACKUP_MIME_TYPE,
+    input.gzipBytes,
+    boundary,
+  );
+}
+
+function buildCoverMultipartRelatedBody(
+  input: UploadCoverFileInput,
+  boundary: string,
+): Uint8Array<ArrayBuffer> {
+  if (input.type === "cover-manifest") {
+    return buildMultipartRelatedPayload(
+      {
+        name: input.fileName,
+        parents: ["appDataFolder"],
+        mimeType: COVER_MANIFEST_MIME_TYPE,
+        appProperties: {
+          exLibrisType: COVER_MANIFEST_APP_PROPERTY_TYPE,
+          schemaVersion: String(input.schemaVersion),
+          bucket: input.bucket,
+          updatedAt: String(input.updatedAt),
+          entryCount: String(input.entryCount),
+          packCount: String(input.packCount),
+          totalPackBytes: String(input.totalPackBytes),
+          contentHash: input.contentHash,
+        },
+      },
+      COVER_MANIFEST_MIME_TYPE,
+      input.bytes,
+      boundary,
+    );
+  }
+
+  return buildMultipartRelatedPayload(
+    {
+      name: input.fileName,
+      parents: ["appDataFolder"],
+      mimeType: COVER_PACK_MIME_TYPE,
+      appProperties: {
+        exLibrisType: COVER_PACK_APP_PROPERTY_TYPE,
+        schemaVersion: String(input.schemaVersion),
+        bucket: input.bucket,
+        tier: input.tier,
+        packId: input.packId,
+        createdAt: String(input.createdAt),
+        entryCount: String(input.entryCount),
+        sha256: input.sha256,
+      },
+    },
+    COVER_PACK_MIME_TYPE,
+    input.bytes,
+    boundary,
+  );
 }
 
 async function extractErrorInfo(
@@ -390,6 +604,7 @@ export class GoogleDriveAppDataClient implements DriveAppDataClient {
   private readonly maxRetries: number;
   private readonly baseBackoffMs: number;
   private readonly maxListPages: number;
+  private readonly maxCoverListPages: number;
   private readonly sleepFn: SleepFn;
   private readonly boundaryGenerator: () => string;
 
@@ -400,6 +615,8 @@ export class GoogleDriveAppDataClient implements DriveAppDataClient {
     this.maxRetries = options.maxRetries ?? DEFAULT_MAX_RETRIES;
     this.baseBackoffMs = options.baseBackoffMs ?? DEFAULT_BASE_BACKOFF_MS;
     this.maxListPages = options.maxListPages ?? DEFAULT_MAX_LIST_PAGES;
+    this.maxCoverListPages =
+      options.maxCoverListPages ?? DEFAULT_MAX_COVER_LIST_PAGES;
     this.sleepFn = options.sleepFn ?? defaultSleep;
     this.boundaryGenerator =
       options.boundaryGenerator ?? defaultBoundaryGenerator;
@@ -523,6 +740,105 @@ export class GoogleDriveAppDataClient implements DriveAppDataClient {
     }
   }
 
+  private async downloadMediaWithLimit(
+    fileId: string,
+    maxBytes: number,
+    signal?: AbortSignal,
+  ): Promise<Uint8Array> {
+    const url = `${DRIVE_FILES_BASE_URL}/${encodeURIComponent(fileId)}?alt=media`;
+    const response = await this.requestWithAuthAndRetry(
+      url,
+      { method: "GET" },
+      signal,
+      false,
+    );
+
+    const contentLengthRaw = response.headers.get("content-length");
+    if (contentLengthRaw !== null) {
+      const trimmedLength = contentLengthRaw.trim();
+      if (NON_NEGATIVE_INT_PATTERN.test(trimmedLength)) {
+        const parsedLength = parseNonNegativeSafeIntString(trimmedLength);
+        if (parsedLength === null || parsedLength > maxBytes) {
+          cancelResponseBody(response);
+          throw new CloudBackupError(
+            "PAYLOAD_INVALID",
+            getCloudBackupErrorMessage("PAYLOAD_INVALID"),
+          );
+        }
+      }
+    }
+
+    if (response.body === null) {
+      let buffer: ArrayBuffer;
+      try {
+        buffer = await response.arrayBuffer();
+      } catch (error) {
+        rethrowOrWrapDownloadError(
+          error,
+          this.logger,
+          "Drive appDataFolder download failed",
+          signal,
+        );
+      }
+      if (buffer.byteLength > maxBytes) {
+        throw new CloudBackupError(
+          "PAYLOAD_INVALID",
+          getCloudBackupErrorMessage("PAYLOAD_INVALID"),
+        );
+      }
+      return new Uint8Array(buffer);
+    }
+
+    const reader = response.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let totalBytes = 0;
+    try {
+      while (true) {
+        throwIfAborted(signal);
+        const { done, value } = await reader.read();
+        if (done) {
+          break;
+        }
+        totalBytes += value.byteLength;
+        if (totalBytes > maxBytes) {
+          await reader.cancel().catch(() => undefined);
+          throw new CloudBackupError(
+            "PAYLOAD_INVALID",
+            getCloudBackupErrorMessage("PAYLOAD_INVALID"),
+          );
+        }
+        chunks.push(value);
+      }
+    } catch (error) {
+      if (error instanceof CloudBackupError) {
+        throw error;
+      }
+      await reader.cancel().catch(() => undefined);
+      rethrowOrWrapDownloadError(
+        error,
+        this.logger,
+        "Drive appDataFolder download stream failed",
+        signal,
+      );
+    }
+
+    return concatByteChunks(chunks, totalBytes);
+  }
+
+  private async deleteFileIdempotently(
+    fileId: string,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    const url = `${DRIVE_FILES_BASE_URL}/${encodeURIComponent(fileId)}`;
+    const response = await this.requestWithAuthAndRetry(
+      url,
+      { method: "DELETE" },
+      signal,
+      true,
+    );
+    cancelResponseBody(response);
+  }
+
   async listBackups(
     signal?: AbortSignal,
   ): Promise<readonly CloudBackupMetadata[]> {
@@ -624,123 +940,147 @@ export class GoogleDriveAppDataClient implements DriveAppDataClient {
     fileId: string,
     signal?: AbortSignal,
   ): Promise<Uint8Array> {
-    const url = `${DRIVE_FILES_BASE_URL}/${encodeURIComponent(fileId)}?alt=media`;
-    const response = await this.requestWithAuthAndRetry(
-      url,
-      { method: "GET" },
+    return this.downloadMediaWithLimit(
+      fileId,
+      BACKUP_MAX_COMPRESSED_BYTES,
       signal,
-      false,
     );
-
-    const contentLengthRaw = response.headers.get("content-length");
-    if (contentLengthRaw !== null) {
-      const trimmedLength = contentLengthRaw.trim();
-      if (NON_NEGATIVE_INT_PATTERN.test(trimmedLength)) {
-        const parsedLength = parseNonNegativeSafeIntString(trimmedLength);
-        if (
-          parsedLength === null ||
-          parsedLength > BACKUP_MAX_COMPRESSED_BYTES
-        ) {
-          cancelResponseBody(response);
-          throw new CloudBackupError(
-            "PAYLOAD_INVALID",
-            getCloudBackupErrorMessage("PAYLOAD_INVALID"),
-          );
-        }
-      }
-    }
-
-    if (response.body === null) {
-      let buffer: ArrayBuffer;
-      try {
-        buffer = await response.arrayBuffer();
-      } catch (error) {
-        rethrowOrWrapDownloadError(
-          error,
-          this.logger,
-          "Drive appDataFolder download failed",
-          signal,
-        );
-      }
-      if (buffer.byteLength > BACKUP_MAX_COMPRESSED_BYTES) {
-        throw new CloudBackupError(
-          "PAYLOAD_INVALID",
-          getCloudBackupErrorMessage("PAYLOAD_INVALID"),
-        );
-      }
-      return new Uint8Array(buffer);
-    }
-
-    const reader = response.body.getReader();
-    const chunks: Uint8Array[] = [];
-    let totalBytes = 0;
-    try {
-      while (true) {
-        throwIfAborted(signal);
-        const { done, value } = await reader.read();
-        if (done) {
-          break;
-        }
-        totalBytes += value.byteLength;
-        if (totalBytes > BACKUP_MAX_COMPRESSED_BYTES) {
-          await reader.cancel().catch(() => undefined);
-          throw new CloudBackupError(
-            "PAYLOAD_INVALID",
-            getCloudBackupErrorMessage("PAYLOAD_INVALID"),
-          );
-        }
-        chunks.push(value);
-      }
-    } catch (error) {
-      if (error instanceof CloudBackupError) {
-        throw error;
-      }
-      await reader.cancel().catch(() => undefined);
-      rethrowOrWrapDownloadError(
-        error,
-        this.logger,
-        "Drive appDataFolder download stream failed",
-        signal,
-      );
-    }
-
-    return concatByteChunks(chunks, totalBytes);
   }
 
   async deleteBackup(fileId: string, signal?: AbortSignal): Promise<void> {
-    const url = `${DRIVE_FILES_BASE_URL}/${encodeURIComponent(fileId)}`;
-    const response = await this.requestWithAuthAndRetry(
-      url,
-      { method: "DELETE" },
-      signal,
-      true,
-    );
-    cancelResponseBody(response);
+    return this.deleteFileIdempotently(fileId, signal);
   }
 
   async listCoverFiles(
-    _options?: ListCoverFilesOptions,
-    _signal?: AbortSignal,
+    options?: ListCoverFilesOptions,
+    signal?: AbortSignal,
   ): Promise<readonly CloudCoverFileMetadata[]> {
-    throw new Error("Not implemented");
+    const baseUrl = buildCoverFilesListUrl(options);
+    const results: CloudCoverFileMetadata[] = [];
+    let pageToken: string | null = null;
+
+    for (let page = 0; page < this.maxCoverListPages; page += 1) {
+      const url =
+        pageToken !== null
+          ? `${baseUrl}&pageToken=${encodeURIComponent(pageToken)}`
+          : baseUrl;
+      const response = await this.requestWithAuthAndRetry(
+        url,
+        { method: "GET", headers: { Accept: "application/json" } },
+        signal,
+      );
+      const payload = await this.parseJsonResponse(response, signal);
+      if (!isRecord(payload)) {
+        throw new CloudBackupError(
+          "NETWORK_ERROR",
+          getCloudBackupErrorMessage("NETWORK_ERROR"),
+        );
+      }
+
+      const files = Array.isArray(payload.files) ? payload.files : [];
+      for (const entry of files) {
+        if (!isRecord(entry) || !isRecord(entry.appProperties)) {
+          continue;
+        }
+        const entryType = entry.appProperties.exLibrisType;
+        if (
+          entryType !== COVER_MANIFEST_APP_PROPERTY_TYPE &&
+          entryType !== COVER_PACK_APP_PROPERTY_TYPE
+        ) {
+          continue;
+        }
+        if (options?.type !== undefined && entryType !== options.type) {
+          continue;
+        }
+        if (
+          options?.bucket !== undefined &&
+          entry.appProperties.bucket !== options.bucket
+        ) {
+          continue;
+        }
+        const parsed = parseDriveCoverFileMetadata(entry);
+        if (parsed === null) {
+          this.logger.warn(
+            "backup",
+            "Skipped corrupt cover file metadata",
+            "reason=invalid-app-properties",
+          );
+          continue;
+        }
+        results.push(parsed);
+      }
+
+      const nextToken = payload.nextPageToken;
+      if (typeof nextToken === "string" && nextToken.length > 0) {
+        pageToken = nextToken;
+      } else {
+        break;
+      }
+    }
+
+    return results.sort(compareCoverFileMetadataDesc);
   }
 
   async uploadCoverFile(
-    _input: UploadCoverFileInput,
-    _signal?: AbortSignal,
+    input: UploadCoverFileInput,
+    signal?: AbortSignal,
   ): Promise<CloudCoverFileMetadata> {
-    throw new Error("Not implemented");
+    const maxBytes =
+      input.type === "cover-pack"
+        ? COVER_PACK_HARD_MAX_BYTES
+        : BACKUP_MAX_COMPRESSED_BYTES;
+    if (input.bytes.byteLength > maxBytes) {
+      throw new CloudBackupError(
+        "PAYLOAD_INVALID",
+        getCloudBackupErrorMessage("PAYLOAD_INVALID"),
+      );
+    }
+
+    const boundary = this.boundaryGenerator();
+    const body = buildCoverMultipartRelatedBody(input, boundary);
+    const response = await this.requestWithAuthAndRetry(
+      DRIVE_FILES_UPLOAD_URL,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": `multipart/related; boundary=${boundary}`,
+          Accept: "application/json",
+        },
+        body,
+      },
+      signal,
+    );
+    const payload = await this.parseJsonResponse(response, signal);
+    const metadata = parseDriveCoverFileMetadata(payload);
+    if (metadata === null || metadata.type !== input.type) {
+      this.logger.error(
+        "backup",
+        "Drive appDataFolder cover upload response invalid",
+        "errorCode=NETWORK_ERROR",
+      );
+      throw new CloudBackupError(
+        "NETWORK_ERROR",
+        getCloudBackupErrorMessage("NETWORK_ERROR"),
+      );
+    }
+    return metadata;
   }
 
   async downloadCoverFile(
-    _fileId: string,
-    _options: { readonly maxBytes: number },
-    _signal?: AbortSignal,
+    fileId: string,
+    options: { readonly maxBytes: number },
+    signal?: AbortSignal,
   ): Promise<Uint8Array> {
-    throw new Error("Not implemented");
+    if (!Number.isSafeInteger(options.maxBytes) || options.maxBytes < 1) {
+      throw new CloudBackupError(
+        "PAYLOAD_INVALID",
+        getCloudBackupErrorMessage("PAYLOAD_INVALID"),
+      );
+    }
+    return this.downloadMediaWithLimit(fileId, options.maxBytes, signal);
   }
 
-  async deleteCoverFile(_fileId: string, _signal?: AbortSignal): Promise<void> {
-    throw new Error("Not implemented");
+  async deleteCoverFile(fileId: string, signal?: AbortSignal): Promise<void> {
+    return this.deleteFileIdempotently(fileId, signal);
   }
 }
