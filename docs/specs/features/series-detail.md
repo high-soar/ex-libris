@@ -3,7 +3,7 @@ type: spec-feature
 title: "シリーズ詳細・巻一覧画面仕様書（SCR-02: Series Detail）"
 description: "SCR-02（/series/:seriesId）の作品サマリ、続きを読むクイック起動、書誌メタデータ表示・候補再検索・手動編集・ロック制御、所属カスタムコレクションチップ＆コレクション設定モーダル、単巻＋合本混在の収録巻木製本棚コレクション表示（館照明連動・本棚/リスト切替・表紙調整モード・タップ即リーダー起動）、巻の表紙設定モーダル（見開き半裁クロップ・表紙ページ変更・全巻一括適用・代表表紙選択）、ビューポート優先表紙抽出連携・エラー再試行導線、未存在/0件エンプティ案内、およびTR-01/TR-04/TR-05/TR-07・スクロール復元・優先度1/2/4戻る制御の正本"
 status: "Approved"
-updated: "2026-12-31"
+updated: "2027-01-01"
 tags:
   [
     feature,
@@ -78,6 +78,7 @@ related_tests:
   - test/it/library-virtual-shelf-warp.spec.ts
   - test/it/secret-wing-isolation.spec.ts
   - test/it/reader-layout-autocrop-preset.spec.ts
+  - test/it/cover-pack-backup.spec.ts
 ---
 
 # シリーズ詳細・巻一覧画面仕様書（`SCR-02`: Series Detail）

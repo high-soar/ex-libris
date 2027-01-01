@@ -1070,46 +1070,6 @@ export function ServiceProvider({
     return resolvedCoverExtractionScheduler.subscribeProgress(applySnapshot);
   }, [resolvedCoverExtractionScheduler]);
 
-  useEffect(() => {
-    let active = true;
-    const applyAuthSession = (session: GoogleAuthSession | null): void => {
-      if (session === null) {
-        resolvedCoverExtractionScheduler.pause("unauthenticated");
-        return;
-      }
-      resolvedCoverExtractionScheduler.resume("unauthenticated");
-      void resolvedCoverExtractionScheduler.syncQueue();
-    };
-
-    const cached = resolvedGoogleAuthBridge.getCachedSession();
-    if (cached !== null) {
-      applyAuthSession(cached);
-    } else {
-      resolvedCoverExtractionScheduler.pause("unauthenticated");
-      void resolvedGoogleAuthBridge
-        .getSession()
-        .then((session) => {
-          if (!active) {
-            return;
-          }
-          applyAuthSession(session);
-        })
-        .catch(() => {
-          if (!active) {
-            return;
-          }
-          resolvedCoverExtractionScheduler.pause("unauthenticated");
-        });
-    }
-
-    const unsubscribe =
-      resolvedGoogleAuthBridge.subscribeSession(applyAuthSession);
-    return () => {
-      active = false;
-      unsubscribe();
-    };
-  }, [resolvedGoogleAuthBridge, resolvedCoverExtractionScheduler]);
-
   useBackgroundSchedulerResync(resolvedCoverExtractionScheduler);
 
   const resolvedMetadataSettingsRepo = useStableService(
@@ -1469,25 +1429,33 @@ export function ServiceProvider({
 
   useEffect(() => {
     let active = true;
+    let authSeq = 0;
     let prevAccountKey: string | null = null;
     let hydratedAccountKey: string | null = null;
+    let inflightHydratePromise: Promise<void> | null = null;
 
-    const runHydrate = (): void => {
-      void resolvedCoverBackupScheduler.hydrateAndResume().catch(() => {
+    const runHydrate = (): Promise<void> =>
+      resolvedCoverBackupScheduler.hydrateAndResume().catch(() => {
         diagnosticLogger.warn(
           "backup",
           "Failed to hydrate cover backup scheduler",
           "reason=hydrate-cover-backup-failed",
         );
       });
+
+    const releaseCoverExtraction = (): void => {
+      resolvedCoverExtractionScheduler.resume("unauthenticated");
+      void resolvedCoverExtractionScheduler.syncQueue();
     };
 
     const applyAuthSession = (session: GoogleAuthSession | null): void => {
+      const seq = ++authSeq;
       const nextAccountKey = session !== null ? session.email : null;
       const accountChanged =
         prevAccountKey !== null && prevAccountKey !== nextAccountKey;
       if (accountChanged) {
         hydratedAccountKey = nextAccountKey;
+        inflightHydratePromise = null;
         void resolvedCoverBackupScheduler
           .clearLocalStateForAccountChange()
           .catch(() => {
@@ -1500,20 +1468,49 @@ export function ServiceProvider({
       }
       prevAccountKey = nextAccountKey;
       syncCoverBackupAuthPause(resolvedCoverBackupScheduler, session);
-      if (
-        !accountChanged &&
-        nextAccountKey !== null &&
-        hydratedAccountKey !== nextAccountKey
-      ) {
-        hydratedAccountKey = nextAccountKey;
-        runHydrate();
+
+      if (session === null) {
+        inflightHydratePromise = null;
+        resolvedCoverExtractionScheduler.pause("unauthenticated");
+        return;
       }
+
+      if (!accountChanged && hydratedAccountKey !== nextAccountKey) {
+        // 起動／初回認証時は pendingCoverRestoreJson による "cover-restore" 獲得完了後に
+        // coverExtractionScheduler を稼働させ、リロード直後の Drive ZIP 重複抽出レースを防ぐ (AC-BK-22, AC-COV-13)
+        // 実 GoogleAuthTokenManager.runRestore() が subscribeSession -> getSession().then で
+        // 同一セッションを 2 連続通知した場合も、完了前の inflightHydratePromise を共有待機する
+        resolvedCoverExtractionScheduler.pause("unauthenticated");
+        let promise = inflightHydratePromise;
+        if (promise === null) {
+          const startedPromise = runHydrate().then(() => {
+            if (inflightHydratePromise === startedPromise) {
+              inflightHydratePromise = null;
+              if (active) {
+                hydratedAccountKey = nextAccountKey;
+              }
+            }
+          });
+          inflightHydratePromise = startedPromise;
+          promise = startedPromise;
+        }
+        void promise.then(() => {
+          if (!active || authSeq !== seq) {
+            return;
+          }
+          releaseCoverExtraction();
+        });
+        return;
+      }
+
+      releaseCoverExtraction();
     };
 
     const cached = resolvedGoogleAuthBridge.getCachedSession();
     if (cached !== null) {
       applyAuthSession(cached);
     } else {
+      resolvedCoverExtractionScheduler.pause("unauthenticated");
       resolvedCoverBackupScheduler.pause("unauthenticated");
       void resolvedGoogleAuthBridge
         .getSession()
@@ -1527,6 +1524,7 @@ export function ServiceProvider({
           if (!active) {
             return;
           }
+          resolvedCoverExtractionScheduler.pause("unauthenticated");
           resolvedCoverBackupScheduler.pause("unauthenticated");
         });
     }
@@ -1545,7 +1543,7 @@ export function ServiceProvider({
           nextPhase !== "initializing" &&
           prevAccountKey !== null
         ) {
-          runHydrate();
+          void runHydrate();
         }
       },
     );
@@ -1555,7 +1553,11 @@ export function ServiceProvider({
       unsubscribeSession();
       unsubscribeStorageHealth();
     };
-  }, [resolvedGoogleAuthBridge, resolvedCoverBackupScheduler]);
+  }, [
+    resolvedGoogleAuthBridge,
+    resolvedCoverExtractionScheduler,
+    resolvedCoverBackupScheduler,
+  ]);
 
   useEffect(() => {
     const isCoverRestoreActive = (): boolean =>

@@ -3,7 +3,7 @@ type: spec-engine
 title: "2段優先度・表紙 WebP 自動抽出スケジューラ ＆ 閲覧優先プリエンプション仕様書"
 description: "専用単一 cover.worker（見開きカバー半裁クロップ＋長辺350px WebP縮小・即時 bitmap.close()）、CoverExtractionSchedulerCore（Drive Range 並列3・開始間隔最大6冊/秒・viewport-high 即時優先・429/403 動的減速＆段階クールダウン［pending維持］・cover-restore 調停・作品単位一括再抽出）、zipIndexCache 0RTT共有・自己修復、およびSCR-03/Drive同期プリエンプションの正本"
 status: "Approved"
-updated: "2026-12-31"
+updated: "2027-01-01"
 tags:
   [
     engine,
@@ -55,6 +55,7 @@ related_tests:
   - test/it/library-kinetic-bookcase.spec.ts
   - test/it/library-virtual-shelf-warp.spec.ts
   - test/it/storage-protection-diagnostics.spec.ts
+  - test/it/cover-pack-backup.spec.ts
 ---
 
 # 2段優先度・表紙 WebP 自動抽出スケジューラ ＆ 閲覧優先プリエンプション仕様書

@@ -1877,25 +1877,30 @@ describe("ServiceProvider", () => {
     });
     expect(scheduler.pause).toHaveBeenLastCalledWith("drive-sync");
 
-    // 3. 初期未認証キャッシュ時の pause("unauthenticated") -> getSession 解決で resume + syncQueue
+    // 3. 初期未認証キャッシュ時の pause("unauthenticated") -> getSession 解決で hydrateAndResume 完了後に resume + syncQueue
     expect(scheduler.pause).toHaveBeenCalledWith("unauthenticated");
     await act(async () => {
       resolveInitialSession(sessionA);
       await initialSessionPromise;
     });
-    expect(scheduler.resume).toHaveBeenCalledWith("unauthenticated");
-    expect(scheduler.syncQueue).toHaveBeenCalledTimes(2);
+    await vi.waitFor(() => {
+      expect(scheduler.resume).toHaveBeenCalledWith("unauthenticated");
+      expect(scheduler.syncQueue).toHaveBeenCalledTimes(2);
+    });
 
     // subscribeSession によるログアウト/再ログイン
     act(() => {
       emitAuth(null);
     });
     expect(scheduler.pause).toHaveBeenLastCalledWith("unauthenticated");
+    vi.mocked(scheduler.resume).mockClear();
     act(() => {
       emitAuth(sessionA);
     });
-    expect(scheduler.resume).toHaveBeenLastCalledWith("unauthenticated");
-    expect(scheduler.syncQueue).toHaveBeenCalledTimes(3);
+    await vi.waitFor(() => {
+      expect(scheduler.resume).toHaveBeenLastCalledWith("unauthenticated");
+      expect(scheduler.syncQueue).toHaveBeenCalledTimes(3);
+    });
 
     unmount();
     expect(progressListener).toBeNull();
@@ -4421,5 +4426,293 @@ describe("ServiceProvider", () => {
           .visibilityState;
       }
     }
+  });
+
+  it("初回認証水和時はcoverBackupScheduler.hydrateAndResume完了後にcoverExtractionSchedulerをresume/syncQueueし、水和中のサインアウト・アンマウント・水和失敗を安全に処理すること (AC-BK-22, AC-COV-13)", async () => {
+    const events: string[] = [];
+    const sessionA: GoogleAuthSession = {
+      email: "startup@example.com",
+      accessToken: "ya29.startup",
+      expiresAt: Date.now() + 60_000,
+      hasAppDataScope: true,
+    };
+
+    const createSchedulers = () => {
+      let resolveHydrate!: () => void;
+      let rejectHydrate!: (error: Error) => void;
+      const hydratePromise = new Promise<void>((resolve, reject) => {
+        resolveHydrate = resolve;
+        rejectHydrate = reject;
+      });
+      const extraction: CoverExtractionScheduler = {
+        syncQueue: vi.fn(async () => {
+          events.push("extract:syncQueue");
+        }),
+        setViewportVolumeIds: vi.fn(),
+        pause: vi.fn((reason) => {
+          events.push(`extract:pause:${reason}`);
+        }),
+        resume: vi.fn((reason) => {
+          events.push(`extract:resume:${reason}`);
+        }),
+        retryFailedCovers: vi.fn(async () => 0),
+        reextractSeriesCovers: vi.fn(async () => 0),
+        notifyVolumesPending: vi.fn(async () => undefined),
+        notifyVolumesRestored: vi.fn(),
+        getSnapshot: vi.fn(() => ({
+          phase: "idle" as const,
+          totalCount: 0,
+          readyCount: 0,
+          pendingCount: 0,
+          errorCount: 0,
+          activeVolumeId: null,
+          pauseReasons: [],
+        })),
+        subscribeProgress: vi.fn(() => () => undefined),
+        subscribeVolumeUpdated: vi.fn(() => () => undefined),
+        resetForTest: vi.fn(async () => undefined),
+        dispose: vi.fn(),
+      };
+      const coverBackup: CoverBackupScheduler = {
+        getSnapshot: vi.fn(() => ({ ...INITIAL_COVER_BACKUP_SNAPSHOT })),
+        subscribeProgress: vi.fn(() => () => undefined),
+        pause: vi.fn(),
+        resume: vi.fn(),
+        setViewportVolumeIds: vi.fn(),
+        notifyCoversChanged: vi.fn(),
+        startManualUpload: vi.fn(),
+        startManualRestore: vi.fn(),
+        schedulePostMetaRestore: vi.fn(async () => undefined),
+        cancelActiveOperation: vi.fn(async () => undefined),
+        clearPendingRestore: vi.fn(async () => undefined),
+        deleteAllCloudCovers: vi.fn(async () => ({ deletedFiles: 0 })),
+        hydrateAndResume: vi.fn(async () => {
+          events.push("backup:hydrate:start");
+          await hydratePromise;
+          extraction.pause("cover-restore");
+          events.push("backup:hydrate:done");
+        }),
+        waitForIdle: vi.fn(async () => undefined),
+        clearLocalStateForAccountChange: vi.fn(async () => undefined),
+        resetForTest: vi.fn(async () => undefined),
+        dispose: vi.fn(),
+      };
+      return {
+        extraction,
+        coverBackup,
+        resolveHydrate,
+        rejectHydrate,
+        hydratePromise,
+      };
+    };
+
+    // 1. cached === null -> getSession() 解決時: hydrateAndResume が cover-restore を獲得するまで extraction は resume/syncQueue されない
+    const authListeners1 = new Set<
+      (session: GoogleAuthSession | null) => void
+    >();
+    let resolveSession1!: (session: GoogleAuthSession | null) => void;
+    const sessionPromise1 = new Promise<GoogleAuthSession | null>((resolve) => {
+      resolveSession1 = resolve;
+    });
+    const authBridge1: GoogleAuthBridge = {
+      getCachedSession: vi.fn(() => null),
+      getSession: vi.fn(() => sessionPromise1),
+      signIn: vi.fn(),
+      authorizeAppDataScope: vi.fn(),
+      signOut: vi.fn(async () => undefined),
+      getValidAccessToken: vi.fn(async () => sessionA.accessToken),
+      subscribeSession: vi.fn((listener) => {
+        authListeners1.add(listener);
+        return () => {
+          authListeners1.delete(listener);
+        };
+      }),
+    };
+    const s1 = createSchedulers();
+    const { unmount: unmount1 } = render(
+      <ServiceProvider
+        googleAuthBridge={authBridge1}
+        coverExtractionScheduler={s1.extraction}
+        coverBackupScheduler={s1.coverBackup}
+      >
+        <div>startup-order</div>
+      </ServiceProvider>,
+    );
+
+    await act(async () => {
+      resolveSession1(sessionA);
+      await sessionPromise1;
+    });
+    expect(s1.coverBackup.hydrateAndResume).toHaveBeenCalledTimes(1);
+    expect(s1.extraction.resume).not.toHaveBeenCalled();
+    expect(s1.extraction.syncQueue).not.toHaveBeenCalled();
+
+    await act(async () => {
+      s1.resolveHydrate();
+      await s1.hydratePromise;
+    });
+    await vi.waitFor(() => {
+      expect(s1.extraction.syncQueue).toHaveBeenCalledTimes(1);
+    });
+    expect(events.indexOf("extract:pause:cover-restore")).toBeGreaterThan(-1);
+    expect(events.indexOf("extract:pause:cover-restore")).toBeLessThan(
+      events.indexOf("extract:resume:unauthenticated"),
+    );
+    expect(events.indexOf("extract:resume:unauthenticated")).toBeLessThan(
+      events.indexOf("extract:syncQueue"),
+    );
+    unmount1();
+
+    // 2. 水和進行中にサインアウト（authSeq 変化）した場合、古い水和解決で extraction が resume されないこと
+    events.length = 0;
+    const authListeners2 = new Set<
+      (session: GoogleAuthSession | null) => void
+    >();
+    const authBridge2: GoogleAuthBridge = {
+      ...authBridge1,
+      getCachedSession: vi.fn(() => sessionA),
+      getSession: vi.fn(async () => sessionA),
+      subscribeSession: vi.fn((listener) => {
+        authListeners2.add(listener);
+        return () => {
+          authListeners2.delete(listener);
+        };
+      }),
+    };
+    const s2 = createSchedulers();
+    const { unmount: unmount2 } = render(
+      <ServiceProvider
+        googleAuthBridge={authBridge2}
+        coverExtractionScheduler={s2.extraction}
+        coverBackupScheduler={s2.coverBackup}
+      >
+        <div>signout-during-hydrate</div>
+      </ServiceProvider>,
+    );
+    expect(s2.extraction.pause).toHaveBeenCalledWith("unauthenticated");
+    expect(s2.extraction.resume).not.toHaveBeenCalled();
+    act(() => {
+      for (const listener of [...authListeners2]) {
+        listener(null);
+      }
+    });
+    await act(async () => {
+      s2.resolveHydrate();
+      await s2.hydratePromise;
+    });
+    expect(s2.extraction.resume).not.toHaveBeenCalled();
+    expect(s2.extraction.syncQueue).not.toHaveBeenCalled();
+    unmount2();
+
+    // 3. 水和進行中にアンマウント（!active）した場合も古い水和解決で extraction が resume されないこと
+    const s3 = createSchedulers();
+    const { unmount: unmount3 } = render(
+      <ServiceProvider
+        googleAuthBridge={authBridge2}
+        coverExtractionScheduler={s3.extraction}
+        coverBackupScheduler={s3.coverBackup}
+      >
+        <div>unmount-during-hydrate</div>
+      </ServiceProvider>,
+    );
+    unmount3();
+    await act(async () => {
+      s3.resolveHydrate();
+      await s3.hydratePromise;
+    });
+    expect(s3.extraction.resume).not.toHaveBeenCalled();
+    expect(s3.extraction.syncQueue).not.toHaveBeenCalled();
+
+    // 4. hydrateAndResume が失敗しても非機密 warn を記録しつつ extraction は安全に解放されること
+    const s4 = createSchedulers();
+    const { unmount: unmount4 } = render(
+      <ServiceProvider
+        googleAuthBridge={authBridge2}
+        coverExtractionScheduler={s4.extraction}
+        coverBackupScheduler={s4.coverBackup}
+      >
+        <div>hydrate-error-recovery</div>
+      </ServiceProvider>,
+    );
+    await act(async () => {
+      s4.rejectHydrate(new Error("hydrate-startup-secret-failure"));
+      await s4.hydratePromise.catch(() => undefined);
+    });
+    await vi.waitFor(() => {
+      expect(s4.extraction.resume).toHaveBeenCalledWith("unauthenticated");
+      expect(s4.extraction.syncQueue).toHaveBeenCalledTimes(1);
+    });
+    expect(diagnosticLogger.formatReport()).not.toContain(
+      "hydrate-startup-secret-failure",
+    );
+    unmount4();
+
+    // 5. 実 GoogleAuthTokenManager.runRestore() の subscribeSession 同期発火 -> getSession().then 連続2重通知および
+    //    水和中の同一アカウント再通知でもバイパスせず inflightHydratePromise を共有待機し、完了後に 1 回だけ解放すること (R2-01)
+    events.length = 0;
+    const realAdapter = new MockGoogleAuthAdapter({
+      initialLinked: true,
+      email: "startup@example.com",
+      initialAccessToken: "ya29.restore-real",
+      initialAppDataScopeGranted: true,
+    });
+    const realTokenManager = new GoogleAuthTokenManager(realAdapter);
+    const s5 = createSchedulers();
+    const { unmount: unmount5 } = render(
+      <ServiceProvider
+        googleAuthBridge={realTokenManager}
+        coverExtractionScheduler={s5.extraction}
+        coverBackupScheduler={s5.coverBackup}
+      >
+        <div>real-token-manager-double-notify</div>
+      </ServiceProvider>,
+    );
+
+    await vi.waitFor(() => {
+      expect(s5.coverBackup.hydrateAndResume).toHaveBeenCalledTimes(1);
+    });
+    // getSession().then の 2 回目通知まで消化しても hydrateAndResume 解決前は未解放であること
+    await act(async () => {
+      await realTokenManager.getSession();
+      await Promise.resolve();
+    });
+    expect(s5.coverBackup.hydrateAndResume).toHaveBeenCalledTimes(1);
+    expect(s5.extraction.resume).not.toHaveBeenCalled();
+    expect(s5.extraction.syncQueue).not.toHaveBeenCalled();
+
+    // 水和中に同一アカウントの再通知（スコープ更新等）が来ても重複 hydrate や先行解放しないこと
+    await act(async () => {
+      await realTokenManager.authorizeAppDataScope();
+      await Promise.resolve();
+    });
+    expect(s5.coverBackup.hydrateAndResume).toHaveBeenCalledTimes(1);
+    expect(s5.extraction.resume).not.toHaveBeenCalled();
+    expect(s5.extraction.syncQueue).not.toHaveBeenCalled();
+
+    // hydrateAndResume 完了後、cover-restore 獲得に続いて 1 回だけ resume("unauthenticated") + syncQueue() が実行されること
+    await act(async () => {
+      s5.resolveHydrate();
+      await s5.hydratePromise;
+    });
+    await vi.waitFor(() => {
+      expect(s5.extraction.resume).toHaveBeenCalledTimes(1);
+      expect(s5.extraction.syncQueue).toHaveBeenCalledTimes(1);
+    });
+    expect(s5.extraction.resume).toHaveBeenCalledWith("unauthenticated");
+    expect(events.indexOf("extract:pause:cover-restore")).toBeGreaterThan(-1);
+    expect(events.indexOf("extract:pause:cover-restore")).toBeLessThan(
+      events.indexOf("extract:resume:unauthenticated"),
+    );
+    expect(events.indexOf("extract:resume:unauthenticated")).toBeLessThan(
+      events.indexOf("extract:syncQueue"),
+    );
+
+    // 水和完了後の同一アカウント更新では hydratedAccountKey 確定済みのため再 hydrate せず即時解放されること
+    await act(async () => {
+      await realTokenManager.authorizeAppDataScope();
+    });
+    expect(s5.coverBackup.hydrateAndResume).toHaveBeenCalledTimes(1);
+    expect(s5.extraction.syncQueue).toHaveBeenCalledTimes(2);
+    unmount5();
   });
 });

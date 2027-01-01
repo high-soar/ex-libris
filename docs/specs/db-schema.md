@@ -3,7 +3,7 @@ type: spec-db-schema
 title: "Dexie.js（IndexedDB）ローカルDBスキーマ・インデックス定義"
 description: "仮想本棚、指定ルートフォルダ同期、ZIP目次キャッシュ、ローカル一時ZIP共用レジューム、appDataFolder メタ/表紙差分パックバックアップ、および LWW 端末間同期を支える全9テーブル定義の正本"
 status: "Approved"
-updated: "2026-12-31"
+updated: "2027-01-01"
 tags:
   [
     database,
@@ -86,6 +86,7 @@ related_tests:
   - test/it/storage-protection-diagnostics.spec.ts
   - test/it/cloud-backup.spec.ts
   - test/it/cloud-backup-restore.spec.ts
+  - test/it/cover-pack-backup.spec.ts
 ---
 
 # ExLibris Dexie.js（IndexedDB）ローカルDBスキーマ定義
