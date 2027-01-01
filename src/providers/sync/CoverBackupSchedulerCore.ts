@@ -556,9 +556,11 @@ export class CoverBackupSchedulerCore implements CoverBackupScheduler {
       return;
     }
     if (this.pendingRestoreState !== null && this.activeJobPromise === null) {
-      const mode: JobMode =
-        this.pendingRestoreState.source === "manual" ? "manual" : "auto";
-      this.startRestoreJob(mode);
+      if (this.deps.getStorageHealth().phase !== "initializing") {
+        const mode: JobMode =
+          this.pendingRestoreState.source === "manual" ? "manual" : "auto";
+        this.startRestoreJob(mode);
+      }
       return;
     }
     if (this.hasPendingAutoUpload && this.scheduledTimer === null) {
@@ -874,7 +876,14 @@ export class CoverBackupSchedulerCore implements CoverBackupScheduler {
     });
 
     if (pendingRestore !== null && this.activeJobPromise === null) {
-      if (this.pauseReasons.size === 0) {
+      if (this.deps.getStorageHealth().phase === "initializing") {
+        if (
+          !this.pauseReasons.has("unauthenticated") &&
+          !this.pauseReasons.has("missing-scope")
+        ) {
+          this.acquireCoverRestorePause();
+        }
+      } else if (this.pauseReasons.size === 0) {
         const mode: JobMode =
           pendingRestore.source === "manual" ? "manual" : "auto";
         this.startRestoreJob(mode);
