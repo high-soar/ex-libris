@@ -34,6 +34,7 @@ import {
   CloudBackupError,
   getCloudBackupErrorMessage,
 } from "./cloudBackupErrors";
+import type { CoverBackupScheduler } from "./coverPackTypes";
 import {
   BACKUP_SCHEMA_VERSION,
   type CloudBackupCounts,
@@ -108,6 +109,10 @@ export interface CloudBackupRestoreDeps {
   readonly cloudBackupScheduler: Pick<
     CloudBackupScheduler,
     "pause" | "resume" | "waitForIdle" | "applyRestoredBaseline"
+  >;
+  readonly coverBackupScheduler?: Pick<
+    CoverBackupScheduler,
+    "pause" | "resume" | "waitForIdle" | "schedulePostMetaRestore"
   >;
   readonly coverExtractionScheduler: Pick<
     CoverExtractionScheduler,
