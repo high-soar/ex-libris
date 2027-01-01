@@ -32,15 +32,20 @@ related_specs:
   - docs/specs/features/settings.md
   - docs/guidelines/testing.md
 related_tests:
+  - src/features/settings/CoverBackupDeleteModal.test.tsx
   - src/providers/sync/CloudBackupSchedulerCore.test.ts
+  - src/providers/sync/CoverBackupSchedulerCore.test.ts
   - src/providers/sync/backupCompression.test.ts
   - src/providers/sync/backupFormat.test.ts
   - src/providers/sync/cloudBackupErrors.test.ts
   - src/providers/sync/cloudBackupRestore.test.ts
+  - src/providers/sync/coverPackFormat.test.ts
   - src/providers/sync/googleDriveAppDataClient.test.ts
   - src/providers/sync/mockDriveAppDataClient.test.ts
   - src/shared/sync/cloudBackupStateStore.test.ts
+  - src/shared/sync/coverBackupStateStore.test.ts
   - src/storage/repositories/cloudBackupSettingsRepository.test.ts
+  - src/storage/repositories/coverBackupMetaRepository.test.ts
   - test/it/cloud-backup.spec.ts
   - test/it/cloud-backup-restore.spec.ts
 ---

@@ -48,6 +48,7 @@ related_tests:
   - src/features/settings/AppInfoSection.test.tsx
   - src/features/settings/CloudBackupRestoreModal.test.tsx
   - src/features/settings/CloudBackupSection.test.tsx
+  - src/features/settings/CoverBackupDeleteModal.test.tsx
   - src/features/settings/CoverExtractionSection.test.tsx
   - src/features/settings/DiagnosticsSection.test.tsx
   - src/features/settings/DriveFolderPickerModal.test.tsx
@@ -72,11 +73,13 @@ related_tests:
   - src/shared/router/RouterProvider.test.tsx
   - src/shared/router/routeMatcher.test.ts
   - src/shared/sync/cloudBackupStateStore.test.ts
+  - src/shared/sync/coverBackupStateStore.test.ts
   - src/shared/sync/coverExtractionStateStore.test.ts
   - src/shared/sync/driveSyncStateStore.test.ts
   - src/shared/sync/metadataEnrichmentStateStore.test.ts
   - src/shared/ui/useModalFocusTrap.test.ts
   - src/storage/repositories/cloudBackupSettingsRepository.test.ts
+  - src/storage/repositories/coverBackupMetaRepository.test.ts
   - src/storage/repositories/driveSyncRootsRepository.test.ts
   - src/storage/repositories/metadataSettingsRepository.test.ts
   - src/storage/repositories/readerSettingsRepository.test.ts

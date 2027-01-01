@@ -92,6 +92,7 @@ related_tests:
   - src/features/series-detail/metadataDisplay.test.ts
   - src/features/settings/CloudBackupRestoreModal.test.tsx
   - src/features/settings/CloudBackupSection.test.tsx
+  - src/features/settings/CoverBackupDeleteModal.test.tsx
   - src/features/settings/CoverExtractionSection.test.tsx
   - src/features/settings/DiagnosticsSection.test.tsx
   - src/features/settings/DriveFolderPickerModal.test.tsx

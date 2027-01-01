@@ -8431,7 +8431,7 @@ describe("SettingsPage", () => {
 
     // coverBackupEnabled OFF -> ON: 保存中は Priority 1 isBackBlocked=true、成功時に notifyCoversChanged() 発火
     act(() => {
-      getCloudBackupProps().onToggleCoverBackup?.(true);
+      getCloudBackupProps().onToggleCoverBackup(true);
     });
     expect(getHeaderProps().isBackBlocked).toBe(true);
     expect(backBlockedHistory.at(-1)).toBe(true);
@@ -8447,7 +8447,7 @@ describe("SettingsPage", () => {
 
     // coverBackupEnabled ON -> OFF: notifyCoversChanged() は発火しない
     await act(async () => {
-      getCloudBackupProps().onToggleCoverBackup?.(false);
+      getCloudBackupProps().onToggleCoverBackup(false);
       await flushMicrotasks();
     });
     expect(getCloudBackupProps().coverBackupEnabled).toBe(false);
@@ -8455,7 +8455,7 @@ describe("SettingsPage", () => {
 
     // 保存失敗時はロールバックし coverBackupErrorMessage を表示
     await act(async () => {
-      getCloudBackupProps().onToggleCoverBackup?.(true);
+      getCloudBackupProps().onToggleCoverBackup(true);
       await flushMicrotasks();
     });
     expect(getCloudBackupProps().coverBackupEnabled).toBe(false);
@@ -8514,7 +8514,7 @@ describe("SettingsPage", () => {
 
     // 1. 手動表紙バックアップ（非ブロッキング）
     act(() => {
-      getCloudBackupProps().onStartManualCoverBackup?.();
+      getCloudBackupProps().onStartManualCoverBackup();
     });
     expect(coverBackupScheduler.startManualUpload).toHaveBeenCalledTimes(1);
     expect(getHeaderProps().isBackBlocked).toBe(false);
@@ -8534,8 +8534,8 @@ describe("SettingsPage", () => {
       });
     });
     act(() => {
-      getCloudBackupProps().onStartManualCoverBackup?.();
-      getCloudBackupProps().onStartManualCoverRestore?.();
+      getCloudBackupProps().onStartManualCoverBackup();
+      getCloudBackupProps().onStartManualCoverRestore();
     });
     expect(coverBackupScheduler.startManualUpload).toHaveBeenCalledTimes(1);
     expect(coverBackupScheduler.startManualRestore).toHaveBeenCalledTimes(0);
@@ -8555,7 +8555,7 @@ describe("SettingsPage", () => {
 
     // 2. 手動表紙復元（非ブロッキング）と自然完了（restoring -> idle）
     act(() => {
-      getCloudBackupProps().onStartManualCoverRestore?.();
+      getCloudBackupProps().onStartManualCoverRestore();
     });
     expect(coverBackupScheduler.startManualRestore).toHaveBeenCalledTimes(1);
     expect(getHeaderProps().isBackBlocked).toBe(false);
@@ -8595,8 +8595,8 @@ describe("SettingsPage", () => {
       });
     });
     act(() => {
-      getCloudBackupProps().onCancelCoverBackupOperation?.();
-      getCloudBackupProps().onCancelCoverBackupOperation?.();
+      getCloudBackupProps().onCancelCoverBackupOperation();
+      getCloudBackupProps().onCancelCoverBackupOperation();
     });
     expect(coverBackupScheduler.cancelActiveOperation).toHaveBeenCalledTimes(1);
     expect(getHeaderProps().isBackBlocked).toBe(false);
@@ -8623,7 +8623,7 @@ describe("SettingsPage", () => {
       });
     });
     await act(async () => {
-      getCloudBackupProps().onCancelCoverBackupOperation?.();
+      getCloudBackupProps().onCancelCoverBackupOperation();
       await flushMicrotasks();
     });
     expect(getCloudBackupProps().coverBackupFeedbackMessage).toContain(
@@ -8631,7 +8631,7 @@ describe("SettingsPage", () => {
     );
 
     await act(async () => {
-      getCloudBackupProps().onCancelCoverBackupOperation?.();
+      getCloudBackupProps().onCancelCoverBackupOperation();
       await flushMicrotasks();
     });
     expect(getCloudBackupProps().coverBackupErrorMessage).toContain(
@@ -8646,7 +8646,7 @@ describe("SettingsPage", () => {
       });
     });
     act(() => {
-      getCloudBackupProps().onStartManualCoverBackup?.();
+      getCloudBackupProps().onStartManualCoverBackup();
     });
     expect(getCloudBackupProps().coverBackupFeedbackMessage).not.toBeNull();
     act(() => {
@@ -8674,8 +8674,8 @@ describe("SettingsPage", () => {
       });
     });
     act(() => {
-      getCloudBackupProps().onStartManualCoverBackup?.();
-      getCloudBackupProps().onStartManualCoverRestore?.();
+      getCloudBackupProps().onStartManualCoverBackup();
+      getCloudBackupProps().onStartManualCoverRestore();
     });
     expect(coverBackupScheduler.startManualUpload).toHaveBeenCalledTimes(2);
     expect(coverBackupScheduler.startManualRestore).toHaveBeenCalledTimes(1);
@@ -8777,7 +8777,7 @@ describe("SettingsPage", () => {
 
     // 1. モーダル展開 -> inert + 優先度 2 onRegisterModalBack / Escape で閉鎖
     act(() => {
-      getCloudBackupProps().onOpenDeleteCoverBackupModal?.();
+      getCloudBackupProps().onOpenDeleteCoverBackupModal();
     });
     expect(getCoverBackupDeleteModalProps().isOpen).toBe(true);
     expect(screen.getByTestId("settings-main-content")).toHaveAttribute(
@@ -8791,14 +8791,14 @@ describe("SettingsPage", () => {
     expect(getCoverBackupDeleteModalProps().isOpen).toBe(false);
 
     act(() => {
-      getCloudBackupProps().onOpenDeleteCoverBackupModal?.();
+      getCloudBackupProps().onOpenDeleteCoverBackupModal();
     });
     fireEvent.keyDown(window, { key: "Escape" });
     expect(getCoverBackupDeleteModalProps().isOpen).toBe(false);
 
     // 2. 削除確定（disableAutoUpload: true）-> Priority 1 isBackBlocked=true & 全ロック
     act(() => {
-      getCloudBackupProps().onOpenDeleteCoverBackupModal?.();
+      getCloudBackupProps().onOpenDeleteCoverBackupModal();
     });
     act(() => {
       getCoverBackupDeleteModalProps().onConfirm({ disableAutoUpload: true });
@@ -8813,8 +8813,8 @@ describe("SettingsPage", () => {
     act(() => {
       getCoverBackupDeleteModalProps().onClose();
       getCoverBackupDeleteModalProps().onConfirm({ disableAutoUpload: false });
-      getCloudBackupProps().onOpenDeleteCoverBackupModal?.();
-      getCloudBackupProps().onCancelCoverBackupOperation?.();
+      getCloudBackupProps().onOpenDeleteCoverBackupModal();
+      getCloudBackupProps().onCancelCoverBackupOperation();
       void getSyncRootsProps().onRemoveRoot("f1");
     });
     fireEvent.keyDown(window, { key: "Escape" });
@@ -8840,7 +8840,7 @@ describe("SettingsPage", () => {
 
     // 3. CloudBackupError 失敗＋設定再読込失敗時 -> 非機密エラー表示＋warnログ
     act(() => {
-      getCloudBackupProps().onOpenDeleteCoverBackupModal?.();
+      getCloudBackupProps().onOpenDeleteCoverBackupModal();
     });
     await act(async () => {
       getCoverBackupDeleteModalProps().onConfirm({ disableAutoUpload: false });
@@ -8862,7 +8862,7 @@ describe("SettingsPage", () => {
 
     // 4. 未知例外失敗時は NETWORK_ERROR 非機密文言へ正規化
     act(() => {
-      getCloudBackupProps().onOpenDeleteCoverBackupModal?.();
+      getCloudBackupProps().onOpenDeleteCoverBackupModal();
     });
     await act(async () => {
       getCoverBackupDeleteModalProps().onConfirm({ disableAutoUpload: false });
@@ -8875,7 +8875,7 @@ describe("SettingsPage", () => {
 
     // 5. モーダル展開中のサインアウトでモーダル自動閉鎖、未連携時は展開抑止
     act(() => {
-      getCloudBackupProps().onOpenDeleteCoverBackupModal?.();
+      getCloudBackupProps().onOpenDeleteCoverBackupModal();
     });
     expect(getCoverBackupDeleteModalProps().isOpen).toBe(true);
     act(() => {
@@ -8883,7 +8883,7 @@ describe("SettingsPage", () => {
     });
     expect(getCoverBackupDeleteModalProps().isOpen).toBe(false);
     act(() => {
-      getCloudBackupProps().onOpenDeleteCoverBackupModal?.();
+      getCloudBackupProps().onOpenDeleteCoverBackupModal();
       getCoverBackupDeleteModalProps().onConfirm({ disableAutoUpload: true });
     });
     expect(getCoverBackupDeleteModalProps().isOpen).toBe(false);
@@ -8909,7 +8909,7 @@ describe("SettingsPage", () => {
       }),
     });
     act(() => {
-      getCloudBackupProps().onOpenDeleteCoverBackupModal?.();
+      getCloudBackupProps().onOpenDeleteCoverBackupModal();
     });
     act(() => {
       getCoverBackupDeleteModalProps().onConfirm({ disableAutoUpload: true });
@@ -8949,7 +8949,7 @@ describe("SettingsPage", () => {
       }),
     });
     act(() => {
-      getCloudBackupProps().onOpenDeleteCoverBackupModal?.();
+      getCloudBackupProps().onOpenDeleteCoverBackupModal();
     });
     act(() => {
       getCoverBackupDeleteModalProps().onConfirm({ disableAutoUpload: true });
@@ -8968,7 +8968,7 @@ describe("SettingsPage", () => {
       }),
     });
     act(() => {
-      getCloudBackupProps().onCancelCoverBackupOperation?.();
+      getCloudBackupProps().onCancelCoverBackupOperation();
     });
     u4();
     await act(async () => {
@@ -8983,7 +8983,7 @@ describe("SettingsPage", () => {
       }),
     });
     act(() => {
-      getCloudBackupProps().onCancelCoverBackupOperation?.();
+      getCloudBackupProps().onCancelCoverBackupOperation();
     });
     u5();
     await act(async () => {

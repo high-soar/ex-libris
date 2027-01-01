@@ -16,7 +16,6 @@ import {
   formatByteSize,
   formatSyncTimestamp,
 } from "../bookshelf/bookshelfViewModel";
-import { INITIAL_COVER_BACKUP_SNAPSHOT } from "../../shared/sync/coverBackupStateStore";
 import {
   formatCloudBackupCountLabels,
   formatCoverBackupProgress,
@@ -46,14 +45,14 @@ export interface CloudBackupSectionProps {
   readonly lastSuccess: CloudBackupLastSuccessSummary | null;
   readonly autoBackupEnabled: boolean;
   readonly includeSecretWings: boolean;
-  readonly coverBackupEnabled?: boolean;
-  readonly coverBackupState?: CoverBackupProgressSnapshot;
+  readonly coverBackupEnabled: boolean;
+  readonly coverBackupState: CoverBackupProgressSnapshot;
   readonly isLoadingSettings?: boolean;
   readonly isSavingSettings: boolean;
   readonly isAuthorizingAppDataScope: boolean;
   readonly isRunningManualBackup: boolean;
   readonly isClearingStorageCache: boolean;
-  readonly isDeletingCloudCovers?: boolean;
+  readonly isDeletingCloudCovers: boolean;
   readonly isBackBlocked: boolean;
   readonly backupList: readonly CloudBackupMetadata[];
   readonly isLoadingBackupList: boolean;
@@ -64,19 +63,19 @@ export interface CloudBackupSectionProps {
   readonly deleteCoverBackupButtonRef?: RefObject<HTMLButtonElement | null>;
   readonly feedbackMessage: string | null;
   readonly errorMessage: string | null;
-  readonly coverBackupFeedbackMessage?: string | null;
-  readonly coverBackupErrorMessage?: string | null;
+  readonly coverBackupFeedbackMessage: string | null;
+  readonly coverBackupErrorMessage: string | null;
   readonly onAuthorizeAppDataScope: () => void;
   readonly onToggleAutoBackup: (nextEnabled: boolean) => void;
   readonly onToggleIncludeSecretWings: (nextEnabled: boolean) => void;
-  readonly onToggleCoverBackup?: (nextEnabled: boolean) => void;
+  readonly onToggleCoverBackup: (nextEnabled: boolean) => void;
   readonly onRunManualBackup: () => void;
   readonly onRefreshBackupList: () => void;
   readonly onSelectRestoreBackup: (metadata: CloudBackupMetadata) => void;
-  readonly onStartManualCoverBackup?: () => void;
-  readonly onStartManualCoverRestore?: () => void;
-  readonly onCancelCoverBackupOperation?: () => void;
-  readonly onOpenDeleteCoverBackupModal?: () => void;
+  readonly onStartManualCoverBackup: () => void;
+  readonly onStartManualCoverRestore: () => void;
+  readonly onCancelCoverBackupOperation: () => void;
+  readonly onOpenDeleteCoverBackupModal: () => void;
 }
 
 interface BackupBadgeConfig {
@@ -211,14 +210,14 @@ export function CloudBackupSection({
   lastSuccess,
   autoBackupEnabled,
   includeSecretWings,
-  coverBackupEnabled = true,
-  coverBackupState = INITIAL_COVER_BACKUP_SNAPSHOT,
+  coverBackupEnabled,
+  coverBackupState,
   isLoadingSettings = false,
   isSavingSettings,
   isAuthorizingAppDataScope,
   isRunningManualBackup,
   isClearingStorageCache,
-  isDeletingCloudCovers = false,
+  isDeletingCloudCovers,
   isBackBlocked,
   backupList,
   isLoadingBackupList,
@@ -229,8 +228,8 @@ export function CloudBackupSection({
   deleteCoverBackupButtonRef,
   feedbackMessage,
   errorMessage,
-  coverBackupFeedbackMessage = null,
-  coverBackupErrorMessage = null,
+  coverBackupFeedbackMessage,
+  coverBackupErrorMessage,
   onAuthorizeAppDataScope,
   onToggleAutoBackup,
   onToggleIncludeSecretWings,
@@ -758,7 +757,7 @@ export function CloudBackupSection({
             data-testid="settings-cover-backup-toggle"
             aria-pressed={coverBackupEnabled}
             disabled={isToggleDisabled}
-            onClick={() => onToggleCoverBackup?.(!coverBackupEnabled)}
+            onClick={() => onToggleCoverBackup(!coverBackupEnabled)}
             className={`shrink-0 self-start touch-manipulation rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-40 sm:self-center ${
               coverBackupEnabled
                 ? "border-emerald-500/40 bg-emerald-500/20 text-emerald-200 hover:bg-emerald-500/30"
@@ -776,7 +775,7 @@ export function CloudBackupSection({
             type="button"
             data-testid="settings-cover-backup-upload-button"
             disabled={!canStartManualCoverBackup}
-            onClick={() => onStartManualCoverBackup?.()}
+            onClick={onStartManualCoverBackup}
             className="inline-flex flex-1 items-center justify-center touch-manipulation rounded-lg border border-indigo-400/50 bg-indigo-500/20 px-3 py-2 text-xs font-semibold text-indigo-100 transition-colors hover:bg-indigo-500/30 disabled:cursor-not-allowed disabled:opacity-40"
           >
             {coverBackupState.phase === "uploading"
@@ -787,7 +786,7 @@ export function CloudBackupSection({
             type="button"
             data-testid="settings-cover-backup-restore-button"
             disabled={!canStartManualCoverRestore}
-            onClick={() => onStartManualCoverRestore?.()}
+            onClick={onStartManualCoverRestore}
             className="inline-flex flex-1 items-center justify-center touch-manipulation rounded-lg border border-sky-400/50 bg-sky-500/20 px-3 py-2 text-xs font-semibold text-sky-100 transition-colors hover:bg-sky-500/30 disabled:cursor-not-allowed disabled:opacity-40"
           >
             {coverBackupState.phase === "restoring"
@@ -802,7 +801,7 @@ export function CloudBackupSection({
               type="button"
               data-testid="settings-cover-backup-cancel-button"
               disabled={isBackBlocked || isDeletingCloudCovers}
-              onClick={() => onCancelCoverBackupOperation?.()}
+              onClick={onCancelCoverBackupOperation}
               className="touch-manipulation rounded-lg border border-amber-400/50 bg-amber-500/20 px-3 py-1.5 text-xs font-semibold text-amber-100 transition-colors hover:bg-amber-500/30 disabled:cursor-not-allowed disabled:opacity-40"
             >
               {coverBackupState.phase === "uploading"
@@ -815,7 +814,7 @@ export function CloudBackupSection({
             type="button"
             data-testid="settings-cover-backup-delete-button"
             disabled={!canOpenDeleteCoverBackup}
-            onClick={() => onOpenDeleteCoverBackupModal?.()}
+            onClick={onOpenDeleteCoverBackupModal}
             className="ml-auto touch-manipulation rounded-lg border border-rose-500/40 bg-rose-950/50 px-3 py-1.5 text-xs font-medium text-rose-200 transition-colors hover:bg-rose-900/60 disabled:cursor-not-allowed disabled:opacity-40"
           >
             {isDeletingCloudCovers || coverBackupState.phase === "deleting"
