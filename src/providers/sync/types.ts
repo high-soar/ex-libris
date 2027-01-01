@@ -7,6 +7,11 @@ import type {
   SeriesCollectionRecord,
   SeriesRecord,
 } from "../../storage/types";
+import type {
+  CloudCoverFileMetadata,
+  ListCoverFilesOptions,
+  UploadCoverFileInput,
+} from "./coverPackTypes";
 
 export const BACKUP_FORMAT_ID = "ex-libris-backup" as const;
 export const BACKUP_SCHEMA_VERSION = 1 as const;
@@ -138,6 +143,24 @@ export interface DriveAppDataClient {
   ): Promise<CloudBackupMetadata>;
   downloadBackup(fileId: string, signal?: AbortSignal): Promise<Uint8Array>;
   deleteBackup(fileId: string, signal?: AbortSignal): Promise<void>;
+  /** 表紙差分パック・マニフェスト一覧取得（#324） */
+  listCoverFiles(
+    options?: ListCoverFilesOptions,
+    signal?: AbortSignal,
+  ): Promise<readonly CloudCoverFileMetadata[]>;
+  /** 表紙マニフェスト（gzip JSON）または ELCP v1 バイナリパックのアップロード（#324） */
+  uploadCoverFile(
+    input: UploadCoverFileInput,
+    signal?: AbortSignal,
+  ): Promise<CloudCoverFileMetadata>;
+  /** 表紙マニフェスト／パックの逐次上限ガード付きバイナリ取得（#324） */
+  downloadCoverFile(
+    fileId: string,
+    options: { readonly maxBytes: number },
+    signal?: AbortSignal,
+  ): Promise<Uint8Array>;
+  /** 表紙マニフェスト／パックの削除（404 冪等成功、#324） */
+  deleteCoverFile(fileId: string, signal?: AbortSignal): Promise<void>;
 }
 
 export type CloudBackupPauseReason =

@@ -7,9 +7,19 @@ import {
   SYNCED_FOLDER_IDS_META_KEY,
   SYNCED_ROOT_FOLDER_IDS_META_KEY,
 } from "../../storage/repositories/driveSyncMetaRepository";
-import { CLOUD_BACKUP_SETTINGS_META_KEY } from "../../storage/repositories/cloudBackupSettingsRepository";
+import { DexieDriveSyncRootsRepository } from "../../storage/repositories/driveSyncRootsRepository";
+import {
+  CLOUD_BACKUP_SETTINGS_META_KEY,
+  DexieCloudBackupSettingsRepository,
+} from "../../storage/repositories/cloudBackupSettingsRepository";
+import {
+  COVER_BACKUP_LOCAL_MANIFEST_META_KEY,
+  DexieCoverBackupMetaRepository,
+} from "../../storage/repositories/coverBackupMetaRepository";
 import { METADATA_SETTINGS_META_KEY } from "../../storage/repositories/metadataSettingsRepository";
 import { DEFAULT_READER_SETTINGS_META_KEY } from "../../storage/repositories/readerSettingsRepository";
+import { DexieSeriesRepository } from "../../storage/repositories/seriesRepository";
+import { DexieVolumesRepository } from "../../storage/repositories/volumesRepository";
 import {
   INITIAL_STORAGE_HEALTH_SNAPSHOT,
   type StorageHealthSnapshot,
@@ -23,6 +33,7 @@ import type {
   SeriesRecord,
   VolumeRecord,
 } from "../../storage/types";
+import { CoverBackupSchedulerCore } from "./CoverBackupSchedulerCore";
 import { compressBackupText } from "./backupCompression";
 import { buildBackupPayload } from "./backupFormat";
 import { CloudBackupError } from "./cloudBackupErrors";
@@ -32,6 +43,7 @@ import {
   runCloudBackupRestore,
   validateBackupDataForRestore,
 } from "./cloudBackupRestore";
+import { MockDriveAppDataClient } from "./mockDriveAppDataClient";
 import type {
   CloudBackupDataV1,
   CloudBackupMetadata,
@@ -1974,5 +1986,316 @@ describe("cloudBackupRestore", () => {
     ).toMatchObject({
       representativeVolumeId: null,
     });
+  });
+
+  it("restoreBackupPayloadToDatabaseがincludesSecretWingsの真偽に関わらずcoverBackupLocalManifestJsonを完全保持すること (AC-BK-13)", async () => {
+    const manifestCacheJson = JSON.stringify({
+      version: 1,
+      accountKey: "user@example.com",
+      buckets: {
+        b0: {
+          manifestFileId: "mf-b0",
+          contentHash: "a".repeat(64),
+          updatedAt: 500,
+          packCount: 1,
+          totalPackBytes: 1024,
+          coverKeys: ["df-1|md5:m1|auto|0"],
+        },
+        b1: null,
+      },
+    });
+    await testDb.syncMeta.put({
+      key: COVER_BACKUP_LOCAL_MANIFEST_META_KEY,
+      value: manifestCacheJson,
+    });
+
+    const fullPayload = await makePayload({}, { includesSecretWings: true });
+    await restoreBackupPayloadToDatabase(testDb, fullPayload);
+    expect(
+      (await testDb.syncMeta.get(COVER_BACKUP_LOCAL_MANIFEST_META_KEY))?.value,
+    ).toBe(manifestCacheJson);
+
+    const nonSecretPayload = await makePayload(
+      {
+        driveSyncRoots: [makeRoot({ folderId: "root-normal", isSecret: 0 })],
+        series: [
+          makeSeries({ id: "series-normal", representativeVolumeId: null }),
+        ],
+        volumes: [],
+        readingProgress: [],
+        collections: [],
+        seriesCollections: [],
+        bookmarks: [],
+      },
+      { includesSecretWings: false },
+    );
+    await restoreBackupPayloadToDatabase(testDb, nonSecretPayload);
+    expect(
+      (await testDb.syncMeta.get(COVER_BACKUP_LOCAL_MANIFEST_META_KEY))?.value,
+    ).toBe(manifestCacheJson);
+  });
+
+  it("runCloudBackupRestoreがcoverBackupSchedulerの排他・waitForIdle・schedulePostMetaRestore自動予約・失敗耐性・無条件resume・実CoverBackupSchedulerCore連携を正しく調停すること (AC-BK-14, AC-BK-15, AC-BK-21, AC-BK-10)", async () => {
+    const fullPayload = await makePayload({}, { includesSecretWings: true });
+    const fullGzip = await compressBackupText(JSON.stringify(fullPayload));
+    const fullMetadata = makeMetadata(fullPayload, fullGzip.byteLength);
+
+    // 1. includesSecretWings: true 時の呼び出し順序厳密検証
+    const events: string[] = [];
+    const logger = createDiagnosticLogger(50);
+    const schedulePostMetaRestore = vi.fn(
+      async (options: { readonly includeSecretBucket: boolean }) => {
+        events.push(
+          `coverBackup:schedulePostMetaRestore:${String(options.includeSecretBucket)}`,
+        );
+      },
+    );
+
+    const baseDeps = (
+      overrides: Partial<CloudBackupRestoreDeps> = {},
+    ): CloudBackupRestoreDeps => ({
+      metadata: fullMetadata,
+      database: testDb,
+      driveAppDataClient: {
+        downloadBackup: vi.fn(async () => {
+          events.push("download");
+          return fullGzip;
+        }),
+      },
+      cloudBackupScheduler: {
+        pause: vi.fn((r) => events.push(`backup:pause:${r}`)),
+        resume: vi.fn((r) => events.push(`backup:resume:${r}`)),
+        waitForIdle: vi.fn(async () => {
+          events.push("backup:waitForIdle");
+        }),
+        applyRestoredBaseline: vi.fn(async () => {
+          events.push("backup:applyRestoredBaseline");
+        }),
+      },
+      coverBackupScheduler: {
+        pause: vi.fn((r) => events.push(`coverBackup:pause:${r}`)),
+        resume: vi.fn((r) => events.push(`coverBackup:resume:${r}`)),
+        waitForIdle: vi.fn(async () => {
+          events.push("coverBackup:waitForIdle");
+        }),
+        schedulePostMetaRestore,
+      },
+      coverExtractionScheduler: {
+        pause: vi.fn((r) => events.push(`cover:pause:${r}`)),
+        resume: vi.fn((r) => events.push(`cover:resume:${r}`)),
+        syncQueue: vi.fn(async () => {
+          events.push("cover:syncQueue");
+        }),
+      },
+      metadataEnrichmentScheduler: {
+        pause: vi.fn((r) => events.push(`meta:pause:${r}`)),
+        resume: vi.fn((r) => events.push(`meta:resume:${r}`)),
+        syncQueue: vi.fn(async () => {
+          events.push("meta:syncQueue");
+        }),
+      },
+      getStorageHealth: () =>
+        makeStorageHealth({ healthKind: "empty-while-linked" }),
+      hideSecretMode: vi.fn(() => events.push("hideSecretMode")),
+      resetBookshelfUiState: vi.fn(() => events.push("resetBookshelfUiState")),
+      resetDriveSyncState: vi.fn(() => events.push("resetDriveSyncState")),
+      resetReaderNavigationIntent: vi.fn(() =>
+        events.push("resetReaderNavigationIntent"),
+      ),
+      refreshStorageDiagnostics: vi.fn(async () => {
+        events.push("refreshStorageDiagnostics");
+      }),
+      logger,
+      now: vi.fn().mockReturnValueOnce(2_000).mockReturnValueOnce(2_120),
+      ...overrides,
+    });
+
+    await runCloudBackupRestore(baseDeps());
+
+    // pause -> waitForIdle -> download -> applyRestoredBaseline -> schedulePostMetaRestore -> cover:syncQueue -> resume
+    expect(
+      events.indexOf("coverBackup:pause:storage-maintenance"),
+    ).toBeGreaterThanOrEqual(0);
+    expect(
+      events.indexOf("coverBackup:pause:storage-maintenance"),
+    ).toBeLessThan(events.indexOf("coverBackup:waitForIdle"));
+    expect(events.indexOf("coverBackup:waitForIdle")).toBeLessThan(
+      events.indexOf("download"),
+    );
+    expect(events.indexOf("backup:applyRestoredBaseline")).toBeLessThan(
+      events.indexOf("coverBackup:schedulePostMetaRestore:true"),
+    );
+    expect(
+      events.indexOf("coverBackup:schedulePostMetaRestore:true"),
+    ).toBeLessThan(events.indexOf("cover:syncQueue"));
+    expect(events.indexOf("cover:syncQueue")).toBeLessThan(
+      events.indexOf("coverBackup:resume:storage-maintenance"),
+    );
+
+    // 2. includesSecretWings: false 時は includeSecretBucket: false で呼ばれること
+    events.length = 0;
+    const nonSecretPayload = await makePayload(
+      {
+        driveSyncRoots: [makeRoot({ folderId: "root-n", isSecret: 0 })],
+        series: [makeSeries({ id: "series-n", representativeVolumeId: null })],
+        volumes: [],
+        readingProgress: [],
+        collections: [],
+        seriesCollections: [],
+        bookmarks: [],
+      },
+      { includesSecretWings: false },
+    );
+    const nonSecretGzip = await compressBackupText(
+      JSON.stringify(nonSecretPayload),
+    );
+    const nonSecretMeta = makeMetadata(
+      nonSecretPayload,
+      nonSecretGzip.byteLength,
+    );
+    await runCloudBackupRestore(
+      baseDeps({
+        metadata: nonSecretMeta,
+        driveAppDataClient: {
+          downloadBackup: vi.fn(async () => nonSecretGzip),
+        },
+      }),
+    );
+    expect(events).toContain("coverBackup:schedulePostMetaRestore:false");
+
+    // 3. schedulePostMetaRestore 失敗時もメタ復元自体は成功し、非機密 warn ログ＆無条件 resume されること
+    const errLogger = createDiagnosticLogger(50);
+    const failResume = vi.fn();
+    await expect(
+      runCloudBackupRestore(
+        baseDeps({
+          logger: errLogger,
+          coverBackupScheduler: {
+            pause: vi.fn(),
+            resume: failResume,
+            waitForIdle: vi.fn(async () => undefined),
+            schedulePostMetaRestore: vi.fn(async () => {
+              throw new Error("SECRET_TITLE_SHOULD_NOT_LEAK");
+            }),
+          },
+        }),
+      ),
+    ).resolves.toMatchObject({
+      contentHash: fullPayload.contentHash,
+    });
+    expect(failResume).toHaveBeenCalledWith("storage-maintenance");
+    expect(
+      errLogger
+        .getEntries()
+        .some(
+          (entry) =>
+            entry.level === "warn" &&
+            entry.scope === "backup" &&
+            entry.detail === "reason=cover-backup-post-restore",
+        ),
+    ).toBe(true);
+    expect(JSON.stringify(errLogger.getEntries())).not.toMatch(
+      /SECRET_TITLE_SHOULD_NOT_LEAK|includesSecretWings|b0|b1/,
+    );
+
+    // 4. ダウンロード失敗・中断時も schedulePostMetaRestore は非呼出で resume が無条件実行されること
+    const abortSchedule = vi.fn(async () => undefined);
+    const abortResume = vi.fn();
+    await expect(
+      runCloudBackupRestore(
+        baseDeps({
+          driveAppDataClient: {
+            downloadBackup: vi.fn(async () => {
+              throw new CloudBackupError("NETWORK_ERROR", "offline");
+            }),
+          },
+          coverBackupScheduler: {
+            pause: vi.fn(),
+            resume: abortResume,
+            waitForIdle: vi.fn(async () => undefined),
+            schedulePostMetaRestore: abortSchedule,
+          },
+        }),
+      ),
+    ).rejects.toMatchObject({ code: "NETWORK_ERROR" });
+    expect(abortSchedule).not.toHaveBeenCalled();
+    expect(abortResume).toHaveBeenCalledWith("storage-maintenance");
+
+    // 5. 実 CoverBackupSchedulerCore との結合: storage-maintenance 解除前に pendingCoverRestoreJson 永続化と cover-restore pause が確立し、解除後に非同期で段階復元が完走すること
+    const realEvents: string[] = [];
+    const mockClient = new MockDriveAppDataClient();
+    let releaseList!: () => void;
+    const waitListEntered = new Promise<void>((resolve) => {
+      vi.spyOn(mockClient, "listCoverFiles").mockImplementationOnce(
+        async () => {
+          realEvents.push("coverBackup:listCoverFiles");
+          resolve();
+          await new Promise<void>((r) => {
+            releaseList = r;
+          });
+          return [];
+        },
+      );
+    });
+    const coverExtractionStub = {
+      getSnapshot: () => ({
+        phase: "idle" as const,
+        totalCount: 0,
+        readyCount: 0,
+        pendingCount: 0,
+        errorCount: 0,
+        activeVolumeId: null,
+        pauseReasons: [] as readonly [],
+      }),
+      pause: vi.fn((r: string) => realEvents.push(`extraction:pause:${r}`)),
+      resume: vi.fn((r: string) => realEvents.push(`extraction:resume:${r}`)),
+      syncQueue: vi.fn(async () => {
+        realEvents.push("extraction:syncQueue");
+      }),
+      notifyVolumesRestored: vi.fn(),
+    };
+    const coverMetaRepo = new DexieCoverBackupMetaRepository(testDb);
+    const realCoverBackupScheduler = new CoverBackupSchedulerCore({
+      database: testDb,
+      driveAppDataClient: mockClient,
+      cloudBackupSettingsRepo: new DexieCloudBackupSettingsRepository(testDb),
+      coverBackupMetaRepo: coverMetaRepo,
+      driveSyncRootsRepo: new DexieDriveSyncRootsRepository(testDb),
+      seriesRepo: new DexieSeriesRepository(testDb),
+      volumesRepo: new DexieVolumesRepository(testDb),
+      coverExtractionScheduler: coverExtractionStub,
+      getStorageHealth: () => makeStorageHealth(),
+      getAccountKey: () => "user@example.com",
+      now: () => 5_000,
+    });
+
+    // runCloudBackupRestore 自体は listCoverFiles 完了を待たず即完了する（非ブロッキング）
+    await runCloudBackupRestore(
+      baseDeps({
+        coverBackupScheduler: realCoverBackupScheduler,
+        coverExtractionScheduler: coverExtractionStub,
+      }),
+    );
+
+    // 復元完了時点（listCoverFiles 解放前）で pendingCoverRestoreJson が永続化済み、かつ cover-restore pause が storage-maintenance resume より先に取得済みであること
+    await waitListEntered;
+    expect(await coverMetaRepo.getPendingCoverRestore()).toEqual({
+      includeSecretBucket: true,
+      requestedAt: 5_000,
+      source: "meta-restore",
+    });
+    expect(
+      realEvents.indexOf("extraction:pause:cover-restore"),
+    ).toBeGreaterThanOrEqual(0);
+    expect(realEvents.indexOf("extraction:pause:cover-restore")).toBeLessThan(
+      realEvents.indexOf("extraction:resume:storage-maintenance"),
+    );
+
+    // バックグラウンド表紙復元を完了させると pendingCoverRestoreJson がクリアされ cover-restore pause が解除されること
+    releaseList();
+    await realCoverBackupScheduler.waitForIdle();
+    expect(await coverMetaRepo.getPendingCoverRestore()).toBeNull();
+    expect(realEvents).toContain("extraction:resume:cover-restore");
+    realCoverBackupScheduler.dispose();
   });
 });

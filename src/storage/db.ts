@@ -1,5 +1,6 @@
 import Dexie, { type EntityTable, type Table } from "dexie";
 import { resetCloudBackupState } from "../shared/sync/cloudBackupStateStore";
+import { resetCoverBackupState } from "../shared/sync/coverBackupStateStore";
 import type {
   BookmarkRecord,
   CollectionRecord,
@@ -95,4 +96,5 @@ export async function resetTestDb(
 ): Promise<void> {
   await Promise.all(targetDb.tables.map((table) => table.clear()));
   resetCloudBackupState();
+  resetCoverBackupState();
 }

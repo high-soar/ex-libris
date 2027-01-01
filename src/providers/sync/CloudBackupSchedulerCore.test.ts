@@ -417,6 +417,10 @@ describe("CloudBackupSchedulerCore", () => {
       })),
       downloadBackup: vi.fn().mockResolvedValue(new Uint8Array()),
       deleteBackup: vi.fn().mockRejectedValueOnce(new Error("delete fail")),
+      listCoverFiles: vi.fn(async () => []),
+      uploadCoverFile: vi.fn(),
+      downloadCoverFile: vi.fn(async () => new Uint8Array()),
+      deleteCoverFile: vi.fn(async () => undefined),
     };
     const lagHarness = createHarness({ driveAppDataClient: lagClient });
     vi.setSystemTime(20_000_000);
@@ -443,6 +447,10 @@ describe("CloudBackupSchedulerCore", () => {
       })),
       downloadBackup: vi.fn().mockResolvedValue(new Uint8Array()),
       deleteBackup: vi.fn(),
+      listCoverFiles: vi.fn(async () => []),
+      uploadCoverFile: vi.fn(),
+      downloadCoverFile: vi.fn(async () => new Uint8Array()),
+      deleteCoverFile: vi.fn(async () => undefined),
     };
     const listFailHarness = createHarness({
       driveAppDataClient: listFailClient,
@@ -497,6 +505,10 @@ describe("CloudBackupSchedulerCore", () => {
       }),
       downloadBackup: vi.fn().mockResolvedValue(new Uint8Array()),
       deleteBackup: vi.fn().mockResolvedValue(undefined),
+      listCoverFiles: vi.fn(async () => []),
+      uploadCoverFile: vi.fn(),
+      downloadCoverFile: vi.fn(async () => new Uint8Array()),
+      deleteCoverFile: vi.fn(async () => undefined),
     };
 
     const { scheduler } = createHarness({ driveAppDataClient: client });
@@ -558,8 +570,11 @@ describe("CloudBackupSchedulerCore", () => {
         getSettings: vi.fn().mockImplementation(() => settingsGate.promise),
         setAutoBackupEnabled: vi.fn(),
         setIncludeSecretWings: vi.fn(),
+        setCoverBackupEnabled: vi.fn(),
         recordBackupSuccess: vi.fn(),
         clearLastBackupSuccess: vi.fn(),
+        recordCoverBackupSuccess: vi.fn(),
+        clearLastCoverBackupSuccess: vi.fn(),
       },
       readBackupSource: () => readRawBackupSourceFromDatabase(testDb),
       getStorageHealth: makeHealthyStorage,
@@ -572,11 +587,15 @@ describe("CloudBackupSchedulerCore", () => {
     settingsGate.resolve({
       autoBackupEnabled: true,
       includeSecretWings: true,
+      coverBackupEnabled: true,
       lastSuccessAt: null,
       lastSuccessKind: null,
       lastSuccessByteSize: null,
       lastSuccessContentHash: null,
       lastSuccessCounts: null,
+      lastCoverBackupAt: null,
+      lastCoverBackupCount: null,
+      lastCoverBackupBytes: null,
     });
     await vi.waitFor(() => {
       expect(settingsPausedScheduler.getSnapshot().pauseReasons).toEqual([
@@ -621,6 +640,10 @@ describe("CloudBackupSchedulerCore", () => {
       }),
       downloadBackup: vi.fn().mockResolvedValue(new Uint8Array()),
       deleteBackup: vi.fn().mockResolvedValue(undefined),
+      listCoverFiles: vi.fn(async () => []),
+      uploadCoverFile: vi.fn(),
+      downloadCoverFile: vi.fn(async () => new Uint8Array()),
+      deleteCoverFile: vi.fn(async () => undefined),
     };
     const disposeScheduler = new CloudBackupSchedulerCore({
       driveAppDataClient: disposeDuringManualClient,
@@ -651,6 +674,10 @@ describe("CloudBackupSchedulerCore", () => {
       }),
       downloadBackup: vi.fn().mockResolvedValue(new Uint8Array()),
       deleteBackup: vi.fn().mockResolvedValue(undefined),
+      listCoverFiles: vi.fn(async () => []),
+      uploadCoverFile: vi.fn(),
+      downloadCoverFile: vi.fn(async () => new Uint8Array()),
+      deleteCoverFile: vi.fn(async () => undefined),
     };
     const manualAbortScheduler = new CloudBackupSchedulerCore({
       driveAppDataClient: manualAbortClient,
@@ -756,6 +783,10 @@ describe("CloudBackupSchedulerCore", () => {
       })),
       downloadBackup: vi.fn().mockResolvedValue(new Uint8Array()),
       deleteBackup: vi.fn().mockResolvedValue(undefined),
+      listCoverFiles: vi.fn(async () => []),
+      uploadCoverFile: vi.fn(),
+      downloadCoverFile: vi.fn(async () => new Uint8Array()),
+      deleteCoverFile: vi.fn(async () => undefined),
     };
     const tieScheduler = new CloudBackupSchedulerCore({
       driveAppDataClient: tieClient,
@@ -811,6 +842,10 @@ describe("CloudBackupSchedulerCore", () => {
       }),
       downloadBackup: vi.fn().mockResolvedValue(new Uint8Array()),
       deleteBackup: vi.fn().mockResolvedValue(undefined),
+      listCoverFiles: vi.fn(async () => []),
+      uploadCoverFile: vi.fn(),
+      downloadCoverFile: vi.fn(async () => new Uint8Array()),
+      deleteCoverFile: vi.fn(async () => undefined),
     };
     const settingsRepo = new DexieCloudBackupSettingsRepository(testDb);
     const overlapScheduler = new CloudBackupSchedulerCore({
@@ -948,6 +983,10 @@ describe("CloudBackupSchedulerCore", () => {
       }),
       downloadBackup: vi.fn().mockResolvedValue(new Uint8Array()),
       deleteBackup: vi.fn().mockResolvedValue(undefined),
+      listCoverFiles: vi.fn(async () => []),
+      uploadCoverFile: vi.fn(),
+      downloadCoverFile: vi.fn(async () => new Uint8Array()),
+      deleteCoverFile: vi.fn(async () => undefined),
     };
     const raceScheduler1 = new CloudBackupSchedulerCore({
       driveAppDataClient: raceClient1,
@@ -999,6 +1038,10 @@ describe("CloudBackupSchedulerCore", () => {
       }),
       downloadBackup: vi.fn().mockResolvedValue(new Uint8Array()),
       deleteBackup: vi.fn().mockResolvedValue(undefined),
+      listCoverFiles: vi.fn(async () => []),
+      uploadCoverFile: vi.fn(),
+      downloadCoverFile: vi.fn(async () => new Uint8Array()),
+      deleteCoverFile: vi.fn(async () => undefined),
     };
     const raceScheduler2 = new CloudBackupSchedulerCore({
       driveAppDataClient: raceClient2,
@@ -1045,6 +1088,10 @@ describe("CloudBackupSchedulerCore", () => {
       })),
       downloadBackup: vi.fn().mockResolvedValue(new Uint8Array()),
       deleteBackup: vi.fn(),
+      listCoverFiles: vi.fn(async () => []),
+      uploadCoverFile: vi.fn(),
+      downloadCoverFile: vi.fn(async () => new Uint8Array()),
+      deleteCoverFile: vi.fn(async () => undefined),
     };
     const listAbortScheduler = new CloudBackupSchedulerCore({
       driveAppDataClient: listAbortClient,
@@ -1098,6 +1145,10 @@ describe("CloudBackupSchedulerCore", () => {
       deleteBackup: vi
         .fn()
         .mockRejectedValueOnce(new DOMException("Aborted", "AbortError")),
+      listCoverFiles: vi.fn(async () => []),
+      uploadCoverFile: vi.fn(),
+      downloadCoverFile: vi.fn(async () => new Uint8Array()),
+      deleteCoverFile: vi.fn(async () => undefined),
     };
     const deleteAbortScheduler = new CloudBackupSchedulerCore({
       driveAppDataClient: deleteAbortClient,
@@ -1126,8 +1177,11 @@ describe("CloudBackupSchedulerCore", () => {
         }),
         setAutoBackupEnabled: vi.fn(),
         setIncludeSecretWings: vi.fn(),
+        setCoverBackupEnabled: vi.fn(),
         recordBackupSuccess: vi.fn(),
         clearLastBackupSuccess: vi.fn(),
+        recordCoverBackupSuccess: vi.fn(),
+        clearLastCoverBackupSuccess: vi.fn(),
       },
       readBackupSource: () => readRawBackupSourceFromDatabase(testDb),
       getStorageHealth: makeHealthyStorage,
@@ -1306,6 +1360,10 @@ describe("CloudBackupSchedulerCore", () => {
         }),
         downloadBackup: vi.fn().mockResolvedValue(new Uint8Array()),
         deleteBackup: vi.fn().mockResolvedValue(undefined),
+        listCoverFiles: vi.fn(async () => []),
+        uploadCoverFile: vi.fn(),
+        downloadCoverFile: vi.fn(async () => new Uint8Array()),
+        deleteCoverFile: vi.fn(async () => undefined),
       };
 
       const harness = createHarness({ driveAppDataClient: client });
@@ -1442,6 +1500,10 @@ describe("CloudBackupSchedulerCore", () => {
         ),
         downloadBackup: vi.fn().mockResolvedValue(new Uint8Array()),
         deleteBackup: vi.fn().mockResolvedValue(undefined),
+        listCoverFiles: vi.fn(async () => []),
+        uploadCoverFile: vi.fn(),
+        downloadCoverFile: vi.fn(async () => new Uint8Array()),
+        deleteCoverFile: vi.fn(async () => undefined),
       };
       const runningHarness = createHarness({ driveAppDataClient: slowClient });
       const manualTask = runningHarness.scheduler.runManualBackup();
@@ -1552,6 +1614,10 @@ describe("CloudBackupSchedulerCore", () => {
       uploadBackup: vi.fn(),
       downloadBackup: vi.fn(),
       deleteBackup: vi.fn(),
+      listCoverFiles: vi.fn(async () => []),
+      uploadCoverFile: vi.fn(),
+      downloadCoverFile: vi.fn(async () => new Uint8Array()),
+      deleteCoverFile: vi.fn(async () => undefined),
     };
     const suppressedScheduler = new CloudBackupSchedulerCore({
       driveAppDataClient: existingAutoClient,
@@ -1584,6 +1650,10 @@ describe("CloudBackupSchedulerCore", () => {
       uploadBackup: vi.fn(),
       downloadBackup: vi.fn(),
       deleteBackup: vi.fn(),
+      listCoverFiles: vi.fn(async () => []),
+      uploadCoverFile: vi.fn(),
+      downloadCoverFile: vi.fn(async () => new Uint8Array()),
+      deleteCoverFile: vi.fn(async () => undefined),
     };
     const failListScheduler = new CloudBackupSchedulerCore({
       driveAppDataClient: failListClient,
@@ -1676,6 +1746,10 @@ describe("CloudBackupSchedulerCore", () => {
         })),
         downloadBackup: vi.fn(),
         deleteBackup: vi.fn().mockResolvedValue(undefined),
+        listCoverFiles: vi.fn(async () => []),
+        uploadCoverFile: vi.fn(),
+        downloadCoverFile: vi.fn(async () => new Uint8Array()),
+        deleteCoverFile: vi.fn(async () => undefined),
       };
       const scheduler = new CloudBackupSchedulerCore({
         driveAppDataClient: client,
@@ -1728,6 +1802,10 @@ describe("CloudBackupSchedulerCore", () => {
       })),
       downloadBackup: vi.fn(),
       deleteBackup: vi.fn().mockResolvedValue(undefined),
+      listCoverFiles: vi.fn(async () => []),
+      uploadCoverFile: vi.fn(),
+      downloadCoverFile: vi.fn(async () => new Uint8Array()),
+      deleteCoverFile: vi.fn(async () => undefined),
     };
     const manualScheduler = new CloudBackupSchedulerCore({
       driveAppDataClient: manualClient,
@@ -1852,6 +1930,10 @@ describe("CloudBackupSchedulerCore", () => {
       uploadBackup: vi.fn(),
       downloadBackup: vi.fn(),
       deleteBackup: vi.fn(),
+      listCoverFiles: vi.fn(async () => []),
+      uploadCoverFile: vi.fn(),
+      downloadCoverFile: vi.fn(async () => new Uint8Array()),
+      deleteCoverFile: vi.fn(async () => undefined),
     };
     const abortScheduler = new CloudBackupSchedulerCore({
       driveAppDataClient: listAbortClient,
@@ -1879,6 +1961,10 @@ describe("CloudBackupSchedulerCore", () => {
       uploadBackup: vi.fn(),
       downloadBackup: vi.fn(),
       deleteBackup: vi.fn(),
+      listCoverFiles: vi.fn(async () => []),
+      uploadCoverFile: vi.fn(),
+      downloadCoverFile: vi.fn(async () => new Uint8Array()),
+      deleteCoverFile: vi.fn(async () => undefined),
     };
     const staleScheduler = new CloudBackupSchedulerCore({
       driveAppDataClient: staleClient,
@@ -1933,6 +2019,10 @@ describe("CloudBackupSchedulerCore", () => {
       })),
       downloadBackup: vi.fn(),
       deleteBackup: vi.fn(),
+      listCoverFiles: vi.fn(async () => []),
+      uploadCoverFile: vi.fn(),
+      downloadCoverFile: vi.fn(async () => new Uint8Array()),
+      deleteCoverFile: vi.fn(async () => undefined),
     };
     const manualOnlyScheduler = new CloudBackupSchedulerCore({
       driveAppDataClient: manualOnlyClient,
@@ -1968,8 +2058,11 @@ describe("CloudBackupSchedulerCore", () => {
         }),
         setAutoBackupEnabled: vi.fn(),
         setIncludeSecretWings: vi.fn(),
+        setCoverBackupEnabled: vi.fn(),
         recordBackupSuccess: vi.fn(),
         clearLastBackupSuccess: vi.fn(),
+        recordCoverBackupSuccess: vi.fn(),
+        clearLastCoverBackupSuccess: vi.fn(),
       },
       readBackupSource: () => readRawBackupSourceFromDatabase(testDb),
       getStorageHealth: makeHealthyStorage,
@@ -2046,6 +2139,10 @@ describe("CloudBackupSchedulerCore", () => {
       })),
       downloadBackup: vi.fn(),
       deleteBackup: vi.fn().mockResolvedValue(undefined),
+      listCoverFiles: vi.fn(async () => []),
+      uploadCoverFile: vi.fn(),
+      downloadCoverFile: vi.fn(async () => new Uint8Array()),
+      deleteCoverFile: vi.fn(async () => undefined),
     };
     const { scheduler } = createHarness({ driveAppDataClient: client });
     vi.setSystemTime(1_000_000);
@@ -2078,6 +2175,10 @@ describe("CloudBackupSchedulerCore", () => {
       }),
       downloadBackup: vi.fn(),
       deleteBackup: vi.fn(),
+      listCoverFiles: vi.fn(async () => []),
+      uploadCoverFile: vi.fn(),
+      downloadCoverFile: vi.fn(async () => new Uint8Array()),
+      deleteCoverFile: vi.fn(async () => undefined),
     };
     const { scheduler } = createHarness({ driveAppDataClient: client });
     scheduler.requestAutoBackup("data-changed");
@@ -2101,6 +2202,10 @@ describe("CloudBackupSchedulerCore", () => {
         .mockRejectedValueOnce(new DOMException("Aborted", "AbortError")),
       downloadBackup: vi.fn(),
       deleteBackup: vi.fn(),
+      listCoverFiles: vi.fn(async () => []),
+      uploadCoverFile: vi.fn(),
+      downloadCoverFile: vi.fn(async () => new Uint8Array()),
+      deleteCoverFile: vi.fn(async () => undefined),
     };
     const { scheduler } = createHarness({ driveAppDataClient: client });
 
@@ -2163,6 +2268,10 @@ describe("CloudBackupSchedulerCore", () => {
       }),
       downloadBackup: vi.fn(),
       deleteBackup: vi.fn(),
+      listCoverFiles: vi.fn(async () => []),
+      uploadCoverFile: vi.fn(),
+      downloadCoverFile: vi.fn(async () => new Uint8Array()),
+      deleteCoverFile: vi.fn(async () => undefined),
     };
     const autoLogger = createDiagnosticLogger(50);
     const autoRaceScheduler = new CloudBackupSchedulerCore({
@@ -2225,6 +2334,7 @@ describe("CloudBackupSchedulerCore", () => {
       getSettings: () => innerRepo.getSettings(),
       setAutoBackupEnabled: (v: boolean) => innerRepo.setAutoBackupEnabled(v),
       setIncludeSecretWings: (v: boolean) => innerRepo.setIncludeSecretWings(v),
+      setCoverBackupEnabled: (v: boolean) => innerRepo.setCoverBackupEnabled(v),
       recordBackupSuccess: vi.fn((input) =>
         enqueue(async () => {
           recordStarted.resolve();
@@ -2234,6 +2344,11 @@ describe("CloudBackupSchedulerCore", () => {
       ),
       clearLastBackupSuccess: () =>
         enqueue(() => innerRepo.clearLastBackupSuccess()),
+      recordCoverBackupSuccess: (
+        input: Parameters<typeof innerRepo.recordCoverBackupSuccess>[0],
+      ) => innerRepo.recordCoverBackupSuccess(input),
+      clearLastCoverBackupSuccess: () =>
+        innerRepo.clearLastCoverBackupSuccess(),
     };
     const recordRaceClient: DriveAppDataClient = {
       listBackups: vi.fn().mockResolvedValue([]),
@@ -2244,6 +2359,10 @@ describe("CloudBackupSchedulerCore", () => {
         ),
       downloadBackup: vi.fn(),
       deleteBackup: vi.fn(),
+      listCoverFiles: vi.fn(async () => []),
+      uploadCoverFile: vi.fn(),
+      downloadCoverFile: vi.fn(async () => new Uint8Array()),
+      deleteCoverFile: vi.fn(async () => undefined),
     };
     const recordRaceScheduler = new CloudBackupSchedulerCore({
       driveAppDataClient: recordRaceClient,
@@ -2288,6 +2407,10 @@ describe("CloudBackupSchedulerCore", () => {
         ),
       downloadBackup: vi.fn(),
       deleteBackup: vi.fn(),
+      listCoverFiles: vi.fn(async () => []),
+      uploadCoverFile: vi.fn(),
+      downloadCoverFile: vi.fn(async () => new Uint8Array()),
+      deleteCoverFile: vi.fn(async () => undefined),
     };
     const rotateRaceScheduler = new CloudBackupSchedulerCore({
       driveAppDataClient: rotateRaceClient,
@@ -2332,6 +2455,10 @@ describe("CloudBackupSchedulerCore", () => {
       }),
       downloadBackup: vi.fn(),
       deleteBackup: vi.fn(),
+      listCoverFiles: vi.fn(async () => []),
+      uploadCoverFile: vi.fn(),
+      downloadCoverFile: vi.fn(async () => new Uint8Array()),
+      deleteCoverFile: vi.fn(async () => undefined),
     };
     const manualRaceScheduler = new CloudBackupSchedulerCore({
       driveAppDataClient: manualRaceClient,
@@ -2388,6 +2515,10 @@ describe("CloudBackupSchedulerCore", () => {
       uploadBackup: vi.fn(),
       downloadBackup: vi.fn(),
       deleteBackup: vi.fn(),
+      listCoverFiles: vi.fn(async () => []),
+      uploadCoverFile: vi.fn(),
+      downloadCoverFile: vi.fn(async () => new Uint8Array()),
+      deleteCoverFile: vi.fn(async () => undefined),
     };
     const clearScheduler = new CloudBackupSchedulerCore({
       driveAppDataClient: clearClient,
@@ -2427,6 +2558,10 @@ describe("CloudBackupSchedulerCore", () => {
       uploadBackup: vi.fn(),
       downloadBackup: vi.fn(),
       deleteBackup: vi.fn(),
+      listCoverFiles: vi.fn(async () => []),
+      uploadCoverFile: vi.fn(),
+      downloadCoverFile: vi.fn(async () => new Uint8Array()),
+      deleteCoverFile: vi.fn(async () => undefined),
     };
     const keepScheduler = new CloudBackupSchedulerCore({
       driveAppDataClient: keepClient,
@@ -2456,6 +2591,10 @@ describe("CloudBackupSchedulerCore", () => {
       uploadBackup: vi.fn(),
       downloadBackup: vi.fn(),
       deleteBackup: vi.fn(),
+      listCoverFiles: vi.fn(async () => []),
+      uploadCoverFile: vi.fn(),
+      downloadCoverFile: vi.fn(async () => new Uint8Array()),
+      deleteCoverFile: vi.fn(async () => undefined),
     };
     const retryScheduler = new CloudBackupSchedulerCore({
       driveAppDataClient: retryClient,

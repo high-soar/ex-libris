@@ -2864,47 +2864,44 @@ describe("ServiceProvider", () => {
     };
 
     const backupMock = createMockBackupScheduler();
+    const defaultBackupSettings = {
+      autoBackupEnabled: true,
+      includeSecretWings: true,
+      coverBackupEnabled: true,
+      lastSuccessAt: null,
+      lastSuccessKind: null,
+      lastSuccessByteSize: null,
+      lastSuccessContentHash: null,
+      lastSuccessCounts: null,
+      lastCoverBackupAt: null,
+      lastCoverBackupCount: null,
+      lastCoverBackupBytes: null,
+    };
     const customSettingsRepo: CloudBackupSettingsRepository = {
-      getSettings: vi.fn(async () => ({
-        autoBackupEnabled: true,
-        includeSecretWings: true,
-        lastSuccessAt: null,
-        lastSuccessKind: null,
-        lastSuccessByteSize: null,
-        lastSuccessContentHash: null,
-        lastSuccessCounts: null,
-      })),
+      getSettings: vi.fn(async () => ({ ...defaultBackupSettings })),
       setAutoBackupEnabled: vi.fn(async (enabled) => ({
+        ...defaultBackupSettings,
         autoBackupEnabled: enabled,
-        includeSecretWings: true,
-        lastSuccessAt: null,
-        lastSuccessKind: null,
-        lastSuccessByteSize: null,
-        lastSuccessContentHash: null,
-        lastSuccessCounts: null,
       })),
       setIncludeSecretWings: vi.fn(async (enabled) => ({
-        autoBackupEnabled: true,
+        ...defaultBackupSettings,
         includeSecretWings: enabled,
-        lastSuccessAt: null,
-        lastSuccessKind: null,
-        lastSuccessByteSize: null,
-        lastSuccessContentHash: null,
-        lastSuccessCounts: null,
+      })),
+      setCoverBackupEnabled: vi.fn(async (enabled) => ({
+        ...defaultBackupSettings,
+        coverBackupEnabled: enabled,
       })),
       recordBackupSuccess: vi.fn(async (input) => ({
-        autoBackupEnabled: true,
-        includeSecretWings: true,
+        ...defaultBackupSettings,
         ...input,
       })),
-      clearLastBackupSuccess: vi.fn(async () => ({
-        autoBackupEnabled: true,
-        includeSecretWings: true,
-        lastSuccessAt: null,
-        lastSuccessKind: null,
-        lastSuccessByteSize: null,
-        lastSuccessContentHash: null,
-        lastSuccessCounts: null,
+      clearLastBackupSuccess: vi.fn(async () => ({ ...defaultBackupSettings })),
+      recordCoverBackupSuccess: vi.fn(async (input) => ({
+        ...defaultBackupSettings,
+        ...input,
+      })),
+      clearLastCoverBackupSuccess: vi.fn(async () => ({
+        ...defaultBackupSettings,
       })),
     };
     const customClient: DriveAppDataClient = {
@@ -2912,6 +2909,10 @@ describe("ServiceProvider", () => {
       uploadBackup: vi.fn(),
       downloadBackup: vi.fn(async () => new Uint8Array()),
       deleteBackup: vi.fn(async () => {}),
+      listCoverFiles: vi.fn(async () => []),
+      uploadCoverFile: vi.fn(),
+      downloadCoverFile: vi.fn(async () => new Uint8Array()),
+      deleteCoverFile: vi.fn(async () => {}),
     };
     const mockAuthAdapter = new MockGoogleAuthAdapter();
     const authBridge = new GoogleAuthTokenManager(mockAuthAdapter);

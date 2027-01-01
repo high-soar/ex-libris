@@ -528,6 +528,10 @@ function TestServiceProvider({ children, ...props }: ServiceProviderProps) {
         uploadBackup: vi.fn(),
         downloadBackup: vi.fn(async () => new Uint8Array()),
         deleteBackup: vi.fn(async () => undefined),
+        listCoverFiles: vi.fn(async () => []),
+        uploadCoverFile: vi.fn(),
+        downloadCoverFile: vi.fn(async () => new Uint8Array()),
+        deleteCoverFile: vi.fn(async () => undefined),
       },
       cloudBackupScheduler: {
         getSnapshot: vi.fn(() => INITIAL_CLOUD_BACKUP_SNAPSHOT),
@@ -9671,6 +9675,10 @@ describe("BookshelfPage", () => {
           uploadBackup: vi.fn(),
           downloadBackup: vi.fn(async () => new Uint8Array()),
           deleteBackup: vi.fn(async () => undefined),
+          listCoverFiles: vi.fn(async () => []),
+          uploadCoverFile: vi.fn(),
+          downloadCoverFile: vi.fn(async () => new Uint8Array()),
+          deleteCoverFile: vi.fn(async () => undefined),
         }}
       >
         <RouterProvider initialPath="/">
@@ -9700,6 +9708,10 @@ describe("BookshelfPage", () => {
           uploadBackup: vi.fn(),
           downloadBackup: vi.fn(async () => new Uint8Array()),
           deleteBackup: vi.fn(async () => undefined),
+          listCoverFiles: vi.fn(async () => []),
+          uploadCoverFile: vi.fn(),
+          downloadCoverFile: vi.fn(async () => new Uint8Array()),
+          deleteCoverFile: vi.fn(async () => undefined),
         }}
       >
         <RouterProvider initialPath="/">
@@ -9726,6 +9738,10 @@ describe("BookshelfPage", () => {
           uploadBackup: vi.fn(),
           downloadBackup: vi.fn(async () => new Uint8Array()),
           deleteBackup: vi.fn(async () => undefined),
+          listCoverFiles: vi.fn(async () => []),
+          uploadCoverFile: vi.fn(),
+          downloadCoverFile: vi.fn(async () => new Uint8Array()),
+          deleteCoverFile: vi.fn(async () => undefined),
         }}
       >
         <RouterProvider initialPath="/">
@@ -9753,6 +9769,10 @@ describe("BookshelfPage", () => {
           uploadBackup: vi.fn(),
           downloadBackup: vi.fn(async () => new Uint8Array()),
           deleteBackup: vi.fn(async () => undefined),
+          listCoverFiles: vi.fn(async () => []),
+          uploadCoverFile: vi.fn(),
+          downloadCoverFile: vi.fn(async () => new Uint8Array()),
+          deleteCoverFile: vi.fn(async () => undefined),
         }}
       >
         <RouterProvider initialPath="/">
@@ -9784,6 +9804,10 @@ describe("BookshelfPage", () => {
           uploadBackup: vi.fn(),
           downloadBackup: vi.fn(async () => new Uint8Array()),
           deleteBackup: vi.fn(async () => undefined),
+          listCoverFiles: vi.fn(async () => []),
+          uploadCoverFile: vi.fn(),
+          downloadCoverFile: vi.fn(async () => new Uint8Array()),
+          deleteCoverFile: vi.fn(async () => undefined),
         }}
       >
         <RouterProvider initialPath="/">
@@ -9823,6 +9847,10 @@ describe("BookshelfPage", () => {
           uploadBackup: vi.fn(),
           downloadBackup: vi.fn(async () => new Uint8Array()),
           deleteBackup: vi.fn(async () => undefined),
+          listCoverFiles: vi.fn(async () => []),
+          uploadCoverFile: vi.fn(),
+          downloadCoverFile: vi.fn(async () => new Uint8Array()),
+          deleteCoverFile: vi.fn(async () => undefined),
         }}
       >
         <RouterProvider initialPath="/">
@@ -9855,6 +9883,10 @@ describe("BookshelfPage", () => {
           uploadBackup: vi.fn(),
           downloadBackup: vi.fn(async () => new Uint8Array()),
           deleteBackup: vi.fn(async () => undefined),
+          listCoverFiles: vi.fn(async () => []),
+          uploadCoverFile: vi.fn(),
+          downloadCoverFile: vi.fn(async () => new Uint8Array()),
+          deleteCoverFile: vi.fn(async () => undefined),
         }}
       >
         <RouterProvider initialPath="/">
@@ -9887,6 +9919,10 @@ describe("BookshelfPage", () => {
           uploadBackup: vi.fn(),
           downloadBackup: vi.fn(async () => new Uint8Array()),
           deleteBackup: vi.fn(async () => undefined),
+          listCoverFiles: vi.fn(async () => []),
+          uploadCoverFile: vi.fn(),
+          downloadCoverFile: vi.fn(async () => new Uint8Array()),
+          deleteCoverFile: vi.fn(async () => undefined),
         }}
       >
         <RouterProvider initialPath="/">
@@ -9916,6 +9952,10 @@ describe("BookshelfPage", () => {
           uploadBackup: vi.fn(),
           downloadBackup: vi.fn(async () => new Uint8Array()),
           deleteBackup: vi.fn(async () => undefined),
+          listCoverFiles: vi.fn(async () => []),
+          uploadCoverFile: vi.fn(),
+          downloadCoverFile: vi.fn(async () => new Uint8Array()),
+          deleteCoverFile: vi.fn(async () => undefined),
         }}
       >
         <RouterProvider initialPath="/">
@@ -9946,6 +9986,10 @@ describe("BookshelfPage", () => {
           uploadBackup: vi.fn(),
           downloadBackup: vi.fn(async () => new Uint8Array()),
           deleteBackup: vi.fn(async () => undefined),
+          listCoverFiles: vi.fn(async () => []),
+          uploadCoverFile: vi.fn(),
+          downloadCoverFile: vi.fn(async () => new Uint8Array()),
+          deleteCoverFile: vi.fn(async () => undefined),
         }}
       >
         <RouterProvider initialPath="/">
@@ -10018,6 +10062,10 @@ describe("BookshelfPage", () => {
           uploadBackup: vi.fn(),
           downloadBackup: vi.fn(async () => new Uint8Array()),
           deleteBackup: vi.fn(async () => undefined),
+          listCoverFiles: vi.fn(async () => []),
+          uploadCoverFile: vi.fn(),
+          downloadCoverFile: vi.fn(async () => new Uint8Array()),
+          deleteCoverFile: vi.fn(async () => undefined),
         }}
       >
         <RouterProvider initialPath="/">
@@ -10085,6 +10133,10 @@ describe("BookshelfPage", () => {
           uploadBackup: vi.fn(),
           downloadBackup: vi.fn(async () => new Uint8Array()),
           deleteBackup: vi.fn(async () => undefined),
+          listCoverFiles: vi.fn(async () => []),
+          uploadCoverFile: vi.fn(),
+          downloadCoverFile: vi.fn(async () => new Uint8Array()),
+          deleteCoverFile: vi.fn(async () => undefined),
         }}
       >
         <RouterProvider initialPath="/">
