@@ -14,6 +14,7 @@ import type {
 import { NoopMetadataEnrichmentScheduler } from "../providers/metadata/MetadataEnrichmentSchedulerCore";
 import { MetadataRequestController } from "../providers/metadata/metadataRequestController";
 import type { MetadataProviderClient } from "../providers/metadata/types";
+import { NoopCoverBackupScheduler } from "../providers/sync/CoverBackupSchedulerCore";
 import { DEFAULT_READER_INPUT_SETTINGS } from "../shared/reader/tapZone";
 import type { BookmarksRepository } from "../storage/repositories/bookmarksRepository";
 import type { CollectionsRepository } from "../storage/repositories/collectionsRepository";
@@ -409,6 +410,17 @@ describe("serviceContext", () => {
         applyRestoredBaseline: vi.fn(async () => {}),
         clearLastSuccess: vi.fn(async () => {}),
       },
+      coverBackupMetaRepo: {
+        getLocalManifestCache: vi.fn(async () => null),
+        saveLocalManifestCache: vi.fn(async (cache) => cache),
+        setBucketManifestCache: vi.fn(async () => null),
+        clearLocalManifestCache: vi.fn(async () => {}),
+        getPendingCoverRestore: vi.fn(async () => null),
+        savePendingCoverRestore: vi.fn(async (state) => state),
+        clearPendingCoverRestore: vi.fn(async () => {}),
+        clearAllForAccountChange: vi.fn(async () => {}),
+      },
+      coverBackupScheduler: new NoopCoverBackupScheduler(),
     };
 
     const wrapper = ({ children }: { children: ReactNode }) =>

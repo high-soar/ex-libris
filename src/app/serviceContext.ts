@@ -14,6 +14,7 @@ import type {
   MetadataEnrichmentScheduler,
   MetadataProviderClient,
 } from "../providers/metadata/types";
+import type { CoverBackupScheduler } from "../providers/sync/coverPackTypes";
 import type {
   CloudBackupScheduler,
   DriveAppDataClient,
@@ -21,6 +22,7 @@ import type {
 import type { BookmarksRepository } from "../storage/repositories/bookmarksRepository";
 import type { CloudBackupSettingsRepository } from "../storage/repositories/cloudBackupSettingsRepository";
 import type { CollectionsRepository } from "../storage/repositories/collectionsRepository";
+import type { CoverBackupMetaRepository } from "../storage/repositories/coverBackupMetaRepository";
 import type { DriveSyncMetaRepository } from "../storage/repositories/driveSyncMetaRepository";
 import type { DriveSyncRootsRepository } from "../storage/repositories/driveSyncRootsRepository";
 import type { MetadataSettingsRepository } from "../storage/repositories/metadataSettingsRepository";
@@ -59,6 +61,8 @@ export interface ServiceContextValue {
   readonly cloudBackupSettingsRepo: CloudBackupSettingsRepository;
   readonly driveAppDataClient: DriveAppDataClient;
   readonly cloudBackupScheduler: CloudBackupScheduler;
+  readonly coverBackupMetaRepo: CoverBackupMetaRepository;
+  readonly coverBackupScheduler: CoverBackupScheduler;
 }
 
 export const ServiceContext = createContext<ServiceContextValue | null>(null);

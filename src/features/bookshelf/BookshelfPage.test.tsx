@@ -37,6 +37,7 @@ import type {
   CoverExtractionVolumeUpdateEvent,
 } from "../../engine/cover/types";
 import { CloudBackupError } from "../../providers/sync/cloudBackupErrors";
+import type { CoverBackupScheduler } from "../../providers/sync/coverPackTypes";
 import type {
   CloudBackupMetadata,
   CloudBackupScheduler,
@@ -49,6 +50,7 @@ import {
   resetCloudBackupState,
   useCloudBackupStateStore,
 } from "../../shared/sync/cloudBackupStateStore";
+import { INITIAL_COVER_BACKUP_SNAPSHOT } from "../../shared/sync/coverBackupStateStore";
 import {
   INITIAL_COVER_EXTRACTION_SNAPSHOT,
   resetCoverExtractionState,
@@ -509,6 +511,7 @@ function TestServiceProvider({ children, ...props }: ServiceProviderProps) {
     metadataEnrichmentScheduler: MetadataEnrichmentScheduler;
     driveAppDataClient: DriveAppDataClient;
     cloudBackupScheduler: CloudBackupScheduler;
+    coverBackupScheduler: CoverBackupScheduler;
   } | null>(null);
   if (defaultsRef.current === null) {
     defaultsRef.current = {
@@ -549,6 +552,27 @@ function TestServiceProvider({ children, ...props }: ServiceProviderProps) {
         applyRestoredBaseline: vi.fn(async () => undefined),
         clearLastSuccess: vi.fn(async () => undefined),
       },
+      coverBackupScheduler: {
+        getSnapshot: vi.fn(() => INITIAL_COVER_BACKUP_SNAPSHOT),
+        subscribeProgress: vi.fn(() => () => undefined),
+        pause: vi.fn(),
+        resume: vi.fn(),
+        setViewportVolumeIds: vi.fn(),
+        notifyCoversChanged: vi.fn(),
+        startManualUpload: vi.fn(),
+        startManualRestore: vi.fn(),
+        schedulePostMetaRestore: vi.fn(async () => undefined),
+        cancelActiveOperation: vi.fn(async () => undefined),
+        deleteAllCloudCovers: vi.fn(async () => ({
+          deletedFiles: 0,
+          failedFiles: 0,
+        })),
+        hydrateAndResume: vi.fn(async () => undefined),
+        waitForIdle: vi.fn(async () => undefined),
+        clearLocalStateForAccountChange: vi.fn(async () => undefined),
+        resetForTest: vi.fn(async () => undefined),
+        dispose: vi.fn(),
+      },
     };
   }
   const defaults = defaultsRef.current;
@@ -580,6 +604,9 @@ function TestServiceProvider({ children, ...props }: ServiceProviderProps) {
       }
       cloudBackupScheduler={
         props.cloudBackupScheduler ?? defaults.cloudBackupScheduler
+      }
+      coverBackupScheduler={
+        props.coverBackupScheduler ?? defaults.coverBackupScheduler
       }
       {...props}
     >

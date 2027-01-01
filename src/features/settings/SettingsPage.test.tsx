@@ -40,6 +40,7 @@ import { MetadataRequestController } from "../../providers/metadata/metadataRequ
 import type { MetadataEnrichmentScheduler } from "../../providers/metadata/types";
 import * as cloudBackupRestoreModule from "../../providers/sync/cloudBackupRestore";
 import { CloudBackupError } from "../../providers/sync/cloudBackupErrors";
+import { NoopCoverBackupScheduler } from "../../providers/sync/CoverBackupSchedulerCore";
 import type {
   CloudBackupMetadata,
   CloudBackupScheduler,
@@ -811,6 +812,7 @@ describe("SettingsPage", () => {
         cloudBackupScheduler={
           deps.cloudBackupScheduler ?? createMockCloudBackupScheduler()
         }
+        coverBackupScheduler={new NoopCoverBackupScheduler()}
       >
         <RouterProvider initialPath={deps.initialPath ?? "/settings"}>
           <RouterObserver />

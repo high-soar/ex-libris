@@ -34,12 +34,14 @@ import type {
   MetadataEnrichmentSeriesUpdateEvent,
   MetadataProviderClient,
 } from "../../providers/metadata/types";
+import type { CoverBackupScheduler } from "../../providers/sync/coverPackTypes";
 import type { CloudBackupScheduler } from "../../providers/sync/types";
 import {
   RouterContext,
   type RouterContextValue,
 } from "../../shared/router/routerContext";
 import { INITIAL_CLOUD_BACKUP_SNAPSHOT } from "../../shared/sync/cloudBackupStateStore";
+import { INITIAL_COVER_BACKUP_SNAPSHOT } from "../../shared/sync/coverBackupStateStore";
 import { INITIAL_COVER_EXTRACTION_SNAPSHOT } from "../../shared/sync/coverExtractionStateStore";
 import {
   resetDriveSyncState,
@@ -418,6 +420,27 @@ function createMockServices(
       applyRestoredBaseline: vi.fn(async () => undefined),
       clearLastSuccess: vi.fn(async () => undefined),
     } satisfies CloudBackupScheduler,
+    coverBackupScheduler: {
+      getSnapshot: vi.fn(() => INITIAL_COVER_BACKUP_SNAPSHOT),
+      subscribeProgress: vi.fn(() => () => undefined),
+      pause: vi.fn(),
+      resume: vi.fn(),
+      setViewportVolumeIds: vi.fn(),
+      notifyCoversChanged: vi.fn(),
+      startManualUpload: vi.fn(),
+      startManualRestore: vi.fn(),
+      schedulePostMetaRestore: vi.fn(async () => undefined),
+      cancelActiveOperation: vi.fn(async () => undefined),
+      deleteAllCloudCovers: vi.fn(async () => ({
+        deletedFiles: 0,
+        failedFiles: 0,
+      })),
+      hydrateAndResume: vi.fn(async () => undefined),
+      waitForIdle: vi.fn(async () => undefined),
+      clearLocalStateForAccountChange: vi.fn(async () => undefined),
+      resetForTest: vi.fn(async () => undefined),
+      dispose: vi.fn(),
+    } satisfies CoverBackupScheduler,
     ...overrides,
   } as unknown as ServiceContextValue;
 }

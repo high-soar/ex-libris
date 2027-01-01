@@ -53,7 +53,9 @@ import type {
   MetadataProviderClient,
 } from "../providers/metadata/types";
 import { CloudBackupSchedulerCore } from "../providers/sync/CloudBackupSchedulerCore";
+import { NoopCoverBackupScheduler } from "../providers/sync/CoverBackupSchedulerCore";
 import { readRawBackupSourceFromDatabase } from "../providers/sync/backupFormat";
+import type { CoverBackupScheduler } from "../providers/sync/coverPackTypes";
 import { GoogleDriveAppDataClient } from "../providers/sync/googleDriveAppDataClient";
 import { MockDriveAppDataClient } from "../providers/sync/mockDriveAppDataClient";
 import type {
@@ -96,6 +98,10 @@ import {
   DexieCollectionsRepository,
   type CollectionsRepository,
 } from "../storage/repositories/collectionsRepository";
+import {
+  DexieCoverBackupMetaRepository,
+  type CoverBackupMetaRepository,
+} from "../storage/repositories/coverBackupMetaRepository";
 import {
   DexieDriveSyncMetaRepository,
   type DriveSyncMetaRepository,
@@ -165,6 +171,8 @@ export interface ServiceProviderProps {
   readonly cloudBackupSettingsRepo?: CloudBackupSettingsRepository;
   readonly driveAppDataClient?: DriveAppDataClient;
   readonly cloudBackupScheduler?: CloudBackupScheduler;
+  readonly coverBackupMetaRepo?: CoverBackupMetaRepository;
+  readonly coverBackupScheduler?: CoverBackupScheduler;
 }
 
 export interface ResetTestDbExposureOptions {
@@ -813,6 +821,8 @@ export function ServiceProvider({
   cloudBackupSettingsRepo,
   driveAppDataClient,
   cloudBackupScheduler,
+  coverBackupMetaRepo,
+  coverBackupScheduler,
 }: ServiceProviderProps) {
   attachDatabaseLifecycleGuards({ database: db });
 
@@ -1331,6 +1341,23 @@ export function ServiceProvider({
     });
   }, [resolvedGoogleAuthBridge, resolvedMockGoogleAuthAdapter]);
 
+  const createStubCoverBackupMetaRepo = useCallback(
+    (): CoverBackupMetaRepository => new DexieCoverBackupMetaRepository(db),
+    [],
+  );
+  const resolvedCoverBackupMetaRepo = useStableService(
+    coverBackupMetaRepo,
+    createStubCoverBackupMetaRepo,
+  );
+  const createStubCoverBackupScheduler = useCallback(
+    (): CoverBackupScheduler => new NoopCoverBackupScheduler(),
+    [],
+  );
+  const resolvedCoverBackupScheduler = useStableService(
+    coverBackupScheduler,
+    createStubCoverBackupScheduler,
+  );
+
   const contextValue = useMemo<ServiceContextValue>(
     () => ({
       appBridge: resolvedAppBridge,
@@ -1360,6 +1387,8 @@ export function ServiceProvider({
       cloudBackupSettingsRepo: resolvedCloudBackupSettingsRepo,
       driveAppDataClient: resolvedDriveAppDataClient,
       cloudBackupScheduler: resolvedCloudBackupScheduler,
+      coverBackupMetaRepo: resolvedCoverBackupMetaRepo,
+      coverBackupScheduler: resolvedCoverBackupScheduler,
     }),
     [
       resolvedAppBridge,
@@ -1389,6 +1418,8 @@ export function ServiceProvider({
       resolvedCloudBackupSettingsRepo,
       resolvedDriveAppDataClient,
       resolvedCloudBackupScheduler,
+      resolvedCoverBackupMetaRepo,
+      resolvedCoverBackupScheduler,
     ],
   );
 
