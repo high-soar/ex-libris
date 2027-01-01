@@ -4248,4 +4248,178 @@ describe("ServiceProvider", () => {
     });
     expect(lateRejectScheduler.pause).toHaveBeenCalledTimes(1);
   });
+
+  it("R1-05: online復帰およびvisibilitychange(visible)時に待機中pendingCoverRestoreを自動再開し、停止理由・非idle・hidden時は抑止すること (AC-BK-22)", async () => {
+    let snapshot: CoverBackupProgressSnapshot = {
+      ...INITIAL_COVER_BACKUP_SNAPSHOT,
+      phase: "idle",
+      pendingRestore: true,
+      pauseReasons: [],
+    };
+    const hydrateAndResume = vi.fn(async () => undefined);
+    const resume = vi.fn();
+    const coverBackupScheduler: CoverBackupScheduler = {
+      getSnapshot: vi.fn(() => snapshot),
+      subscribeProgress: vi.fn(() => () => undefined),
+      pause: vi.fn(),
+      resume,
+      setViewportVolumeIds: vi.fn(),
+      notifyCoversChanged: vi.fn(),
+      startManualUpload: vi.fn(),
+      startManualRestore: vi.fn(),
+      schedulePostMetaRestore: vi.fn(async () => undefined),
+      cancelActiveOperation: vi.fn(async () => undefined),
+      clearPendingRestore: vi.fn(async () => undefined),
+      deleteAllCloudCovers: vi.fn(async () => ({ deletedFiles: 0 })),
+      hydrateAndResume,
+      waitForIdle: vi.fn(async () => undefined),
+      clearLocalStateForAccountChange: vi.fn(async () => undefined),
+      resetForTest: vi.fn(async () => undefined),
+      dispose: vi.fn(),
+    };
+    const authBridge: GoogleAuthBridge = {
+      getCachedSession: vi.fn(() => ({
+        email: "resume@example.com",
+        accessToken: "ya29.resume",
+        expiresAt: Date.now() + 60_000,
+        hasAppDataScope: true,
+      })),
+      getSession: vi.fn(async () => ({
+        email: "resume@example.com",
+        accessToken: "ya29.resume",
+        expiresAt: Date.now() + 60_000,
+        hasAppDataScope: true,
+      })),
+      signIn: vi.fn(),
+      authorizeAppDataScope: vi.fn(),
+      signOut: vi.fn(async () => undefined),
+      getValidAccessToken: vi.fn(async () => "ya29.resume"),
+      subscribeSession: vi.fn(() => () => undefined),
+    };
+
+    const originalVisibility = Object.getOwnPropertyDescriptor(
+      document,
+      "visibilityState",
+    );
+    let currentVisibility: DocumentVisibilityState = "visible";
+    Object.defineProperty(document, "visibilityState", {
+      configurable: true,
+      get: () => currentVisibility,
+    });
+
+    try {
+      const { unmount } = render(
+        <ServiceProvider
+          googleAuthBridge={authBridge}
+          coverBackupScheduler={coverBackupScheduler}
+        >
+          <div>resume-probe</div>
+        </ServiceProvider>,
+      );
+
+      // 初回認証水和 1 回目をクリア
+      expect(hydrateAndResume).toHaveBeenCalledTimes(1);
+      hydrateAndResume.mockClear();
+      resume.mockClear();
+
+      // 1. online 復帰: pendingRestore=true & phase="idle" & pauseReasons=[] -> resume("offline") + hydrateAndResume()
+      act(() => {
+        window.dispatchEvent(new Event("online"));
+      });
+      expect(resume).toHaveBeenCalledWith("offline");
+      expect(hydrateAndResume).toHaveBeenCalledTimes(1);
+
+      // 2. visibilitychange(hidden) は抑止、visible は自動再開
+      currentVisibility = "hidden";
+      act(() => {
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+      expect(hydrateAndResume).toHaveBeenCalledTimes(1);
+
+      currentVisibility = "visible";
+      act(() => {
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+      expect(hydrateAndResume).toHaveBeenCalledTimes(2);
+
+      // 3. ガード条件: pauseReasons あり / phase !== "idle" / pendingRestore=false の場合は抑止
+      snapshot = {
+        ...INITIAL_COVER_BACKUP_SNAPSHOT,
+        phase: "idle",
+        pendingRestore: true,
+        pauseReasons: ["test-harness"],
+      };
+      act(() => {
+        window.dispatchEvent(new Event("online"));
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+      expect(hydrateAndResume).toHaveBeenCalledTimes(2);
+
+      snapshot = {
+        ...INITIAL_COVER_BACKUP_SNAPSHOT,
+        phase: "restoring",
+        pendingRestore: true,
+        pauseReasons: [],
+      };
+      act(() => {
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+      expect(hydrateAndResume).toHaveBeenCalledTimes(2);
+
+      snapshot = {
+        ...INITIAL_COVER_BACKUP_SNAPSHOT,
+        phase: "idle",
+        pendingRestore: false,
+        pauseReasons: [],
+      };
+      act(() => {
+        window.dispatchEvent(new Event("online"));
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+      expect(hydrateAndResume).toHaveBeenCalledTimes(2);
+
+      // 4. 再開失敗時は非機密 warn ログを記録
+      snapshot = {
+        ...INITIAL_COVER_BACKUP_SNAPSHOT,
+        phase: "idle",
+        pendingRestore: true,
+        pauseReasons: [],
+      };
+      hydrateAndResume.mockRejectedValueOnce(new Error("secret-resume-error"));
+      act(() => {
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+      await vi.waitFor(() => {
+        expect(hydrateAndResume).toHaveBeenCalledTimes(3);
+        expect(
+          diagnosticLogger
+            .getEntries()
+            .some(
+              (e) =>
+                e.scope === "backup" &&
+                e.level === "warn" &&
+                e.detail?.includes("reason=hydrate-cover-backup-failed"),
+            ),
+        ).toBe(true);
+      });
+      expect(diagnosticLogger.formatReport()).not.toContain(
+        "secret-resume-error",
+      );
+
+      // 5. unmount 後はリスナー解除されること
+      unmount();
+      act(() => {
+        window.dispatchEvent(new Event("online"));
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+      expect(hydrateAndResume).toHaveBeenCalledTimes(3);
+    } finally {
+      if (originalVisibility) {
+        Object.defineProperty(document, "visibilityState", originalVisibility);
+      } else {
+        delete (document as unknown as { visibilityState?: unknown })
+          .visibilityState;
+      }
+    }
+  });
 });
