@@ -16,11 +16,13 @@ export const INITIAL_COVER_BACKUP_SNAPSHOT: CoverBackupProgressSnapshot = {
 };
 
 export interface CoverBackupState extends CoverBackupProgressSnapshot {
+  readonly snapshotRevision: number;
   readonly applySnapshot: (snapshot: CoverBackupProgressSnapshot) => void;
 }
 
 export const useCoverBackupStateStore = create<CoverBackupState>((set) => ({
   ...INITIAL_COVER_BACKUP_SNAPSHOT,
+  snapshotRevision: 0,
   applySnapshot: (snapshot) => {
     set({
       phase: snapshot.phase,
@@ -42,5 +44,6 @@ export function resetCoverBackupState(): void {
   useCoverBackupStateStore.setState({
     ...INITIAL_COVER_BACKUP_SNAPSHOT,
     pauseReasons: [],
+    snapshotRevision: 0,
   });
 }

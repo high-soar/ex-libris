@@ -4975,7 +4975,6 @@ describe("SettingsPage", () => {
 
     expect(events).toEqual([
       "pause:storage-maintenance",
-      "resume:cover-restore",
       "clearAllCoverBlobs",
       "zipIndexCache.clearAll",
       "cover:syncQueue",
@@ -5165,7 +5164,6 @@ describe("SettingsPage", () => {
 
     expect(partialEvents).toEqual([
       "pause:storage-maintenance",
-      "resume:cover-restore",
       "clearAllCoverBlobs",
       "zipIndexCache.clearAll:fail",
       "cover:syncQueue",
@@ -5242,7 +5240,6 @@ describe("SettingsPage", () => {
 
     expect(syncFailEvents).toEqual([
       "pause:storage-maintenance",
-      "resume:cover-restore",
       "cover:syncQueue:fail",
       "refreshStorageDiagnostics",
       "resume:storage-maintenance",
@@ -9044,6 +9041,9 @@ describe("SettingsPage", () => {
       waitForIdle: vi.fn(async () => {
         events.push("cover:waitForIdle");
       }),
+      clearPendingRestore: vi.fn(async () => {
+        events.push("cover:clearPendingRestore");
+      }),
       notifyCoversChanged: vi.fn(() => {
         events.push("cover:notifyCoversChanged");
       }),
@@ -9148,7 +9148,7 @@ describe("SettingsPage", () => {
       "cover:notifyCoversChanged",
     ]);
 
-    // 3. キャッシュクリア: 3スケジューラ pause -> cover:waitForIdle -> clearPendingCoverRestore -> extract:resume:cover-restore -> clearAll -> zip:clearAll -> syncQueue -> 3スケジューラ resume（クラウドパック非削除）
+    // 3. キャッシュクリア (R1-01): 3スケジューラ pause -> cover:waitForIdle -> cover:clearPendingRestore -> clearAll -> zip:clearAll -> syncQueue -> 3スケジューラ resume（直接 repo/extraction 解除を行わない・クラウドパック非削除）
     events.length = 0;
     act(() => {
       getStorageDiagnosticsProps().onOpenClearCacheModal();
@@ -9163,8 +9163,7 @@ describe("SettingsPage", () => {
       "meta:pause:storage-maintenance",
       "cover:pause:storage-maintenance",
       "cover:waitForIdle",
-      "coverMeta:clearPendingCoverRestore",
-      "extract:resume:cover-restore",
+      "cover:clearPendingRestore",
       "volumes:clearAll",
       "zip:clearAll",
       "extract:syncQueue",
@@ -9172,6 +9171,7 @@ describe("SettingsPage", () => {
       "meta:resume:storage-maintenance",
       "cover:resume:storage-maintenance",
     ]);
+    expect(coverBackupMetaRepo.clearPendingCoverRestore).not.toHaveBeenCalled();
     expect(coverBackupScheduler.deleteAllCloudCovers).not.toHaveBeenCalled();
 
     // 4. メタ復元へ coverBackupScheduler を注入し、フィードバックへ表紙順次復元案内を含めること
@@ -9192,5 +9192,276 @@ describe("SettingsPage", () => {
       "裏で表紙を順次復元します",
     );
     unmount();
+  });
+
+  it("Round 1 [P2][P3] (R1-03・R1-04・R1-06): 自動失敗・削除プリエンプション・error再失敗のフィードバック整合、ストアnullクリア後の古い水和サマリ非復活、isBackBlocked中キャンセル同期ガードを検証すること", async () => {
+    useStorageHealthStore.setState({
+      phase: "ready",
+      healthKind: "healthy",
+      counts: {
+        activeRootCount: 1,
+        activeSeriesCount: 4,
+        activeVolumeCount: 10,
+        cachedCoverCount: 8,
+        zipIndexCacheCount: 2,
+      },
+    });
+    const authBridge = createMockGoogleAuthBridge({
+      getCachedSession: vi.fn(() => ({
+        email: "reader@example.com",
+        accessToken: "ya29.full",
+        expiresAt: Date.now() + 3_600_000,
+        hasAppDataScope: true,
+      })),
+    });
+    const deleteDeferred = createDeferred<{ readonly deletedFiles: number }>();
+    const saveToggleDeferred = createDeferred<CloudBackupSettings>();
+    const persistedSettings: CloudBackupSettings = {
+      autoBackupEnabled: true,
+      includeSecretWings: true,
+      coverBackupEnabled: true,
+      lastSuccessAt: null,
+      lastSuccessKind: null,
+      lastSuccessByteSize: null,
+      lastSuccessContentHash: null,
+      lastSuccessCounts: null,
+      lastCoverBackupAt: 1_764_073_800_000,
+      lastCoverBackupCount: 25,
+      lastCoverBackupBytes: 1_048_576,
+    };
+    const settingsRepo = createMockCloudBackupSettingsRepo({
+      getSettings: vi.fn(async () => persistedSettings),
+      setCoverBackupEnabled: vi.fn(() => saveToggleDeferred.promise),
+    });
+    const coverBackupScheduler = createMockCoverBackupScheduler({
+      deleteAllCloudCovers: vi.fn(() => deleteDeferred.promise),
+    });
+
+    const { unmount } = await renderSettings({
+      authBridge,
+      cloudBackupSettingsRepo: settingsRepo,
+      coverBackupScheduler,
+    });
+
+    // R1-04(1): ストア未水和時は初回水和サマリを表示し、pause("offline") による pauseReasons 変化では保持する
+    expect(getCloudBackupProps().coverBackupState).toMatchObject({
+      lastSuccessAt: 1_764_073_800_000,
+      syncedCoverCount: 25,
+      syncedTotalBytes: 1_048_576,
+    });
+    act(() => {
+      useCoverBackupStateStore.getState().applySnapshot({
+        ...INITIAL_COVER_BACKUP_SNAPSHOT,
+        phase: "idle",
+        pauseReasons: ["offline"],
+      });
+    });
+    expect(getCloudBackupProps().coverBackupState).toMatchObject({
+      lastSuccessAt: 1_764_073_800_000,
+      syncedCoverCount: 25,
+      syncedTotalBytes: 1_048_576,
+    });
+
+    // R1-04(2): pauseReasons 不変のままアカウント不一致/b1パージ相当で lastSuccessAt: null が通知されたら古い初回水和サマリを復活させない
+    act(() => {
+      useCoverBackupStateStore.getState().applySnapshot({
+        ...INITIAL_COVER_BACKUP_SNAPSHOT,
+        phase: "idle",
+        pauseReasons: ["offline"],
+        lastSuccessAt: null,
+        syncedCoverCount: 0,
+        syncedTotalBytes: 0,
+      });
+    });
+    expect(getCloudBackupProps().coverBackupState).toMatchObject({
+      lastSuccessAt: null,
+      syncedCoverCount: 0,
+      syncedTotalBytes: 0,
+    });
+
+    // R1-04(3): 非 null -> null 遷移（例: b1 パージ）でも古い初回水和サマリが復活しないこと
+    act(() => {
+      useCoverBackupStateStore.getState().applySnapshot({
+        ...INITIAL_COVER_BACKUP_SNAPSHOT,
+        phase: "idle",
+        lastSuccessAt: 1_764_077_400_000,
+        syncedCoverCount: 15,
+        syncedTotalBytes: 768_000,
+      });
+    });
+    expect(getCloudBackupProps().coverBackupState.syncedCoverCount).toBe(15);
+    act(() => {
+      useCoverBackupStateStore.getState().applySnapshot({
+        ...INITIAL_COVER_BACKUP_SNAPSHOT,
+        phase: "idle",
+        lastSuccessAt: null,
+        syncedCoverCount: 0,
+        syncedTotalBytes: 0,
+      });
+    });
+    expect(getCloudBackupProps().coverBackupState).toMatchObject({
+      lastSuccessAt: null,
+      syncedCoverCount: 0,
+      syncedTotalBytes: 0,
+    });
+
+    // R1-03(1): 自動復元の一過性エラー（restoring -> idle かつ pendingRestore: true）で「復元が完了しました」を誤表示しない
+    act(() => {
+      useCoverBackupStateStore.getState().applySnapshot({
+        ...INITIAL_COVER_BACKUP_SNAPSHOT,
+        phase: "restoring",
+        mode: "auto",
+        processedCount: 2,
+        totalCount: 10,
+        pendingRestore: true,
+      });
+    });
+    act(() => {
+      useCoverBackupStateStore.getState().applySnapshot({
+        ...INITIAL_COVER_BACKUP_SNAPSHOT,
+        phase: "idle",
+        mode: null,
+        processedCount: 2,
+        totalCount: 10,
+        pendingRestore: true,
+      });
+    });
+    expect(getCloudBackupProps().coverBackupFeedbackMessage).toBeNull();
+
+    // R1-03(2): 自動アップロードの一過性エラー（uploading[mode=auto] -> idle）で「バックアップが完了しました」を誤表示しない
+    act(() => {
+      useCoverBackupStateStore.getState().applySnapshot({
+        ...INITIAL_COVER_BACKUP_SNAPSHOT,
+        phase: "uploading",
+        mode: "auto",
+        processedCount: 3,
+        totalCount: 10,
+      });
+    });
+    act(() => {
+      useCoverBackupStateStore.getState().applySnapshot({
+        ...INITIAL_COVER_BACKUP_SNAPSHOT,
+        phase: "idle",
+        mode: null,
+        processedCount: 3,
+        totalCount: 10,
+      });
+    });
+    expect(getCloudBackupProps().coverBackupFeedbackMessage).toBeNull();
+
+    // R1-03(4): phase === "error" からの手動再試行が uploading/restoring 突入前に再失敗（error -> error）した場合に古い開始フィードバックを確実にクリアすること
+    act(() => {
+      useCoverBackupStateStore.getState().applySnapshot({
+        ...INITIAL_COVER_BACKUP_SNAPSHOT,
+        phase: "error",
+        errorCode: "NETWORK_ERROR",
+        errorMessage: "通信に失敗しました",
+      });
+    });
+    act(() => {
+      getCloudBackupProps().onStartManualCoverBackup();
+    });
+    expect(getCloudBackupProps().coverBackupFeedbackMessage).toContain(
+      "表紙のバックアップを開始しました",
+    );
+    act(() => {
+      useCoverBackupStateStore.getState().applySnapshot({
+        ...INITIAL_COVER_BACKUP_SNAPSHOT,
+        phase: "error",
+        errorCode: "STORAGE_UNHEALTHY",
+        errorMessage: "ストレージ異常のため停止",
+      });
+    });
+    expect(getCloudBackupProps().coverBackupFeedbackMessage).toBeNull();
+
+    // R1-03(3): アップロード進行中の CoverBackupDeleteModal 確定で preemptActiveJob により一時 phase="idle" が通知されても誤完了表示しないこと
+    act(() => {
+      useCoverBackupStateStore.getState().applySnapshot({
+        ...INITIAL_COVER_BACKUP_SNAPSHOT,
+        phase: "uploading",
+        mode: "manual",
+        processedCount: 2,
+        totalCount: 10,
+      });
+    });
+    act(() => {
+      getCloudBackupProps().onOpenDeleteCoverBackupModal();
+    });
+    act(() => {
+      getCoverBackupDeleteModalProps().onConfirm({ disableAutoUpload: false });
+    });
+    act(() => {
+      useCoverBackupStateStore.getState().applySnapshot({
+        ...INITIAL_COVER_BACKUP_SNAPSHOT,
+        phase: "idle",
+        mode: null,
+      });
+    });
+    expect(getCloudBackupProps().coverBackupFeedbackMessage).toBeNull();
+    await act(async () => {
+      deleteDeferred.resolve({ deletedFiles: 3 });
+      await flushMicrotasks();
+      await flushMicrotasks();
+    });
+    expect(getCloudBackupProps().coverBackupFeedbackMessage).toContain(
+      "3 ファイル",
+    );
+
+    // R1-06: isBackBlocked=true（isDeletingCloudCovers=false、設定保存中等）では handleCancelCoverBackupOperation を同期ガードすること
+    act(() => {
+      getCloudBackupProps().onToggleCoverBackup(false);
+    });
+    expect(getHeaderProps().isBackBlocked).toBe(true);
+    expect(getCloudBackupProps().isDeletingCloudCovers).toBe(false);
+    act(() => {
+      getCloudBackupProps().onCancelCoverBackupOperation();
+    });
+    expect(coverBackupScheduler.cancelActiveOperation).not.toHaveBeenCalled();
+    await act(async () => {
+      saveToggleDeferred.resolve({
+        ...persistedSettings,
+        coverBackupEnabled: false,
+      });
+      await flushMicrotasks();
+    });
+    unmount();
+
+    // R1-04(4): 初回 getSettings() 解決前にストアが権威更新（lastSuccessAt 非 null）を受けた場合、遅延 getSettings() が古い値で上書きしないこと
+    resetCoverBackupState();
+    const lateSettingsDeferred = createDeferred<CloudBackupSettings>();
+    const { unmount: uLate } = await renderSettings({
+      authBridge,
+      cloudBackupSettingsRepo: createMockCloudBackupSettingsRepo({
+        getSettings: vi.fn(() => lateSettingsDeferred.promise),
+      }),
+    });
+    act(() => {
+      useCoverBackupStateStore.getState().applySnapshot({
+        ...INITIAL_COVER_BACKUP_SNAPSHOT,
+        phase: "idle",
+        lastSuccessAt: 1_764_099_999_000,
+        syncedCoverCount: 5,
+        syncedTotalBytes: 256_000,
+      });
+    });
+    act(() => {
+      useCoverBackupStateStore.getState().applySnapshot({
+        ...INITIAL_COVER_BACKUP_SNAPSHOT,
+        phase: "idle",
+        lastSuccessAt: null,
+        syncedCoverCount: 0,
+        syncedTotalBytes: 0,
+      });
+    });
+    await act(async () => {
+      lateSettingsDeferred.resolve(persistedSettings);
+      await flushMicrotasks();
+    });
+    expect(getCloudBackupProps().coverBackupState).toMatchObject({
+      lastSuccessAt: null,
+      syncedCoverCount: 0,
+      syncedTotalBytes: 0,
+    });
+    uLate();
   });
 });
