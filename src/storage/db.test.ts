@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createDiagnosticLogger } from "../diagnostics/diagnosticLogger";
 import type { ZipPageEntry } from "../engine/types";
 import { useCloudBackupStateStore } from "../shared/sync/cloudBackupStateStore";
+import { useCoverBackupStateStore } from "../shared/sync/coverBackupStateStore";
 import { ExLibrisDatabase, db, resetTestDb } from "./db";
 import { openDatabaseSafely } from "./dbLifecycle";
 import type {
@@ -217,6 +218,38 @@ describe("ExLibrisDatabase", () => {
     expect(state.pauseReasons).toEqual([]);
     expect(state.lastSuccessAt).toBeNull();
     expect(state.lastSuccessCounts).toBeNull();
+  });
+
+  it("resetTestDbがcoverBackupStateStoreも初期状態へリセットしDexie version(5)を維持すること (AC-BK-22)", async () => {
+    useCoverBackupStateStore.setState({
+      phase: "restoring",
+      mode: "manual",
+      pauseReasons: ["reader"],
+      processedCount: 5,
+      totalCount: 10,
+      syncedCoverCount: 100,
+      syncedTotalBytes: 2_000_000,
+      lastSuccessAt: 9_999,
+      pendingRestore: true,
+      errorCode: "NETWORK_ERROR",
+      errorMessage: "err",
+    });
+
+    await resetTestDb();
+
+    expect(db.verno).toBe(5);
+    const state = useCoverBackupStateStore.getState();
+    expect(state.phase).toBe("idle");
+    expect(state.mode).toBeNull();
+    expect(state.pauseReasons).toEqual([]);
+    expect(state.processedCount).toBe(0);
+    expect(state.totalCount).toBe(0);
+    expect(state.syncedCoverCount).toBe(0);
+    expect(state.syncedTotalBytes).toBe(0);
+    expect(state.lastSuccessAt).toBeNull();
+    expect(state.pendingRestore).toBe(false);
+    expect(state.errorCode).toBeNull();
+    expect(state.errorMessage).toBeNull();
   });
 
   it("version(2)でzipIndexCacheとreadingProgressテーブルが生成されCRUDとresetTestDbが動作すること (AC-ENG-11)", async () => {

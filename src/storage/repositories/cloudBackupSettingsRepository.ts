@@ -1,5 +1,6 @@
 import { diagnosticLogger } from "../../diagnostics/diagnosticLogger";
 import type { DiagnosticLogger } from "../../diagnostics/types";
+import type { RecordCoverBackupSuccessInput } from "../../providers/sync/coverPackTypes";
 import type {
   CloudBackupCounts,
   CloudBackupKind,
@@ -11,7 +12,7 @@ import {
   logStorageCorruption,
 } from "../storageDiagnostics";
 
-export type { RecordBackupSuccessInput };
+export type { RecordBackupSuccessInput, RecordCoverBackupSuccessInput };
 
 export const CLOUD_BACKUP_SETTINGS_META_KEY = "cloudBackupSettingsJson";
 export const CLOUD_BACKUP_SETTINGS_SCHEMA_VERSION = 1;
@@ -30,31 +31,44 @@ const COUNT_KEYS = [
 export interface CloudBackupSettings {
   readonly autoBackupEnabled: boolean;
   readonly includeSecretWings: boolean;
+  readonly coverBackupEnabled: boolean;
   readonly lastSuccessAt: number | null;
   readonly lastSuccessKind: CloudBackupKind | null;
   readonly lastSuccessByteSize: number | null;
   readonly lastSuccessContentHash: string | null;
   readonly lastSuccessCounts: CloudBackupCounts | null;
+  readonly lastCoverBackupAt: number | null;
+  readonly lastCoverBackupCount: number | null;
+  readonly lastCoverBackupBytes: number | null;
 }
 
 export const DEFAULT_CLOUD_BACKUP_SETTINGS: CloudBackupSettings = {
   autoBackupEnabled: true,
   includeSecretWings: true,
+  coverBackupEnabled: true,
   lastSuccessAt: null,
   lastSuccessKind: null,
   lastSuccessByteSize: null,
   lastSuccessContentHash: null,
   lastSuccessCounts: null,
+  lastCoverBackupAt: null,
+  lastCoverBackupCount: null,
+  lastCoverBackupBytes: null,
 };
 
 export interface CloudBackupSettingsRepository {
   getSettings(): Promise<CloudBackupSettings>;
   setAutoBackupEnabled(enabled: boolean): Promise<CloudBackupSettings>;
   setIncludeSecretWings(enabled: boolean): Promise<CloudBackupSettings>;
+  setCoverBackupEnabled(enabled: boolean): Promise<CloudBackupSettings>;
   recordBackupSuccess(
     input: RecordBackupSuccessInput,
   ): Promise<CloudBackupSettings>;
   clearLastBackupSuccess(): Promise<CloudBackupSettings>;
+  recordCoverBackupSuccess(
+    input: RecordCoverBackupSuccessInput,
+  ): Promise<CloudBackupSettings>;
+  clearLastCoverBackupSuccess(): Promise<CloudBackupSettings>;
 }
 
 export interface DexieCloudBackupSettingsRepositoryOptions {
@@ -198,11 +212,15 @@ function parseStoredSettings(
     settings: {
       autoBackupEnabled: parsed.autoBackupEnabled,
       includeSecretWings: parsed.includeSecretWings,
+      coverBackupEnabled: true,
       lastSuccessAt,
       lastSuccessKind,
       lastSuccessByteSize,
       lastSuccessContentHash,
       lastSuccessCounts,
+      lastCoverBackupAt: null,
+      lastCoverBackupCount: null,
+      lastCoverBackupBytes: null,
     },
   };
 }
@@ -295,6 +313,10 @@ export class DexieCloudBackupSettingsRepository implements CloudBackupSettingsRe
     });
   }
 
+  async setCoverBackupEnabled(_enabled: boolean): Promise<CloudBackupSettings> {
+    throw new Error("Not implemented");
+  }
+
   recordBackupSuccess(
     input: RecordBackupSuccessInput,
   ): Promise<CloudBackupSettings> {
@@ -333,5 +355,15 @@ export class DexieCloudBackupSettingsRepository implements CloudBackupSettingsRe
         lastSuccessCounts: null,
       });
     });
+  }
+
+  async recordCoverBackupSuccess(
+    _input: RecordCoverBackupSuccessInput,
+  ): Promise<CloudBackupSettings> {
+    throw new Error("Not implemented");
+  }
+
+  async clearLastCoverBackupSuccess(): Promise<CloudBackupSettings> {
+    throw new Error("Not implemented");
   }
 }

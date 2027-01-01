@@ -433,48 +433,43 @@ function createMockZipIndexCacheRepo(
 function createMockCloudBackupSettingsRepo(
   overrides: Partial<CloudBackupSettingsRepository> = {},
 ): CloudBackupSettingsRepository {
+  const base: CloudBackupSettings = {
+    autoBackupEnabled: true,
+    includeSecretWings: true,
+    coverBackupEnabled: true,
+    lastSuccessAt: null,
+    lastSuccessKind: null,
+    lastSuccessByteSize: null,
+    lastSuccessContentHash: null,
+    lastSuccessCounts: null,
+    lastCoverBackupAt: null,
+    lastCoverBackupCount: null,
+    lastCoverBackupBytes: null,
+  };
   return {
-    getSettings: vi.fn(async () => ({
-      autoBackupEnabled: true,
-      includeSecretWings: true,
-      lastSuccessAt: null,
-      lastSuccessKind: null,
-      lastSuccessByteSize: null,
-      lastSuccessContentHash: null,
-      lastSuccessCounts: null,
-    })),
+    getSettings: vi.fn(async () => ({ ...base })),
     setAutoBackupEnabled: vi.fn(async (enabled) => ({
+      ...base,
       autoBackupEnabled: enabled,
-      includeSecretWings: true,
-      lastSuccessAt: null,
-      lastSuccessKind: null,
-      lastSuccessByteSize: null,
-      lastSuccessContentHash: null,
-      lastSuccessCounts: null,
     })),
     setIncludeSecretWings: vi.fn(async (enabled) => ({
-      autoBackupEnabled: true,
+      ...base,
       includeSecretWings: enabled,
-      lastSuccessAt: null,
-      lastSuccessKind: null,
-      lastSuccessByteSize: null,
-      lastSuccessContentHash: null,
-      lastSuccessCounts: null,
+    })),
+    setCoverBackupEnabled: vi.fn(async (enabled) => ({
+      ...base,
+      coverBackupEnabled: enabled,
     })),
     recordBackupSuccess: vi.fn(async (input) => ({
-      autoBackupEnabled: true,
-      includeSecretWings: true,
+      ...base,
       ...input,
     })),
-    clearLastBackupSuccess: vi.fn(async () => ({
-      autoBackupEnabled: true,
-      includeSecretWings: true,
-      lastSuccessAt: null,
-      lastSuccessKind: null,
-      lastSuccessByteSize: null,
-      lastSuccessContentHash: null,
-      lastSuccessCounts: null,
+    clearLastBackupSuccess: vi.fn(async () => ({ ...base })),
+    recordCoverBackupSuccess: vi.fn(async (input) => ({
+      ...base,
+      ...input,
     })),
+    clearLastCoverBackupSuccess: vi.fn(async () => ({ ...base })),
     ...overrides,
   };
 }
@@ -5246,23 +5241,7 @@ describe("SettingsPage", () => {
   });
 
   it("cloudBackupSettingsRepo水和・リロード時lastSuccess復元・store優先・水和失敗warn・読込中非ブロックを検証すること (AC-ST-20)", async () => {
-    const settingsDeferred = createDeferred<{
-      readonly autoBackupEnabled: boolean;
-      readonly includeSecretWings: boolean;
-      readonly lastSuccessAt: number | null;
-      readonly lastSuccessKind: "auto" | "manual" | null;
-      readonly lastSuccessByteSize: number | null;
-      readonly lastSuccessContentHash: string | null;
-      readonly lastSuccessCounts: {
-        readonly roots: number;
-        readonly series: number;
-        readonly volumes: number;
-        readonly progress: number;
-        readonly collections: number;
-        readonly seriesCollections: number;
-        readonly bookmarks: number;
-      } | null;
-    }>();
+    const settingsDeferred = createDeferred<CloudBackupSettings>();
     const { unmount: u1 } = await renderSettings({
       cloudBackupSettingsRepo: createMockCloudBackupSettingsRepo({
         getSettings: vi.fn(() => settingsDeferred.promise),
@@ -5286,11 +5265,15 @@ describe("SettingsPage", () => {
       settingsDeferred.resolve({
         autoBackupEnabled: false,
         includeSecretWings: false,
+        coverBackupEnabled: true,
         lastSuccessAt: Date.UTC(2026, 10, 20, 9, 0, 0),
         lastSuccessKind: "auto",
         lastSuccessByteSize: 8_192,
         lastSuccessContentHash: "a".repeat(64),
         lastSuccessCounts: hydratedCounts,
+        lastCoverBackupAt: null,
+        lastCoverBackupCount: null,
+        lastCoverBackupBytes: null,
       });
       await flushMicrotasks();
     });
@@ -5559,25 +5542,21 @@ describe("SettingsPage", () => {
 
   it("自動バックアップ／シークレット館包含トグルの保存・notifyDataChanged・失敗ロールバック・未連携操作可を検証すること (AC-ST-20)", async () => {
     const backupScheduler = createMockCloudBackupScheduler();
-    const saveAutoDeferred = createDeferred<{
-      readonly autoBackupEnabled: boolean;
-      readonly includeSecretWings: boolean;
-      readonly lastSuccessAt: null;
-      readonly lastSuccessKind: null;
-      readonly lastSuccessByteSize: null;
-      readonly lastSuccessContentHash: null;
-      readonly lastSuccessCounts: null;
-    }>();
+    const saveAutoDeferred = createDeferred<CloudBackupSettings>();
     const backupRepo = createMockCloudBackupSettingsRepo({
       setAutoBackupEnabled: vi.fn(() => saveAutoDeferred.promise),
       setIncludeSecretWings: vi.fn(async (enabled) => ({
         autoBackupEnabled: false,
         includeSecretWings: enabled,
+        coverBackupEnabled: true,
         lastSuccessAt: null,
         lastSuccessKind: null,
         lastSuccessByteSize: null,
         lastSuccessContentHash: null,
         lastSuccessCounts: null,
+        lastCoverBackupAt: null,
+        lastCoverBackupCount: null,
+        lastCoverBackupBytes: null,
       })),
     });
 
@@ -5605,11 +5584,15 @@ describe("SettingsPage", () => {
       saveAutoDeferred.resolve({
         autoBackupEnabled: false,
         includeSecretWings: true,
+        coverBackupEnabled: true,
         lastSuccessAt: null,
         lastSuccessKind: null,
         lastSuccessByteSize: null,
         lastSuccessContentHash: null,
         lastSuccessCounts: null,
+        lastCoverBackupAt: null,
+        lastCoverBackupCount: null,
+        lastCoverBackupBytes: null,
       });
       await flushMicrotasks();
     });
@@ -5631,11 +5614,15 @@ describe("SettingsPage", () => {
     vi.mocked(backupRepo.setAutoBackupEnabled).mockResolvedValueOnce({
       autoBackupEnabled: true,
       includeSecretWings: false,
+      coverBackupEnabled: true,
       lastSuccessAt: null,
       lastSuccessKind: null,
       lastSuccessByteSize: null,
       lastSuccessContentHash: null,
       lastSuccessCounts: null,
+      lastCoverBackupAt: null,
+      lastCoverBackupCount: null,
+      lastCoverBackupBytes: null,
     });
     await act(async () => {
       getCloudBackupProps().onToggleAutoBackup(true);
@@ -6041,15 +6028,7 @@ describe("SettingsPage", () => {
     });
 
     // 3. persistCloudBackupToggle の resolve / reject 待機中アンマウント
-    const toggleResolveDeferred = createDeferred<{
-      readonly autoBackupEnabled: boolean;
-      readonly includeSecretWings: boolean;
-      readonly lastSuccessAt: null;
-      readonly lastSuccessKind: null;
-      readonly lastSuccessByteSize: null;
-      readonly lastSuccessContentHash: null;
-      readonly lastSuccessCounts: null;
-    }>();
+    const toggleResolveDeferred = createDeferred<CloudBackupSettings>();
     const { unmount: uToggleResolve } = await renderSettings({
       cloudBackupSettingsRepo: createMockCloudBackupSettingsRepo({
         setAutoBackupEnabled: vi.fn(() => toggleResolveDeferred.promise),
@@ -6063,11 +6042,15 @@ describe("SettingsPage", () => {
       toggleResolveDeferred.resolve({
         autoBackupEnabled: false,
         includeSecretWings: true,
+        coverBackupEnabled: true,
         lastSuccessAt: null,
         lastSuccessKind: null,
         lastSuccessByteSize: null,
         lastSuccessContentHash: null,
         lastSuccessCounts: null,
+        lastCoverBackupAt: null,
+        lastCoverBackupCount: null,
+        lastCoverBackupBytes: null,
       });
       await flushMicrotasks();
     });
@@ -7193,11 +7176,15 @@ describe("SettingsPage", () => {
     const restoredBackupSettings: CloudBackupSettings = {
       autoBackupEnabled: false,
       includeSecretWings: true,
+      coverBackupEnabled: true,
       lastSuccessAt: 1_700_000_000_000,
       lastSuccessKind: "manual",
       lastSuccessByteSize: 512,
       lastSuccessContentHash: "c".repeat(64),
       lastSuccessCounts: backup.counts,
+      lastCoverBackupAt: null,
+      lastCoverBackupCount: null,
+      lastCoverBackupBytes: null,
     };
     const seqReaderRepo = createMockReaderSettingsRepo({
       getDefaultSettingsBundle: vi
@@ -7260,11 +7247,15 @@ describe("SettingsPage", () => {
       initialBackupResolveDeferred.resolve({
         autoBackupEnabled: true,
         includeSecretWings: false,
+        coverBackupEnabled: true,
         lastSuccessAt: null,
         lastSuccessKind: null,
         lastSuccessByteSize: null,
         lastSuccessContentHash: null,
         lastSuccessCounts: null,
+        lastCoverBackupAt: null,
+        lastCoverBackupCount: null,
+        lastCoverBackupBytes: null,
       });
       await flushMicrotasks();
     });
@@ -7543,11 +7534,15 @@ describe("SettingsPage", () => {
     const persistedSettings: CloudBackupSettings = {
       autoBackupEnabled: true,
       includeSecretWings: true,
+      coverBackupEnabled: true,
       lastSuccessAt: 1_700_000_000_000,
       lastSuccessKind: "manual",
       lastSuccessByteSize: 1024,
       lastSuccessContentHash: "a".repeat(64),
       lastSuccessCounts: backup.counts,
+      lastCoverBackupAt: null,
+      lastCoverBackupCount: null,
+      lastCoverBackupBytes: null,
     };
 
     // 1. 初回 null -> key（権限許可成功）ではフィードバックを保持し、その後のアカウント切替・サインアウト・サインインでクリアする
@@ -7900,11 +7895,15 @@ describe("SettingsPage", () => {
       saveToggleDeferred.resolve({
         autoBackupEnabled: false,
         includeSecretWings: true,
+        coverBackupEnabled: true,
         lastSuccessAt: null,
         lastSuccessKind: null,
         lastSuccessByteSize: null,
         lastSuccessContentHash: null,
         lastSuccessCounts: null,
+        lastCoverBackupAt: null,
+        lastCoverBackupCount: null,
+        lastCoverBackupBytes: null,
       });
       await flushMicrotasks();
     });
@@ -8056,11 +8055,15 @@ describe("SettingsPage", () => {
     const persistedSettings: CloudBackupSettings = {
       autoBackupEnabled: true,
       includeSecretWings: true,
+      coverBackupEnabled: true,
       lastSuccessAt: 1_700_000_000_000,
       lastSuccessKind: "manual",
       lastSuccessByteSize: 1024,
       lastSuccessContentHash: "a".repeat(64),
       lastSuccessCounts: backup.counts,
+      lastCoverBackupAt: null,
+      lastCoverBackupCount: null,
+      lastCoverBackupBytes: null,
     };
 
     // 1. [P1] 手動バックアップ成功直後の listBackups() が結果整合性で [] を返しても clearLastSuccess を呼ばず lastSuccess を維持すること

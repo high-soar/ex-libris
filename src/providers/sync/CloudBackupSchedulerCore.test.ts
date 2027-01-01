@@ -570,8 +570,11 @@ describe("CloudBackupSchedulerCore", () => {
         getSettings: vi.fn().mockImplementation(() => settingsGate.promise),
         setAutoBackupEnabled: vi.fn(),
         setIncludeSecretWings: vi.fn(),
+        setCoverBackupEnabled: vi.fn(),
         recordBackupSuccess: vi.fn(),
         clearLastBackupSuccess: vi.fn(),
+        recordCoverBackupSuccess: vi.fn(),
+        clearLastCoverBackupSuccess: vi.fn(),
       },
       readBackupSource: () => readRawBackupSourceFromDatabase(testDb),
       getStorageHealth: makeHealthyStorage,
@@ -584,11 +587,15 @@ describe("CloudBackupSchedulerCore", () => {
     settingsGate.resolve({
       autoBackupEnabled: true,
       includeSecretWings: true,
+      coverBackupEnabled: true,
       lastSuccessAt: null,
       lastSuccessKind: null,
       lastSuccessByteSize: null,
       lastSuccessContentHash: null,
       lastSuccessCounts: null,
+      lastCoverBackupAt: null,
+      lastCoverBackupCount: null,
+      lastCoverBackupBytes: null,
     });
     await vi.waitFor(() => {
       expect(settingsPausedScheduler.getSnapshot().pauseReasons).toEqual([
@@ -1170,8 +1177,11 @@ describe("CloudBackupSchedulerCore", () => {
         }),
         setAutoBackupEnabled: vi.fn(),
         setIncludeSecretWings: vi.fn(),
+        setCoverBackupEnabled: vi.fn(),
         recordBackupSuccess: vi.fn(),
         clearLastBackupSuccess: vi.fn(),
+        recordCoverBackupSuccess: vi.fn(),
+        clearLastCoverBackupSuccess: vi.fn(),
       },
       readBackupSource: () => readRawBackupSourceFromDatabase(testDb),
       getStorageHealth: makeHealthyStorage,
@@ -2048,8 +2058,11 @@ describe("CloudBackupSchedulerCore", () => {
         }),
         setAutoBackupEnabled: vi.fn(),
         setIncludeSecretWings: vi.fn(),
+        setCoverBackupEnabled: vi.fn(),
         recordBackupSuccess: vi.fn(),
         clearLastBackupSuccess: vi.fn(),
+        recordCoverBackupSuccess: vi.fn(),
+        clearLastCoverBackupSuccess: vi.fn(),
       },
       readBackupSource: () => readRawBackupSourceFromDatabase(testDb),
       getStorageHealth: makeHealthyStorage,
@@ -2321,6 +2334,7 @@ describe("CloudBackupSchedulerCore", () => {
       getSettings: () => innerRepo.getSettings(),
       setAutoBackupEnabled: (v: boolean) => innerRepo.setAutoBackupEnabled(v),
       setIncludeSecretWings: (v: boolean) => innerRepo.setIncludeSecretWings(v),
+      setCoverBackupEnabled: (v: boolean) => innerRepo.setCoverBackupEnabled(v),
       recordBackupSuccess: vi.fn((input) =>
         enqueue(async () => {
           recordStarted.resolve();
@@ -2330,6 +2344,11 @@ describe("CloudBackupSchedulerCore", () => {
       ),
       clearLastBackupSuccess: () =>
         enqueue(() => innerRepo.clearLastBackupSuccess()),
+      recordCoverBackupSuccess: (
+        input: Parameters<typeof innerRepo.recordCoverBackupSuccess>[0],
+      ) => innerRepo.recordCoverBackupSuccess(input),
+      clearLastCoverBackupSuccess: () =>
+        innerRepo.clearLastCoverBackupSuccess(),
     };
     const recordRaceClient: DriveAppDataClient = {
       listBackups: vi.fn().mockResolvedValue([]),
