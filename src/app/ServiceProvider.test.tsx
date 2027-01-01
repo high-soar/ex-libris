@@ -292,6 +292,12 @@ describe("ServiceProvider", () => {
     expect(captured[0]?.cloudBackupScheduler).toBeInstanceOf(
       CloudBackupSchedulerCore,
     );
+    expect(captured[0]?.coverBackupMetaRepo).toBeInstanceOf(
+      DexieCoverBackupMetaRepository,
+    );
+    expect(captured[0]?.coverBackupScheduler).toBeInstanceOf(
+      CoverBackupSchedulerCore,
+    );
     expect(window.__exLibrisServices).toEqual({
       isReady: true,
       appBridge: captured[0]?.appBridge,
@@ -318,6 +324,9 @@ describe("ServiceProvider", () => {
       mockDriveAppDataClient: captured[0]?.driveAppDataClient,
       cloudBackupScheduler: captured[0]?.cloudBackupScheduler,
       setTestCloudBackupAutoRun: expect.any(Function),
+      coverBackupMetaRepo: captured[0]?.coverBackupMetaRepo,
+      coverBackupScheduler: captured[0]?.coverBackupScheduler,
+      setTestCoverBackupAutoRun: expect.any(Function),
     });
 
     // 再レンダー時も同一のサービスインスタンスを維持すること
@@ -917,6 +926,9 @@ describe("ServiceProvider", () => {
       mockDriveAppDataClient: captured[0]?.driveAppDataClient,
       cloudBackupScheduler: captured[0]?.cloudBackupScheduler,
       setTestCloudBackupAutoRun: expect.any(Function),
+      coverBackupMetaRepo: captured[0]?.coverBackupMetaRepo,
+      coverBackupScheduler: captured[0]?.coverBackupScheduler,
+      setTestCoverBackupAutoRun: expect.any(Function),
     });
     expect("mockVolumeKeyBridge" in window.__exLibrisServices!).toBe(false);
     expect("mockGoogleAuthAdapter" in window.__exLibrisServices!).toBe(false);
@@ -948,23 +960,24 @@ describe("ServiceProvider", () => {
       </ServiceProvider>,
     );
 
-    expect(captured[1]?.appBridge).toBe(customBridge2);
-    expect(captured[1]?.volumeKeyBridge).toBe(customVolumeKeyBridge2);
-    expect(captured[1]?.zipIndexCacheRepo).toBe(customRepo2);
-    expect(captured[1]?.readingProgressRepo).toBe(customProgressRepo2);
-    expect(captured[1]?.readerSettingsRepo).toBe(customSettingsRepo2);
-    expect(captured[1]?.googleAuthBridge).toBe(customAuthBridge2);
-    expect(captured[1]?.driveSyncRootsRepo).toBe(customSyncRootsRepo2);
-    expect(captured[1]?.driveFolderClient).toBe(customFolderClient2);
-    expect(captured[1]?.seriesRepo).toBe(customSeriesRepo2);
-    expect(captured[1]?.volumesRepo).toBe(customVolumesRepo2);
-    expect(captured[1]?.bookmarksRepo).toBe(customBookmarksRepo2);
-    expect(captured[1]?.collectionsRepo).toBe(customCollectionsRepo2);
-    expect(captured[1]?.driveSyncMetaRepo).toBe(customSyncMetaRepo2);
-    expect(captured[1]?.driveSyncClient).toBe(customSyncClient2);
-    expect(captured[1]?.driveSyncEngine).toBe(customSyncEngine2);
-    expect(captured[1]?.coverExtractionScheduler).toBe(customCoverScheduler2);
-    expect(captured[1]?.metadataEnrichmentScheduler).toBe(
+    const latest = captured.at(-1);
+    expect(latest?.appBridge).toBe(customBridge2);
+    expect(latest?.volumeKeyBridge).toBe(customVolumeKeyBridge2);
+    expect(latest?.zipIndexCacheRepo).toBe(customRepo2);
+    expect(latest?.readingProgressRepo).toBe(customProgressRepo2);
+    expect(latest?.readerSettingsRepo).toBe(customSettingsRepo2);
+    expect(latest?.googleAuthBridge).toBe(customAuthBridge2);
+    expect(latest?.driveSyncRootsRepo).toBe(customSyncRootsRepo2);
+    expect(latest?.driveFolderClient).toBe(customFolderClient2);
+    expect(latest?.seriesRepo).toBe(customSeriesRepo2);
+    expect(latest?.volumesRepo).toBe(customVolumesRepo2);
+    expect(latest?.bookmarksRepo).toBe(customBookmarksRepo2);
+    expect(latest?.collectionsRepo).toBe(customCollectionsRepo2);
+    expect(latest?.driveSyncMetaRepo).toBe(customSyncMetaRepo2);
+    expect(latest?.driveSyncClient).toBe(customSyncClient2);
+    expect(latest?.driveSyncEngine).toBe(customSyncEngine2);
+    expect(latest?.coverExtractionScheduler).toBe(customCoverScheduler2);
+    expect(latest?.metadataEnrichmentScheduler).toBe(
       customEnrichmentScheduler2,
     );
     expect(window.__exLibrisServices).toEqual({
@@ -982,16 +995,19 @@ describe("ServiceProvider", () => {
       driveSyncMetaRepo: customSyncMetaRepo2,
       mockDriveSyncClient: customSyncClient2,
       coverExtractionScheduler: customCoverScheduler2,
-      mockMetadataHttpClient: captured[1]?.metadataHttpClient,
-      metadataRequestController: captured[1]?.metadataRequestController,
-      googleBooksMetadataClient: captured[1]?.googleBooksMetadataClient,
+      mockMetadataHttpClient: latest?.metadataHttpClient,
+      metadataRequestController: latest?.metadataRequestController,
+      googleBooksMetadataClient: latest?.googleBooksMetadataClient,
       setTestCoverExtractionAutoRun: expect.any(Function),
       metadataEnrichmentScheduler: customEnrichmentScheduler2,
       setTestMetadataEnrichmentAutoRun: expect.any(Function),
-      cloudBackupSettingsRepo: captured[1]?.cloudBackupSettingsRepo,
-      mockDriveAppDataClient: captured[1]?.driveAppDataClient,
-      cloudBackupScheduler: captured[1]?.cloudBackupScheduler,
+      cloudBackupSettingsRepo: latest?.cloudBackupSettingsRepo,
+      mockDriveAppDataClient: latest?.driveAppDataClient,
+      cloudBackupScheduler: latest?.cloudBackupScheduler,
       setTestCloudBackupAutoRun: expect.any(Function),
+      coverBackupMetaRepo: latest?.coverBackupMetaRepo,
+      coverBackupScheduler: latest?.coverBackupScheduler,
+      setTestCoverBackupAutoRun: expect.any(Function),
     });
     expect("mockGoogleAuthAdapter" in window.__exLibrisServices!).toBe(false);
 
@@ -3767,6 +3783,8 @@ describe("ServiceProvider", () => {
     // デフォルト scheduler の getStorageHealth / getAccountKey 結線を実動作で検証
     useStorageHealthStore.setState({ phase: "ready", healthKind: "healthy" });
     await defaultCaptured[0]!.coverBackupScheduler.hydrateAndResume();
+    defaultCaptured[0]!.coverBackupScheduler.startManualUpload();
+    await defaultCaptured[0]!.coverBackupScheduler.waitForIdle();
     await linkedAuthBridge.signOut();
     await defaultCaptured[0]!.coverBackupScheduler.hydrateAndResume();
     const ownedDisposeSpy = vi.spyOn(

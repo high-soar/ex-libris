@@ -53,7 +53,7 @@ import type {
   MetadataProviderClient,
 } from "../providers/metadata/types";
 import { CloudBackupSchedulerCore } from "../providers/sync/CloudBackupSchedulerCore";
-import { NoopCoverBackupScheduler } from "../providers/sync/CoverBackupSchedulerCore";
+import { CoverBackupSchedulerCore } from "../providers/sync/CoverBackupSchedulerCore";
 import { readRawBackupSourceFromDatabase } from "../providers/sync/backupFormat";
 import type { CoverBackupScheduler } from "../providers/sync/coverPackTypes";
 import { GoogleDriveAppDataClient } from "../providers/sync/googleDriveAppDataClient";
@@ -68,6 +68,10 @@ import {
   resetCloudBackupState,
   useCloudBackupStateStore,
 } from "../shared/sync/cloudBackupStateStore";
+import {
+  resetCoverBackupState,
+  useCoverBackupStateStore,
+} from "../shared/sync/coverBackupStateStore";
 import {
   resetCoverExtractionState,
   useCoverExtractionStateStore,
@@ -85,6 +89,7 @@ import { attachDatabaseLifecycleGuards } from "../storage/dbLifecycle";
 import {
   getStorageHealthSnapshot,
   resetStorageHealthState,
+  useStorageHealthStore,
 } from "../storage/storageHealthStore";
 import {
   DexieBookmarksRepository,
@@ -209,6 +214,8 @@ interface GlobalServicesBuildParams {
   readonly cloudBackupSettingsRepo: CloudBackupSettingsRepository;
   readonly mockDriveAppDataClient?: MockDriveAppDataClient;
   readonly cloudBackupScheduler: CloudBackupScheduler;
+  readonly coverBackupMetaRepo: CoverBackupMetaRepository;
+  readonly coverBackupScheduler: CoverBackupScheduler;
 }
 
 const TEST_MOCK_AUTH_STORAGE_KEY = "exLibris:test:mockGoogleAuthSession";
@@ -217,6 +224,7 @@ const TEST_COVER_EXTRACTION_AUTO_RUN_KEY =
 const TEST_METADATA_ENRICHMENT_AUTO_RUN_KEY =
   "exLibris:test:metadataEnrichmentAutoRun";
 const TEST_CLOUD_BACKUP_AUTO_RUN_KEY = "exLibris:test:cloudBackupAutoRun";
+const TEST_COVER_BACKUP_AUTO_RUN_KEY = "exLibris:test:coverBackupAutoRun";
 
 interface PersistedMockGoogleAuthSession {
   readonly email: string;
@@ -346,6 +354,19 @@ function createTestCloudBackupAutoRunToggle(
   };
 }
 
+function createTestCoverBackupAutoRunToggle(
+  scheduler: CoverBackupScheduler,
+): (enabled: boolean) => void {
+  return (enabled: boolean) => {
+    writeTestAutoRunFlag(TEST_COVER_BACKUP_AUTO_RUN_KEY, enabled);
+    if (enabled) {
+      scheduler.resume("test-harness");
+    } else {
+      scheduler.pause("test-harness");
+    }
+  };
+}
+
 function syncCloudBackupAuthPause(
   scheduler: CloudBackupScheduler,
   session: GoogleAuthSession | null,
@@ -364,6 +385,22 @@ function syncCloudBackupAuthPause(
   if (requestOnReady) {
     scheduler.requestAutoBackup("app-resume");
   }
+}
+
+function syncCoverBackupAuthPause(
+  scheduler: CoverBackupScheduler,
+  session: GoogleAuthSession | null,
+): void {
+  if (session === null) {
+    scheduler.pause("unauthenticated");
+    return;
+  }
+  scheduler.resume("unauthenticated");
+  if (!session.hasAppDataScope) {
+    scheduler.pause("missing-scope");
+    return;
+  }
+  scheduler.resume("missing-scope");
 }
 
 function buildGlobalServicesState(
@@ -388,6 +425,8 @@ function buildGlobalServicesState(
       writeTestAutoRunFlag(TEST_COVER_EXTRACTION_AUTO_RUN_KEY, false);
       writeTestAutoRunFlag(TEST_METADATA_ENRICHMENT_AUTO_RUN_KEY, false);
       writeTestAutoRunFlag(TEST_CLOUD_BACKUP_AUTO_RUN_KEY, false);
+      writeTestAutoRunFlag(TEST_COVER_BACKUP_AUTO_RUN_KEY, false);
+      await params.coverBackupScheduler.resetForTest();
       await params.coverExtractionScheduler.resetForTest();
       await params.metadataEnrichmentScheduler.resetForTest();
       await params.cloudBackupScheduler.resetForTest();
@@ -395,11 +434,13 @@ function buildGlobalServicesState(
         params.coverExtractionScheduler.pause("test-harness");
         params.metadataEnrichmentScheduler.pause("test-harness");
         params.cloudBackupScheduler.pause("test-harness");
+        params.coverBackupScheduler.pause("test-harness");
       }
       params.metadataRequestController.resetForTest();
       resetCoverExtractionState();
       resetMetadataEnrichmentState();
       resetCloudBackupState();
+      resetCoverBackupState();
       resetBookshelfUiState();
       resetDriveSyncState();
       resetSecretModeState();
@@ -414,11 +455,13 @@ function buildGlobalServicesState(
       params.mockDriveSyncClient?.reset();
       params.mockMetadataHttpClient?.reset();
       params.mockDriveAppDataClient?.reset();
+      const cachedSession = params.googleAuthBridge.getCachedSession();
       syncCloudBackupAuthPause(
         params.cloudBackupScheduler,
-        params.googleAuthBridge.getCachedSession(),
+        cachedSession,
         false,
       );
+      syncCoverBackupAuthPause(params.coverBackupScheduler, cachedSession);
       await resetTestDb();
     },
     ...(params.mockGoogleAuthAdapter !== undefined
@@ -458,6 +501,11 @@ function buildGlobalServicesState(
     cloudBackupScheduler: params.cloudBackupScheduler,
     setTestCloudBackupAutoRun: createTestCloudBackupAutoRunToggle(
       params.cloudBackupScheduler,
+    ),
+    coverBackupMetaRepo: params.coverBackupMetaRepo,
+    coverBackupScheduler: params.coverBackupScheduler,
+    setTestCoverBackupAutoRun: createTestCoverBackupAutoRunToggle(
+      params.coverBackupScheduler,
     ),
   };
 }
@@ -660,6 +708,45 @@ function createDefaultCloudBackupScheduler(params: {
     !Capacitor.isNativePlatform() &&
     isWebDriverEnvironment() &&
     !readTestAutoRunFlag(TEST_CLOUD_BACKUP_AUTO_RUN_KEY)
+  ) {
+    scheduler.pause("test-harness");
+  }
+
+  return scheduler;
+}
+
+function createDefaultCoverBackupMetaRepo(): CoverBackupMetaRepository {
+  return new DexieCoverBackupMetaRepository(db);
+}
+
+function createDefaultCoverBackupScheduler(params: {
+  readonly driveAppDataClient: DriveAppDataClient;
+  readonly driveSyncRootsRepo: DriveSyncRootsRepository;
+  readonly seriesRepo: SeriesRepository;
+  readonly volumesRepo: VolumesRepository;
+  readonly cloudBackupSettingsRepo: CloudBackupSettingsRepository;
+  readonly coverBackupMetaRepo: CoverBackupMetaRepository;
+  readonly coverExtractionScheduler: CoverExtractionScheduler;
+  readonly googleAuthBridge: GoogleAuthBridge;
+}): CoverBackupScheduler {
+  const scheduler = new CoverBackupSchedulerCore({
+    database: db,
+    driveAppDataClient: params.driveAppDataClient,
+    driveSyncRootsRepo: params.driveSyncRootsRepo,
+    seriesRepo: params.seriesRepo,
+    volumesRepo: params.volumesRepo,
+    cloudBackupSettingsRepo: params.cloudBackupSettingsRepo,
+    coverBackupMetaRepo: params.coverBackupMetaRepo,
+    coverExtractionScheduler: params.coverExtractionScheduler,
+    getStorageHealth: () => getStorageHealthSnapshot(),
+    getAccountKey: () =>
+      params.googleAuthBridge.getCachedSession()?.email ?? null,
+  });
+
+  if (
+    !Capacitor.isNativePlatform() &&
+    isWebDriverEnvironment() &&
+    !readTestAutoRunFlag(TEST_COVER_BACKUP_AUTO_RUN_KEY)
   ) {
     scheduler.pause("test-harness");
   }
@@ -1273,6 +1360,217 @@ export function ServiceProvider({
     };
   }, [resolvedCloudBackupScheduler]);
 
+  const resolvedCoverBackupMetaRepo = useStableService(
+    coverBackupMetaRepo,
+    createDefaultCoverBackupMetaRepo,
+  );
+  const createDefaultCoverBackup = useCallback(
+    () =>
+      createDefaultCoverBackupScheduler({
+        driveAppDataClient: resolvedDriveAppDataClient,
+        driveSyncRootsRepo: resolvedDriveSyncRootsRepo,
+        seriesRepo: resolvedSeriesRepo,
+        volumesRepo: resolvedVolumesRepo,
+        cloudBackupSettingsRepo: resolvedCloudBackupSettingsRepo,
+        coverBackupMetaRepo: resolvedCoverBackupMetaRepo,
+        coverExtractionScheduler: resolvedCoverExtractionScheduler,
+        googleAuthBridge: resolvedGoogleAuthBridge,
+      }),
+    [
+      resolvedDriveAppDataClient,
+      resolvedDriveSyncRootsRepo,
+      resolvedSeriesRepo,
+      resolvedVolumesRepo,
+      resolvedCloudBackupSettingsRepo,
+      resolvedCoverBackupMetaRepo,
+      resolvedCoverExtractionScheduler,
+      resolvedGoogleAuthBridge,
+    ],
+  );
+  const resolvedCoverBackupScheduler = useOwnedScheduler(
+    coverBackupScheduler,
+    createDefaultCoverBackup,
+  );
+
+  useEffect(() => {
+    const applySnapshot = useCoverBackupStateStore.getState().applySnapshot;
+    applySnapshot(resolvedCoverBackupScheduler.getSnapshot());
+    return resolvedCoverBackupScheduler.subscribeProgress(applySnapshot);
+  }, [resolvedCoverBackupScheduler]);
+
+  useEffect(() => {
+    const initialState = useDriveSyncStateStore.getState();
+    let prevPhase = initialState.phase;
+    let prevCompletedSyncCount = initialState.completedSyncCount;
+    if (prevPhase === "syncing") {
+      resolvedCoverBackupScheduler.pause("drive-sync");
+    }
+    return useDriveSyncStateStore.subscribe((state) => {
+      const nextPhase = state.phase;
+      const nextCompletedCount = state.completedSyncCount;
+      const wasSyncing = prevPhase === "syncing";
+      prevPhase = nextPhase;
+      const completedIncreased = nextCompletedCount > prevCompletedSyncCount;
+      prevCompletedSyncCount = nextCompletedCount;
+
+      if (nextPhase === "syncing") {
+        resolvedCoverBackupScheduler.pause("drive-sync");
+      } else if (wasSyncing) {
+        resolvedCoverBackupScheduler.resume("drive-sync");
+      }
+      if (completedIncreased && state.lastResult?.mode !== "skipped-no-roots") {
+        resolvedCoverBackupScheduler.notifyCoversChanged();
+      }
+    });
+  }, [resolvedCoverBackupScheduler]);
+
+  useEffect(() => {
+    if (typeof navigator !== "undefined" && navigator.onLine === false) {
+      resolvedCoverBackupScheduler.pause("offline");
+    }
+    const handleOffline = (): void => {
+      resolvedCoverBackupScheduler.pause("offline");
+    };
+    const handleOnline = (): void => {
+      resolvedCoverBackupScheduler.resume("offline");
+    };
+    window.addEventListener("offline", handleOffline);
+    window.addEventListener("online", handleOnline);
+    return () => {
+      window.removeEventListener("offline", handleOffline);
+      window.removeEventListener("online", handleOnline);
+    };
+  }, [resolvedCoverBackupScheduler]);
+
+  useEffect(() => {
+    let active = true;
+    let prevAccountKey: string | null = null;
+    let hydratedAccountKey: string | null = null;
+
+    const runHydrate = (): void => {
+      void resolvedCoverBackupScheduler.hydrateAndResume().catch(() => {
+        diagnosticLogger.warn(
+          "backup",
+          "Failed to hydrate cover backup scheduler",
+          "reason=hydrate-cover-backup-failed",
+        );
+      });
+    };
+
+    const applyAuthSession = (session: GoogleAuthSession | null): void => {
+      const nextAccountKey = session !== null ? session.email : null;
+      const accountChanged =
+        prevAccountKey !== null && prevAccountKey !== nextAccountKey;
+      if (accountChanged) {
+        hydratedAccountKey = nextAccountKey;
+        void resolvedCoverBackupScheduler
+          .clearLocalStateForAccountChange()
+          .catch(() => {
+            diagnosticLogger.warn(
+              "backup",
+              "Failed to clear cover backup state on account change",
+              "reason=clear-cover-state-failed",
+            );
+          });
+      }
+      prevAccountKey = nextAccountKey;
+      syncCoverBackupAuthPause(resolvedCoverBackupScheduler, session);
+      if (
+        !accountChanged &&
+        nextAccountKey !== null &&
+        hydratedAccountKey !== nextAccountKey
+      ) {
+        hydratedAccountKey = nextAccountKey;
+        runHydrate();
+      }
+    };
+
+    const cached = resolvedGoogleAuthBridge.getCachedSession();
+    if (cached !== null) {
+      applyAuthSession(cached);
+    } else {
+      resolvedCoverBackupScheduler.pause("unauthenticated");
+      void resolvedGoogleAuthBridge
+        .getSession()
+        .then((session) => {
+          if (!active) {
+            return;
+          }
+          applyAuthSession(session);
+        })
+        .catch(() => {
+          if (!active) {
+            return;
+          }
+          resolvedCoverBackupScheduler.pause("unauthenticated");
+        });
+    }
+
+    const unsubscribeSession =
+      resolvedGoogleAuthBridge.subscribeSession(applyAuthSession);
+
+    let prevStoragePhase = useStorageHealthStore.getState().phase;
+    const unsubscribeStorageHealth = useStorageHealthStore.subscribe(
+      (state) => {
+        const nextPhase = state.phase;
+        const wasInitializing = prevStoragePhase === "initializing";
+        prevStoragePhase = nextPhase;
+        if (
+          wasInitializing &&
+          nextPhase !== "initializing" &&
+          prevAccountKey !== null
+        ) {
+          runHydrate();
+        }
+      },
+    );
+
+    return () => {
+      active = false;
+      unsubscribeSession();
+      unsubscribeStorageHealth();
+    };
+  }, [resolvedGoogleAuthBridge, resolvedCoverBackupScheduler]);
+
+  useEffect(() => {
+    const isCoverRestoreActive = (): boolean =>
+      resolvedCoverBackupScheduler.getSnapshot().phase === "restoring" ||
+      resolvedCoverExtractionScheduler
+        .getSnapshot()
+        .pauseReasons.includes("cover-restore");
+
+    const unsubscribeVolumeUpdated =
+      resolvedCoverExtractionScheduler.subscribeVolumeUpdated((event) => {
+        if (event.coverStatus !== "ready" || isCoverRestoreActive()) {
+          return;
+        }
+        resolvedCoverBackupScheduler.notifyCoversChanged();
+      });
+
+    let prevExtractionPhase = useCoverExtractionStateStore.getState().phase;
+    const unsubscribeProgress = useCoverExtractionStateStore.subscribe(
+      (snapshot) => {
+        const wasActive =
+          prevExtractionPhase === "running" ||
+          prevExtractionPhase === "backoff";
+        prevExtractionPhase = snapshot.phase;
+        if (
+          wasActive &&
+          snapshot.phase === "idle" &&
+          snapshot.readyCount > 0 &&
+          !isCoverRestoreActive()
+        ) {
+          resolvedCoverBackupScheduler.notifyCoversChanged();
+        }
+      },
+    );
+
+    return () => {
+      unsubscribeVolumeUpdated();
+      unsubscribeProgress();
+    };
+  }, [resolvedCoverBackupScheduler, resolvedCoverExtractionScheduler]);
+
   useEffect(() => {
     window.__exLibrisServices = buildGlobalServicesState({
       appBridge: resolvedAppBridge,
@@ -1296,6 +1594,8 @@ export function ServiceProvider({
       cloudBackupSettingsRepo: resolvedCloudBackupSettingsRepo,
       mockDriveAppDataClient: resolvedMockDriveAppDataClient,
       cloudBackupScheduler: resolvedCloudBackupScheduler,
+      coverBackupMetaRepo: resolvedCoverBackupMetaRepo,
+      coverBackupScheduler: resolvedCoverBackupScheduler,
     });
   }, [
     resolvedAppBridge,
@@ -1319,6 +1619,8 @@ export function ServiceProvider({
     resolvedCloudBackupSettingsRepo,
     resolvedMockDriveAppDataClient,
     resolvedCloudBackupScheduler,
+    resolvedCoverBackupMetaRepo,
+    resolvedCoverBackupScheduler,
   ]);
 
   useEffect(() => {
@@ -1340,23 +1642,6 @@ export function ServiceProvider({
       );
     });
   }, [resolvedGoogleAuthBridge, resolvedMockGoogleAuthAdapter]);
-
-  const createStubCoverBackupMetaRepo = useCallback(
-    (): CoverBackupMetaRepository => new DexieCoverBackupMetaRepository(db),
-    [],
-  );
-  const resolvedCoverBackupMetaRepo = useStableService(
-    coverBackupMetaRepo,
-    createStubCoverBackupMetaRepo,
-  );
-  const createStubCoverBackupScheduler = useCallback(
-    (): CoverBackupScheduler => new NoopCoverBackupScheduler(),
-    [],
-  );
-  const resolvedCoverBackupScheduler = useStableService(
-    coverBackupScheduler,
-    createStubCoverBackupScheduler,
-  );
 
   const contextValue = useMemo<ServiceContextValue>(
     () => ({

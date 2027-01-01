@@ -75,6 +75,7 @@ function AppShell({
     metadataRequestController,
     metadataEnrichmentScheduler,
     cloudBackupScheduler,
+    coverBackupScheduler,
     driveSyncRootsRepo,
     seriesRepo,
   } = useServices();
@@ -105,17 +106,20 @@ function AppShell({
       metadataRequestController.pause("reader");
       metadataEnrichmentScheduler.pause("reader");
       cloudBackupScheduler.pause("reader");
+      coverBackupScheduler.pause("reader");
       return;
     }
     coverExtractionScheduler.resume("reader");
     metadataRequestController.resume("reader");
     metadataEnrichmentScheduler.resume("reader");
     cloudBackupScheduler.resume("reader");
+    coverBackupScheduler.resume("reader");
     if (prevRouteName === "reader-volume") {
       cloudBackupScheduler.requestAutoBackup("reader-exit");
     }
   }, [
     cloudBackupScheduler,
+    coverBackupScheduler,
     coverExtractionScheduler,
     metadataEnrichmentScheduler,
     metadataRequestController,
