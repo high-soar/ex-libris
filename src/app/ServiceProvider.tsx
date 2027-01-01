@@ -1428,17 +1428,42 @@ export function ServiceProvider({
     if (typeof navigator !== "undefined" && navigator.onLine === false) {
       resolvedCoverBackupScheduler.pause("offline");
     }
+    const resumePendingRestoreIfReady = (): void => {
+      const snapshot = resolvedCoverBackupScheduler.getSnapshot();
+      if (
+        snapshot.pendingRestore &&
+        snapshot.phase === "idle" &&
+        snapshot.pauseReasons.length === 0
+      ) {
+        void resolvedCoverBackupScheduler.hydrateAndResume().catch(() => {
+          diagnosticLogger.warn(
+            "backup",
+            "Failed to resume pending cover restore",
+            "reason=hydrate-cover-backup-failed",
+          );
+        });
+      }
+    };
     const handleOffline = (): void => {
       resolvedCoverBackupScheduler.pause("offline");
     };
     const handleOnline = (): void => {
       resolvedCoverBackupScheduler.resume("offline");
+      resumePendingRestoreIfReady();
+    };
+    const handleVisibilityChange = (): void => {
+      if (document.visibilityState !== "visible") {
+        return;
+      }
+      resumePendingRestoreIfReady();
     };
     window.addEventListener("offline", handleOffline);
     window.addEventListener("online", handleOnline);
+    document.addEventListener("visibilitychange", handleVisibilityChange);
     return () => {
       window.removeEventListener("offline", handleOffline);
       window.removeEventListener("online", handleOnline);
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
     };
   }, [resolvedCoverBackupScheduler]);
 
