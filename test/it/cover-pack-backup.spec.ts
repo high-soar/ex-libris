@@ -1097,6 +1097,9 @@ test.describe("SCN-21: 表紙 WebP 差分パックバックアップ・2 段階 
       const diagReport = await copyDiagnosticsReportOnSettings(page);
       expect(diagReport).toContain("[backup] Cover backup completed");
       expect(diagReport).toContain(
+        "mode=auto uploadedPacks=0 uploadedCovers=0 compactedPacks=0 deletedPacks=2",
+      );
+      expect(diagReport).toContain(
         "[backup] Auto cover backup skipped (unchanged)",
       );
       for (const forbidden of [
@@ -1704,13 +1707,43 @@ test.describe("SCN-21: 表紙 WebP 差分パックバックアップ・2 段階 
       await enterWingFromEntrance(page, "root-st-norm");
 
       // 3. SCR-02「う作品」を開き vol-st-c-2 (other ティア) を可視化 → packA 解放後に packB (rep) より先に packC2 が優先 DL されること
+      await page.evaluate(() => {
+        const scheduler = window.__exLibrisServices?.coverBackupScheduler;
+        if (!scheduler) {
+          throw new Error("coverBackupScheduler is not available");
+        }
+        const w = window as unknown as {
+          __scn21ViewportByScreen?: Record<string, string[]>;
+        };
+        w.__scn21ViewportByScreen = {};
+        const origSetViewport = scheduler.setViewportVolumeIds.bind(scheduler);
+        scheduler.setViewportVolumeIds = (screen, volumeIds) => {
+          w.__scn21ViewportByScreen = {
+            ...(w.__scn21ViewportByScreen ?? {}),
+            [screen]: [...volumeIds],
+          };
+          origSetViewport(screen, volumeIds);
+        };
+      });
+
       const seriesCTile = page
         .getByTestId("shelf-book-tile")
         .filter({ hasText: "う作品" });
       await openDetailFromShelfTile(page, seriesCTile);
       await expect(page).toHaveURL(/\/series\/series-st-c$/);
       await expect(page.getByTestId("series-volume-item")).toHaveCount(2);
-      await waitForAnimationFrames(page);
+      await expect
+        .poll(() =>
+          page.evaluate(
+            () =>
+              (
+                window as unknown as {
+                  __scn21ViewportByScreen?: Record<string, string[]>;
+                }
+              ).__scn21ViewportByScreen?.["series-detail"] ?? [],
+          ),
+        )
+        .toContain("vol-st-c-2");
 
       // packA 解放 → 残りパックが可視優先 (packC2 -> packB / packSec) で完了
       await page.evaluate(() => {
@@ -2080,16 +2113,18 @@ test.describe("SCN-21: 表紙 WebP 差分パックバックアップ・2 段階 
         )
         .toBe(2);
 
-      // 2. リロード後 pendingCoverRestoreJson による自動レジューム検証 (AC-BK-22)
-      // 実 Google Drive 永続化を模擬するためリロード前にクラウド表紙群を退避し、test-harness 一時停止下でリロード
+      // 2. リロード後 pendingCoverRestoreJson による自動レジューム検証 (AC-BK-22, AC-COV-13)
+      // 実 Google Drive 永続化を模擬するためリロード前にクラウド表紙群を退避し、coverExtractionAutoRun=true のままリロード
       const persistedCloudCovers = await getStoredCoverFiles(page);
       await setCoverBackupAutoRun(page, false);
       await waitForCoverBackupIdle(page);
+      routeController.clearRequests();
 
       await page.reload();
       await waitForServicesReady(page);
 
-      // リロード直後（hydrateAndResume 完了後）に pendingCoverRestoreJson により pendingRestore=true & cover-restore 排他が復元されること
+      // リロード直後（hydrateAndResume 完了後）に pendingCoverRestoreJson により pendingRestore=true & cover-restore 排他が先行確立され、
+      // Drive Range 抽出が 1 件も漏洩せず vol-res-2..4 が pending を維持していること
       expect(
         await readSyncMetaValue(page, "pendingCoverRestoreJson"),
       ).not.toBeNull();
@@ -2104,10 +2139,26 @@ test.describe("SCN-21: 表紙 WebP 差分パックバックアップ・2 段階 
               pendingRestore: coverBackup?.pendingRestore ?? false,
               hasCoverRestorePause:
                 coverExtract?.pauseReasons.includes("cover-restore") ?? false,
+              hasUnauthenticatedPause:
+                coverExtract?.pauseReasons.includes("unauthenticated") ?? true,
             };
           }),
         )
-        .toEqual({ pendingRestore: true, hasCoverRestorePause: true });
+        .toEqual({
+          pendingRestore: true,
+          hasCoverRestorePause: true,
+          hasUnauthenticatedPause: false,
+        });
+      expect(routeController.requests).toEqual([]);
+      const volumesAfterReload = await readInspectableVolumes(page);
+      expect(
+        volumesAfterReload.find((v) => v.id === "vol-res-1")?.coverStatus,
+      ).toBe("ready");
+      for (const pendingId of ["vol-res-2", "vol-res-3", "vol-res-4"]) {
+        const row = volumesAfterReload.find((v) => v.id === pendingId);
+        expect(row?.coverStatus).toBe("pending");
+        expect(row?.hasCoverBlob).toBe(false);
+      }
 
       // SCR-04 で待機中バナー＆「クラウド復元中」＆スキップボタンが表示されること
       await page.getByTestId("header-settings-button").click();
@@ -2125,7 +2176,6 @@ test.describe("SCN-21: 表紙 WebP 差分パックバックアップ・2 段階 
       // リロード後の新 MockDriveAppDataClient へクラウド表紙を復元し、pack3 をゲート保持した上で自動レジューム発火
       await seedStoredCoverFiles(page, persistedCloudCovers);
       await installDownloadGate(pack3FileId);
-      routeController.clearRequests();
 
       await setCoverBackupAutoRun(page, true);
 
