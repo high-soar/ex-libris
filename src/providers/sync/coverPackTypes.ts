@@ -2,6 +2,32 @@ import type { CoverViewportScreenKey } from "../../engine/cover/types";
 import type { CoverCropMode } from "../../storage/types";
 import type { CloudBackupErrorCode } from "./types";
 
+export const COVER_PACK_MAGIC = "ELCP" as const;
+export const COVER_PACK_FORMAT_VERSION = 1 as const;
+export const COVER_PACK_FORMAT_ID = "ex-libris-cover-pack" as const;
+export const COVER_MANIFEST_FORMAT_ID = "ex-libris-cover-manifest" as const;
+export const COVER_MANIFEST_SCHEMA_VERSION = 1 as const;
+export const COVER_PACK_APP_PROPERTY_TYPE = "cover-pack" as const;
+export const COVER_MANIFEST_APP_PROPERTY_TYPE = "cover-manifest" as const;
+
+export const COVER_PACK_TARGET_MAX_BYTES = 4_194_304;
+export const COVER_PACK_HARD_MAX_BYTES = 5_242_880;
+export const COVER_PACK_MAX_SINGLE_ENTRY_BYTES = 2_097_152;
+export const COVER_PACK_MAX_HEADER_BYTES = 1_048_576;
+export const COVER_PACK_MAX_ENTRIES_PER_PACK = 2_000;
+export const COVER_PACK_MIME_TYPE = "application/octet-stream" as const;
+export const COVER_MANIFEST_MIME_TYPE = "application/gzip" as const;
+
+export const COVER_PACK_COMPACT_LIVE_RATIO = 0.5;
+export const COVER_PACK_TINY_MAX_BYTES = 524_288;
+export const COVER_PACK_TINY_COALESCE_MIN_COUNT = 3;
+export const COVER_PACK_COMPACT_MAX_PER_RUN = 2;
+
+export const COVER_BACKUP_BATCH_MIN_COUNT = 100;
+export const COVER_BACKUP_BATCH_COALESCE_MS = 2_000;
+export const COVER_BACKUP_REMAINDER_DEBOUNCE_MS = 10_000;
+export const COVER_BACKUP_MIN_INTERVAL_MS = 15 * 60 * 1_000;
+
 /** 不透明バケット識別子（b0: 通常館、b1: シークレット館） */
 export type CoverBackupBucket = "b0" | "b1";
 
