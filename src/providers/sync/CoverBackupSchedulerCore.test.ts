@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createDiagnosticLogger } from "../../diagnostics/diagnosticLogger";
 import type {
@@ -377,7 +378,7 @@ describe("CoverBackupSchedulerCore（アップロード・GC・b1パージ・プ
     await scheduler.waitForIdle();
     expect(harness.client.getCoverCallCounts()).toEqual(callsBeforeSkip);
 
-    // 抽出停止後、時計逆行しても 15m クランプ内で安全待機し 15m 経過後に端数送信されること
+    // 抽出停止後、時計逆行しても初回待機は 15m へクランプされ、残余 10s 経過後に端数送信されること
     harness.extraction.snapshot = makeExtractionSnapshot({
       phase: "idle",
       pendingCount: 0,
@@ -389,6 +390,10 @@ describe("CoverBackupSchedulerCore（アップロード・GC・b1パージ・プ
     expect(harness.client.getCoverCallCounts()).toEqual(callsBeforeSkip);
 
     await advanceClock(COVER_BACKUP_MIN_INTERVAL_MS);
+    await scheduler.waitForIdle();
+    expect(harness.client.getCoverCallCounts()).toEqual(callsBeforeSkip);
+
+    await advanceClock(10_000);
     await scheduler.waitForIdle();
 
     const latestManifests = harness.client.getStoredCoverFiles({
