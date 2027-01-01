@@ -1949,6 +1949,7 @@ describe("App", () => {
       startManualRestore: vi.fn(),
       schedulePostMetaRestore: vi.fn(async () => undefined),
       cancelActiveOperation: vi.fn(async () => undefined),
+      clearPendingRestore: vi.fn(async () => undefined),
       deleteAllCloudCovers: vi.fn(async () => ({
         deletedFiles: 0,
         failedFiles: 0,

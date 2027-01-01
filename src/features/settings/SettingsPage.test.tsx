@@ -550,6 +550,7 @@ function createMockCoverBackupScheduler(
     schedulePostMetaRestore: vi.fn(async () => undefined),
     startManualRestore: vi.fn(),
     cancelActiveOperation: vi.fn(async () => undefined),
+    clearPendingRestore: vi.fn(async () => undefined),
     deleteAllCloudCovers: vi.fn(async () => ({ deletedFiles: 0 })),
     hydrateAndResume: vi.fn(async () => undefined),
     waitForIdle: vi.fn(async () => undefined),

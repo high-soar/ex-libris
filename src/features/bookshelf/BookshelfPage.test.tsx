@@ -563,6 +563,7 @@ function TestServiceProvider({ children, ...props }: ServiceProviderProps) {
         startManualRestore: vi.fn(),
         schedulePostMetaRestore: vi.fn(async () => undefined),
         cancelActiveOperation: vi.fn(async () => undefined),
+        clearPendingRestore: vi.fn(async () => undefined),
         deleteAllCloudCovers: vi.fn(async () => ({
           deletedFiles: 0,
           failedFiles: 0,
@@ -10287,6 +10288,7 @@ describe("BookshelfPage", () => {
       startManualRestore: vi.fn(),
       schedulePostMetaRestore: vi.fn(async () => undefined),
       cancelActiveOperation: vi.fn(async () => undefined),
+      clearPendingRestore: vi.fn(async () => undefined),
       deleteAllCloudCovers: vi.fn(async () => ({
         deletedFiles: 0,
         failedFiles: 0,

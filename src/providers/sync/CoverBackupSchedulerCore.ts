@@ -802,6 +802,8 @@ export class CoverBackupSchedulerCore implements CoverBackupScheduler {
     }
   }
 
+  async clearPendingRestore(): Promise<void> {}
+
   deleteAllCloudCovers(options: {
     readonly disableAutoUpload: boolean;
   }): Promise<{ readonly deletedFiles: number }> {
@@ -2760,6 +2762,8 @@ export class NoopCoverBackupScheduler implements CoverBackupScheduler {
   startManualRestore(): void {}
 
   async cancelActiveOperation(): Promise<void> {}
+
+  async clearPendingRestore(): Promise<void> {}
 
   async deleteAllCloudCovers(_options: {
     readonly disableAutoUpload: boolean;
