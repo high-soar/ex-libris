@@ -802,7 +802,35 @@ export class CoverBackupSchedulerCore implements CoverBackupScheduler {
     }
   }
 
-  async clearPendingRestore(): Promise<void> {}
+  async clearPendingRestore(): Promise<void> {
+    if (this.disposed) {
+      return;
+    }
+    this.controlEpoch += 1;
+    this.pendingRestoreState = null;
+    await this.preemptActiveJob(["restoring"]);
+    await this.awaitPendingTransition();
+    await this.deps.coverBackupMetaRepo.clearPendingCoverRestore();
+    if (this.holdingCoverRestorePause) {
+      await this.safeSyncCoverExtractionQueue();
+      this.releaseCoverRestorePause();
+    }
+    if (!this.disposed) {
+      this.updateSnapshot({
+        pendingRestore: false,
+        ...(this.activeJobKind === null
+          ? {
+              phase: this.hasPendingAutoUpload
+                ? this.resolveRestingPhase()
+                : "idle",
+              mode: null,
+              processedCount: 0,
+              totalCount: 0,
+            }
+          : {}),
+      });
+    }
+  }
 
   deleteAllCloudCovers(options: {
     readonly disableAutoUpload: boolean;
