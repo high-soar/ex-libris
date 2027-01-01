@@ -132,10 +132,12 @@ const SERIES_SORT_COMPARATORS: Record<
   },
 };
 
-export function resolveRepresentativeVolumeNonEmpty(
+export function resolveRepresentativeVolumeNonEmpty<
+  T extends Pick<VolumeRecord, "id">,
+>(
   series: Pick<SeriesRecord, "representativeVolumeId">,
-  visibleVolumes: readonly [VolumeRecord, ...VolumeRecord[]],
-): VolumeRecord {
+  visibleVolumes: readonly [T, ...T[]],
+): T {
   if (series.representativeVolumeId !== null) {
     const matched = visibleVolumes.find(
       (volume) => volume.id === series.representativeVolumeId,

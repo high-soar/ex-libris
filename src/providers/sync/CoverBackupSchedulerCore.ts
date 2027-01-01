@@ -7,6 +7,7 @@ import type {
 import { isAbortError } from "../../engine/zip/errors";
 import {
   type SortableSeriesFields,
+  resolveRepresentativeVolumeNonEmpty,
   sortSeriesItems,
 } from "../../shared/bookshelf/seriesOrdering";
 import { INITIAL_COVER_BACKUP_SNAPSHOT } from "../../shared/sync/coverBackupStateStore";
@@ -23,6 +24,7 @@ import type { SeriesRepository } from "../../storage/repositories/seriesReposito
 import {
   type RestoredCoverBatchEntry,
   type VolumesRepository,
+  compareVolumesForDisplay,
   isValidVolumeRecord,
 } from "../../storage/repositories/volumesRepository";
 import type { StorageHealthSnapshot } from "../../storage/storageHealthStore";
@@ -58,6 +60,8 @@ import {
   COVER_PACK_TARGET_MAX_BYTES,
   COVER_PACK_TINY_COALESCE_MIN_COUNT,
   COVER_PACK_TINY_MAX_BYTES,
+  type BuiltCoverPack,
+  type CloudCoverFileMetadata,
   type CloudCoverManifestFileMetadata,
   type CloudCoverPackFileMetadata,
   type CoverBackupBucket,
@@ -165,6 +169,12 @@ interface RestorePackTask {
   readonly targetVolumeIds: readonly string[];
 }
 
+interface JobGuardContext {
+  readonly jobId: number;
+  readonly signal: AbortSignal;
+  readonly accountEpoch: number;
+}
+
 function cloneSnapshot(
   snapshot: CoverBackupProgressSnapshot,
 ): CoverBackupProgressSnapshot {
@@ -174,40 +184,7 @@ function cloneSnapshot(
   };
 }
 
-function compareStringsAsc(a: string, b: string): number {
-  return a < b ? -1 : a > b ? 1 : 0;
-}
-
-function compareLightweightVolumesForDisplay(
-  a: LightweightVolumeMeta,
-  b: LightweightVolumeMeta,
-): number {
-  if (a.volumeNumber !== b.volumeNumber) {
-    if (a.volumeNumber === null) {
-      return 1;
-    }
-    if (b.volumeNumber === null) {
-      return -1;
-    }
-    return a.volumeNumber - b.volumeNumber;
-  }
-  const aOmnibus = a.volumeLabel.includes("合本");
-  const bOmnibus = b.volumeLabel.includes("合本");
-  if (aOmnibus !== bOmnibus) {
-    return aOmnibus ? 1 : -1;
-  }
-  const labelDiff = compareStringsAsc(a.volumeLabel, b.volumeLabel);
-  if (labelDiff !== 0) {
-    return labelDiff;
-  }
-  const fileDiff = compareStringsAsc(a.rawFileName, b.rawFileName);
-  if (fileDiff !== 0) {
-    return fileDiff;
-  }
-  return compareStringsAsc(a.id, b.id);
-}
-
-function compareManifestFilesDesc(
+export function compareManifestFilesDesc(
   a: CloudCoverManifestFileMetadata,
   b: CloudCoverManifestFileMetadata,
 ): number {
@@ -233,6 +210,20 @@ function toBackupErrorCode(error: unknown): CloudBackupErrorCode {
   return error instanceof CloudBackupError ? error.code : "NETWORK_ERROR";
 }
 
+function isSkippableContentError(
+  error: unknown,
+  allowUnsupportedSchema: boolean,
+): error is CloudBackupError {
+  if (!(error instanceof CloudBackupError)) {
+    return false;
+  }
+  return (
+    error.code === "NOT_FOUND" ||
+    error.code === "PAYLOAD_INVALID" ||
+    (allowUnsupportedSchema && error.code === "UNSUPPORTED_SCHEMA")
+  );
+}
+
 function toManifestPayload(
   bucket: CoverBackupBucket,
   cache: LocalCoverBucketManifestCache,
@@ -251,11 +242,11 @@ function computeSyncedTotals(cache: CoverBackupLocalManifestCache | null): {
   readonly coverCount: number;
   readonly totalBytes: number;
 } {
-  if (cache === null) {
-    return { coverCount: 0, totalBytes: 0 };
-  }
   let coverCount = 0;
   let totalBytes = 0;
+  if (cache === null) {
+    return { coverCount, totalBytes };
+  }
   for (const bucketCache of [cache.buckets.b0, cache.buckets.b1]) {
     if (bucketCache === undefined) {
       continue;
@@ -266,21 +257,6 @@ function computeSyncedTotals(cache: CoverBackupLocalManifestCache | null): {
     }
   }
   return { coverCount, totalBytes };
-}
-
-function resolveRepresentativeMeta(
-  series: Pick<SeriesRecord, "representativeVolumeId">,
-  sortedVolumes: readonly [LightweightVolumeMeta, ...LightweightVolumeMeta[]],
-): LightweightVolumeMeta {
-  if (series.representativeVolumeId !== null) {
-    const matched = sortedVolumes.find(
-      (volume) => volume.id === series.representativeVolumeId,
-    );
-    if (matched !== undefined) {
-      return matched;
-    }
-  }
-  return sortedVolumes[0];
 }
 
 function buildBucketScanData(
@@ -318,14 +294,13 @@ function buildBucketScanData(
     if (seriesVolumes === undefined) {
       continue;
     }
-    const sortedVolumes = [...seriesVolumes].sort(
-      compareLightweightVolumesForDisplay,
-    ) as [LightweightVolumeMeta, ...LightweightVolumeMeta[]];
+    const sortedVolumes = [...seriesVolumes].sort(compareVolumesForDisplay) as [
+      LightweightVolumeMeta,
+      ...LightweightVolumeMeta[],
+    ];
     let latestVolumeAddedAt = sortedVolumes[0].addedAt;
     for (const volume of sortedVolumes) {
-      if (volume.addedAt > latestVolumeAddedAt) {
-        latestVolumeAddedAt = volume.addedAt;
-      }
+      latestVolumeAddedAt = Math.max(latestVolumeAddedAt, volume.addedAt);
     }
     unorderedEntries.push({
       seriesId: series.id,
@@ -336,7 +311,10 @@ function buildBucketScanData(
       lastReadAt: series.lastReadAt,
       latestVolumeAddedAt,
       seriesAddedAt: series.addedAt,
-      representativeVolume: resolveRepresentativeMeta(series, sortedVolumes),
+      representativeVolume: resolveRepresentativeVolumeNonEmpty(
+        series,
+        sortedVolumes,
+      ),
       sortedVolumes,
     });
   }
@@ -374,10 +352,8 @@ function buildBucketScanData(
         volume.byteSize > 0 &&
         !placedIds.has(volume.id),
     )
-    .sort(compareLightweightVolumesForDisplay);
-  for (const volume of orphanReady) {
-    otherReady.push(volume);
-  }
+    .sort(compareVolumesForDisplay);
+  otherReady.push(...orphanReady);
 
   return {
     activeCoverKeys,
@@ -392,9 +368,6 @@ function countViewportHits(
   volumeIds: readonly string[],
   viewportIds: ReadonlySet<string>,
 ): number {
-  if (viewportIds.size === 0) {
-    return 0;
-  }
   let hits = 0;
   for (const id of volumeIds) {
     if (viewportIds.has(id)) {
@@ -404,6 +377,24 @@ function countViewportHits(
   return hits;
 }
 
+export function compareRestorePackPriority(
+  a: Pick<CoverManifestPackRecord, "tier" | "createdAt" | "packId">,
+  aHits: number,
+  b: Pick<CoverManifestPackRecord, "tier" | "createdAt" | "packId">,
+  bHits: number,
+): number {
+  if (aHits !== bHits) {
+    return bHits - aHits;
+  }
+  if (a.tier !== b.tier) {
+    return a.tier === "rep" ? -1 : 1;
+  }
+  if (a.createdAt !== b.createdAt) {
+    return a.createdAt - b.createdAt;
+  }
+  return a.packId < b.packId ? -1 : a.packId > b.packId ? 1 : 0;
+}
+
 function pickNextRestorePackIndex(
   tasks: readonly RestorePackTask[],
   viewportIds: ReadonlySet<string>,
@@ -411,34 +402,18 @@ function pickNextRestorePackIndex(
   let bestIndex = 0;
   let bestHits = countViewportHits(tasks[0]!.targetVolumeIds, viewportIds);
   for (let i = 1; i < tasks.length; i += 1) {
-    const candidate = tasks[i]!;
-    const best = tasks[bestIndex]!;
     const candidateHits = countViewportHits(
-      candidate.targetVolumeIds,
+      tasks[i]!.targetVolumeIds,
       viewportIds,
     );
-    if (candidateHits !== bestHits) {
-      if (candidateHits > bestHits) {
-        bestIndex = i;
-        bestHits = candidateHits;
-      }
-      continue;
-    }
-    if (candidate.pack.tier !== best.pack.tier) {
-      if (candidate.pack.tier === "rep") {
-        bestIndex = i;
-        bestHits = candidateHits;
-      }
-      continue;
-    }
-    if (candidate.pack.createdAt !== best.pack.createdAt) {
-      if (candidate.pack.createdAt < best.pack.createdAt) {
-        bestIndex = i;
-        bestHits = candidateHits;
-      }
-      continue;
-    }
-    if (compareStringsAsc(candidate.pack.packId, best.pack.packId) < 0) {
+    if (
+      compareRestorePackPriority(
+        tasks[i]!.pack,
+        candidateHits,
+        tasks[bestIndex]!.pack,
+        bestHits,
+      ) < 0
+    ) {
       bestIndex = i;
       bestHits = candidateHits;
     }
@@ -535,8 +510,7 @@ export class CoverBackupSchedulerCore implements CoverBackupScheduler {
     this.pauseReasons.add(reason);
     this.pendingRescheduleAfterJob = false;
     if (this.scheduledTimer !== null) {
-      clearTimeout(this.scheduledTimer);
-      this.scheduledTimer = null;
+      this.clearScheduledTimer();
       this.hasPendingAutoUpload = true;
     }
     const wasUploadOrRestore =
@@ -563,11 +537,11 @@ export class CoverBackupSchedulerCore implements CoverBackupScheduler {
       return;
     }
     const nextPauseReasons = [...this.pauseReasons].sort();
-    const shouldClearPaused =
-      nextPauseReasons.length === 0 && this.snapshot.phase === "paused";
     this.updateSnapshot({
       pauseReasons: nextPauseReasons,
-      ...(shouldClearPaused ? { phase: "idle" } : {}),
+      ...(nextPauseReasons.length === 0 && this.snapshot.phase === "paused"
+        ? { phase: "idle" }
+        : {}),
     });
     if (this.disposed || this.pauseReasons.size > 0) {
       return;
@@ -575,7 +549,7 @@ export class CoverBackupSchedulerCore implements CoverBackupScheduler {
     if (this.pendingRestoreState !== null && this.activeJobPromise === null) {
       const mode: JobMode =
         this.pendingRestoreState.source === "manual" ? "manual" : "auto";
-      this.startRestoreJob(mode, this.pendingRestoreState);
+      this.startRestoreJob(mode);
       return;
     }
     if (this.hasPendingAutoUpload && this.scheduledTimer === null) {
@@ -614,24 +588,21 @@ export class CoverBackupSchedulerCore implements CoverBackupScheduler {
 
   startManualUpload(): void {
     if (
-      this.disposed ||
-      this.pauseReasons.has("storage-maintenance") ||
+      this.isManualActionBlocked() ||
       this.activeJobKind === "deleting" ||
       this.activeJobKind === "restoring" ||
-      this.pendingTransitionPromise !== null
+      this.pendingTransitionPromise !== null ||
+      (this.activeJobKind === "uploading" && this.snapshot.mode === "manual")
     ) {
       return;
     }
-    if (this.activeJobKind === "uploading" && this.snapshot.mode === "manual") {
-      return;
-    }
     this.clearScheduledTimer();
-    const transition = this.launchManualUploadWithPreemption().finally(() => {
-      if (this.pendingTransitionPromise === transition) {
-        this.pendingTransitionPromise = null;
+    this.enqueueTransition(async () => {
+      await this.preemptActiveJob(["uploading"]);
+      if (!this.isManualActionBlocked()) {
+        this.startUploadJob("manual");
       }
     });
-    this.pendingTransitionPromise = transition;
   }
 
   async schedulePostMetaRestore(options: {
@@ -641,11 +612,7 @@ export class CoverBackupSchedulerCore implements CoverBackupScheduler {
       return;
     }
     this.clearScheduledTimer();
-    if (this.activeJobKind === "uploading" && this.activeJobPromise !== null) {
-      const prev = this.activeJobPromise;
-      this.activeJobAbortController?.abort();
-      await prev.catch(() => undefined);
-    }
+    await this.preemptActiveJob(["uploading"]);
     if (this.disposed) {
       return;
     }
@@ -666,7 +633,7 @@ export class CoverBackupSchedulerCore implements CoverBackupScheduler {
       }
       this.pendingRestoreState = saved;
       if (this.pauseReasons.size === 0 && this.activeJobPromise === null) {
-        this.startRestoreJob("auto", saved);
+        this.startRestoreJob("auto");
       } else {
         this.updateSnapshot({
           pendingRestore: true,
@@ -685,8 +652,7 @@ export class CoverBackupSchedulerCore implements CoverBackupScheduler {
 
   startManualRestore(): void {
     if (
-      this.disposed ||
-      this.pauseReasons.has("storage-maintenance") ||
+      this.isManualActionBlocked() ||
       this.activeJobKind === "deleting" ||
       this.activeJobKind === "restoring" ||
       this.pendingTransitionPromise !== null
@@ -694,12 +660,25 @@ export class CoverBackupSchedulerCore implements CoverBackupScheduler {
       return;
     }
     this.clearScheduledTimer();
-    const transition = this.launchManualRestoreWithPreemption().finally(() => {
-      if (this.pendingTransitionPromise === transition) {
-        this.pendingTransitionPromise = null;
+    this.enqueueTransition(async () => {
+      await this.preemptActiveJob(["uploading"]);
+      if (this.isManualActionBlocked()) {
+        return;
       }
+      const settings = await this.deps.cloudBackupSettingsRepo.getSettings();
+      const saved = await this.deps.coverBackupMetaRepo.savePendingCoverRestore(
+        {
+          includeSecretBucket: settings.includeSecretWings,
+          requestedAt: this.now(),
+          source: "manual",
+        },
+      );
+      if (this.isManualActionBlocked()) {
+        return;
+      }
+      this.pendingRestoreState = saved;
+      this.startRestoreJob("manual");
     });
-    this.pendingTransitionPromise = transition;
   }
 
   async cancelActiveOperation(): Promise<void> {
@@ -732,7 +711,7 @@ export class CoverBackupSchedulerCore implements CoverBackupScheduler {
 
     if (!this.disposed) {
       this.updateSnapshot({
-        phase: this.pauseReasons.size > 0 ? "paused" : "idle",
+        phase: this.resolveRestingPhase(),
         mode: null,
         processedCount: 0,
         totalCount: 0,
@@ -750,9 +729,7 @@ export class CoverBackupSchedulerCore implements CoverBackupScheduler {
       return this.pendingDeletePromise;
     }
     const task = this.executeDeleteAllCloudCovers(options).finally(() => {
-      if (this.pendingDeletePromise === task) {
-        this.pendingDeletePromise = null;
-      }
+      this.pendingDeletePromise = null;
     });
     this.pendingDeletePromise = task;
     return task;
@@ -779,24 +756,18 @@ export class CoverBackupSchedulerCore implements CoverBackupScheduler {
       await this.deps.coverBackupMetaRepo.clearLocalManifestCache();
       localCache = null;
     }
-    if (this.disposed || this.accountEpoch !== capturedAccountEpoch) {
-      return;
-    }
 
     const totals = computeSyncedTotals(localCache);
-    const syncedCoverCount =
-      localCache !== null
-        ? totals.coverCount
-        : (settings.lastCoverBackupCount ?? 0);
-    const syncedTotalBytes =
-      localCache !== null
-        ? totals.totalBytes
-        : (settings.lastCoverBackupBytes ?? 0);
-
     this.pendingRestoreState = pendingRestore;
     this.updateSnapshot({
-      syncedCoverCount,
-      syncedTotalBytes,
+      syncedCoverCount:
+        localCache !== null
+          ? totals.coverCount
+          : (settings.lastCoverBackupCount ?? 0),
+      syncedTotalBytes:
+        localCache !== null
+          ? totals.totalBytes
+          : (settings.lastCoverBackupBytes ?? 0),
       lastSuccessAt: settings.lastCoverBackupAt,
       pendingRestore: pendingRestore !== null,
       ...(pendingRestore !== null &&
@@ -813,7 +784,7 @@ export class CoverBackupSchedulerCore implements CoverBackupScheduler {
     ) {
       const mode: JobMode =
         pendingRestore.source === "manual" ? "manual" : "auto";
-      this.startRestoreJob(mode, pendingRestore);
+      this.startRestoreJob(mode);
     }
   }
 
@@ -841,25 +812,17 @@ export class CoverBackupSchedulerCore implements CoverBackupScheduler {
     this.hasPendingAutoUpload = false;
     this.pendingRescheduleAfterJob = false;
     this.lastKnownIncludeSecretWings = null;
-    const hadRestorePause =
-      this.pendingRestoreState !== null || this.holdingCoverRestorePause;
     this.pendingRestoreState = null;
 
-    if (this.activeJobKind !== "deleting") {
-      this.activeJobAbortController?.abort();
-    }
+    await this.preemptActiveJob(["uploading", "restoring"]);
     await this.waitForIdle();
-
     await this.deps.coverBackupMetaRepo.clearAllForAccountChange();
     await this.deps.cloudBackupSettingsRepo.clearLastCoverBackupSuccess();
-
-    if (hadRestorePause) {
-      this.releaseCoverRestorePause();
-    }
+    this.releaseCoverRestorePause();
 
     if (!this.disposed) {
       this.updateSnapshot({
-        phase: this.pauseReasons.size > 0 ? "paused" : "idle",
+        phase: this.resolveRestingPhase(),
         mode: null,
         processedCount: 0,
         totalCount: 0,
@@ -906,6 +869,31 @@ export class CoverBackupSchedulerCore implements CoverBackupScheduler {
     this.activeJobAbortController?.abort();
     this.releaseCoverRestorePause();
     this.listeners.clear();
+  }
+
+  private isManualActionBlocked(): boolean {
+    return this.disposed || this.pauseReasons.has("storage-maintenance");
+  }
+
+  private resolveRestingPhase(): "idle" | "paused" {
+    return this.pauseReasons.size > 0 ? "paused" : "idle";
+  }
+
+  private enqueueTransition(action: () => Promise<void>): void {
+    const transition = action().finally(() => {
+      this.pendingTransitionPromise = null;
+    });
+    this.pendingTransitionPromise = transition;
+  }
+
+  private async preemptActiveJob(
+    kinds: readonly ActiveJobKind[],
+  ): Promise<void> {
+    if (this.activeJobKind !== null && kinds.includes(this.activeJobKind)) {
+      const prev = this.activeJobPromise!;
+      this.activeJobAbortController!.abort();
+      await prev.catch(() => undefined);
+    }
   }
 
   private acquireCoverRestorePause(): void {
@@ -983,17 +971,19 @@ export class CoverBackupSchedulerCore implements CoverBackupScheduler {
     }
   }
 
-  private isJobStale(
-    jobId: number,
-    signal: AbortSignal,
-    capturedAccountEpoch: number,
-  ): boolean {
+  private isJobStale(ctx: JobGuardContext): boolean {
     return (
       this.disposed ||
-      signal.aborted ||
-      this.activeJobId !== jobId ||
-      this.accountEpoch !== capturedAccountEpoch
+      ctx.signal.aborted ||
+      this.activeJobId !== ctx.jobId ||
+      this.accountEpoch !== ctx.accountEpoch
     );
+  }
+
+  private assertJobActive(ctx: JobGuardContext): void {
+    if (this.isJobStale(ctx)) {
+      throw new DOMException("Aborted", "AbortError");
+    }
   }
 
   private isExtractionActive(): boolean {
@@ -1004,10 +994,86 @@ export class CoverBackupSchedulerCore implements CoverBackupScheduler {
     );
   }
 
-  private finalizeJob(jobId: number, trailingDelayMs: number | null): void {
-    if (this.activeJobId !== jobId) {
+  private reportGuardSkip(
+    mode: JobMode,
+    kindLabel: "backup" | "restore",
+    errorCode: CloudBackupErrorCode,
+  ): void {
+    if (mode === "manual") {
+      this.logger.warn(
+        "backup",
+        `Manual cover ${kindLabel} skipped`,
+        `mode=manual reason=${errorCode}`,
+      );
+      this.updateSnapshot({
+        phase: "error",
+        mode: null,
+        errorCode,
+        errorMessage: getCloudBackupErrorMessage(errorCode),
+      });
+    } else {
+      this.logger.info(
+        "backup",
+        `Auto cover ${kindLabel} skipped`,
+        `mode=auto reason=${errorCode}`,
+      );
+    }
+  }
+
+  private handleJobCatch(params: {
+    readonly ctx: JobGuardContext;
+    readonly mode: JobMode;
+    readonly kindLabel: "backup" | "restore";
+    readonly error: unknown;
+    readonly updateSnapshotOnAutoAbort: boolean;
+  }): void {
+    const isCurrent =
+      !this.disposed &&
+      this.activeJobId === params.ctx.jobId &&
+      this.accountEpoch === params.ctx.accountEpoch;
+    if (isAbortError(params.error) || params.ctx.signal.aborted) {
+      if (isCurrent && params.updateSnapshotOnAutoAbort) {
+        this.updateSnapshot({
+          phase: this.resolveRestingPhase(),
+          mode: null,
+          pendingRestore: this.pendingRestoreState !== null,
+        });
+      }
       return;
     }
+    const errorCode = toBackupErrorCode(params.error);
+    if (params.mode === "manual") {
+      this.logger.error(
+        "backup",
+        `Manual cover ${params.kindLabel} failed`,
+        `mode=manual errorCode=${errorCode}`,
+      );
+      if (isCurrent) {
+        this.updateSnapshot({
+          phase: "error",
+          mode: null,
+          errorCode,
+          errorMessage: getCloudBackupErrorMessage(errorCode),
+          pendingRestore: this.pendingRestoreState !== null,
+        });
+      }
+    } else {
+      this.logger.warn(
+        "backup",
+        `Auto cover ${params.kindLabel} failed`,
+        `mode=auto errorCode=${errorCode}`,
+      );
+      if (isCurrent && params.updateSnapshotOnAutoAbort) {
+        this.updateSnapshot({
+          phase: this.resolveRestingPhase(),
+          mode: null,
+          pendingRestore: this.pendingRestoreState !== null,
+        });
+      }
+    }
+  }
+
+  private finalizeJob(trailingDelayMs: number | null): void {
     this.activeJobPromise = null;
     this.activeJobKind = null;
     this.activeJobAbortController = null;
@@ -1024,78 +1090,38 @@ export class CoverBackupSchedulerCore implements CoverBackupScheduler {
     }
   }
 
-  private async launchManualUploadWithPreemption(): Promise<void> {
-    if (this.activeJobKind === "uploading" && this.activeJobPromise !== null) {
-      const prev = this.activeJobPromise;
-      this.activeJobAbortController?.abort();
-      await prev.catch(() => undefined);
-    }
-    if (this.disposed || this.pauseReasons.has("storage-maintenance")) {
-      return;
-    }
-    this.startUploadJob("manual");
-  }
-
-  private async launchManualRestoreWithPreemption(): Promise<void> {
-    if (this.activeJobKind === "uploading" && this.activeJobPromise !== null) {
-      const prev = this.activeJobPromise;
-      this.activeJobAbortController?.abort();
-      await prev.catch(() => undefined);
-    }
-    if (this.disposed || this.pauseReasons.has("storage-maintenance")) {
-      return;
-    }
-    const settings = await this.deps.cloudBackupSettingsRepo.getSettings();
-    if (this.disposed || this.pauseReasons.has("storage-maintenance")) {
-      return;
-    }
-    const saved = await this.deps.coverBackupMetaRepo.savePendingCoverRestore({
-      includeSecretBucket: settings.includeSecretWings,
-      requestedAt: this.now(),
-      source: "manual",
-    });
-    if (this.disposed || this.pauseReasons.has("storage-maintenance")) {
-      return;
-    }
-    this.pendingRestoreState = saved;
-    this.startRestoreJob("manual", saved);
-  }
-
   private startUploadJob(mode: JobMode): void {
     const jobId = ++this.activeJobId;
     const controller = new AbortController();
+    const ctx: JobGuardContext = {
+      jobId,
+      signal: controller.signal,
+      accountEpoch: this.accountEpoch,
+    };
     this.activeJobKind = "uploading";
     this.activeJobAbortController = controller;
     let trailingDelayMs: number | null = null;
-    const jobPromise = this.runUploadJob(
-      jobId,
-      mode,
-      controller.signal,
-      (delayMs) => {
-        trailingDelayMs = delayMs;
-      },
-    ).finally(() => {
-      this.finalizeJob(jobId, trailingDelayMs);
+    const jobPromise = this.runUploadJob(ctx, mode, (delayMs) => {
+      trailingDelayMs = delayMs;
+    }).finally(() => {
+      this.finalizeJob(trailingDelayMs);
     });
     this.activeJobPromise = jobPromise;
   }
 
-  private startRestoreJob(
-    mode: JobMode,
-    state: PendingCoverRestoreState,
-  ): void {
+  private startRestoreJob(mode: JobMode): void {
     const jobId = ++this.activeJobId;
     const controller = new AbortController();
+    const ctx: JobGuardContext = {
+      jobId,
+      signal: controller.signal,
+      accountEpoch: this.accountEpoch,
+    };
     this.activeJobKind = "restoring";
     this.activeJobAbortController = controller;
     this.acquireCoverRestorePause();
-    const jobPromise = this.runRestoreJob(
-      jobId,
-      mode,
-      state,
-      controller.signal,
-    ).finally(() => {
-      this.finalizeJob(jobId, null);
+    const jobPromise = this.runRestoreJob(ctx, mode).finally(() => {
+      this.finalizeJob(null);
     });
     this.activeJobPromise = jobPromise;
   }
@@ -1107,17 +1133,9 @@ export class CoverBackupSchedulerCore implements CoverBackupScheduler {
     this.clearScheduledTimer();
     this.hasPendingAutoUpload = false;
     this.pendingRescheduleAfterJob = false;
+    await this.preemptActiveJob(["uploading", "restoring"]);
 
-    if (
-      this.activeJobPromise !== null &&
-      (this.activeJobKind === "uploading" || this.activeJobKind === "restoring")
-    ) {
-      const prev = this.activeJobPromise;
-      this.activeJobAbortController?.abort();
-      await prev.catch(() => undefined);
-    }
-
-    const jobId = ++this.activeJobId;
+    this.activeJobId += 1;
     const controller = new AbortController();
     this.activeJobKind = "deleting";
     this.activeJobAbortController = controller;
@@ -1173,7 +1191,7 @@ export class CoverBackupSchedulerCore implements CoverBackupScheduler {
         );
         if (!this.disposed) {
           this.updateSnapshot({
-            phase: this.pauseReasons.size > 0 ? "paused" : "idle",
+            phase: this.resolveRestingPhase(),
             mode: null,
             processedCount: 0,
             totalCount: 0,
@@ -1208,7 +1226,7 @@ export class CoverBackupSchedulerCore implements CoverBackupScheduler {
         throw error;
       }
     })().finally(() => {
-      this.finalizeJob(jobId, null);
+      this.finalizeJob(null);
     });
 
     this.activeJobPromise = jobPromise;
@@ -1216,26 +1234,119 @@ export class CoverBackupSchedulerCore implements CoverBackupScheduler {
     return { deletedFiles };
   }
 
+  private async downloadLatestValidManifest(params: {
+    readonly ctx: JobGuardContext;
+    readonly accountKey: string | null;
+    readonly bucket: CoverBackupBucket;
+    readonly manifests: readonly CloudCoverManifestFileMetadata[];
+    readonly allowUnsupportedSchemaSkip: boolean;
+  }): Promise<{
+    readonly manifestFileId: string;
+    readonly manifest: CoverManifestPayloadV1;
+  } | null> {
+    for (const candidate of params.manifests) {
+      try {
+        const bytes = await this.deps.driveAppDataClient.downloadCoverFile(
+          candidate.fileId,
+          { maxBytes: BACKUP_MAX_COMPRESSED_BYTES },
+          params.ctx.signal,
+        );
+        this.assertJobActive(params.ctx);
+        const parsed = await decompressAndParseCoverManifest(bytes);
+        if (parsed.bucket !== params.bucket) {
+          throw new CloudBackupError(
+            "PAYLOAD_INVALID",
+            getCloudBackupErrorMessage("PAYLOAD_INVALID"),
+          );
+        }
+        await this.deps.coverBackupMetaRepo.setBucketManifestCache(
+          params.accountKey,
+          params.bucket,
+          {
+            manifestFileId: candidate.fileId,
+            updatedAt: parsed.updatedAt,
+            packs: parsed.packs,
+            entries: parsed.entries,
+          },
+        );
+        return { manifestFileId: candidate.fileId, manifest: parsed };
+      } catch (error) {
+        if (isAbortError(error) || params.ctx.signal.aborted) {
+          throw error;
+        }
+        if (isSkippableContentError(error, params.allowUnsupportedSchemaSkip)) {
+          this.logger.warn(
+            "backup",
+            "Skipped unreadable cover manifest",
+            `reason=${error.code}`,
+          );
+          continue;
+        }
+        throw error;
+      }
+    }
+    return null;
+  }
+
+  private async buildAndUploadCoverPack(params: {
+    readonly ctx: JobGuardContext;
+    readonly bucket: CoverBackupBucket;
+    readonly tier: CoverPackTier;
+    readonly entries: readonly CoverPackInputEntry[];
+  }): Promise<{
+    readonly builtPack: BuiltCoverPack;
+    readonly uploadedPack: CloudCoverFileMetadata;
+  }> {
+    const packId = buildCoverPackId(this.idGenerator());
+    const builtPack = await buildCoverPack(
+      {
+        packId,
+        tier: params.tier,
+        createdAt: this.now(),
+        entries: params.entries,
+        maxPackBytes: COVER_PACK_HARD_MAX_BYTES,
+      },
+      { logger: this.logger },
+    );
+    this.assertJobActive(params.ctx);
+
+    const uploadedPack = await this.deps.driveAppDataClient.uploadCoverFile(
+      {
+        type: "cover-pack",
+        fileName: buildCoverPackFileName(
+          params.bucket,
+          params.tier,
+          builtPack.packId,
+        ),
+        bytes: builtPack.bytes,
+        schemaVersion: COVER_PACK_FORMAT_VERSION,
+        bucket: params.bucket,
+        tier: params.tier,
+        packId: builtPack.packId,
+        createdAt: builtPack.createdAt,
+        entryCount: builtPack.entries.length,
+        sha256: builtPack.sha256,
+      },
+      params.ctx.signal,
+    );
+    this.assertJobActive(params.ctx);
+    return { builtPack, uploadedPack };
+  }
+
   private async runRestoreJob(
-    jobId: number,
+    ctx: JobGuardContext,
     mode: JobMode,
-    _initialState: PendingCoverRestoreState,
-    signal: AbortSignal,
   ): Promise<void> {
     const startedAt = this.now();
-    const capturedAccountEpoch = this.accountEpoch;
-    void _initialState;
 
     try {
       const persistedPending =
         await this.deps.coverBackupMetaRepo.getPendingCoverRestore();
-      if (this.isJobStale(jobId, signal, capturedAccountEpoch)) {
-        return;
-      }
+      this.assertJobActive(ctx);
       if (persistedPending === null) {
         this.pendingRestoreState = null;
         this.updateSnapshot({
-          phase: this.pauseReasons.size > 0 ? "paused" : "idle",
+          phase: this.resolveRestingPhase(),
           mode: null,
           pendingRestore: false,
           processedCount: 0,
@@ -1246,25 +1357,7 @@ export class CoverBackupSchedulerCore implements CoverBackupScheduler {
       this.pendingRestoreState = persistedPending;
 
       if (!isStorageRestorable(this.deps.getStorageHealth())) {
-        if (mode === "manual") {
-          this.logger.warn(
-            "backup",
-            "Manual cover restore skipped",
-            "mode=manual reason=STORAGE_UNHEALTHY",
-          );
-          this.updateSnapshot({
-            phase: "error",
-            mode: null,
-            errorCode: "STORAGE_UNHEALTHY",
-            errorMessage: getCloudBackupErrorMessage("STORAGE_UNHEALTHY"),
-          });
-        } else {
-          this.logger.info(
-            "backup",
-            "Auto cover restore skipped",
-            "mode=auto reason=STORAGE_UNHEALTHY",
-          );
-        }
+        this.reportGuardSkip(mode, "restore", "STORAGE_UNHEALTHY");
         return;
       }
 
@@ -1279,9 +1372,7 @@ export class CoverBackupSchedulerCore implements CoverBackupScheduler {
       });
 
       const scanned = await this.scanLocalLibrary();
-      if (this.isJobStale(jobId, signal, capturedAccountEpoch)) {
-        return;
-      }
+      this.assertJobActive(ctx);
 
       const targetBuckets: readonly CoverBackupBucket[] =
         persistedPending.includeSecretBucket ? ["b0", "b1"] : ["b0"];
@@ -1297,7 +1388,7 @@ export class CoverBackupSchedulerCore implements CoverBackupScheduler {
         const manifests = (
           await this.deps.driveAppDataClient.listCoverFiles(
             { type: "cover-manifest", bucket },
-            signal,
+            ctx.signal,
           )
         )
           .filter(
@@ -1305,65 +1396,16 @@ export class CoverBackupSchedulerCore implements CoverBackupScheduler {
               file.type === "cover-manifest",
           )
           .sort(compareManifestFilesDesc);
-        if (this.isJobStale(jobId, signal, capturedAccountEpoch)) {
-          return;
-        }
-        if (manifests.length === 0) {
-          continue;
-        }
+        this.assertJobActive(ctx);
 
-        let resolvedManifest: CoverManifestPayloadV1 | null = null;
-        for (const candidate of manifests) {
-          try {
-            const bytes = await this.deps.driveAppDataClient.downloadCoverFile(
-              candidate.fileId,
-              { maxBytes: BACKUP_MAX_COMPRESSED_BYTES },
-              signal,
-            );
-            if (this.isJobStale(jobId, signal, capturedAccountEpoch)) {
-              return;
-            }
-            const parsed = await decompressAndParseCoverManifest(bytes);
-            if (parsed.bucket !== bucket) {
-              throw new CloudBackupError(
-                "PAYLOAD_INVALID",
-                getCloudBackupErrorMessage("PAYLOAD_INVALID"),
-              );
-            }
-            resolvedManifest = parsed;
-            await this.deps.coverBackupMetaRepo.setBucketManifestCache(
-              accountKey,
-              bucket,
-              {
-                manifestFileId: candidate.fileId,
-                updatedAt: parsed.updatedAt,
-                packs: parsed.packs,
-                entries: parsed.entries,
-              },
-            );
-            break;
-          } catch (error) {
-            if (isAbortError(error) || signal.aborted) {
-              throw error;
-            }
-            if (
-              error instanceof CloudBackupError &&
-              (error.code === "NOT_FOUND" ||
-                error.code === "PAYLOAD_INVALID" ||
-                error.code === "UNSUPPORTED_SCHEMA")
-            ) {
-              this.logger.warn(
-                "backup",
-                "Skipped unreadable cover manifest during restore",
-                `reason=${error.code}`,
-              );
-              continue;
-            }
-            throw error;
-          }
-        }
-
-        if (resolvedManifest === null) {
+        const resolved = await this.downloadLatestValidManifest({
+          ctx,
+          accountKey,
+          bucket,
+          manifests,
+          allowUnsupportedSchemaSkip: true,
+        });
+        if (resolved === null) {
           continue;
         }
 
@@ -1371,7 +1413,7 @@ export class CoverBackupSchedulerCore implements CoverBackupScheduler {
           string,
           Map<string, LightweightVolumeMeta>
         >();
-        for (const entry of resolvedManifest.entries) {
+        for (const entry of resolved.manifest.entries) {
           const pendingVol = pendingByCoverKey.get(entry.coverKey);
           if (pendingVol === undefined) {
             continue;
@@ -1384,9 +1426,9 @@ export class CoverBackupSchedulerCore implements CoverBackupScheduler {
           targets.set(entry.coverKey, pendingVol);
         }
 
-        for (const pack of resolvedManifest.packs) {
+        for (const pack of resolved.manifest.packs) {
           const targets = matchedByPackId.get(pack.packId);
-          if (targets === undefined || targets.size === 0) {
+          if (targets === undefined) {
             continue;
           }
           const targetVolumeIds = [...targets.values()].map((v) => v.id);
@@ -1407,73 +1449,42 @@ export class CoverBackupSchedulerCore implements CoverBackupScheduler {
       let processedCount = 0;
 
       while (remainingTasks.length > 0) {
-        if (this.isJobStale(jobId, signal, capturedAccountEpoch)) {
-          return;
-        }
+        this.assertJobActive(ctx);
         const nextIndex = pickNextRestorePackIndex(
           remainingTasks,
           this.getActiveViewportIds(),
         );
         const task = remainingTasks.splice(nextIndex, 1)[0]!;
 
-        let packBytes: Uint8Array;
-        try {
-          packBytes = await this.deps.driveAppDataClient.downloadCoverFile(
-            task.pack.fileId,
-            { maxBytes: COVER_PACK_HARD_MAX_BYTES },
-            signal,
-          );
-        } catch (error) {
-          if (isAbortError(error) || signal.aborted) {
-            throw error;
-          }
-          if (
-            error instanceof CloudBackupError &&
-            (error.code === "NOT_FOUND" ||
-              error.code === "PAYLOAD_INVALID" ||
-              error.code === "UNSUPPORTED_SCHEMA")
-          ) {
-            skippedCovers += task.targetVolumeIds.length;
-            processedCount += task.targetVolumeIds.length;
-            this.logger.warn(
-              "backup",
-              "Skipped unavailable cover pack during restore",
-              `reason=${error.code}`,
-            );
-            this.updateSnapshot({ processedCount });
-            continue;
-          }
-          throw error;
-        }
-        if (this.isJobStale(jobId, signal, capturedAccountEpoch)) {
-          return;
-        }
-
         let extracted: ExtractCoverPackResult;
         try {
+          const packBytes =
+            await this.deps.driveAppDataClient.downloadCoverFile(
+              task.pack.fileId,
+              { maxBytes: COVER_PACK_HARD_MAX_BYTES },
+              ctx.signal,
+            );
+          this.assertJobActive(ctx);
           extracted = await extractVerifiedCoverPackEntries(packBytes, {
             logger: this.logger,
           });
+          this.assertJobActive(ctx);
         } catch (error) {
-          if (
-            error instanceof CloudBackupError &&
-            (error.code === "PAYLOAD_INVALID" ||
-              error.code === "UNSUPPORTED_SCHEMA")
-          ) {
+          if (isAbortError(error) || ctx.signal.aborted) {
+            throw error;
+          }
+          if (isSkippableContentError(error, true)) {
             skippedCovers += task.targetVolumeIds.length;
             processedCount += task.targetVolumeIds.length;
             this.logger.warn(
               "backup",
-              "Skipped corrupt cover pack during restore",
+              "Skipped unavailable or corrupt cover pack during restore",
               `reason=${error.code}`,
             );
             this.updateSnapshot({ processedCount });
             continue;
           }
           throw error;
-        }
-        if (this.isJobStale(jobId, signal, capturedAccountEpoch)) {
-          return;
         }
 
         const batchEntries: RestoredCoverBatchEntry[] = [];
@@ -1514,15 +1525,12 @@ export class CoverBackupSchedulerCore implements CoverBackupScheduler {
           totalTargetCovers,
           processedCount + task.targetVolumeIds.length,
         );
-        if (!this.isJobStale(jobId, signal, capturedAccountEpoch)) {
+        if (!this.isJobStale(ctx)) {
           this.updateSnapshot({ processedCount });
         }
       }
 
-      if (this.isJobStale(jobId, signal, capturedAccountEpoch)) {
-        return;
-      }
-
+      this.assertJobActive(ctx);
       await this.deps.coverBackupMetaRepo.clearPendingCoverRestore();
       this.pendingRestoreState = null;
       await this.safeSyncCoverExtractionQueue();
@@ -1534,7 +1542,7 @@ export class CoverBackupSchedulerCore implements CoverBackupScheduler {
         `mode=${mode} restoredPacks=${restoredPacks} restoredCovers=${restoredCovers} skippedCovers=${skippedCovers} durationMs=${durationMs}`,
       );
       this.updateSnapshot({
-        phase: this.pauseReasons.size > 0 ? "paused" : "idle",
+        phase: this.resolveRestingPhase(),
         mode: null,
         processedCount: totalTargetCovers,
         totalCount: totalTargetCovers,
@@ -1543,50 +1551,13 @@ export class CoverBackupSchedulerCore implements CoverBackupScheduler {
         errorMessage: null,
       });
     } catch (error) {
-      if (isAbortError(error) || signal.aborted) {
-        if (
-          !this.disposed &&
-          this.activeJobId === jobId &&
-          this.accountEpoch === capturedAccountEpoch
-        ) {
-          this.updateSnapshot({
-            phase: this.pauseReasons.size > 0 ? "paused" : "idle",
-            mode: null,
-            pendingRestore: this.pendingRestoreState !== null,
-          });
-        }
-        return;
-      }
-      const errorCode = toBackupErrorCode(error);
-      if (mode === "manual") {
-        this.logger.error(
-          "backup",
-          "Manual cover restore failed",
-          `mode=manual errorCode=${errorCode}`,
-        );
-        if (!this.disposed && this.activeJobId === jobId) {
-          this.updateSnapshot({
-            phase: "error",
-            mode: null,
-            errorCode,
-            errorMessage: getCloudBackupErrorMessage(errorCode),
-            pendingRestore: this.pendingRestoreState !== null,
-          });
-        }
-      } else {
-        this.logger.warn(
-          "backup",
-          "Auto cover restore failed",
-          `mode=auto errorCode=${errorCode}`,
-        );
-        if (!this.disposed && this.activeJobId === jobId) {
-          this.updateSnapshot({
-            phase: this.pauseReasons.size > 0 ? "paused" : "idle",
-            mode: null,
-            pendingRestore: this.pendingRestoreState !== null,
-          });
-        }
-      }
+      this.handleJobCatch({
+        ctx,
+        mode,
+        kindLabel: "restore",
+        error,
+        updateSnapshotOnAutoAbort: true,
+      });
     } finally {
       this.releaseCoverRestorePause();
     }
@@ -1652,16 +1623,12 @@ export class CoverBackupSchedulerCore implements CoverBackupScheduler {
 
   private async readLocalCoverBytesByIds(
     candidates: readonly LightweightVolumeMeta[],
-    jobId: number,
-    signal: AbortSignal,
-    capturedAccountEpoch: number,
+    ctx: JobGuardContext,
   ): Promise<CoverPackInputEntry[]> {
     const records = await this.deps.database.volumes.bulkGet(
       candidates.map((c) => c.id),
     );
-    if (this.isJobStale(jobId, signal, capturedAccountEpoch)) {
-      throw new DOMException("Aborted", "AbortError");
-    }
+    this.assertJobActive(ctx);
 
     const entries: CoverPackInputEntry[] = [];
     for (let i = 0; i < candidates.length; i += 1) {
@@ -1678,9 +1645,7 @@ export class CoverBackupSchedulerCore implements CoverBackupScheduler {
         continue;
       }
       const bytes = new Uint8Array(await record.coverBlob.arrayBuffer());
-      if (this.isJobStale(jobId, signal, capturedAccountEpoch)) {
-        throw new DOMException("Aborted", "AbortError");
-      }
+      this.assertJobActive(ctx);
       if (
         bytes.byteLength === 0 ||
         bytes.byteLength > COVER_PACK_MAX_SINGLE_ENTRY_BYTES
@@ -1721,16 +1686,14 @@ export class CoverBackupSchedulerCore implements CoverBackupScheduler {
   }
 
   private async commitBucketManifest(params: {
-    readonly jobId: number;
-    readonly capturedAccountEpoch: number;
+    readonly ctx: JobGuardContext;
     readonly accountKey: string | null;
     readonly bucket: CoverBackupBucket;
     readonly state: BucketManifestState;
     readonly nextPacks: readonly CoverManifestPackRecord[];
     readonly nextEntries: readonly CoverManifestEntryRecord[];
     readonly staleManifestFileIds: readonly string[];
-    readonly signal: AbortSignal;
-  }): Promise<CoverBackupLocalManifestCache | null> {
+  }): Promise<void> {
     const updatedAt = this.now();
     const manifestPayload: CoverManifestPayloadV1 = {
       format: COVER_MANIFEST_FORMAT_ID,
@@ -1743,11 +1706,7 @@ export class CoverBackupSchedulerCore implements CoverBackupScheduler {
     const encoded = await encodeCoverManifest(manifestPayload, {
       idSeed: this.idGenerator(),
     });
-    if (
-      this.isJobStale(params.jobId, params.signal, params.capturedAccountEpoch)
-    ) {
-      throw new DOMException("Aborted", "AbortError");
-    }
+    this.assertJobActive(params.ctx);
 
     const uploadedManifest = await this.deps.driveAppDataClient.uploadCoverFile(
       {
@@ -1762,13 +1721,9 @@ export class CoverBackupSchedulerCore implements CoverBackupScheduler {
         totalPackBytes: encoded.totalPackBytes,
         contentHash: encoded.contentHash,
       },
-      params.signal,
+      params.ctx.signal,
     );
-    if (
-      this.isJobStale(params.jobId, params.signal, params.capturedAccountEpoch)
-    ) {
-      throw new DOMException("Aborted", "AbortError");
-    }
+    this.assertJobActive(params.ctx);
 
     const prevManifestFileId = params.state.manifestFileId;
     params.state.manifestFileId = uploadedManifest.fileId;
@@ -1791,11 +1746,7 @@ export class CoverBackupSchedulerCore implements CoverBackupScheduler {
       lastCoverBackupCount: totals.coverCount,
       lastCoverBackupBytes: totals.totalBytes,
     });
-    if (
-      this.isJobStale(params.jobId, params.signal, params.capturedAccountEpoch)
-    ) {
-      throw new DOMException("Aborted", "AbortError");
-    }
+    this.assertJobActive(params.ctx);
 
     this.updateSnapshot({
       syncedCoverCount: totals.coverCount,
@@ -1811,18 +1762,18 @@ export class CoverBackupSchedulerCore implements CoverBackupScheduler {
       toDeleteManifestIds.add(prevManifestFileId);
     }
     if (toDeleteManifestIds.size > 0) {
-      await this.deleteFilesBestEffort([...toDeleteManifestIds], params.signal);
+      await this.deleteFilesBestEffort(
+        [...toDeleteManifestIds],
+        params.ctx.signal,
+      );
     }
-    return updatedCache;
   }
 
   private async hydrateRemoteBucketState(params: {
-    readonly jobId: number;
-    readonly capturedAccountEpoch: number;
+    readonly ctx: JobGuardContext;
     readonly accountKey: string | null;
     readonly bucket: CoverBackupBucket;
     readonly cachedBucket: LocalCoverBucketManifestCache | undefined;
-    readonly signal: AbortSignal;
   }): Promise<{
     readonly state: BucketManifestState;
     readonly remotePacks: readonly CloudCoverPackFileMetadata[];
@@ -1830,13 +1781,9 @@ export class CoverBackupSchedulerCore implements CoverBackupScheduler {
   }> {
     const listed = await this.deps.driveAppDataClient.listCoverFiles(
       { bucket: params.bucket },
-      params.signal,
+      params.ctx.signal,
     );
-    if (
-      this.isJobStale(params.jobId, params.signal, params.capturedAccountEpoch)
-    ) {
-      throw new DOMException("Aborted", "AbortError");
-    }
+    this.assertJobActive(params.ctx);
 
     const remoteManifests = listed
       .filter(
@@ -1871,64 +1818,21 @@ export class CoverBackupSchedulerCore implements CoverBackupScheduler {
       };
     }
 
-    for (const candidate of remoteManifests) {
-      try {
-        const bytes = await this.deps.driveAppDataClient.downloadCoverFile(
-          candidate.fileId,
-          { maxBytes: BACKUP_MAX_COMPRESSED_BYTES },
-          params.signal,
-        );
-        if (
-          this.isJobStale(
-            params.jobId,
-            params.signal,
-            params.capturedAccountEpoch,
-          )
-        ) {
-          throw new DOMException("Aborted", "AbortError");
-        }
-        const parsed = await decompressAndParseCoverManifest(bytes);
-        if (parsed.bucket !== params.bucket) {
-          throw new CloudBackupError(
-            "PAYLOAD_INVALID",
-            getCloudBackupErrorMessage("PAYLOAD_INVALID"),
-          );
-        }
-        await this.deps.coverBackupMetaRepo.setBucketManifestCache(
-          params.accountKey,
-          params.bucket,
-          {
-            manifestFileId: candidate.fileId,
-            updatedAt: parsed.updatedAt,
-            packs: parsed.packs,
-            entries: parsed.entries,
-          },
-        );
-        const staleIds = remoteManifests
-          .filter((m) => m.fileId !== candidate.fileId)
-          .map((m) => m.fileId);
-        return {
-          state: { manifestFileId: candidate.fileId, manifest: parsed },
-          remotePacks,
-          staleManifestFileIds: staleIds,
-        };
-      } catch (error) {
-        if (isAbortError(error) || params.signal.aborted) {
-          throw error;
-        }
-        if (
-          error instanceof CloudBackupError &&
-          (error.code === "NOT_FOUND" || error.code === "PAYLOAD_INVALID")
-        ) {
-          this.logger.warn(
-            "backup",
-            "Skipped unreadable cover manifest",
-            `reason=${error.code}`,
-          );
-          continue;
-        }
-        throw error;
-      }
+    const downloaded = await this.downloadLatestValidManifest({
+      ctx: params.ctx,
+      accountKey: params.accountKey,
+      bucket: params.bucket,
+      manifests: remoteManifests,
+      allowUnsupportedSchemaSkip: false,
+    });
+    if (downloaded !== null) {
+      return {
+        state: downloaded,
+        remotePacks,
+        staleManifestFileIds: remoteManifests
+          .filter((m) => m.fileId !== downloaded.manifestFileId)
+          .map((m) => m.fileId),
+      };
     }
 
     return {
@@ -1938,21 +1842,15 @@ export class CoverBackupSchedulerCore implements CoverBackupScheduler {
     };
   }
 
-  private async purgeSecretBucket(params: {
-    readonly jobId: number;
-    readonly capturedAccountEpoch: number;
-    readonly accountKey: string | null;
-    readonly signal: AbortSignal;
-  }): Promise<number> {
+  private async purgeSecretBucket(
+    ctx: JobGuardContext,
+    accountKey: string | null,
+  ): Promise<number> {
     const listed = await this.deps.driveAppDataClient.listCoverFiles(
       { bucket: "b1" },
-      params.signal,
+      ctx.signal,
     );
-    if (
-      this.isJobStale(params.jobId, params.signal, params.capturedAccountEpoch)
-    ) {
-      throw new DOMException("Aborted", "AbortError");
-    }
+    this.assertJobActive(ctx);
 
     const ordered = [
       ...listed.filter((f) => f.type === "cover-manifest"),
@@ -1962,23 +1860,15 @@ export class CoverBackupSchedulerCore implements CoverBackupScheduler {
     for (const file of ordered) {
       await this.deps.driveAppDataClient.deleteCoverFile(
         file.fileId,
-        params.signal,
+        ctx.signal,
       );
-      if (
-        this.isJobStale(
-          params.jobId,
-          params.signal,
-          params.capturedAccountEpoch,
-        )
-      ) {
-        throw new DOMException("Aborted", "AbortError");
-      }
+      this.assertJobActive(ctx);
       deletedCount += 1;
     }
 
     const updatedCache =
       await this.deps.coverBackupMetaRepo.setBucketManifestCache(
-        params.accountKey,
+        accountKey,
         "b1",
         null,
       );
@@ -2015,11 +1905,9 @@ export class CoverBackupSchedulerCore implements CoverBackupScheduler {
   }
 
   private async collectCompactionEntries(params: {
-    readonly jobId: number;
-    readonly capturedAccountEpoch: number;
+    readonly ctx: JobGuardContext;
     readonly task: CoverPackCompactionTask;
     readonly readyByCoverKey: ReadonlyMap<string, LightweightVolumeMeta>;
-    readonly signal: AbortSignal;
   }): Promise<CoverPackInputEntry[] | null> {
     const resolvedByKey = new Map<string, Uint8Array>();
     const expectedByKey = new Map<string, CoverManifestEntryRecord>();
@@ -2036,9 +1924,7 @@ export class CoverBackupSchedulerCore implements CoverBackupScheduler {
     if (localCandidates.length > 0) {
       const localEntries = await this.readLocalCoverBytesByIds(
         localCandidates,
-        params.jobId,
-        params.signal,
-        params.capturedAccountEpoch,
+        params.ctx,
       );
       for (const localEntry of localEntries) {
         const expected = expectedByKey.get(localEntry.coverKey)!;
@@ -2064,17 +1950,9 @@ export class CoverBackupSchedulerCore implements CoverBackupScheduler {
         const packBytes = await this.deps.driveAppDataClient.downloadCoverFile(
           sourcePack.fileId,
           { maxBytes: COVER_PACK_HARD_MAX_BYTES },
-          params.signal,
+          params.ctx.signal,
         );
-        if (
-          this.isJobStale(
-            params.jobId,
-            params.signal,
-            params.capturedAccountEpoch,
-          )
-        ) {
-          throw new DOMException("Aborted", "AbortError");
-        }
+        this.assertJobActive(params.ctx);
         const extracted = await extractVerifiedCoverPackEntries(packBytes, {
           logger: this.logger,
         });
@@ -2089,15 +1967,10 @@ export class CoverBackupSchedulerCore implements CoverBackupScheduler {
           }
         }
       } catch (error) {
-        if (isAbortError(error) || params.signal.aborted) {
+        if (isAbortError(error) || params.ctx.signal.aborted) {
           throw error;
         }
-        if (
-          error instanceof CloudBackupError &&
-          (error.code === "NOT_FOUND" ||
-            error.code === "PAYLOAD_INVALID" ||
-            error.code === "UNSUPPORTED_SCHEMA")
-        ) {
+        if (isSkippableContentError(error, true)) {
           this.logger.warn(
             "backup",
             "Compaction source pack unreadable",
@@ -2126,15 +1999,13 @@ export class CoverBackupSchedulerCore implements CoverBackupScheduler {
   }
 
   private async runBucketGc(params: {
-    readonly jobId: number;
-    readonly capturedAccountEpoch: number;
+    readonly ctx: JobGuardContext;
     readonly accountKey: string | null;
     readonly bucket: CoverBackupBucket;
     readonly state: BucketManifestState;
     readonly scanBucket: ScannedBucketData;
     readonly remotePacks: readonly CloudCoverPackFileMetadata[] | undefined;
     readonly staleManifestFileIds: string[];
-    readonly signal: AbortSignal;
   }): Promise<{
     readonly deletedPacks: number;
     readonly compactedPacks: number;
@@ -2146,13 +2017,13 @@ export class CoverBackupSchedulerCore implements CoverBackupScheduler {
       if (params.remotePacks !== undefined && params.remotePacks.length > 0) {
         deletedPacks += await this.deleteFilesBestEffort(
           params.remotePacks.map((p) => p.fileId),
-          params.signal,
+          params.ctx.signal,
         );
       }
       if (params.staleManifestFileIds.length > 0) {
         await this.deleteFilesBestEffort(
           params.staleManifestFileIds,
-          params.signal,
+          params.ctx.signal,
         );
       }
       return { deletedPacks, compactedPacks };
@@ -2171,15 +2042,13 @@ export class CoverBackupSchedulerCore implements CoverBackupScheduler {
 
     if (gcPlan.needsManifestUpdate) {
       await this.commitBucketManifest({
-        jobId: params.jobId,
-        capturedAccountEpoch: params.capturedAccountEpoch,
+        ctx: params.ctx,
         accountKey: params.accountKey,
         bucket: params.bucket,
         state: params.state,
         nextPacks: gcPlan.survivingPacks,
         nextEntries: gcPlan.survivingEntries,
         staleManifestFileIds: params.staleManifestFileIds,
-        signal: params.signal,
       });
       params.staleManifestFileIds.length = 0;
     }
@@ -2187,80 +2056,27 @@ export class CoverBackupSchedulerCore implements CoverBackupScheduler {
     if (gcPlan.stage1DeletePackFileIds.length > 0) {
       deletedPacks += await this.deleteFilesBestEffort(
         gcPlan.stage1DeletePackFileIds,
-        params.signal,
+        params.ctx.signal,
       );
     }
 
     for (const task of gcPlan.stage2CompactionTasks) {
-      if (
-        this.isJobStale(
-          params.jobId,
-          params.signal,
-          params.capturedAccountEpoch,
-        )
-      ) {
-        throw new DOMException("Aborted", "AbortError");
-      }
+      this.assertJobActive(params.ctx);
       const repackedEntries = await this.collectCompactionEntries({
-        jobId: params.jobId,
-        capturedAccountEpoch: params.capturedAccountEpoch,
+        ctx: params.ctx,
         task,
         readyByCoverKey: params.scanBucket.readyByCoverKey,
-        signal: params.signal,
       });
-      if (repackedEntries === null || repackedEntries.length === 0) {
+      if (repackedEntries === null) {
         continue;
       }
 
-      const packId = buildCoverPackId(this.idGenerator());
-      const builtPack = await buildCoverPack(
-        {
-          packId,
-          tier: task.tier,
-          createdAt: this.now(),
-          entries: repackedEntries,
-          maxPackBytes: COVER_PACK_HARD_MAX_BYTES,
-        },
-        { logger: this.logger },
-      );
-      if (
-        this.isJobStale(
-          params.jobId,
-          params.signal,
-          params.capturedAccountEpoch,
-        )
-      ) {
-        throw new DOMException("Aborted", "AbortError");
-      }
-
-      const uploadedPack = await this.deps.driveAppDataClient.uploadCoverFile(
-        {
-          type: "cover-pack",
-          fileName: buildCoverPackFileName(
-            params.bucket,
-            task.tier,
-            builtPack.packId,
-          ),
-          bytes: builtPack.bytes,
-          schemaVersion: COVER_PACK_FORMAT_VERSION,
-          bucket: params.bucket,
-          tier: task.tier,
-          packId: builtPack.packId,
-          createdAt: builtPack.createdAt,
-          entryCount: builtPack.entries.length,
-          sha256: builtPack.sha256,
-        },
-        params.signal,
-      );
-      if (
-        this.isJobStale(
-          params.jobId,
-          params.signal,
-          params.capturedAccountEpoch,
-        )
-      ) {
-        throw new DOMException("Aborted", "AbortError");
-      }
+      const { builtPack, uploadedPack } = await this.buildAndUploadCoverPack({
+        ctx: params.ctx,
+        bucket: params.bucket,
+        tier: task.tier,
+        entries: repackedEntries,
+      });
 
       const replacedPackIds = new Set(task.sourcePacks.map((p) => p.packId));
       const repackedKeySet = new Set(builtPack.entries.map((e) => e.coverKey));
@@ -2290,21 +2106,19 @@ export class CoverBackupSchedulerCore implements CoverBackupScheduler {
       ];
 
       await this.commitBucketManifest({
-        jobId: params.jobId,
-        capturedAccountEpoch: params.capturedAccountEpoch,
+        ctx: params.ctx,
         accountKey: params.accountKey,
         bucket: params.bucket,
         state: params.state,
         nextPacks,
         nextEntries,
         staleManifestFileIds: params.staleManifestFileIds,
-        signal: params.signal,
       });
       params.staleManifestFileIds.length = 0;
 
       deletedPacks += await this.deleteFilesBestEffort(
         task.sourcePacks.map((p) => p.fileId),
-        params.signal,
+        params.ctx.signal,
       );
       compactedPacks += 1;
     }
@@ -2312,7 +2126,7 @@ export class CoverBackupSchedulerCore implements CoverBackupScheduler {
     if (params.staleManifestFileIds.length > 0) {
       await this.deleteFilesBestEffort(
         params.staleManifestFileIds,
-        params.signal,
+        params.ctx.signal,
       );
     }
 
@@ -2320,43 +2134,21 @@ export class CoverBackupSchedulerCore implements CoverBackupScheduler {
   }
 
   private async runUploadJob(
-    jobId: number,
+    ctx: JobGuardContext,
     mode: JobMode,
-    signal: AbortSignal,
     scheduleTrailing: (delayMs: number) => void,
   ): Promise<void> {
     const startedAt = this.now();
-    const capturedAccountEpoch = this.accountEpoch;
     let enteredUploading = false;
 
     try {
       if (!isStorageHealthy(this.deps.getStorageHealth())) {
-        if (mode === "manual") {
-          this.logger.warn(
-            "backup",
-            "Manual cover backup skipped",
-            "mode=manual reason=STORAGE_UNHEALTHY",
-          );
-          this.updateSnapshot({
-            phase: "error",
-            mode: null,
-            errorCode: "STORAGE_UNHEALTHY",
-            errorMessage: getCloudBackupErrorMessage("STORAGE_UNHEALTHY"),
-          });
-        } else {
-          this.logger.info(
-            "backup",
-            "Auto cover backup skipped",
-            "mode=auto reason=STORAGE_UNHEALTHY",
-          );
-        }
+        this.reportGuardSkip(mode, "backup", "STORAGE_UNHEALTHY");
         return;
       }
 
       const settings = await this.deps.cloudBackupSettingsRepo.getSettings();
-      if (this.isJobStale(jobId, signal, capturedAccountEpoch)) {
-        return;
-      }
+      this.assertJobActive(ctx);
       const prevIncludeSecret = this.lastKnownIncludeSecretWings;
       this.lastKnownIncludeSecretWings = settings.includeSecretWings;
 
@@ -2366,9 +2158,7 @@ export class CoverBackupSchedulerCore implements CoverBackupScheduler {
         }
         const persistedPending =
           await this.deps.coverBackupMetaRepo.getPendingCoverRestore();
-        if (this.isJobStale(jobId, signal, capturedAccountEpoch)) {
-          return;
-        }
+        this.assertJobActive(ctx);
         if (persistedPending !== null) {
           this.pendingRestoreState = persistedPending;
           this.updateSnapshot({ pendingRestore: true });
@@ -2378,39 +2168,17 @@ export class CoverBackupSchedulerCore implements CoverBackupScheduler {
 
       const capturedMutationSeq = this.mutationSeq;
       const scanned = await this.scanLocalLibrary();
-      if (this.isJobStale(jobId, signal, capturedAccountEpoch)) {
-        return;
-      }
+      this.assertJobActive(ctx);
 
       if (scanned.activeRootCount === 0 && scanned.activeSeriesCount === 0) {
-        if (mode === "manual") {
-          this.logger.info(
-            "backup",
-            "Manual cover backup skipped",
-            "mode=manual reason=EMPTY_DB_SKIPPED",
-          );
-          this.updateSnapshot({
-            phase: "error",
-            mode: null,
-            errorCode: "EMPTY_DB_SKIPPED",
-            errorMessage: getCloudBackupErrorMessage("EMPTY_DB_SKIPPED"),
-          });
-        } else {
-          this.logger.info(
-            "backup",
-            "Auto cover backup skipped",
-            "mode=auto reason=EMPTY_DB_SKIPPED",
-          );
-        }
+        this.reportGuardSkip(mode, "backup", "EMPTY_DB_SKIPPED");
         return;
       }
 
       const accountKey = this.getAccountKey();
       let localCache =
         await this.deps.coverBackupMetaRepo.getLocalManifestCache();
-      if (this.isJobStale(jobId, signal, capturedAccountEpoch)) {
-        return;
-      }
+      this.assertJobActive(ctx);
       if (localCache !== null && localCache.accountKey !== accountKey) {
         await this.deps.coverBackupMetaRepo.clearLocalManifestCache();
         localCache = null;
@@ -2534,12 +2302,7 @@ export class CoverBackupSchedulerCore implements CoverBackupScheduler {
       let processedCount = 0;
 
       if (needsB1Purge) {
-        deletedPacks += await this.purgeSecretBucket({
-          jobId,
-          capturedAccountEpoch,
-          accountKey,
-          signal,
-        });
+        deletedPacks += await this.purgeSecretBucket(ctx, accountKey);
       }
 
       for (const bucket of targetBuckets) {
@@ -2565,12 +2328,10 @@ export class CoverBackupSchedulerCore implements CoverBackupScheduler {
             continue;
           }
           const hydrated = await this.hydrateRemoteBucketState({
-            jobId,
-            capturedAccountEpoch,
+            ctx,
             accountKey,
             bucket,
             cachedBucket,
-            signal,
           });
           state = hydrated.state;
           remotePacks = hydrated.remotePacks;
@@ -2622,52 +2383,19 @@ export class CoverBackupSchedulerCore implements CoverBackupScheduler {
 
             const packInputEntries = await this.readLocalCoverBytesByIds(
               batch.selected,
-              jobId,
-              signal,
-              capturedAccountEpoch,
+              ctx,
             );
             if (packInputEntries.length === 0) {
               continue;
             }
 
-            const packId = buildCoverPackId(this.idGenerator());
-            const builtPack = await buildCoverPack(
-              {
-                packId,
+            const { builtPack, uploadedPack } =
+              await this.buildAndUploadCoverPack({
+                ctx,
+                bucket,
                 tier,
-                createdAt: this.now(),
                 entries: packInputEntries,
-                maxPackBytes: COVER_PACK_HARD_MAX_BYTES,
-              },
-              { logger: this.logger },
-            );
-            if (this.isJobStale(jobId, signal, capturedAccountEpoch)) {
-              throw new DOMException("Aborted", "AbortError");
-            }
-
-            const uploadedPack =
-              await this.deps.driveAppDataClient.uploadCoverFile(
-                {
-                  type: "cover-pack",
-                  fileName: buildCoverPackFileName(
-                    bucket,
-                    tier,
-                    builtPack.packId,
-                  ),
-                  bytes: builtPack.bytes,
-                  schemaVersion: COVER_PACK_FORMAT_VERSION,
-                  bucket,
-                  tier,
-                  packId: builtPack.packId,
-                  createdAt: builtPack.createdAt,
-                  entryCount: builtPack.entries.length,
-                  sha256: builtPack.sha256,
-                },
-                signal,
-              );
-            if (this.isJobStale(jobId, signal, capturedAccountEpoch)) {
-              throw new DOMException("Aborted", "AbortError");
-            }
+              });
 
             const prevPacks = state.manifest?.packs ?? [];
             const prevEntries = state.manifest?.entries ?? [];
@@ -2694,15 +2422,13 @@ export class CoverBackupSchedulerCore implements CoverBackupScheduler {
             ];
 
             await this.commitBucketManifest({
-              jobId,
-              capturedAccountEpoch,
+              ctx,
               accountKey,
               bucket,
               state,
               nextPacks,
               nextEntries,
               staleManifestFileIds,
-              signal,
             });
             staleManifestFileIds = [];
 
@@ -2715,25 +2441,20 @@ export class CoverBackupSchedulerCore implements CoverBackupScheduler {
 
         if (!(mode === "auto" && extractionActive)) {
           const gcResult = await this.runBucketGc({
-            jobId,
-            capturedAccountEpoch,
+            ctx,
             accountKey,
             bucket,
             state,
             scanBucket,
             remotePacks,
             staleManifestFileIds,
-            signal,
           });
           deletedPacks += gcResult.deletedPacks;
           compactedPacks += gcResult.compactedPacks;
         }
       }
 
-      if (this.isJobStale(jobId, signal, capturedAccountEpoch)) {
-        return;
-      }
-
+      this.assertJobActive(ctx);
       if (this.mutationSeq === capturedMutationSeq) {
         this.hasPendingAutoUpload = false;
         this.pendingRescheduleAfterJob = false;
@@ -2749,7 +2470,7 @@ export class CoverBackupSchedulerCore implements CoverBackupScheduler {
         `mode=${mode} uploadedPacks=${uploadedPacks} uploadedCovers=${uploadedCovers} compactedPacks=${compactedPacks} deletedPacks=${deletedPacks} durationMs=${durationMs}`,
       );
       this.updateSnapshot({
-        phase: this.pauseReasons.size > 0 ? "paused" : "idle",
+        phase: this.resolveRestingPhase(),
         mode: null,
         processedCount,
         totalCount: Math.max(totalMissingCount, processedCount),
@@ -2757,48 +2478,13 @@ export class CoverBackupSchedulerCore implements CoverBackupScheduler {
         errorMessage: null,
       });
     } catch (error) {
-      if (isAbortError(error) || signal.aborted) {
-        if (
-          enteredUploading &&
-          !this.disposed &&
-          this.activeJobId === jobId &&
-          this.accountEpoch === capturedAccountEpoch
-        ) {
-          this.updateSnapshot({
-            phase: this.pauseReasons.size > 0 ? "paused" : "idle",
-            mode: null,
-          });
-        }
-        return;
-      }
-      const errorCode = toBackupErrorCode(error);
-      if (mode === "manual") {
-        this.logger.error(
-          "backup",
-          "Manual cover backup failed",
-          `mode=manual errorCode=${errorCode}`,
-        );
-        if (!this.disposed && this.activeJobId === jobId) {
-          this.updateSnapshot({
-            phase: "error",
-            mode: null,
-            errorCode,
-            errorMessage: getCloudBackupErrorMessage(errorCode),
-          });
-        }
-      } else {
-        this.logger.warn(
-          "backup",
-          "Auto cover backup failed",
-          `mode=auto errorCode=${errorCode}`,
-        );
-        if (enteredUploading && !this.disposed && this.activeJobId === jobId) {
-          this.updateSnapshot({
-            phase: this.pauseReasons.size > 0 ? "paused" : "idle",
-            mode: null,
-          });
-        }
-      }
+      this.handleJobCatch({
+        ctx,
+        mode,
+        kindLabel: "backup",
+        error,
+        updateSnapshotOnAutoAbort: enteredUploading,
+      });
     }
   }
 }

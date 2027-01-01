@@ -226,8 +226,8 @@ export function isValidVolumeRecord(record: VolumeRecord): boolean {
 }
 
 export function compareVolumesForDisplay(
-  a: VolumeRecord,
-  b: VolumeRecord,
+  a: Pick<VolumeRecord, "volumeNumber" | "volumeLabel" | "rawFileName" | "id">,
+  b: Pick<VolumeRecord, "volumeNumber" | "volumeLabel" | "rawFileName" | "id">,
 ): number {
   if (a.volumeNumber !== b.volumeNumber) {
     if (a.volumeNumber === null) {
