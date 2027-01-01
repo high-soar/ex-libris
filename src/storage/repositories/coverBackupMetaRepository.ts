@@ -77,6 +77,18 @@ function hasOwn(obj: object, key: string): boolean {
   return Object.prototype.hasOwnProperty.call(obj, key);
 }
 
+function hasAllOwnKeys(
+  obj: Record<string, unknown>,
+  keys: readonly string[],
+): boolean {
+  for (const key of keys) {
+    if (!hasOwn(obj, key)) {
+      return false;
+    }
+  }
+  return true;
+}
+
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -139,13 +151,13 @@ function parseJsonSafe(
 }
 
 function parseBucketCache(raw: unknown): LocalCoverBucketManifestCache | null {
-  if (!isPlainObject(raw)) {
+  if (
+    !isPlainObject(raw) ||
+    !hasAllOwnKeys(raw, ["manifestFileId", "updatedAt", "packs", "entries"])
+  ) {
     return null;
   }
-  const manifestFileId = hasOwn(raw, "manifestFileId")
-    ? raw.manifestFileId
-    : undefined;
-  const updatedAt = hasOwn(raw, "updatedAt") ? raw.updatedAt : undefined;
+  const { manifestFileId, updatedAt, packs, entries } = raw;
   if (
     !isNonEmptyString(manifestFileId) ||
     typeof updatedAt !== "number" ||
@@ -155,10 +167,7 @@ function parseBucketCache(raw: unknown): LocalCoverBucketManifestCache | null {
     return null;
   }
 
-  const validated = validateCoverManifestPacksAndEntries(
-    hasOwn(raw, "packs") ? raw.packs : undefined,
-    hasOwn(raw, "entries") ? raw.entries : undefined,
-  );
+  const validated = validateCoverManifestPacksAndEntries(packs, entries);
   if (validated === null) {
     return null;
   }
@@ -183,10 +192,8 @@ function parseStoredLocalManifestCache(
   const parsed = jsonResult.parsed;
   if (
     !isPlainObject(parsed) ||
-    !hasOwn(parsed, "version") ||
-    parsed.version !== COVER_BACKUP_META_SCHEMA_VERSION ||
-    !hasOwn(parsed, "accountKey") ||
-    !hasOwn(parsed, "buckets")
+    !hasAllOwnKeys(parsed, ["version", "accountKey", "buckets"]) ||
+    parsed.version !== COVER_BACKUP_META_SCHEMA_VERSION
   ) {
     return { ok: false, reason: "invalid-schema" };
   }
@@ -237,11 +244,13 @@ function parseStoredPendingCoverRestore(
   const parsed = jsonResult.parsed;
   if (
     !isPlainObject(parsed) ||
-    !hasOwn(parsed, "version") ||
-    parsed.version !== COVER_BACKUP_META_SCHEMA_VERSION ||
-    !hasOwn(parsed, "includeSecretBucket") ||
-    !hasOwn(parsed, "requestedAt") ||
-    !hasOwn(parsed, "source")
+    !hasAllOwnKeys(parsed, [
+      "version",
+      "includeSecretBucket",
+      "requestedAt",
+      "source",
+    ]) ||
+    parsed.version !== COVER_BACKUP_META_SCHEMA_VERSION
   ) {
     return { ok: false, reason: "invalid-schema" };
   }

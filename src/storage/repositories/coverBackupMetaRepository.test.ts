@@ -206,6 +206,18 @@ describe("DexieCoverBackupMetaRepository", () => {
         expectedReason: "invalid-schema",
       },
       {
+        value: JSON.stringify({ version: 1, accountKey: null }),
+        expectedReason: "invalid-schema",
+      },
+      {
+        value: JSON.stringify({
+          version: 1,
+          accountKey: null,
+          buckets: { b0: { updatedAt: 1_000, packs: [], entries: [] } },
+        }),
+        expectedReason: "invalid-schema",
+      },
+      {
         value: JSON.stringify({
           version: 1,
           accountKey: null,
@@ -283,6 +295,14 @@ describe("DexieCoverBackupMetaRepository", () => {
       {
         value:
           '{"version":1,"includeSecretBucket":true,"requestedAt":1,"source":"manual","__proto__":{"p":1}}',
+        expectedReason: "invalid-schema",
+      },
+      {
+        value: JSON.stringify({
+          version: 1,
+          includeSecretBucket: true,
+          requestedAt: 1,
+        }),
         expectedReason: "invalid-schema",
       },
       {
