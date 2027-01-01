@@ -36,12 +36,15 @@ function notifyIfChanged(
   visibleElements: ReadonlyMap<Element, string>,
   lastReportedIdsRef: { current: Set<string> },
   scheduler: Pick<CoverExtractionScheduler, "setViewportVolumeIds">,
+  secondaryScheduler:
+    Pick<CoverExtractionScheduler, "setViewportVolumeIds"> | undefined,
   screenKey: CoverViewportScreenKey,
 ): void {
   const nextIds = new Set(visibleElements.values());
   if (!areSetsEqual(nextIds, lastReportedIdsRef.current)) {
     lastReportedIdsRef.current = nextIds;
     scheduler.setViewportVolumeIds(screenKey, new Set(nextIds));
+    secondaryScheduler?.setViewportVolumeIds(screenKey, new Set(nextIds));
   }
 }
 
@@ -49,6 +52,7 @@ export function useViewportVolumeObserver({
   containerRef,
   screenKey,
   scheduler,
+  secondaryScheduler,
   pendingVolumeIds,
   enabled = true,
   scanKey,
@@ -91,6 +95,7 @@ export function useViewportVolumeObserver({
           visibleElements,
           lastReportedIdsRef,
           scheduler,
+          secondaryScheduler,
           screenKey,
         );
       },
@@ -106,8 +111,9 @@ export function useViewportVolumeObserver({
       visibleElements.clear();
       lastReportedIdsRef.current = new Set();
       scheduler.setViewportVolumeIds(screenKey, new Set());
+      secondaryScheduler?.setViewportVolumeIds(screenKey, new Set());
     };
-  }, [enabled, scheduler, screenKey]);
+  }, [enabled, scheduler, screenKey, secondaryScheduler]);
 
   useEffect(() => {
     void scanKey;
@@ -152,6 +158,20 @@ export function useViewportVolumeObserver({
         visibleElements.set(element, nextVolumeId);
       }
     }
-    notifyIfChanged(visibleElements, lastReportedIdsRef, scheduler, screenKey);
-  }, [containerRef, enabled, pendingKey, scanKey, scheduler, screenKey]);
+    notifyIfChanged(
+      visibleElements,
+      lastReportedIdsRef,
+      scheduler,
+      secondaryScheduler,
+      screenKey,
+    );
+  }, [
+    containerRef,
+    enabled,
+    pendingKey,
+    scanKey,
+    scheduler,
+    screenKey,
+    secondaryScheduler,
+  ]);
 }
