@@ -851,10 +851,10 @@ export class CoverBackupSchedulerCore implements CoverBackupScheduler {
     }
     const capturedAccountEpoch = this.accountEpoch;
     const capturedControlEpoch = this.controlEpoch;
-    const [settings, rawLocalCache, pendingRestore] = await Promise.all([
+    const [pendingRestore, settings, rawLocalCache] = await Promise.all([
+      this.deps.coverBackupMetaRepo.getPendingCoverRestore(),
       this.deps.cloudBackupSettingsRepo.getSettings(),
       this.deps.coverBackupMetaRepo.getLocalManifestCache(),
-      this.deps.coverBackupMetaRepo.getPendingCoverRestore(),
     ]);
     if (
       this.disposed ||
