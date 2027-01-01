@@ -48,6 +48,7 @@ related_tests:
   - src/storage/repositories/coverBackupMetaRepository.test.ts
   - test/it/cloud-backup.spec.ts
   - test/it/cloud-backup-restore.spec.ts
+  - test/it/cover-pack-backup.spec.ts
 ---
 
 # Google Drive `appDataFolder` クラウドバックアップ仕様書

@@ -3,7 +3,7 @@ type: spec-architecture
 title: "4層＋マルチスレッドアーキテクチャと共通インターフェース契約"
 description: "Streaming & Provider・Engine Worker・Storage・Viewer & Bridge の4層責務境界、Zero-Copy 転送、メモリ予算定数、および TypeScript コア契約の正本"
 status: "Approved"
-updated: "2026-12-31"
+updated: "2027-01-01"
 tags:
   [
     architecture,
@@ -197,6 +197,7 @@ related_tests:
   - test/it/storage-protection-diagnostics.spec.ts
   - test/it/cloud-backup.spec.ts
   - test/it/cloud-backup-restore.spec.ts
+  - test/it/cover-pack-backup.spec.ts
 ---
 
 # ExLibris 4層＋マルチスレッドアーキテクチャと共通インターフェース契約

@@ -101,6 +101,7 @@ related_tests:
   - test/it/storage-protection-diagnostics.spec.ts
   - test/it/cloud-backup.spec.ts
   - test/it/cloud-backup-restore.spec.ts
+  - test/it/cover-pack-backup.spec.ts
 ---
 
 # ストレージ連携・設定画面仕様書（`SCR-04`: Settings）
