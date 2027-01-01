@@ -21,6 +21,7 @@ import type {
 import type { DriveSyncRootsRepository } from "../../storage/repositories/driveSyncRootsRepository";
 import type { SeriesRepository } from "../../storage/repositories/seriesRepository";
 import {
+  type RestoredCoverBatchEntry,
   type VolumesRepository,
   isValidVolumeRecord,
 } from "../../storage/repositories/volumesRepository";
@@ -69,6 +70,7 @@ import {
   type CoverPackCompactionTask,
   type CoverPackInputEntry,
   type CoverPackTier,
+  type ExtractCoverPackResult,
 } from "./coverPackTypes";
 import {
   BACKUP_MAX_COMPRESSED_BYTES,
@@ -157,6 +159,12 @@ interface BucketManifestState {
   manifest: CoverManifestPayloadV1 | null;
 }
 
+interface RestorePackTask {
+  readonly pack: CoverManifestPackRecord;
+  readonly targetsByCoverKey: ReadonlyMap<string, LightweightVolumeMeta>;
+  readonly targetVolumeIds: readonly string[];
+}
+
 function cloneSnapshot(
   snapshot: CoverBackupProgressSnapshot,
 ): CoverBackupProgressSnapshot {
@@ -211,6 +219,14 @@ function compareManifestFilesDesc(
 
 function isStorageHealthy(health: StorageHealthSnapshot): boolean {
   return health.phase === "ready" && health.healthKind === "healthy";
+}
+
+function isStorageRestorable(health: StorageHealthSnapshot): boolean {
+  return (
+    health.phase === "ready" &&
+    health.healthKind !== "db-error" &&
+    health.healthKind !== "migration-error"
+  );
 }
 
 function toBackupErrorCode(error: unknown): CloudBackupErrorCode {
@@ -372,6 +388,64 @@ function buildBucketScanData(
   };
 }
 
+function countViewportHits(
+  volumeIds: readonly string[],
+  viewportIds: ReadonlySet<string>,
+): number {
+  if (viewportIds.size === 0) {
+    return 0;
+  }
+  let hits = 0;
+  for (const id of volumeIds) {
+    if (viewportIds.has(id)) {
+      hits += 1;
+    }
+  }
+  return hits;
+}
+
+function pickNextRestorePackIndex(
+  tasks: readonly RestorePackTask[],
+  viewportIds: ReadonlySet<string>,
+): number {
+  let bestIndex = 0;
+  let bestHits = countViewportHits(tasks[0]!.targetVolumeIds, viewportIds);
+  for (let i = 1; i < tasks.length; i += 1) {
+    const candidate = tasks[i]!;
+    const best = tasks[bestIndex]!;
+    const candidateHits = countViewportHits(
+      candidate.targetVolumeIds,
+      viewportIds,
+    );
+    if (candidateHits !== bestHits) {
+      if (candidateHits > bestHits) {
+        bestIndex = i;
+        bestHits = candidateHits;
+      }
+      continue;
+    }
+    if (candidate.pack.tier !== best.pack.tier) {
+      if (candidate.pack.tier === "rep") {
+        bestIndex = i;
+        bestHits = candidateHits;
+      }
+      continue;
+    }
+    if (candidate.pack.createdAt !== best.pack.createdAt) {
+      if (candidate.pack.createdAt < best.pack.createdAt) {
+        bestIndex = i;
+        bestHits = candidateHits;
+      }
+      continue;
+    }
+    if (compareStringsAsc(candidate.pack.packId, best.pack.packId) < 0) {
+      bestIndex = i;
+      bestHits = candidateHits;
+    }
+  }
+  return bestIndex;
+}
+
 export class CoverBackupSchedulerCore implements CoverBackupScheduler {
   private readonly deps: CoverBackupSchedulerDeps;
   private readonly logger: DiagnosticLogger;
@@ -407,6 +481,7 @@ export class CoverBackupSchedulerCore implements CoverBackupScheduler {
   private accountEpoch = 0;
   private lastKnownIncludeSecretWings: boolean | null = null;
   private pendingRestoreState: PendingCoverRestoreState | null = null;
+  private holdingCoverRestorePause = false;
   private scheduledTimer: ReturnType<typeof setTimeout> | null = null;
 
   private activeJobId = 0;
@@ -414,6 +489,9 @@ export class CoverBackupSchedulerCore implements CoverBackupScheduler {
   private activeJobAbortController: AbortController | null = null;
   private activeJobPromise: Promise<void> | null = null;
   private pendingTransitionPromise: Promise<void> | null = null;
+  private pendingDeletePromise: Promise<{
+    readonly deletedFiles: number;
+  }> | null = null;
   private disposed = false;
 
   constructor(deps: CoverBackupSchedulerDeps) {
@@ -494,6 +572,12 @@ export class CoverBackupSchedulerCore implements CoverBackupScheduler {
     if (this.disposed || this.pauseReasons.size > 0) {
       return;
     }
+    if (this.pendingRestoreState !== null && this.activeJobPromise === null) {
+      const mode: JobMode =
+        this.pendingRestoreState.source === "manual" ? "manual" : "auto";
+      this.startRestoreJob(mode, this.pendingRestoreState);
+      return;
+    }
     if (this.hasPendingAutoUpload && this.scheduledTimer === null) {
       if (this.activeJobPromise !== null) {
         this.pendingRescheduleAfterJob = true;
@@ -550,39 +634,244 @@ export class CoverBackupSchedulerCore implements CoverBackupScheduler {
     this.pendingTransitionPromise = transition;
   }
 
-  async schedulePostMetaRestore(_options: {
+  async schedulePostMetaRestore(options: {
     readonly includeSecretBucket: boolean;
   }): Promise<void> {
-    void _options;
+    if (this.disposed) {
+      return;
+    }
+    this.clearScheduledTimer();
+    if (this.activeJobKind === "uploading" && this.activeJobPromise !== null) {
+      const prev = this.activeJobPromise;
+      this.activeJobAbortController?.abort();
+      await prev.catch(() => undefined);
+    }
+    if (this.disposed) {
+      return;
+    }
+
+    const hadPauseBefore = this.holdingCoverRestorePause;
+    this.acquireCoverRestorePause();
+    try {
+      const saved = await this.deps.coverBackupMetaRepo.savePendingCoverRestore(
+        {
+          includeSecretBucket: options.includeSecretBucket,
+          requestedAt: this.now(),
+          source: "meta-restore",
+        },
+      );
+      if (this.disposed) {
+        this.releaseCoverRestorePause();
+        return;
+      }
+      this.pendingRestoreState = saved;
+      if (this.pauseReasons.size === 0 && this.activeJobPromise === null) {
+        this.startRestoreJob("auto", saved);
+      } else {
+        this.updateSnapshot({
+          pendingRestore: true,
+          ...(this.pauseReasons.size > 0 && this.activeJobKind !== "deleting"
+            ? { phase: "paused", mode: null }
+            : {}),
+        });
+      }
+    } catch (error) {
+      if (!hadPauseBefore) {
+        this.releaseCoverRestorePause();
+      }
+      throw error;
+    }
   }
 
-  startManualRestore(): void {}
+  startManualRestore(): void {
+    if (
+      this.disposed ||
+      this.pauseReasons.has("storage-maintenance") ||
+      this.activeJobKind === "deleting" ||
+      this.activeJobKind === "restoring" ||
+      this.pendingTransitionPromise !== null
+    ) {
+      return;
+    }
+    this.clearScheduledTimer();
+    const transition = this.launchManualRestoreWithPreemption().finally(() => {
+      if (this.pendingTransitionPromise === transition) {
+        this.pendingTransitionPromise = null;
+      }
+    });
+    this.pendingTransitionPromise = transition;
+  }
 
-  async cancelActiveOperation(): Promise<void> {}
+  async cancelActiveOperation(): Promise<void> {
+    if (this.activeJobKind === "deleting") {
+      return;
+    }
+    const wasRestoreOrPending =
+      this.activeJobKind === "restoring" ||
+      this.pendingRestoreState !== null ||
+      this.holdingCoverRestorePause;
 
-  async deleteAllCloudCovers(_options: {
+    this.clearScheduledTimer();
+    this.hasPendingAutoUpload = false;
+    this.pendingRescheduleAfterJob = false;
+    this.pendingRestoreState = null;
+    this.activeJobAbortController?.abort();
+
+    await this.deps.coverBackupMetaRepo.clearPendingCoverRestore();
+    await this.waitForIdle();
+
+    if (wasRestoreOrPending) {
+      await this.safeSyncCoverExtractionQueue();
+      this.releaseCoverRestorePause();
+      this.logger.info(
+        "backup",
+        "Cover restore skipped by user",
+        "reason=user-skipped",
+      );
+    }
+
+    if (!this.disposed) {
+      this.updateSnapshot({
+        phase: this.pauseReasons.size > 0 ? "paused" : "idle",
+        mode: null,
+        processedCount: 0,
+        totalCount: 0,
+        pendingRestore: false,
+        errorCode: null,
+        errorMessage: null,
+      });
+    }
+  }
+
+  deleteAllCloudCovers(options: {
     readonly disableAutoUpload: boolean;
   }): Promise<{ readonly deletedFiles: number }> {
-    void _options;
-    return { deletedFiles: 0 };
+    if (this.pendingDeletePromise !== null) {
+      return this.pendingDeletePromise;
+    }
+    const task = this.executeDeleteAllCloudCovers(options).finally(() => {
+      if (this.pendingDeletePromise === task) {
+        this.pendingDeletePromise = null;
+      }
+    });
+    this.pendingDeletePromise = task;
+    return task;
   }
 
-  async hydrateAndResume(): Promise<void> {}
+  async hydrateAndResume(): Promise<void> {
+    if (this.disposed) {
+      return;
+    }
+    const capturedAccountEpoch = this.accountEpoch;
+    const [settings, rawLocalCache, pendingRestore] = await Promise.all([
+      this.deps.cloudBackupSettingsRepo.getSettings(),
+      this.deps.coverBackupMetaRepo.getLocalManifestCache(),
+      this.deps.coverBackupMetaRepo.getPendingCoverRestore(),
+    ]);
+    if (this.disposed || this.accountEpoch !== capturedAccountEpoch) {
+      return;
+    }
+
+    this.lastKnownIncludeSecretWings = settings.includeSecretWings;
+    const accountKey = this.getAccountKey();
+    let localCache = rawLocalCache;
+    if (localCache !== null && localCache.accountKey !== accountKey) {
+      await this.deps.coverBackupMetaRepo.clearLocalManifestCache();
+      localCache = null;
+    }
+    if (this.disposed || this.accountEpoch !== capturedAccountEpoch) {
+      return;
+    }
+
+    const totals = computeSyncedTotals(localCache);
+    const syncedCoverCount =
+      localCache !== null
+        ? totals.coverCount
+        : (settings.lastCoverBackupCount ?? 0);
+    const syncedTotalBytes =
+      localCache !== null
+        ? totals.totalBytes
+        : (settings.lastCoverBackupBytes ?? 0);
+
+    this.pendingRestoreState = pendingRestore;
+    this.updateSnapshot({
+      syncedCoverCount,
+      syncedTotalBytes,
+      lastSuccessAt: settings.lastCoverBackupAt,
+      pendingRestore: pendingRestore !== null,
+      ...(pendingRestore !== null &&
+      this.pauseReasons.size > 0 &&
+      this.activeJobPromise === null
+        ? { phase: "paused", mode: null }
+        : {}),
+    });
+
+    if (
+      pendingRestore !== null &&
+      this.pauseReasons.size === 0 &&
+      this.activeJobPromise === null
+    ) {
+      const mode: JobMode =
+        pendingRestore.source === "manual" ? "manual" : "auto";
+      this.startRestoreJob(mode, pendingRestore);
+    }
+  }
 
   async waitForIdle(): Promise<void> {
     while (
       this.activeJobPromise !== null ||
-      this.pendingTransitionPromise !== null
+      this.pendingTransitionPromise !== null ||
+      this.pendingDeletePromise !== null
     ) {
-      const pending = [
+      const candidates: readonly (Promise<unknown> | null)[] = [
         this.activeJobPromise,
         this.pendingTransitionPromise,
-      ].filter((p): p is Promise<void> => p !== null);
+        this.pendingDeletePromise,
+      ];
+      const pending = candidates.filter(
+        (p): p is Promise<unknown> => p !== null,
+      );
       await Promise.allSettled(pending);
     }
   }
 
-  async clearLocalStateForAccountChange(): Promise<void> {}
+  async clearLocalStateForAccountChange(): Promise<void> {
+    this.accountEpoch += 1;
+    this.clearScheduledTimer();
+    this.hasPendingAutoUpload = false;
+    this.pendingRescheduleAfterJob = false;
+    this.lastKnownIncludeSecretWings = null;
+    const hadRestorePause =
+      this.pendingRestoreState !== null || this.holdingCoverRestorePause;
+    this.pendingRestoreState = null;
+
+    if (this.activeJobKind !== "deleting") {
+      this.activeJobAbortController?.abort();
+    }
+    await this.waitForIdle();
+
+    await this.deps.coverBackupMetaRepo.clearAllForAccountChange();
+    await this.deps.cloudBackupSettingsRepo.clearLastCoverBackupSuccess();
+
+    if (hadRestorePause) {
+      this.releaseCoverRestorePause();
+    }
+
+    if (!this.disposed) {
+      this.updateSnapshot({
+        phase: this.pauseReasons.size > 0 ? "paused" : "idle",
+        mode: null,
+        processedCount: 0,
+        totalCount: 0,
+        syncedCoverCount: 0,
+        syncedTotalBytes: 0,
+        lastSuccessAt: null,
+        pendingRestore: false,
+        errorCode: null,
+        errorMessage: null,
+      });
+    }
+  }
 
   async resetForTest(): Promise<void> {
     this.disposed = true;
@@ -597,11 +886,13 @@ export class CoverBackupSchedulerCore implements CoverBackupScheduler {
     this.viewportByScreen.clear();
     this.activeJobAbortController?.abort();
     await this.waitForIdle();
+    this.releaseCoverRestorePause();
     this.pauseReasons.clear();
     this.activeJobKind = null;
     this.activeJobAbortController = null;
     this.activeJobPromise = null;
     this.pendingTransitionPromise = null;
+    this.pendingDeletePromise = null;
     this.disposed = false;
     this.snapshot = cloneSnapshot(INITIAL_COVER_BACKUP_SNAPSHOT);
     this.emitSnapshot();
@@ -613,7 +904,44 @@ export class CoverBackupSchedulerCore implements CoverBackupScheduler {
     this.hasPendingAutoUpload = false;
     this.pendingRescheduleAfterJob = false;
     this.activeJobAbortController?.abort();
+    this.releaseCoverRestorePause();
     this.listeners.clear();
+  }
+
+  private acquireCoverRestorePause(): void {
+    if (!this.holdingCoverRestorePause) {
+      this.holdingCoverRestorePause = true;
+      this.deps.coverExtractionScheduler.pause("cover-restore");
+    }
+  }
+
+  private releaseCoverRestorePause(): void {
+    if (this.holdingCoverRestorePause) {
+      this.holdingCoverRestorePause = false;
+      this.deps.coverExtractionScheduler.resume("cover-restore");
+    }
+  }
+
+  private async safeSyncCoverExtractionQueue(): Promise<void> {
+    try {
+      await this.deps.coverExtractionScheduler.syncQueue();
+    } catch {
+      this.logger.warn(
+        "backup",
+        "Post-cover-restore queue sync failed",
+        "reason=cover-sync-queue",
+      );
+    }
+  }
+
+  private getActiveViewportIds(): Set<string> {
+    const merged = new Set<string>();
+    for (const ids of this.viewportByScreen.values()) {
+      for (const id of ids) {
+        merged.add(id);
+      }
+    }
+    return merged;
   }
 
   private clearScheduledTimer(): void {
@@ -708,6 +1036,31 @@ export class CoverBackupSchedulerCore implements CoverBackupScheduler {
     this.startUploadJob("manual");
   }
 
+  private async launchManualRestoreWithPreemption(): Promise<void> {
+    if (this.activeJobKind === "uploading" && this.activeJobPromise !== null) {
+      const prev = this.activeJobPromise;
+      this.activeJobAbortController?.abort();
+      await prev.catch(() => undefined);
+    }
+    if (this.disposed || this.pauseReasons.has("storage-maintenance")) {
+      return;
+    }
+    const settings = await this.deps.cloudBackupSettingsRepo.getSettings();
+    if (this.disposed || this.pauseReasons.has("storage-maintenance")) {
+      return;
+    }
+    const saved = await this.deps.coverBackupMetaRepo.savePendingCoverRestore({
+      includeSecretBucket: settings.includeSecretWings,
+      requestedAt: this.now(),
+      source: "manual",
+    });
+    if (this.disposed || this.pauseReasons.has("storage-maintenance")) {
+      return;
+    }
+    this.pendingRestoreState = saved;
+    this.startRestoreJob("manual", saved);
+  }
+
   private startUploadJob(mode: JobMode): void {
     const jobId = ++this.activeJobId;
     const controller = new AbortController();
@@ -725,6 +1078,518 @@ export class CoverBackupSchedulerCore implements CoverBackupScheduler {
       this.finalizeJob(jobId, trailingDelayMs);
     });
     this.activeJobPromise = jobPromise;
+  }
+
+  private startRestoreJob(
+    mode: JobMode,
+    state: PendingCoverRestoreState,
+  ): void {
+    const jobId = ++this.activeJobId;
+    const controller = new AbortController();
+    this.activeJobKind = "restoring";
+    this.activeJobAbortController = controller;
+    this.acquireCoverRestorePause();
+    const jobPromise = this.runRestoreJob(
+      jobId,
+      mode,
+      state,
+      controller.signal,
+    ).finally(() => {
+      this.finalizeJob(jobId, null);
+    });
+    this.activeJobPromise = jobPromise;
+  }
+
+  private async executeDeleteAllCloudCovers(options: {
+    readonly disableAutoUpload: boolean;
+  }): Promise<{ readonly deletedFiles: number }> {
+    const startedAt = this.now();
+    this.clearScheduledTimer();
+    this.hasPendingAutoUpload = false;
+    this.pendingRescheduleAfterJob = false;
+
+    if (
+      this.activeJobPromise !== null &&
+      (this.activeJobKind === "uploading" || this.activeJobKind === "restoring")
+    ) {
+      const prev = this.activeJobPromise;
+      this.activeJobAbortController?.abort();
+      await prev.catch(() => undefined);
+    }
+
+    const jobId = ++this.activeJobId;
+    const controller = new AbortController();
+    this.activeJobKind = "deleting";
+    this.activeJobAbortController = controller;
+
+    let deletedFiles = 0;
+    const jobPromise = (async () => {
+      this.pendingRestoreState = null;
+      await this.deps.coverBackupMetaRepo.clearPendingCoverRestore();
+      this.releaseCoverRestorePause();
+
+      this.updateSnapshot({
+        phase: "deleting",
+        mode: "manual",
+        processedCount: 0,
+        totalCount: 0,
+        pendingRestore: false,
+        errorCode: null,
+        errorMessage: null,
+      });
+
+      try {
+        if (options.disableAutoUpload) {
+          await this.deps.cloudBackupSettingsRepo.setCoverBackupEnabled(false);
+        }
+
+        const allFiles = await this.deps.driveAppDataClient.listCoverFiles(
+          {},
+          controller.signal,
+        );
+        const ordered = [
+          ...allFiles.filter((file) => file.type === "cover-manifest"),
+          ...allFiles.filter((file) => file.type === "cover-pack"),
+        ];
+        this.updateSnapshot({ totalCount: ordered.length, processedCount: 0 });
+
+        for (const file of ordered) {
+          await this.deps.driveAppDataClient.deleteCoverFile(
+            file.fileId,
+            controller.signal,
+          );
+          deletedFiles += 1;
+          this.updateSnapshot({ processedCount: deletedFiles });
+        }
+
+        await this.deps.coverBackupMetaRepo.clearLocalManifestCache();
+        await this.deps.cloudBackupSettingsRepo.clearLastCoverBackupSuccess();
+
+        const durationMs = Math.max(0, this.now() - startedAt);
+        this.logger.info(
+          "backup",
+          "Cloud cover data deleted",
+          `deletedFiles=${deletedFiles} durationMs=${durationMs}`,
+        );
+        if (!this.disposed) {
+          this.updateSnapshot({
+            phase: this.pauseReasons.size > 0 ? "paused" : "idle",
+            mode: null,
+            processedCount: 0,
+            totalCount: 0,
+            syncedCoverCount: 0,
+            syncedTotalBytes: 0,
+            lastSuccessAt: null,
+            pendingRestore: false,
+            errorCode: null,
+            errorMessage: null,
+          });
+        }
+      } catch (error) {
+        if (deletedFiles > 0) {
+          await this.deps.coverBackupMetaRepo
+            .clearLocalManifestCache()
+            .catch(() => undefined);
+        }
+        const errorCode = toBackupErrorCode(error);
+        this.logger.error(
+          "backup",
+          "Cloud cover deletion failed",
+          `errorCode=${errorCode}`,
+        );
+        if (!this.disposed) {
+          this.updateSnapshot({
+            phase: "error",
+            mode: null,
+            errorCode,
+            errorMessage: getCloudBackupErrorMessage(errorCode),
+          });
+        }
+        throw error;
+      }
+    })().finally(() => {
+      this.finalizeJob(jobId, null);
+    });
+
+    this.activeJobPromise = jobPromise;
+    await jobPromise;
+    return { deletedFiles };
+  }
+
+  private async runRestoreJob(
+    jobId: number,
+    mode: JobMode,
+    _initialState: PendingCoverRestoreState,
+    signal: AbortSignal,
+  ): Promise<void> {
+    const startedAt = this.now();
+    const capturedAccountEpoch = this.accountEpoch;
+    void _initialState;
+
+    try {
+      const persistedPending =
+        await this.deps.coverBackupMetaRepo.getPendingCoverRestore();
+      if (this.isJobStale(jobId, signal, capturedAccountEpoch)) {
+        return;
+      }
+      if (persistedPending === null) {
+        this.pendingRestoreState = null;
+        this.updateSnapshot({
+          phase: this.pauseReasons.size > 0 ? "paused" : "idle",
+          mode: null,
+          pendingRestore: false,
+          processedCount: 0,
+          totalCount: 0,
+        });
+        return;
+      }
+      this.pendingRestoreState = persistedPending;
+
+      if (!isStorageRestorable(this.deps.getStorageHealth())) {
+        if (mode === "manual") {
+          this.logger.warn(
+            "backup",
+            "Manual cover restore skipped",
+            "mode=manual reason=STORAGE_UNHEALTHY",
+          );
+          this.updateSnapshot({
+            phase: "error",
+            mode: null,
+            errorCode: "STORAGE_UNHEALTHY",
+            errorMessage: getCloudBackupErrorMessage("STORAGE_UNHEALTHY"),
+          });
+        } else {
+          this.logger.info(
+            "backup",
+            "Auto cover restore skipped",
+            "mode=auto reason=STORAGE_UNHEALTHY",
+          );
+        }
+        return;
+      }
+
+      this.updateSnapshot({
+        phase: "restoring",
+        mode,
+        processedCount: 0,
+        totalCount: 0,
+        pendingRestore: true,
+        errorCode: null,
+        errorMessage: null,
+      });
+
+      const scanned = await this.scanLocalLibrary();
+      if (this.isJobStale(jobId, signal, capturedAccountEpoch)) {
+        return;
+      }
+
+      const targetBuckets: readonly CoverBackupBucket[] =
+        persistedPending.includeSecretBucket ? ["b0", "b1"] : ["b0"];
+      const accountKey = this.getAccountKey();
+      const remainingTasks: RestorePackTask[] = [];
+      let totalTargetCovers = 0;
+
+      for (const bucket of targetBuckets) {
+        const pendingByCoverKey = scanned.buckets[bucket].pendingByCoverKey;
+        if (pendingByCoverKey.size === 0) {
+          continue;
+        }
+        const manifests = (
+          await this.deps.driveAppDataClient.listCoverFiles(
+            { type: "cover-manifest", bucket },
+            signal,
+          )
+        )
+          .filter(
+            (file): file is CloudCoverManifestFileMetadata =>
+              file.type === "cover-manifest",
+          )
+          .sort(compareManifestFilesDesc);
+        if (this.isJobStale(jobId, signal, capturedAccountEpoch)) {
+          return;
+        }
+        if (manifests.length === 0) {
+          continue;
+        }
+
+        let resolvedManifest: CoverManifestPayloadV1 | null = null;
+        for (const candidate of manifests) {
+          try {
+            const bytes = await this.deps.driveAppDataClient.downloadCoverFile(
+              candidate.fileId,
+              { maxBytes: BACKUP_MAX_COMPRESSED_BYTES },
+              signal,
+            );
+            if (this.isJobStale(jobId, signal, capturedAccountEpoch)) {
+              return;
+            }
+            const parsed = await decompressAndParseCoverManifest(bytes);
+            if (parsed.bucket !== bucket) {
+              throw new CloudBackupError(
+                "PAYLOAD_INVALID",
+                getCloudBackupErrorMessage("PAYLOAD_INVALID"),
+              );
+            }
+            resolvedManifest = parsed;
+            await this.deps.coverBackupMetaRepo.setBucketManifestCache(
+              accountKey,
+              bucket,
+              {
+                manifestFileId: candidate.fileId,
+                updatedAt: parsed.updatedAt,
+                packs: parsed.packs,
+                entries: parsed.entries,
+              },
+            );
+            break;
+          } catch (error) {
+            if (isAbortError(error) || signal.aborted) {
+              throw error;
+            }
+            if (
+              error instanceof CloudBackupError &&
+              (error.code === "NOT_FOUND" ||
+                error.code === "PAYLOAD_INVALID" ||
+                error.code === "UNSUPPORTED_SCHEMA")
+            ) {
+              this.logger.warn(
+                "backup",
+                "Skipped unreadable cover manifest during restore",
+                `reason=${error.code}`,
+              );
+              continue;
+            }
+            throw error;
+          }
+        }
+
+        if (resolvedManifest === null) {
+          continue;
+        }
+
+        const matchedByPackId = new Map<
+          string,
+          Map<string, LightweightVolumeMeta>
+        >();
+        for (const entry of resolvedManifest.entries) {
+          const pendingVol = pendingByCoverKey.get(entry.coverKey);
+          if (pendingVol === undefined) {
+            continue;
+          }
+          let targets = matchedByPackId.get(entry.packId);
+          if (targets === undefined) {
+            targets = new Map<string, LightweightVolumeMeta>();
+            matchedByPackId.set(entry.packId, targets);
+          }
+          targets.set(entry.coverKey, pendingVol);
+        }
+
+        for (const pack of resolvedManifest.packs) {
+          const targets = matchedByPackId.get(pack.packId);
+          if (targets === undefined || targets.size === 0) {
+            continue;
+          }
+          const targetVolumeIds = [...targets.values()].map((v) => v.id);
+          totalTargetCovers += targetVolumeIds.length;
+          remainingTasks.push({
+            pack,
+            targetsByCoverKey: targets,
+            targetVolumeIds,
+          });
+        }
+      }
+
+      this.updateSnapshot({ totalCount: totalTargetCovers, processedCount: 0 });
+
+      let restoredPacks = 0;
+      let restoredCovers = 0;
+      let skippedCovers = 0;
+      let processedCount = 0;
+
+      while (remainingTasks.length > 0) {
+        if (this.isJobStale(jobId, signal, capturedAccountEpoch)) {
+          return;
+        }
+        const nextIndex = pickNextRestorePackIndex(
+          remainingTasks,
+          this.getActiveViewportIds(),
+        );
+        const task = remainingTasks.splice(nextIndex, 1)[0]!;
+
+        let packBytes: Uint8Array;
+        try {
+          packBytes = await this.deps.driveAppDataClient.downloadCoverFile(
+            task.pack.fileId,
+            { maxBytes: COVER_PACK_HARD_MAX_BYTES },
+            signal,
+          );
+        } catch (error) {
+          if (isAbortError(error) || signal.aborted) {
+            throw error;
+          }
+          if (
+            error instanceof CloudBackupError &&
+            (error.code === "NOT_FOUND" ||
+              error.code === "PAYLOAD_INVALID" ||
+              error.code === "UNSUPPORTED_SCHEMA")
+          ) {
+            skippedCovers += task.targetVolumeIds.length;
+            processedCount += task.targetVolumeIds.length;
+            this.logger.warn(
+              "backup",
+              "Skipped unavailable cover pack during restore",
+              `reason=${error.code}`,
+            );
+            this.updateSnapshot({ processedCount });
+            continue;
+          }
+          throw error;
+        }
+        if (this.isJobStale(jobId, signal, capturedAccountEpoch)) {
+          return;
+        }
+
+        let extracted: ExtractCoverPackResult;
+        try {
+          extracted = await extractVerifiedCoverPackEntries(packBytes, {
+            logger: this.logger,
+          });
+        } catch (error) {
+          if (
+            error instanceof CloudBackupError &&
+            (error.code === "PAYLOAD_INVALID" ||
+              error.code === "UNSUPPORTED_SCHEMA")
+          ) {
+            skippedCovers += task.targetVolumeIds.length;
+            processedCount += task.targetVolumeIds.length;
+            this.logger.warn(
+              "backup",
+              "Skipped corrupt cover pack during restore",
+              `reason=${error.code}`,
+            );
+            this.updateSnapshot({ processedCount });
+            continue;
+          }
+          throw error;
+        }
+        if (this.isJobStale(jobId, signal, capturedAccountEpoch)) {
+          return;
+        }
+
+        const batchEntries: RestoredCoverBatchEntry[] = [];
+        const appliedAt = this.now();
+        for (const item of extracted.entries) {
+          const target = task.targetsByCoverKey.get(item.coverKey);
+          if (target === undefined) {
+            continue;
+          }
+          batchEntries.push({
+            volumeId: target.id,
+            expectedDriveFileId: target.driveFileId,
+            expectedMd5Checksum: target.md5Checksum,
+            expectedFileSize: target.fileSize,
+            expectedCoverCropMode: target.coverCropMode,
+            expectedCoverPageIndex: target.coverPageIndex,
+            coverBlob: new Blob([new Uint8Array(item.bytes)], {
+              type: "image/webp",
+            }),
+            coverUpdatedAt: appliedAt,
+          });
+        }
+
+        if (batchEntries.length > 0) {
+          const appliedEvents =
+            await this.deps.volumesRepo.applyRestoredCoversBatch(batchEntries);
+          if (appliedEvents.length > 0 && !this.disposed) {
+            this.deps.coverExtractionScheduler.notifyVolumesRestored(
+              appliedEvents,
+            );
+          }
+          restoredCovers += appliedEvents.length;
+        }
+
+        restoredPacks += 1;
+        skippedCovers += extracted.skippedCorruptCount;
+        processedCount = Math.min(
+          totalTargetCovers,
+          processedCount + task.targetVolumeIds.length,
+        );
+        if (!this.isJobStale(jobId, signal, capturedAccountEpoch)) {
+          this.updateSnapshot({ processedCount });
+        }
+      }
+
+      if (this.isJobStale(jobId, signal, capturedAccountEpoch)) {
+        return;
+      }
+
+      await this.deps.coverBackupMetaRepo.clearPendingCoverRestore();
+      this.pendingRestoreState = null;
+      await this.safeSyncCoverExtractionQueue();
+
+      const durationMs = Math.max(0, this.now() - startedAt);
+      this.logger.info(
+        "backup",
+        "Cover restore completed",
+        `mode=${mode} restoredPacks=${restoredPacks} restoredCovers=${restoredCovers} skippedCovers=${skippedCovers} durationMs=${durationMs}`,
+      );
+      this.updateSnapshot({
+        phase: this.pauseReasons.size > 0 ? "paused" : "idle",
+        mode: null,
+        processedCount: totalTargetCovers,
+        totalCount: totalTargetCovers,
+        pendingRestore: false,
+        errorCode: null,
+        errorMessage: null,
+      });
+    } catch (error) {
+      if (isAbortError(error) || signal.aborted) {
+        if (
+          !this.disposed &&
+          this.activeJobId === jobId &&
+          this.accountEpoch === capturedAccountEpoch
+        ) {
+          this.updateSnapshot({
+            phase: this.pauseReasons.size > 0 ? "paused" : "idle",
+            mode: null,
+            pendingRestore: this.pendingRestoreState !== null,
+          });
+        }
+        return;
+      }
+      const errorCode = toBackupErrorCode(error);
+      if (mode === "manual") {
+        this.logger.error(
+          "backup",
+          "Manual cover restore failed",
+          `mode=manual errorCode=${errorCode}`,
+        );
+        if (!this.disposed && this.activeJobId === jobId) {
+          this.updateSnapshot({
+            phase: "error",
+            mode: null,
+            errorCode,
+            errorMessage: getCloudBackupErrorMessage(errorCode),
+            pendingRestore: this.pendingRestoreState !== null,
+          });
+        }
+      } else {
+        this.logger.warn(
+          "backup",
+          "Auto cover restore failed",
+          `mode=auto errorCode=${errorCode}`,
+        );
+        if (!this.disposed && this.activeJobId === jobId) {
+          this.updateSnapshot({
+            phase: this.pauseReasons.size > 0 ? "paused" : "idle",
+            mode: null,
+            pendingRestore: this.pendingRestoreState !== null,
+          });
+        }
+      }
+    } finally {
+      this.releaseCoverRestorePause();
+    }
   }
 
   private async scanLocalLibrary(): Promise<ScannedLibraryData> {
@@ -1006,8 +1871,7 @@ export class CoverBackupSchedulerCore implements CoverBackupScheduler {
       };
     }
 
-    for (let index = 0; index < remoteManifests.length; index += 1) {
-      const candidate = remoteManifests[index]!;
+    for (const candidate of remoteManifests) {
       try {
         const bytes = await this.deps.driveAppDataClient.downloadCoverFile(
           candidate.fileId,
