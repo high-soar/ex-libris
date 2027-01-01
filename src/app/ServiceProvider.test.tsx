@@ -4646,5 +4646,73 @@ describe("ServiceProvider", () => {
       "hydrate-startup-secret-failure",
     );
     unmount4();
+
+    // 5. 実 GoogleAuthTokenManager.runRestore() の subscribeSession 同期発火 -> getSession().then 連続2重通知および
+    //    水和中の同一アカウント再通知でもバイパスせず inflightHydratePromise を共有待機し、完了後に 1 回だけ解放すること (R2-01)
+    events.length = 0;
+    const realAdapter = new MockGoogleAuthAdapter({
+      initialLinked: true,
+      email: "startup@example.com",
+      initialAccessToken: "ya29.restore-real",
+      initialAppDataScopeGranted: true,
+    });
+    const realTokenManager = new GoogleAuthTokenManager(realAdapter);
+    const s5 = createSchedulers();
+    const { unmount: unmount5 } = render(
+      <ServiceProvider
+        googleAuthBridge={realTokenManager}
+        coverExtractionScheduler={s5.extraction}
+        coverBackupScheduler={s5.coverBackup}
+      >
+        <div>real-token-manager-double-notify</div>
+      </ServiceProvider>,
+    );
+
+    await vi.waitFor(() => {
+      expect(s5.coverBackup.hydrateAndResume).toHaveBeenCalledTimes(1);
+    });
+    // getSession().then の 2 回目通知まで消化しても hydrateAndResume 解決前は未解放であること
+    await act(async () => {
+      await realTokenManager.getSession();
+      await Promise.resolve();
+    });
+    expect(s5.coverBackup.hydrateAndResume).toHaveBeenCalledTimes(1);
+    expect(s5.extraction.resume).not.toHaveBeenCalled();
+    expect(s5.extraction.syncQueue).not.toHaveBeenCalled();
+
+    // 水和中に同一アカウントの再通知（スコープ更新等）が来ても重複 hydrate や先行解放しないこと
+    await act(async () => {
+      await realTokenManager.authorizeAppDataScope();
+      await Promise.resolve();
+    });
+    expect(s5.coverBackup.hydrateAndResume).toHaveBeenCalledTimes(1);
+    expect(s5.extraction.resume).not.toHaveBeenCalled();
+    expect(s5.extraction.syncQueue).not.toHaveBeenCalled();
+
+    // hydrateAndResume 完了後、cover-restore 獲得に続いて 1 回だけ resume("unauthenticated") + syncQueue() が実行されること
+    await act(async () => {
+      s5.resolveHydrate();
+      await s5.hydratePromise;
+    });
+    await vi.waitFor(() => {
+      expect(s5.extraction.resume).toHaveBeenCalledTimes(1);
+      expect(s5.extraction.syncQueue).toHaveBeenCalledTimes(1);
+    });
+    expect(s5.extraction.resume).toHaveBeenCalledWith("unauthenticated");
+    expect(events.indexOf("extract:pause:cover-restore")).toBeGreaterThan(-1);
+    expect(events.indexOf("extract:pause:cover-restore")).toBeLessThan(
+      events.indexOf("extract:resume:unauthenticated"),
+    );
+    expect(events.indexOf("extract:resume:unauthenticated")).toBeLessThan(
+      events.indexOf("extract:syncQueue"),
+    );
+
+    // 水和完了後の同一アカウント更新では hydratedAccountKey 確定済みのため再 hydrate せず即時解放されること
+    await act(async () => {
+      await realTokenManager.authorizeAppDataScope();
+    });
+    expect(s5.coverBackup.hydrateAndResume).toHaveBeenCalledTimes(1);
+    expect(s5.extraction.syncQueue).toHaveBeenCalledTimes(2);
+    unmount5();
   });
 });

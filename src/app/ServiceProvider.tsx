@@ -1432,6 +1432,7 @@ export function ServiceProvider({
     let authSeq = 0;
     let prevAccountKey: string | null = null;
     let hydratedAccountKey: string | null = null;
+    let inflightHydratePromise: Promise<void> | null = null;
 
     const runHydrate = (): Promise<void> =>
       resolvedCoverBackupScheduler.hydrateAndResume().catch(() => {
@@ -1454,6 +1455,7 @@ export function ServiceProvider({
         prevAccountKey !== null && prevAccountKey !== nextAccountKey;
       if (accountChanged) {
         hydratedAccountKey = nextAccountKey;
+        inflightHydratePromise = null;
         void resolvedCoverBackupScheduler
           .clearLocalStateForAccountChange()
           .catch(() => {
@@ -1468,16 +1470,31 @@ export function ServiceProvider({
       syncCoverBackupAuthPause(resolvedCoverBackupScheduler, session);
 
       if (session === null) {
+        inflightHydratePromise = null;
         resolvedCoverExtractionScheduler.pause("unauthenticated");
         return;
       }
 
       if (!accountChanged && hydratedAccountKey !== nextAccountKey) {
-        hydratedAccountKey = nextAccountKey;
         // 起動／初回認証時は pendingCoverRestoreJson による "cover-restore" 獲得完了後に
         // coverExtractionScheduler を稼働させ、リロード直後の Drive ZIP 重複抽出レースを防ぐ (AC-BK-22, AC-COV-13)
+        // 実 GoogleAuthTokenManager.runRestore() が subscribeSession -> getSession().then で
+        // 同一セッションを 2 連続通知した場合も、完了前の inflightHydratePromise を共有待機する
         resolvedCoverExtractionScheduler.pause("unauthenticated");
-        void runHydrate().then(() => {
+        let promise = inflightHydratePromise;
+        if (promise === null) {
+          const startedPromise = runHydrate().then(() => {
+            if (inflightHydratePromise === startedPromise) {
+              inflightHydratePromise = null;
+              if (active) {
+                hydratedAccountKey = nextAccountKey;
+              }
+            }
+          });
+          inflightHydratePromise = startedPromise;
+          promise = startedPromise;
+        }
+        void promise.then(() => {
           if (!active || authSeq !== seq) {
             return;
           }
