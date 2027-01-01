@@ -1,4 +1,5 @@
 import type { ReactNode, RefObject } from "react";
+import type { CoverBackupProgressSnapshot } from "../../providers/sync/coverPackTypes";
 import {
   BACKUP_SCHEMA_VERSION,
   type CloudBackupCounts,
@@ -38,11 +39,14 @@ export interface CloudBackupSectionProps {
   readonly lastSuccess: CloudBackupLastSuccessSummary | null;
   readonly autoBackupEnabled: boolean;
   readonly includeSecretWings: boolean;
+  readonly coverBackupEnabled?: boolean;
+  readonly coverBackupState?: CoverBackupProgressSnapshot;
   readonly isLoadingSettings?: boolean;
   readonly isSavingSettings: boolean;
   readonly isAuthorizingAppDataScope: boolean;
   readonly isRunningManualBackup: boolean;
   readonly isClearingStorageCache: boolean;
+  readonly isDeletingCloudCovers?: boolean;
   readonly isBackBlocked: boolean;
   readonly backupList: readonly CloudBackupMetadata[];
   readonly isLoadingBackupList: boolean;
@@ -50,14 +54,22 @@ export interface CloudBackupSectionProps {
   readonly isRestoringBackup: boolean;
   readonly sectionRef?: RefObject<HTMLElement | null>;
   readonly refreshBackupListButtonRef?: RefObject<HTMLButtonElement | null>;
+  readonly deleteCoverBackupButtonRef?: RefObject<HTMLButtonElement | null>;
   readonly feedbackMessage: string | null;
   readonly errorMessage: string | null;
+  readonly coverBackupFeedbackMessage?: string | null;
+  readonly coverBackupErrorMessage?: string | null;
   readonly onAuthorizeAppDataScope: () => void;
   readonly onToggleAutoBackup: (nextEnabled: boolean) => void;
   readonly onToggleIncludeSecretWings: (nextEnabled: boolean) => void;
+  readonly onToggleCoverBackup?: (nextEnabled: boolean) => void;
   readonly onRunManualBackup: () => void;
   readonly onRefreshBackupList: () => void;
   readonly onSelectRestoreBackup: (metadata: CloudBackupMetadata) => void;
+  readonly onStartManualCoverBackup?: () => void;
+  readonly onStartManualCoverRestore?: () => void;
+  readonly onCancelCoverBackupOperation?: () => void;
+  readonly onOpenDeleteCoverBackupModal?: () => void;
 }
 
 interface BackupBadgeConfig {
