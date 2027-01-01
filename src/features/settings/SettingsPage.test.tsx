@@ -5241,6 +5241,7 @@ describe("SettingsPage", () => {
 
     expect(syncFailEvents).toEqual([
       "pause:storage-maintenance",
+      "resume:cover-restore",
       "cover:syncQueue:fail",
       "refreshStorageDiagnostics",
       "resume:storage-maintenance",
@@ -8929,6 +8930,66 @@ describe("SettingsPage", () => {
     // アカウント切替遅延リセットによりフィードバックがクリアされていること
     expect(getCloudBackupProps().coverBackupFeedbackMessage).toBeNull();
     u2();
+
+    // 7. 削除実行中・中止実行中（成功/失敗）のアンマウント安全性
+    const unmountDeleteOnlyDeferred = createDeferred<{
+      readonly deletedFiles: number;
+    }>();
+    const { unmount: u3 } = await renderSettings({
+      authBridge: createMockGoogleAuthBridge({
+        getCachedSession: vi.fn(() => ({
+          email: "reader@example.com",
+          accessToken: "ya29.full",
+          expiresAt: Date.now() + 3_600_000,
+          hasAppDataScope: true,
+        })),
+      }),
+      coverBackupScheduler: createMockCoverBackupScheduler({
+        deleteAllCloudCovers: vi.fn(() => unmountDeleteOnlyDeferred.promise),
+      }),
+    });
+    act(() => {
+      getCloudBackupProps().onOpenDeleteCoverBackupModal?.();
+    });
+    act(() => {
+      getCoverBackupDeleteModalProps().onConfirm({ disableAutoUpload: true });
+    });
+    u3();
+    await act(async () => {
+      unmountDeleteOnlyDeferred.resolve({ deletedFiles: 1 });
+      await flushMicrotasks();
+      await flushMicrotasks();
+    });
+
+    const cancelResolveAfterUnmount = createDeferred<void>();
+    const { unmount: u4 } = await renderSettings({
+      coverBackupScheduler: createMockCoverBackupScheduler({
+        cancelActiveOperation: vi.fn(() => cancelResolveAfterUnmount.promise),
+      }),
+    });
+    act(() => {
+      getCloudBackupProps().onCancelCoverBackupOperation?.();
+    });
+    u4();
+    await act(async () => {
+      cancelResolveAfterUnmount.resolve(undefined);
+      await flushMicrotasks();
+    });
+
+    const cancelRejectAfterUnmount = createDeferred<void>();
+    const { unmount: u5 } = await renderSettings({
+      coverBackupScheduler: createMockCoverBackupScheduler({
+        cancelActiveOperation: vi.fn(() => cancelRejectAfterUnmount.promise),
+      }),
+    });
+    act(() => {
+      getCloudBackupProps().onCancelCoverBackupOperation?.();
+    });
+    u5();
+    await act(async () => {
+      cancelRejectAfterUnmount.reject(new Error("cancel-after-unmount"));
+      await flushMicrotasks();
+    });
   });
 
   it("メタ復元へcoverBackupSchedulerを注入し、ルート変更・解除・キャッシュクリアの3スケジューラ排他とclearPendingCoverRestore連携を検証すること (AC-ST-04, AC-ST-18, AC-ST-23, AC-BK-14, AC-BK-25)", async () => {
