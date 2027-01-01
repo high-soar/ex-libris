@@ -11,6 +11,10 @@ export interface UseViewportVolumeObserverParams {
   readonly containerRef: RefObject<HTMLElement | null>;
   readonly screenKey: CoverViewportScreenKey;
   readonly scheduler: Pick<CoverExtractionScheduler, "setViewportVolumeIds">;
+  readonly secondaryScheduler?: Pick<
+    CoverExtractionScheduler,
+    "setViewportVolumeIds"
+  >;
   readonly pendingVolumeIds: readonly string[];
   readonly enabled?: boolean;
   readonly scanKey?: string;

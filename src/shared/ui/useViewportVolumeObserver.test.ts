@@ -95,6 +95,10 @@ function installMockIntersectionObserver(): MockObserverRecord[] {
 interface HarnessProps {
   readonly screenKey?: CoverViewportScreenKey;
   readonly scheduler: Pick<CoverExtractionScheduler, "setViewportVolumeIds">;
+  readonly secondaryScheduler?: Pick<
+    CoverExtractionScheduler,
+    "setViewportVolumeIds"
+  >;
   readonly pendingVolumeIds: readonly string[];
   readonly renderedItems: ReadonlyArray<{
     readonly key: string;
@@ -108,6 +112,7 @@ interface HarnessProps {
 function ObserverHarness({
   screenKey = "bookshelf",
   scheduler,
+  secondaryScheduler,
   pendingVolumeIds,
   renderedItems,
   enabled,
@@ -119,6 +124,7 @@ function ObserverHarness({
     containerRef,
     screenKey,
     scheduler,
+    secondaryScheduler,
     pendingVolumeIds,
     enabled,
     scanKey,
@@ -468,5 +474,87 @@ describe("useViewportVolumeObserver", () => {
       "bookshelf",
       new Set(["vol-1"]),
     );
+  });
+
+  it("secondaryScheduler指定時は可視pending巻集合・再走査変化・アンマウント空集合を主スケジューラと同時に転送すること (AC-BK-21)", () => {
+    const observers = installMockIntersectionObserver();
+    const primarySet = vi.fn();
+    const secondarySet = vi.fn();
+    const scheduler = { setViewportVolumeIds: primarySet };
+    const secondaryScheduler = { setViewportVolumeIds: secondarySet };
+
+    const { getByTestId, rerender, unmount } = render(
+      createElement(ObserverHarness, {
+        screenKey: "bookshelf",
+        scheduler,
+        secondaryScheduler,
+        pendingVolumeIds: ["vol-1", "vol-2"],
+        scanKey: "entrance",
+        renderedItems: [
+          { key: "vol-1", coverVolumeId: "vol-1" },
+          { key: "vol-2", coverVolumeId: "vol-2" },
+        ],
+      }),
+    );
+
+    const observer = observers[0]!;
+    const el1 = getByTestId("item-vol-1");
+    const el2 = getByTestId("item-vol-2");
+
+    // 交差開始で主・副スケジューラ両方へ同一内容かつ独立 Set インスタンスで同時通知されること
+    observer.trigger([
+      { target: el1, isIntersecting: true },
+      { target: el2, isIntersecting: true },
+    ]);
+    expect(primarySet).toHaveBeenCalledTimes(1);
+    expect(secondarySet).toHaveBeenCalledTimes(1);
+    expect(primarySet).toHaveBeenLastCalledWith(
+      "bookshelf",
+      new Set(["vol-1", "vol-2"]),
+    );
+    expect(secondarySet).toHaveBeenLastCalledWith(
+      "bookshelf",
+      new Set(["vol-1", "vol-2"]),
+    );
+    expect(primarySet.mock.calls[0]?.[1]).not.toBe(
+      secondarySet.mock.calls[0]?.[1],
+    );
+
+    // 同一集合の重複通知は双方ともスキップされること
+    observer.trigger([{ target: el1, isIntersecting: true }]);
+    expect(primarySet).toHaveBeenCalledTimes(1);
+    expect(secondarySet).toHaveBeenCalledTimes(1);
+
+    // 再走査（vol-1 完了で非 pending 化）でも双方へ差分通知されること
+    rerender(
+      createElement(ObserverHarness, {
+        screenKey: "bookshelf",
+        scheduler,
+        secondaryScheduler,
+        pendingVolumeIds: ["vol-2"],
+        scanKey: "entrance",
+        renderedItems: [
+          { key: "vol-1" },
+          { key: "vol-2", coverVolumeId: "vol-2" },
+        ],
+      }),
+    );
+    expect(primarySet).toHaveBeenCalledTimes(2);
+    expect(secondarySet).toHaveBeenCalledTimes(2);
+    expect(primarySet).toHaveBeenLastCalledWith(
+      "bookshelf",
+      new Set(["vol-2"]),
+    );
+    expect(secondarySet).toHaveBeenLastCalledWith(
+      "bookshelf",
+      new Set(["vol-2"]),
+    );
+
+    // アンマウント時は双方へ空 Set を通知してクリアすること
+    unmount();
+    expect(primarySet).toHaveBeenCalledTimes(3);
+    expect(secondarySet).toHaveBeenCalledTimes(3);
+    expect(primarySet).toHaveBeenLastCalledWith("bookshelf", new Set());
+    expect(secondarySet).toHaveBeenLastCalledWith("bookshelf", new Set());
   });
 });
