@@ -24,7 +24,7 @@ export const useCoverBackupStateStore = create<CoverBackupState>((set) => ({
   ...INITIAL_COVER_BACKUP_SNAPSHOT,
   snapshotRevision: 0,
   applySnapshot: (snapshot) => {
-    set({
+    set((state) => ({
       phase: snapshot.phase,
       mode: snapshot.mode,
       pauseReasons: [...snapshot.pauseReasons],
@@ -36,7 +36,8 @@ export const useCoverBackupStateStore = create<CoverBackupState>((set) => ({
       pendingRestore: snapshot.pendingRestore,
       errorCode: snapshot.errorCode,
       errorMessage: snapshot.errorMessage,
-    });
+      snapshotRevision: state.snapshotRevision + 1,
+    }));
   },
 }));
 

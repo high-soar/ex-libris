@@ -248,7 +248,6 @@ export function SettingsPage({
     cloudBackupSettingsRepo,
     driveAppDataClient,
     cloudBackupScheduler,
-    coverBackupMetaRepo,
     coverBackupScheduler,
     seriesRepo,
     volumesRepo,
@@ -390,6 +389,9 @@ export function SettingsPage({
   );
   const storeCoverBackupErrorMessage = useCoverBackupStateStore(
     (state) => state.errorMessage,
+  );
+  const storeCoverBackupSnapshotRevision = useCoverBackupStateStore(
+    (state) => state.snapshotRevision,
   );
 
   const storeIsSecretVisible = useSecretModeStore(
@@ -749,8 +751,20 @@ export function SettingsPage({
   const cloudBackupSettingsMutationSeqRef = useRef<number>(0);
   const storageRefreshSeqRef = useRef<number>(0);
   const backupListRequestSeqRef = useRef<number>(0);
+  const storeCoverBackupPauseReasonsKey =
+    storeCoverBackupPauseReasons.join(",");
   const prevCompletedSyncCountRef = useRef<number>(storeCompletedSyncCount);
+  const prevCoverBackupSnapshotRevisionRef = useRef<number>(
+    storeCoverBackupSnapshotRevision,
+  );
   const prevCoverBackupPhaseRef = useRef(storeCoverBackupPhase);
+  const prevCoverBackupModeRef = useRef(storeCoverBackupMode);
+  const prevCoverBackupPauseReasonsKeyRef = useRef<string>(
+    storeCoverBackupPauseReasonsKey,
+  );
+  const coverBackupStoreAuthoritativeRef = useRef<boolean>(
+    storeCoverBackupLastSuccessAt !== null,
+  );
   const prevBackupListAccountKeyRef = useRef<string | null>(null);
   const prevAccountEmailRef = useRef<string | null>(null);
   const pendingAccountSessionResetRef = useRef<boolean>(false);
@@ -1019,8 +1033,7 @@ export function SettingsPage({
     try {
       await coverBackupScheduler.waitForIdle();
       try {
-        await coverBackupMetaRepo.clearPendingCoverRestore();
-        coverExtractionScheduler.resume("cover-restore");
+        await coverBackupScheduler.clearPendingRestore();
         const clearedCoverCount = await volumesRepo.clearAllCoverBlobs();
         const clearedZipCount = await zipIndexCacheRepo.clearAll();
         logger.info(
@@ -1078,7 +1091,6 @@ export function SettingsPage({
     }
   }, [
     cloudBackupScheduler,
-    coverBackupMetaRepo,
     coverBackupScheduler,
     coverExtractionScheduler,
     driveSyncRootsRepo,
@@ -1283,7 +1295,9 @@ export function SettingsPage({
         setAutoBackupEnabled(settings.autoBackupEnabled);
         setIncludeSecretWings(settings.includeSecretWings);
         setCoverBackupEnabled(settings.coverBackupEnabled);
-        setHydratedCoverBackupSummary(toCoverBackupSummary(settings));
+        if (!coverBackupStoreAuthoritativeRef.current) {
+          setHydratedCoverBackupSummary(toCoverBackupSummary(settings));
+        }
         const lastSuccess = toBackupLastSuccessSummary(settings);
         if (lastSuccess !== null) {
           const currentAccountKey = backupListAccountKeyRef.current;
@@ -1352,10 +1366,27 @@ export function SettingsPage({
   }, [hasSnapshot, runStorageDiagnosticsRefresh, storeCompletedSyncCount]);
 
   useEffect(() => {
+    const previousRevision = prevCoverBackupSnapshotRevisionRef.current;
     const previousPhase = prevCoverBackupPhaseRef.current;
+    const previousMode = prevCoverBackupModeRef.current;
+    const previousPauseReasonsKey = prevCoverBackupPauseReasonsKeyRef.current;
+    prevCoverBackupSnapshotRevisionRef.current =
+      storeCoverBackupSnapshotRevision;
     prevCoverBackupPhaseRef.current = storeCoverBackupPhase;
-    if (hasSnapshot || previousPhase === storeCoverBackupPhase) {
+    prevCoverBackupModeRef.current = storeCoverBackupMode;
+    prevCoverBackupPauseReasonsKeyRef.current = storeCoverBackupPauseReasonsKey;
+
+    if (hasSnapshot || previousRevision === storeCoverBackupSnapshotRevision) {
       return;
+    }
+    if (
+      storeCoverBackupLastSuccessAt !== null ||
+      (previousRevision > 0 &&
+        storeCoverBackupPhase === "idle" &&
+        previousPauseReasonsKey === storeCoverBackupPauseReasonsKey)
+    ) {
+      coverBackupStoreAuthoritativeRef.current = true;
+      setHydratedCoverBackupSummary(null);
     }
     if (storeCoverBackupPhase === "error") {
       setCoverBackupFeedbackMessage(null);
@@ -1363,15 +1394,27 @@ export function SettingsPage({
     }
     if (
       storeCoverBackupPhase === "idle" &&
-      !cancelCoverBackupRequestedRef.current
+      !cancelCoverBackupRequestedRef.current &&
+      !isDeletingCloudCoversRef.current
     ) {
-      if (previousPhase === "uploading") {
+      if (previousPhase === "uploading" && previousMode === "manual") {
         setCoverBackupFeedbackMessage("表紙のバックアップが完了しました。");
-      } else if (previousPhase === "restoring") {
+      } else if (
+        previousPhase === "restoring" &&
+        !storeCoverBackupPendingRestore
+      ) {
         setCoverBackupFeedbackMessage("クラウドからの表紙復元が完了しました。");
       }
     }
-  }, [hasSnapshot, storeCoverBackupPhase]);
+  }, [
+    hasSnapshot,
+    storeCoverBackupLastSuccessAt,
+    storeCoverBackupMode,
+    storeCoverBackupPauseReasonsKey,
+    storeCoverBackupPendingRestore,
+    storeCoverBackupPhase,
+    storeCoverBackupSnapshotRevision,
+  ]);
 
   const handleCloseFolderPicker = useCallback(() => {
     if (isSavingSyncRootRef.current) {
@@ -3232,7 +3275,8 @@ export function SettingsPage({
   const handleCancelCoverBackupOperation = useCallback(async () => {
     if (
       isCancellingCoverBackupRef.current ||
-      isDeletingCloudCoversRef.current
+      isDeletingCloudCoversRef.current ||
+      isBackBlockedRef.current
     ) {
       return;
     }
