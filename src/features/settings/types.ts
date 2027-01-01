@@ -10,6 +10,7 @@ import type {
 } from "../../shared/sync/driveSyncStateStore";
 import type { StorageHealthSnapshot } from "../../storage/storageHealthStore";
 import type { DriveSyncRootRecord } from "../../storage/types";
+import type { CoverBackupProgressSnapshot } from "../../providers/sync/coverPackTypes";
 import type {
   CloudBackupMetadata,
   CloudBackupUiPhase,
@@ -84,6 +85,7 @@ export interface SettingsCloudBackupSnapshotState {
   readonly lastSuccess?: CloudBackupLastSuccessSummary | null;
   readonly autoBackupEnabled?: boolean;
   readonly includeSecretWings?: boolean;
+  readonly coverBackupEnabled?: boolean;
   readonly isLoadingSettings?: boolean;
   readonly isSavingSettings?: boolean;
   readonly isAuthorizingAppDataScope?: boolean;
@@ -93,6 +95,14 @@ export interface SettingsCloudBackupSnapshotState {
   readonly backupListErrorMessage?: string | null;
   readonly restoreTarget?: CloudBackupMetadata | null;
   readonly isRestoringBackup?: boolean;
+  readonly feedbackMessage?: string | null;
+  readonly errorMessage?: string | null;
+}
+
+export interface SettingsCoverBackupSnapshotState {
+  readonly snapshot?: CoverBackupProgressSnapshot;
+  readonly isDeleteModalOpen?: boolean;
+  readonly isDeleting?: boolean;
   readonly feedbackMessage?: string | null;
   readonly errorMessage?: string | null;
 }
@@ -107,6 +117,7 @@ export interface SettingsPageInitialSnapshot {
   readonly readerDefaultSettingsState?: SettingsReaderDefaultSnapshotState;
   readonly storageDiagnosticsState?: SettingsStorageDiagnosticsSnapshotState;
   readonly cloudBackupState?: SettingsCloudBackupSnapshotState;
+  readonly coverBackupState?: SettingsCoverBackupSnapshotState;
   readonly diagnosticEntries?: readonly DiagnosticEntry[];
   readonly copyStatus?: DiagnosticsCopyStatus;
   readonly folderInput?: string;
