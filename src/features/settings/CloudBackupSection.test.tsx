@@ -2,6 +2,7 @@ import { composeStories } from "@storybook/react";
 import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { INITIAL_COVER_BACKUP_SNAPSHOT } from "../../shared/sync/coverBackupStateStore";
 import {
   CloudBackupSection,
   type CloudBackupSectionProps,
@@ -20,6 +21,10 @@ const {
   LoadingBackupList,
   RestoringBackup,
   InitializingStorage,
+  CoverBackupUploading,
+  CoverBackupRestoring,
+  CoverBackupPausedPendingRestore,
+  DeletingCloudCovers,
 } = composeStories(stories);
 
 function createBaseProps(
@@ -38,11 +43,14 @@ function createBaseProps(
     lastSuccess: null,
     autoBackupEnabled: true,
     includeSecretWings: true,
+    coverBackupEnabled: true,
+    coverBackupState: INITIAL_COVER_BACKUP_SNAPSHOT,
     isLoadingSettings: false,
     isSavingSettings: false,
     isAuthorizingAppDataScope: false,
     isRunningManualBackup: false,
     isClearingStorageCache: false,
+    isDeletingCloudCovers: false,
     isBackBlocked: false,
     backupList: [],
     isLoadingBackupList: false,
@@ -50,12 +58,19 @@ function createBaseProps(
     isRestoringBackup: false,
     feedbackMessage: null,
     errorMessage: null,
+    coverBackupFeedbackMessage: null,
+    coverBackupErrorMessage: null,
     onAuthorizeAppDataScope: vi.fn(),
     onToggleAutoBackup: vi.fn(),
     onToggleIncludeSecretWings: vi.fn(),
+    onToggleCoverBackup: vi.fn(),
     onRunManualBackup: vi.fn(),
     onRefreshBackupList: vi.fn(),
     onSelectRestoreBackup: vi.fn(),
+    onStartManualCoverBackup: vi.fn(),
+    onStartManualCoverRestore: vi.fn(),
+    onCancelCoverBackupOperation: vi.fn(),
+    onOpenDeleteCoverBackupModal: vi.fn(),
     ...overrides,
   };
 }
@@ -572,5 +587,270 @@ describe("CloudBackupSection", () => {
     )) {
       expect(button).toBeDisabled();
     }
+  });
+
+  it("表紙差分バックアップサブパネルで状態バッジ・合算サマリ・ON/OFFトグル・手動バックアップ/復元/削除ボタンが動作しシークレット内訳やb0/b1を非表示にすること (AC-ST-25, AC-ST-26, AC-ST-27, AC-ST-28, AC-BS-38)", async () => {
+    const user = userEvent.setup();
+    const onToggleCoverBackup = vi.fn();
+    const onStartManualCoverBackup = vi.fn();
+    const onStartManualCoverRestore = vi.fn();
+    const onOpenDeleteCoverBackupModal = vi.fn();
+
+    render(
+      <SavedWithSecretToggle
+        onToggleCoverBackup={onToggleCoverBackup}
+        onStartManualCoverBackup={onStartManualCoverBackup}
+        onStartManualCoverRestore={onStartManualCoverRestore}
+        onOpenDeleteCoverBackupModal={onOpenDeleteCoverBackupModal}
+      />,
+    );
+
+    const subpanel = screen.getByTestId("settings-cover-backup-subpanel");
+    expect(subpanel).toBeInTheDocument();
+    expect(subpanel).not.toHaveTextContent("b0");
+    expect(subpanel).not.toHaveTextContent("b1");
+    expect(subpanel).not.toHaveTextContent("シークレット");
+
+    expect(
+      screen.getByTestId("settings-cover-backup-status-badge"),
+    ).toHaveTextContent("同期済み");
+    expect(
+      screen.getByTestId("settings-cover-backup-summary"),
+    ).toHaveTextContent("2026/11/25 21:30");
+    expect(
+      screen.getByTestId("settings-cover-backup-summary"),
+    ).toHaveTextContent("48 冊 / 2.5 MB");
+    expect(
+      screen.queryByTestId("settings-cover-backup-progress"),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByTestId("settings-cover-backup-cancel-button"),
+    ).not.toBeInTheDocument();
+
+    // シークレット館トグルの説明にクラウド表紙自動削除（ローカル保持）が記載されること
+    expect(screen.getByTestId("cloud-backup-section")).toHaveTextContent(
+      "クラウド上のシークレット館の表紙データも自動削除",
+    );
+
+    const coverToggle = screen.getByTestId("settings-cover-backup-toggle");
+    expect(coverToggle).toBeEnabled();
+    expect(coverToggle).toHaveAttribute("aria-pressed", "true");
+    await user.click(coverToggle);
+    expect(onToggleCoverBackup).toHaveBeenCalledWith(false);
+
+    const uploadButton = screen.getByTestId(
+      "settings-cover-backup-upload-button",
+    );
+    expect(uploadButton).toBeEnabled();
+    await user.click(uploadButton);
+    expect(onStartManualCoverBackup).toHaveBeenCalledTimes(1);
+
+    const restoreButton = screen.getByTestId(
+      "settings-cover-backup-restore-button",
+    );
+    expect(restoreButton).toBeEnabled();
+    await user.click(restoreButton);
+    expect(onStartManualCoverRestore).toHaveBeenCalledTimes(1);
+
+    const deleteButton = screen.getByTestId(
+      "settings-cover-backup-delete-button",
+    );
+    expect(deleteButton).toBeEnabled();
+    await user.click(deleteButton);
+    expect(onOpenDeleteCoverBackupModal).toHaveBeenCalledTimes(1);
+  });
+
+  it("CoverBackupUploading・CoverBackupRestoring・CoverBackupPausedPendingRestoreストーリーでリアルタイム進捗・中止/スキップ・フィードバックを検証すること (AC-ST-25, AC-ST-26)", async () => {
+    const user = userEvent.setup();
+    const onCancel = vi.fn();
+
+    const { rerender } = render(
+      <CoverBackupUploading onCancelCoverBackupOperation={onCancel} />,
+    );
+    expect(
+      screen.getByTestId("settings-cover-backup-status-badge"),
+    ).toHaveTextContent("表紙をバックアップ中");
+    expect(
+      screen.getByTestId("settings-cover-backup-spinner"),
+    ).toBeInTheDocument();
+    const progressUp = screen.getByTestId("settings-cover-backup-progress");
+    expect(progressUp).toHaveTextContent("表紙をバックアップ中: 18 / 48 冊");
+    expect(progressUp).toHaveTextContent("38%");
+    expect(
+      screen.getByTestId("settings-cover-backup-upload-button"),
+    ).toBeDisabled();
+    expect(
+      screen.getByTestId("settings-cover-backup-restore-button"),
+    ).toBeDisabled();
+    const cancelUp = screen.getByTestId("settings-cover-backup-cancel-button");
+    expect(cancelUp).toBeEnabled();
+    expect(cancelUp).toHaveTextContent("バックアップを中止");
+    await user.click(cancelUp);
+    expect(onCancel).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId("cover-backup-feedback")).toHaveAttribute(
+      "role",
+      "status",
+    );
+
+    rerender(<CoverBackupRestoring onCancelCoverBackupOperation={onCancel} />);
+    expect(
+      screen.getByTestId("settings-cover-backup-status-badge"),
+    ).toHaveTextContent("表紙を復元中");
+    expect(
+      screen.getByTestId("settings-cover-backup-progress"),
+    ).toHaveTextContent("表紙を復元中: 12 / 48 冊");
+    expect(
+      screen.getByTestId("settings-cover-backup-upload-button"),
+    ).toBeDisabled();
+    expect(
+      screen.getByTestId("settings-cover-backup-restore-button"),
+    ).toBeDisabled();
+    const skipRestore = screen.getByTestId(
+      "settings-cover-backup-cancel-button",
+    );
+    expect(skipRestore).toBeEnabled();
+    expect(skipRestore).toHaveTextContent("復元をスキップ");
+    await user.click(skipRestore);
+    expect(onCancel).toHaveBeenCalledTimes(2);
+
+    rerender(
+      <CoverBackupPausedPendingRestore
+        onCancelCoverBackupOperation={onCancel}
+      />,
+    );
+    expect(
+      screen.getByTestId("settings-cover-backup-status-badge"),
+    ).toHaveTextContent("一時停止中");
+    expect(
+      screen.queryByTestId("settings-cover-backup-progress"),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByTestId("settings-cover-backup-pending-restore-notice"),
+    ).toBeInTheDocument();
+    const skipPaused = screen.getByTestId(
+      "settings-cover-backup-cancel-button",
+    );
+    expect(skipPaused).toBeEnabled();
+    await user.click(skipPaused);
+    expect(onCancel).toHaveBeenCalledTimes(3);
+  });
+
+  it("DeletingCloudCoversストーリーおよび全活性境界（未連携・権限未許可・DB障害・空DB・削除中・OFF・エラー表示）を網羅検証すること (AC-ST-25, AC-ST-26, AC-ST-27)", () => {
+    const { rerender } = render(<DeletingCloudCovers />);
+    expect(
+      screen.getByTestId("settings-cover-backup-status-badge"),
+    ).toHaveTextContent("削除中");
+    expect(
+      screen.getByTestId("settings-cover-backup-spinner"),
+    ).toBeInTheDocument();
+    expect(screen.getByTestId("settings-backup-auto-toggle")).toBeDisabled();
+    expect(
+      screen.getByTestId("settings-backup-include-secret-toggle"),
+    ).toBeDisabled();
+    expect(screen.getByTestId("settings-backup-run-now-button")).toBeDisabled();
+    expect(
+      screen.getByTestId("settings-backup-refresh-list-button"),
+    ).toBeDisabled();
+    for (const btn of screen.getAllByTestId("settings-backup-restore-button")) {
+      expect(btn).toBeDisabled();
+    }
+    expect(screen.getByTestId("settings-cover-backup-toggle")).toBeDisabled();
+    expect(
+      screen.getByTestId("settings-cover-backup-upload-button"),
+    ).toBeDisabled();
+    expect(
+      screen.getByTestId("settings-cover-backup-restore-button"),
+    ).toBeDisabled();
+    const deleteBtn = screen.getByTestId("settings-cover-backup-delete-button");
+    expect(deleteBtn).toBeDisabled();
+    expect(deleteBtn).toHaveTextContent("クラウド表紙を削除中...");
+
+    // 権限未許可 + 削除中でも権限許可ボタンは disabled
+    rerender(
+      <CloudBackupSection
+        {...createBaseProps({
+          hasAppDataScope: false,
+          isDeletingCloudCovers: true,
+        })}
+      />,
+    );
+    expect(
+      screen.getByTestId("settings-backup-authorize-button"),
+    ).toBeDisabled();
+
+    // 未連携時: 表紙自動バックアップトグルのみ操作可、手動3ボタンは非活性、サマリは未実行
+    rerender(<Unlinked />);
+    expect(
+      screen.getByTestId("settings-cover-backup-status-badge"),
+    ).toHaveTextContent("未連携");
+    expect(
+      screen.getByTestId("settings-cover-backup-summary"),
+    ).toHaveTextContent("未実行");
+    expect(screen.getByTestId("settings-cover-backup-toggle")).toBeEnabled();
+    expect(
+      screen.getByTestId("settings-cover-backup-upload-button"),
+    ).toBeDisabled();
+    expect(
+      screen.getByTestId("settings-cover-backup-restore-button"),
+    ).toBeDisabled();
+    expect(
+      screen.getByTestId("settings-cover-backup-delete-button"),
+    ).toBeDisabled();
+
+    // ErrorWithSecretExcluded: 表紙エラー表示 & OFF状態トグル
+    rerender(<ErrorWithSecretExcluded />);
+    expect(
+      screen.getByTestId("settings-cover-backup-status-badge"),
+    ).toHaveTextContent("エラー");
+    expect(screen.getByTestId("settings-cover-backup-toggle")).toHaveAttribute(
+      "aria-pressed",
+      "false",
+    );
+    expect(screen.getByTestId("cover-backup-error")).toHaveAttribute(
+      "role",
+      "alert",
+    );
+
+    // 進行中 + isBackBlocked では中止ボタンが disabled
+    rerender(
+      <CloudBackupSection
+        {...createBaseProps({
+          isBackBlocked: true,
+          coverBackupState: {
+            ...INITIAL_COVER_BACKUP_SNAPSHOT,
+            phase: "uploading",
+            processedCount: 1,
+            totalCount: 5,
+          },
+          coverBackupFeedbackMessage: "",
+          coverBackupErrorMessage: "削除エラー",
+        })}
+      />,
+    );
+    expect(
+      screen.getByTestId("settings-cover-backup-cancel-button"),
+    ).toBeDisabled();
+    expect(screen.queryByTestId("cover-backup-feedback")).toBeNull();
+    expect(screen.getByTestId("cover-backup-error")).toHaveTextContent(
+      "削除エラー",
+    );
+
+    // empty-while-linked: アップロード/復元は空DB不可だが、クラウド表紙データ削除は活性
+    rerender(<EmptyWhileLinkedWithBackups />);
+    expect(
+      screen.getByTestId("settings-cover-backup-upload-button"),
+    ).toBeDisabled();
+    expect(
+      screen.getByTestId("settings-cover-backup-restore-button"),
+    ).toBeDisabled();
+    expect(
+      screen.getByTestId("settings-cover-backup-delete-button"),
+    ).toBeEnabled();
+
+    // DB障害時は削除も含め全非活性
+    rerender(<StorageUnhealthy />);
+    expect(
+      screen.getByTestId("settings-cover-backup-delete-button"),
+    ).toBeDisabled();
   });
 });

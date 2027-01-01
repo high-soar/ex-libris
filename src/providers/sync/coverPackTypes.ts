@@ -375,6 +375,8 @@ export interface CoverBackupScheduler {
   startManualRestore(): void;
   /** 進行中の表紙アップロードまたは表紙段階復元を中止/スキップする（復元スキップ時は pendingCoverRestore 解除＆通常抽出へ切替） */
   cancelActiveOperation(): Promise<void>;
+  /** キャッシュクリア等で未完了表紙復元状態（DB マーカー・オンメモリ状態・cover-restore ポーズ・スナップショット）を原子的に消去する（hasPendingAutoUpload・クラウドパック非汚染） */
+  clearPendingRestore(): Promise<void>;
   /** クラウド上の全表紙マニフェスト＆パック（b0/b1双方）を削除し、必要に応じ自動アップロードを OFF にする（確認モーダル確定時・isBackBlocked=true） */
   deleteAllCloudCovers(options: {
     readonly disableAutoUpload: boolean;

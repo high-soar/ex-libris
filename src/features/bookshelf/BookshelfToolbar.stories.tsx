@@ -171,3 +171,21 @@ export const CoverErrorsOnly: Story = {
     onRetryFailedCovers: () => {},
   },
 };
+
+/** クラウド表紙差分パックから段階復元中の進捗表示（cover-restore 調停中） */
+export const CoverRestoringFromCloud: Story = {
+  name: "クラウド復元中",
+  args: {
+    coverExtractionState: {
+      phase: "paused",
+      totalCount: 24,
+      readyCount: 12,
+      pendingCount: 12,
+      errorCount: 0,
+      activeVolumeId: null,
+      pauseReasons: ["cover-restore"],
+    },
+    canRetryCovers: true,
+    onRetryFailedCovers: () => {},
+  },
+};

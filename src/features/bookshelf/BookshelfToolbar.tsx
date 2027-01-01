@@ -54,6 +54,9 @@ const READ_STATUS_LABELS: Record<ReadStatus, string> = {
 function formatCoverProgressLabel(
   state: CoverExtractionProgressSnapshot,
 ): string {
+  if (state.pauseReasons.includes("cover-restore")) {
+    return `クラウドから表紙を復元中: ${state.readyCount} / ${state.totalCount} 冊`;
+  }
   const statusSuffix =
     state.phase === "paused"
       ? "（一時停止）"

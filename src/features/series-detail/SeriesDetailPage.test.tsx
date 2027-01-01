@@ -34,12 +34,14 @@ import type {
   MetadataEnrichmentSeriesUpdateEvent,
   MetadataProviderClient,
 } from "../../providers/metadata/types";
+import type { CoverBackupScheduler } from "../../providers/sync/coverPackTypes";
 import type { CloudBackupScheduler } from "../../providers/sync/types";
 import {
   RouterContext,
   type RouterContextValue,
 } from "../../shared/router/routerContext";
 import { INITIAL_CLOUD_BACKUP_SNAPSHOT } from "../../shared/sync/cloudBackupStateStore";
+import { INITIAL_COVER_BACKUP_SNAPSHOT } from "../../shared/sync/coverBackupStateStore";
 import { INITIAL_COVER_EXTRACTION_SNAPSHOT } from "../../shared/sync/coverExtractionStateStore";
 import {
   resetDriveSyncState,
@@ -418,6 +420,28 @@ function createMockServices(
       applyRestoredBaseline: vi.fn(async () => undefined),
       clearLastSuccess: vi.fn(async () => undefined),
     } satisfies CloudBackupScheduler,
+    coverBackupScheduler: {
+      getSnapshot: vi.fn(() => INITIAL_COVER_BACKUP_SNAPSHOT),
+      subscribeProgress: vi.fn(() => () => undefined),
+      pause: vi.fn(),
+      resume: vi.fn(),
+      setViewportVolumeIds: vi.fn(),
+      notifyCoversChanged: vi.fn(),
+      startManualUpload: vi.fn(),
+      startManualRestore: vi.fn(),
+      schedulePostMetaRestore: vi.fn(async () => undefined),
+      cancelActiveOperation: vi.fn(async () => undefined),
+      clearPendingRestore: vi.fn(async () => undefined),
+      deleteAllCloudCovers: vi.fn(async () => ({
+        deletedFiles: 0,
+        failedFiles: 0,
+      })),
+      hydrateAndResume: vi.fn(async () => undefined),
+      waitForIdle: vi.fn(async () => undefined),
+      clearLocalStateForAccountChange: vi.fn(async () => undefined),
+      resetForTest: vi.fn(async () => undefined),
+      dispose: vi.fn(),
+    } satisfies CoverBackupScheduler,
     ...overrides,
   } as unknown as ServiceContextValue;
 }
@@ -4843,6 +4867,180 @@ describe("SeriesDetailPage", () => {
       await Promise.resolve();
     });
     expect(notifyDataChanged).toHaveBeenCalledTimes(8);
+
+    unmount();
+  });
+
+  it("useViewportVolumeObserver へ secondaryScheduler: coverBackupScheduler を接続し、TR-04 で 5 種すべての pause('reader') および表紙設定/代表表紙保存成功時に notifyCoversChanged() を呼ぶこと (AC-BK-18, AC-BK-21, AC-BK-24, TR-04)", async () => {
+    const series = createSeries({ representativeVolumeId: null });
+    const vol1 = createVolume({
+      id: "vol-1",
+      volumeNumber: 1,
+      coverStatus: "ready",
+      coverCropMode: "auto",
+      coverPageIndex: 0,
+    });
+    const vol2 = createVolume({
+      id: "vol-2",
+      volumeNumber: 2,
+      coverStatus: "pending",
+      coverCropMode: "auto",
+      coverPageIndex: 0,
+    });
+
+    const updateCoverSettingsMock = vi
+      .fn<VolumesRepository["updateCoverSettings"]>()
+      .mockResolvedValue([{ ...vol1, coverCropMode: "left-half" }]);
+    const setRepresentativeVolumeIdMock = vi
+      .fn<SeriesRepository["setRepresentativeVolumeId"]>()
+      .mockResolvedValue({ ...series, representativeVolumeId: "vol-1" });
+
+    const services = createMockServices({
+      seriesRepo: createMockSeriesRepository({
+        getById: vi.fn(async () => series),
+        setRepresentativeVolumeId: setRepresentativeVolumeIdMock,
+      }),
+      volumesRepo: createMockVolumesRepository({
+        listBySeriesId: vi.fn(async () => [vol1, vol2]),
+        updateCoverSettings: updateCoverSettingsMock,
+      }),
+    });
+    const metadataPauseSpy = vi.spyOn(
+      services.metadataRequestController,
+      "pause",
+    );
+    const router = createMockRouter();
+
+    const { unmount } = render(
+      <ServiceContext.Provider value={services}>
+        <RouterContext.Provider value={router}>
+          <SeriesDetailPage seriesId="series-1" />
+        </RouterContext.Provider>
+      </ServiceContext.Provider>,
+    );
+
+    await waitFor(() => {
+      expect(summarySpy).toHaveBeenCalled();
+    });
+
+    // 1. useViewportVolumeObserver へ secondaryScheduler: coverBackupScheduler が接続されること
+    expect(viewportObserverSpy).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        screenKey: "series-detail",
+        scheduler: services.coverExtractionScheduler,
+        secondaryScheduler: services.coverBackupScheduler,
+        pendingVolumeIds: ["vol-2"],
+        enabled: true,
+      }),
+    );
+
+    // 2. TR-04 遷移で 5 種すべての pause("reader") が navigate より前に同期呼出されること
+    const order: string[] = [];
+    vi.mocked(services.coverExtractionScheduler.pause).mockImplementation(
+      (reason) => {
+        order.push(`cover:${reason}`);
+      },
+    );
+    metadataPauseSpy.mockImplementation((reason) => {
+      order.push(`meta-req:${reason}`);
+    });
+    vi.mocked(services.metadataEnrichmentScheduler.pause).mockImplementation(
+      (reason) => {
+        order.push(`meta-enrich:${reason}`);
+      },
+    );
+    vi.mocked(services.cloudBackupScheduler.pause).mockImplementation(
+      (reason) => {
+        order.push(`cloud-backup:${reason}`);
+      },
+    );
+    vi.mocked(services.coverBackupScheduler.pause).mockImplementation(
+      (reason) => {
+        order.push(`cover-backup:${reason}`);
+      },
+    );
+    vi.mocked(router.navigate).mockImplementation(() => {
+      order.push("navigate");
+    });
+
+    act(() => {
+      summarySpy.mock.calls.at(-1)![0].onQuickRead("vol-1");
+    });
+    expect(order).toEqual([
+      "cover:reader",
+      "meta-req:reader",
+      "meta-enrich:reader",
+      "cloud-backup:reader",
+      "cover-backup:reader",
+      "navigate",
+    ]);
+
+    // 3. VolumeCoverSettingsModal: クロップ/ページ変更保存成功で notifyCoversChanged()
+    vi.mocked(services.coverBackupScheduler.notifyCoversChanged).mockClear();
+    act(() => {
+      volumeListSpy.mock.calls.at(-1)![0].onOpenVolumeCoverSettings?.("vol-1");
+    });
+    await act(async () => {
+      await coverSettingsModalSpy.mock.calls.at(-1)![0].onSubmit({
+        coverCropMode: "left-half",
+        coverPageIndex: 0,
+        applyToSeries: false,
+        setAsRepresentative: false,
+      });
+    });
+    expect(
+      services.coverBackupScheduler.notifyCoversChanged,
+    ).toHaveBeenCalledTimes(1);
+
+    // 4. VolumeCoverSettingsModal: 代表表紙のみ変更保存成功でも notifyCoversChanged()
+    vi.mocked(services.coverBackupScheduler.notifyCoversChanged).mockClear();
+    act(() => {
+      volumeListSpy.mock.calls.at(-1)![0].onOpenVolumeCoverSettings?.("vol-1");
+    });
+    await act(async () => {
+      await coverSettingsModalSpy.mock.calls.at(-1)![0].onSubmit({
+        coverCropMode: "left-half",
+        coverPageIndex: 0,
+        applyToSeries: false,
+        setAsRepresentative: true,
+      });
+    });
+    expect(
+      services.coverBackupScheduler.notifyCoversChanged,
+    ).toHaveBeenCalledTimes(1);
+
+    // 5. VolumeCoverSettingsModal: 変更なし保存（ノーオペ）および保存失敗時は notifyCoversChanged() 非呼出
+    vi.mocked(services.coverBackupScheduler.notifyCoversChanged).mockClear();
+    act(() => {
+      volumeListSpy.mock.calls.at(-1)![0].onOpenVolumeCoverSettings?.("vol-1");
+    });
+    await act(async () => {
+      await coverSettingsModalSpy.mock.calls.at(-1)![0].onSubmit({
+        coverCropMode: "left-half",
+        coverPageIndex: 0,
+        applyToSeries: false,
+        setAsRepresentative: true,
+      });
+    });
+    expect(
+      services.coverBackupScheduler.notifyCoversChanged,
+    ).not.toHaveBeenCalled();
+
+    updateCoverSettingsMock.mockRejectedValueOnce(new Error("save failed"));
+    act(() => {
+      volumeListSpy.mock.calls.at(-1)![0].onOpenVolumeCoverSettings?.("vol-1");
+    });
+    await act(async () => {
+      await coverSettingsModalSpy.mock.calls.at(-1)![0].onSubmit({
+        coverCropMode: "right-half",
+        coverPageIndex: 2,
+        applyToSeries: false,
+        setAsRepresentative: true,
+      });
+    });
+    expect(
+      services.coverBackupScheduler.notifyCoversChanged,
+    ).not.toHaveBeenCalled();
 
     unmount();
   });

@@ -1118,7 +1118,14 @@ test.describe("SCN-05: 仮想本棚・シリーズ詳細・Drive巻リーダー�
       )
       .toBeGreaterThan(160);
     const vol1OpenButton = vol1Row.getByTestId("open-volume-reader-button");
-    await vol1OpenButton.scrollIntoViewIfNeeded();
+    // 1 回目クリック時の残存ホバーや hover:-translate-y-1（150ms 遷移）中に本クリックが走ると、
+    // Playwright の安定性リトライ（forceScrollOptions: block="end"/"center"/"start"）が
+    // window.scrollY を書き換えて基準値とずれるため、スクロール＋ホバー＋trial チェック完了後に基準位置を確定する
+    await vol1OpenButton.evaluate((el) => {
+      el.scrollIntoView({ block: "center", behavior: "instant" });
+    });
+    await vol1OpenButton.hover();
+    await vol1OpenButton.click({ trial: true });
     await expect
       .poll(() => page.evaluate(() => Math.round(window.scrollY)))
       .toBeGreaterThan(0);

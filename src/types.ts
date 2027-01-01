@@ -14,11 +14,13 @@ import type {
   MetadataEnrichmentScheduler,
   MetadataProviderClient,
 } from "./providers/metadata/types";
+import type { CoverBackupScheduler } from "./providers/sync/coverPackTypes";
 import type { MockDriveAppDataClient } from "./providers/sync/mockDriveAppDataClient";
 import type { CloudBackupScheduler } from "./providers/sync/types";
 import type { BookmarksRepository } from "./storage/repositories/bookmarksRepository";
 import type { CloudBackupSettingsRepository } from "./storage/repositories/cloudBackupSettingsRepository";
 import type { CollectionsRepository } from "./storage/repositories/collectionsRepository";
+import type { CoverBackupMetaRepository } from "./storage/repositories/coverBackupMetaRepository";
 import type { DriveSyncMetaRepository } from "./storage/repositories/driveSyncMetaRepository";
 import type { SeriesRepository } from "./storage/repositories/seriesRepository";
 import type { VolumesRepository } from "./storage/repositories/volumesRepository";
@@ -72,6 +74,12 @@ export interface ExLibrisServicesState {
   readonly cloudBackupScheduler?: CloudBackupScheduler;
   /** 非ネイティブかつ DEV / test / WebDriver 環境でのみ公開されるクラウドバックアップ自動実行トグル */
   readonly setTestCloudBackupAutoRun?: (enabled: boolean) => void;
+  /** 非ネイティブかつ DEV / test / WebDriver 環境でのみ公開される表紙バックアップメタ Repository */
+  readonly coverBackupMetaRepo?: CoverBackupMetaRepository;
+  /** 非ネイティブかつ DEV / test / WebDriver 環境でのみ公開される表紙バックアップスケジューラ */
+  readonly coverBackupScheduler?: CoverBackupScheduler;
+  /** 非ネイティブかつ DEV / test / WebDriver 環境でのみ公開される表紙バックアップ自動実行トグル */
+  readonly setTestCoverBackupAutoRun?: (enabled: boolean) => void;
 }
 
 declare global {

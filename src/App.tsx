@@ -12,6 +12,7 @@ import type { DiagnosticLogger } from "./diagnostics/types";
 import type { CoverExtractionScheduler } from "./engine/cover/types";
 import type { MetadataRequestController } from "./providers/metadata/metadataRequestController";
 import type { MetadataEnrichmentScheduler } from "./providers/metadata/types";
+import type { CoverBackupScheduler } from "./providers/sync/coverPackTypes";
 import type { CloudBackupScheduler } from "./providers/sync/types";
 import {
   BookshelfPage,
@@ -44,6 +45,7 @@ export interface AppProps {
   readonly metadataRequestController?: MetadataRequestController;
   readonly metadataEnrichmentScheduler?: MetadataEnrichmentScheduler;
   readonly cloudBackupScheduler?: CloudBackupScheduler;
+  readonly coverBackupScheduler?: CoverBackupScheduler;
   readonly initialDriveSetupState?: DriveSetupBannerState;
   readonly initialBookshelfSnapshot?: BookshelfPageInitialSnapshot;
   readonly initialSeriesDetailSnapshot?: SeriesDetailPageInitialSnapshot;
@@ -73,6 +75,7 @@ function AppShell({
     metadataRequestController,
     metadataEnrichmentScheduler,
     cloudBackupScheduler,
+    coverBackupScheduler,
     driveSyncRootsRepo,
     seriesRepo,
   } = useServices();
@@ -103,17 +106,20 @@ function AppShell({
       metadataRequestController.pause("reader");
       metadataEnrichmentScheduler.pause("reader");
       cloudBackupScheduler.pause("reader");
+      coverBackupScheduler.pause("reader");
       return;
     }
     coverExtractionScheduler.resume("reader");
     metadataRequestController.resume("reader");
     metadataEnrichmentScheduler.resume("reader");
     cloudBackupScheduler.resume("reader");
+    coverBackupScheduler.resume("reader");
     if (prevRouteName === "reader-volume") {
       cloudBackupScheduler.requestAutoBackup("reader-exit");
     }
   }, [
     cloudBackupScheduler,
+    coverBackupScheduler,
     coverExtractionScheduler,
     metadataEnrichmentScheduler,
     metadataRequestController,
@@ -388,6 +394,7 @@ export function App({
   metadataRequestController,
   metadataEnrichmentScheduler,
   cloudBackupScheduler,
+  coverBackupScheduler,
   initialDriveSetupState,
   initialBookshelfSnapshot,
   initialSeriesDetailSnapshot,
@@ -403,6 +410,7 @@ export function App({
       metadataRequestController={metadataRequestController}
       metadataEnrichmentScheduler={metadataEnrichmentScheduler}
       cloudBackupScheduler={cloudBackupScheduler}
+      coverBackupScheduler={coverBackupScheduler}
     >
       <RouterProvider initialPath={initialPath}>
         <AppShell

@@ -556,9 +556,11 @@ export class CoverBackupSchedulerCore implements CoverBackupScheduler {
       return;
     }
     if (this.pendingRestoreState !== null && this.activeJobPromise === null) {
-      const mode: JobMode =
-        this.pendingRestoreState.source === "manual" ? "manual" : "auto";
-      this.startRestoreJob(mode);
+      if (this.deps.getStorageHealth().phase !== "initializing") {
+        const mode: JobMode =
+          this.pendingRestoreState.source === "manual" ? "manual" : "auto";
+        this.startRestoreJob(mode);
+      }
       return;
     }
     if (this.hasPendingAutoUpload && this.scheduledTimer === null) {
@@ -800,6 +802,36 @@ export class CoverBackupSchedulerCore implements CoverBackupScheduler {
     }
   }
 
+  async clearPendingRestore(): Promise<void> {
+    if (this.disposed) {
+      return;
+    }
+    this.controlEpoch += 1;
+    this.pendingRestoreState = null;
+    await this.preemptActiveJob(["restoring"]);
+    await this.awaitPendingTransition();
+    await this.deps.coverBackupMetaRepo.clearPendingCoverRestore();
+    if (this.holdingCoverRestorePause) {
+      await this.safeSyncCoverExtractionQueue();
+      this.releaseCoverRestorePause();
+    }
+    if (!this.disposed) {
+      this.updateSnapshot({
+        pendingRestore: false,
+        ...(this.activeJobKind === null
+          ? {
+              phase: this.hasPendingAutoUpload
+                ? this.resolveRestingPhase()
+                : "idle",
+              mode: null,
+              processedCount: 0,
+              totalCount: 0,
+            }
+          : {}),
+      });
+    }
+  }
+
   deleteAllCloudCovers(options: {
     readonly disableAutoUpload: boolean;
   }): Promise<{ readonly deletedFiles: number }> {
@@ -874,7 +906,14 @@ export class CoverBackupSchedulerCore implements CoverBackupScheduler {
     });
 
     if (pendingRestore !== null && this.activeJobPromise === null) {
-      if (this.pauseReasons.size === 0) {
+      if (this.deps.getStorageHealth().phase === "initializing") {
+        if (
+          !this.pauseReasons.has("unauthenticated") &&
+          !this.pauseReasons.has("missing-scope")
+        ) {
+          this.acquireCoverRestorePause();
+        }
+      } else if (this.pauseReasons.size === 0) {
         const mode: JobMode =
           pendingRestore.source === "manual" ? "manual" : "auto";
         this.startRestoreJob(mode);
@@ -2751,6 +2790,8 @@ export class NoopCoverBackupScheduler implements CoverBackupScheduler {
   startManualRestore(): void {}
 
   async cancelActiveOperation(): Promise<void> {}
+
+  async clearPendingRestore(): Promise<void> {}
 
   async deleteAllCloudCovers(_options: {
     readonly disableAutoUpload: boolean;

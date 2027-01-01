@@ -136,6 +136,7 @@ export function SeriesDetailPage({
     googleBooksMetadataClient,
     metadataEnrichmentScheduler,
     cloudBackupScheduler,
+    coverBackupScheduler,
   } = useServices();
   const { navigate, replace, back, setBackBlocked } = useRouter();
   const isSecretVisible = useSecretModeStore((state) => state.isSecretVisible);
@@ -408,6 +409,7 @@ export function SeriesDetailPage({
     containerRef: mainRef,
     screenKey: "series-detail",
     scheduler: coverExtractionScheduler,
+    secondaryScheduler: coverBackupScheduler,
     pendingVolumeIds,
     enabled: !hasSnapshot,
     scanKey: `${seriesId}:${effectiveVolumeDisplayMode}`,
@@ -863,12 +865,16 @@ export function SeriesDetailPage({
       coverExtractionScheduler.pause("reader");
       metadataRequestController.pause("reader");
       metadataEnrichmentScheduler.pause("reader");
+      cloudBackupScheduler.pause("reader");
+      coverBackupScheduler.pause("reader");
       navigate(buildReaderVolumePath(volumeId), {
         readerOrigin: "series-detail",
         seriesId,
       });
     },
     [
+      cloudBackupScheduler,
+      coverBackupScheduler,
       coverExtractionScheduler,
       metadataEnrichmentScheduler,
       metadataRequestController,
@@ -1049,6 +1055,7 @@ export function SeriesDetailPage({
             });
             void coverExtractionScheduler.notifyVolumesPending(updatedVolumes);
             cloudBackupScheduler.notifyDataChanged();
+            coverBackupScheduler.notifyCoversChanged();
           }
         }
 
@@ -1079,6 +1086,7 @@ export function SeriesDetailPage({
               };
             });
             cloudBackupScheduler.notifyDataChanged();
+            coverBackupScheduler.notifyCoversChanged();
           }
         }
 
@@ -1106,6 +1114,7 @@ export function SeriesDetailPage({
     },
     [
       cloudBackupScheduler,
+      coverBackupScheduler,
       coverExtractionScheduler,
       seriesId,
       seriesRepo,

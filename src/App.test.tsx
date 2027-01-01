@@ -31,6 +31,7 @@ import * as BookshelfPageModule from "./features/bookshelf/BookshelfPage";
 import * as ReaderPageModule from "./features/reader/ReaderPage";
 import { MetadataRequestController } from "./providers/metadata/metadataRequestController";
 import type { MetadataEnrichmentScheduler } from "./providers/metadata/types";
+import type { CoverBackupScheduler } from "./providers/sync/coverPackTypes";
 import type { CloudBackupScheduler } from "./providers/sync/types";
 import * as SeriesDetailPageModule from "./features/series-detail/SeriesDetailPage";
 import * as SettingsPageModule from "./features/settings/SettingsPage";
@@ -44,6 +45,7 @@ import {
   useSecretModeStore,
 } from "./shared/bookshelf/secretModeStore";
 import { useRouter } from "./shared/router/routerContext";
+import { INITIAL_COVER_BACKUP_SNAPSHOT } from "./shared/sync/coverBackupStateStore";
 import {
   resetDriveSyncState,
   useDriveSyncStateStore,
@@ -1926,6 +1928,144 @@ describe("App", () => {
       triggerNavigate?.("/");
     });
     expect(events).toEqual(["backup-resume:reader"]);
+
+    unmount();
+  });
+
+  it("AppShellのuseLayoutEffectで直接URL・遷移・popstate時にReaderPage useEffectより前にcoverBackupScheduler.pause('reader')を同期発火し、TR-06継続・非リーダー離脱時にresume('reader')すること (AC-BK-24, TR-02a, TR-02b, TR-04, TR-06, TR-07, TR-08)", () => {
+    const events: string[] = [];
+    const coverBackupScheduler: CoverBackupScheduler = {
+      getSnapshot: vi.fn(() => ({ ...INITIAL_COVER_BACKUP_SNAPSHOT })),
+      subscribeProgress: vi.fn(() => () => undefined),
+      pause: vi.fn((reason) => {
+        events.push(`cover-backup-pause:${reason}`);
+      }),
+      resume: vi.fn((reason) => {
+        events.push(`cover-backup-resume:${reason}`);
+      }),
+      setViewportVolumeIds: vi.fn(),
+      notifyCoversChanged: vi.fn(),
+      startManualUpload: vi.fn(),
+      startManualRestore: vi.fn(),
+      schedulePostMetaRestore: vi.fn(async () => undefined),
+      cancelActiveOperation: vi.fn(async () => undefined),
+      clearPendingRestore: vi.fn(async () => undefined),
+      deleteAllCloudCovers: vi.fn(async () => ({
+        deletedFiles: 0,
+        failedFiles: 0,
+      })),
+      hydrateAndResume: vi.fn(async () => undefined),
+      waitForIdle: vi.fn(async () => undefined),
+      clearLocalStateForAccountChange: vi.fn(async () => undefined),
+      resetForTest: vi.fn(async () => undefined),
+      dispose: vi.fn(),
+    };
+
+    let triggerNavigate: ((to: string) => void) | null = null;
+    let triggerReplace: ((to: string) => void) | null = null;
+    const CaptureRouter = () => {
+      const router = useRouter();
+      triggerNavigate = router.navigate;
+      triggerReplace = router.replace;
+      return null as unknown as ReactElement;
+    };
+    bookshelfSpy.mockImplementation(CaptureRouter);
+    seriesDetailSpy.mockImplementation(CaptureRouter);
+    readerSpy.mockImplementation(() => {
+      const router = useRouter();
+      triggerNavigate = router.navigate;
+      triggerReplace = router.replace;
+      useEffect(() => {
+        events.push("reader-effect");
+      }, []);
+      return null;
+    });
+
+    // 1. 直接 URL (/read/volume/v-1) で ReaderPage useEffect より前に pause("reader")
+    const { unmount: unmountDirectVolume } = render(
+      <App
+        initialPath="/read/volume/v-1"
+        coverBackupScheduler={coverBackupScheduler}
+      />,
+    );
+    expect(events.indexOf("cover-backup-pause:reader")).toBeGreaterThanOrEqual(
+      0,
+    );
+    expect(events.indexOf("reader-effect")).toBeGreaterThan(
+      events.indexOf("cover-backup-pause:reader"),
+    );
+    unmountDirectVolume();
+
+    // 2. 直接 URL (/read/local) でも同様に pause("reader")
+    events.length = 0;
+    const { unmount: unmountDirectLocal } = render(
+      <App
+        initialPath="/read/local"
+        coverBackupScheduler={coverBackupScheduler}
+      />,
+    );
+    expect(events.indexOf("cover-backup-pause:reader")).toBeGreaterThanOrEqual(
+      0,
+    );
+    expect(events.indexOf("reader-effect")).toBeGreaterThan(
+      events.indexOf("cover-backup-pause:reader"),
+    );
+    unmountDirectLocal();
+
+    // 3. / -> /read/volume/v-1 -> TR-06 replace /read/volume/v-2 -> TR-07 /series/s-1 -> popstate /read/local -> popstate /
+    events.length = 0;
+    const { unmount } = render(
+      <App initialPath="/" coverBackupScheduler={coverBackupScheduler} />,
+    );
+    expect(events).toContain("cover-backup-resume:reader");
+    expect(events).not.toContain("cover-backup-pause:reader");
+
+    events.length = 0;
+    act(() => {
+      triggerNavigate?.("/read/volume/v-1");
+    });
+    expect(events.indexOf("cover-backup-pause:reader")).toBeGreaterThanOrEqual(
+      0,
+    );
+    expect(events.indexOf("reader-effect")).toBeGreaterThan(
+      events.indexOf("cover-backup-pause:reader"),
+    );
+
+    // TR-06: 同一 route.name 置換時は一時停止を維持
+    events.length = 0;
+    act(() => {
+      triggerReplace?.("/read/volume/v-2");
+    });
+    expect(events).toContain("reader-effect");
+    expect(events).not.toContain("cover-backup-resume:reader");
+
+    // TR-07: /series/s-1 復帰で resume("reader")
+    events.length = 0;
+    act(() => {
+      triggerNavigate?.("/series/s-1");
+    });
+    expect(events).toEqual(["cover-backup-resume:reader"]);
+
+    // popstate で /read/local へ移動時は ReaderPage useEffect より前に pause("reader")
+    events.length = 0;
+    act(() => {
+      window.history.pushState(null, "", "/read/local");
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+    expect(events.indexOf("cover-backup-pause:reader")).toBeGreaterThanOrEqual(
+      0,
+    );
+    expect(events.indexOf("reader-effect")).toBeGreaterThan(
+      events.indexOf("cover-backup-pause:reader"),
+    );
+
+    // popstate で / へ戻ると resume("reader")
+    events.length = 0;
+    act(() => {
+      window.history.pushState(null, "", "/");
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+    expect(events).toEqual(["cover-backup-resume:reader"]);
 
     unmount();
   });

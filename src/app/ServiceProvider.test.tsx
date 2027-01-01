@@ -29,6 +29,7 @@ import {
 import type {
   CoverExtractionProgressSnapshot,
   CoverExtractionScheduler,
+  CoverExtractionVolumeUpdateEvent,
   CoverResizeWorkerApi,
 } from "../engine/cover/types";
 import type {
@@ -58,7 +59,12 @@ import type {
   MetadataProviderClient,
 } from "../providers/metadata/types";
 import { CloudBackupSchedulerCore } from "../providers/sync/CloudBackupSchedulerCore";
+import { CoverBackupSchedulerCore } from "../providers/sync/CoverBackupSchedulerCore";
 import { CloudBackupError } from "../providers/sync/cloudBackupErrors";
+import type {
+  CoverBackupProgressSnapshot,
+  CoverBackupScheduler,
+} from "../providers/sync/coverPackTypes";
 import { GoogleDriveAppDataClient } from "../providers/sync/googleDriveAppDataClient";
 import { MockDriveAppDataClient } from "../providers/sync/mockDriveAppDataClient";
 import type {
@@ -72,6 +78,11 @@ import {
   resetCloudBackupState,
   useCloudBackupStateStore,
 } from "../shared/sync/cloudBackupStateStore";
+import {
+  INITIAL_COVER_BACKUP_SNAPSHOT,
+  resetCoverBackupState,
+  useCoverBackupStateStore,
+} from "../shared/sync/coverBackupStateStore";
 import {
   resetCoverExtractionState,
   useCoverExtractionStateStore,
@@ -104,6 +115,10 @@ import {
   DexieCollectionsRepository,
   type CollectionsRepository,
 } from "../storage/repositories/collectionsRepository";
+import {
+  DexieCoverBackupMetaRepository,
+  type CoverBackupMetaRepository,
+} from "../storage/repositories/coverBackupMetaRepository";
 import {
   DexieDriveSyncMetaRepository,
   type DriveSyncMetaRepository,
@@ -165,6 +180,7 @@ describe("ServiceProvider", () => {
     resetCoverExtractionState();
     resetMetadataEnrichmentState();
     resetCloudBackupState();
+    resetCoverBackupState();
     resetDriveSyncState();
     resetStorageHealthState();
     window.sessionStorage.clear();
@@ -178,6 +194,7 @@ describe("ServiceProvider", () => {
     resetCoverExtractionState();
     resetMetadataEnrichmentState();
     resetCloudBackupState();
+    resetCoverBackupState();
     resetDriveSyncState();
     resetStorageHealthState();
     window.sessionStorage.clear();
@@ -275,6 +292,12 @@ describe("ServiceProvider", () => {
     expect(captured[0]?.cloudBackupScheduler).toBeInstanceOf(
       CloudBackupSchedulerCore,
     );
+    expect(captured[0]?.coverBackupMetaRepo).toBeInstanceOf(
+      DexieCoverBackupMetaRepository,
+    );
+    expect(captured[0]?.coverBackupScheduler).toBeInstanceOf(
+      CoverBackupSchedulerCore,
+    );
     expect(window.__exLibrisServices).toEqual({
       isReady: true,
       appBridge: captured[0]?.appBridge,
@@ -301,6 +324,9 @@ describe("ServiceProvider", () => {
       mockDriveAppDataClient: captured[0]?.driveAppDataClient,
       cloudBackupScheduler: captured[0]?.cloudBackupScheduler,
       setTestCloudBackupAutoRun: expect.any(Function),
+      coverBackupMetaRepo: captured[0]?.coverBackupMetaRepo,
+      coverBackupScheduler: captured[0]?.coverBackupScheduler,
+      setTestCoverBackupAutoRun: expect.any(Function),
     });
 
     // 再レンダー時も同一のサービスインスタンスを維持すること
@@ -900,6 +926,9 @@ describe("ServiceProvider", () => {
       mockDriveAppDataClient: captured[0]?.driveAppDataClient,
       cloudBackupScheduler: captured[0]?.cloudBackupScheduler,
       setTestCloudBackupAutoRun: expect.any(Function),
+      coverBackupMetaRepo: captured[0]?.coverBackupMetaRepo,
+      coverBackupScheduler: captured[0]?.coverBackupScheduler,
+      setTestCoverBackupAutoRun: expect.any(Function),
     });
     expect("mockVolumeKeyBridge" in window.__exLibrisServices!).toBe(false);
     expect("mockGoogleAuthAdapter" in window.__exLibrisServices!).toBe(false);
@@ -931,23 +960,24 @@ describe("ServiceProvider", () => {
       </ServiceProvider>,
     );
 
-    expect(captured[1]?.appBridge).toBe(customBridge2);
-    expect(captured[1]?.volumeKeyBridge).toBe(customVolumeKeyBridge2);
-    expect(captured[1]?.zipIndexCacheRepo).toBe(customRepo2);
-    expect(captured[1]?.readingProgressRepo).toBe(customProgressRepo2);
-    expect(captured[1]?.readerSettingsRepo).toBe(customSettingsRepo2);
-    expect(captured[1]?.googleAuthBridge).toBe(customAuthBridge2);
-    expect(captured[1]?.driveSyncRootsRepo).toBe(customSyncRootsRepo2);
-    expect(captured[1]?.driveFolderClient).toBe(customFolderClient2);
-    expect(captured[1]?.seriesRepo).toBe(customSeriesRepo2);
-    expect(captured[1]?.volumesRepo).toBe(customVolumesRepo2);
-    expect(captured[1]?.bookmarksRepo).toBe(customBookmarksRepo2);
-    expect(captured[1]?.collectionsRepo).toBe(customCollectionsRepo2);
-    expect(captured[1]?.driveSyncMetaRepo).toBe(customSyncMetaRepo2);
-    expect(captured[1]?.driveSyncClient).toBe(customSyncClient2);
-    expect(captured[1]?.driveSyncEngine).toBe(customSyncEngine2);
-    expect(captured[1]?.coverExtractionScheduler).toBe(customCoverScheduler2);
-    expect(captured[1]?.metadataEnrichmentScheduler).toBe(
+    const latest = captured.at(-1);
+    expect(latest?.appBridge).toBe(customBridge2);
+    expect(latest?.volumeKeyBridge).toBe(customVolumeKeyBridge2);
+    expect(latest?.zipIndexCacheRepo).toBe(customRepo2);
+    expect(latest?.readingProgressRepo).toBe(customProgressRepo2);
+    expect(latest?.readerSettingsRepo).toBe(customSettingsRepo2);
+    expect(latest?.googleAuthBridge).toBe(customAuthBridge2);
+    expect(latest?.driveSyncRootsRepo).toBe(customSyncRootsRepo2);
+    expect(latest?.driveFolderClient).toBe(customFolderClient2);
+    expect(latest?.seriesRepo).toBe(customSeriesRepo2);
+    expect(latest?.volumesRepo).toBe(customVolumesRepo2);
+    expect(latest?.bookmarksRepo).toBe(customBookmarksRepo2);
+    expect(latest?.collectionsRepo).toBe(customCollectionsRepo2);
+    expect(latest?.driveSyncMetaRepo).toBe(customSyncMetaRepo2);
+    expect(latest?.driveSyncClient).toBe(customSyncClient2);
+    expect(latest?.driveSyncEngine).toBe(customSyncEngine2);
+    expect(latest?.coverExtractionScheduler).toBe(customCoverScheduler2);
+    expect(latest?.metadataEnrichmentScheduler).toBe(
       customEnrichmentScheduler2,
     );
     expect(window.__exLibrisServices).toEqual({
@@ -965,16 +995,19 @@ describe("ServiceProvider", () => {
       driveSyncMetaRepo: customSyncMetaRepo2,
       mockDriveSyncClient: customSyncClient2,
       coverExtractionScheduler: customCoverScheduler2,
-      mockMetadataHttpClient: captured[1]?.metadataHttpClient,
-      metadataRequestController: captured[1]?.metadataRequestController,
-      googleBooksMetadataClient: captured[1]?.googleBooksMetadataClient,
+      mockMetadataHttpClient: latest?.metadataHttpClient,
+      metadataRequestController: latest?.metadataRequestController,
+      googleBooksMetadataClient: latest?.googleBooksMetadataClient,
       setTestCoverExtractionAutoRun: expect.any(Function),
       metadataEnrichmentScheduler: customEnrichmentScheduler2,
       setTestMetadataEnrichmentAutoRun: expect.any(Function),
-      cloudBackupSettingsRepo: captured[1]?.cloudBackupSettingsRepo,
-      mockDriveAppDataClient: captured[1]?.driveAppDataClient,
-      cloudBackupScheduler: captured[1]?.cloudBackupScheduler,
+      cloudBackupSettingsRepo: latest?.cloudBackupSettingsRepo,
+      mockDriveAppDataClient: latest?.driveAppDataClient,
+      cloudBackupScheduler: latest?.cloudBackupScheduler,
       setTestCloudBackupAutoRun: expect.any(Function),
+      coverBackupMetaRepo: latest?.coverBackupMetaRepo,
+      coverBackupScheduler: latest?.coverBackupScheduler,
+      setTestCoverBackupAutoRun: expect.any(Function),
     });
     expect("mockGoogleAuthAdapter" in window.__exLibrisServices!).toBe(false);
 
@@ -3376,5 +3409,1017 @@ describe("ServiceProvider", () => {
     };
     await expect(mockClient!.listBackups()).resolves.toEqual([]);
     expect(authBridge.getSession).toHaveBeenCalledTimes(callsBeforeCached);
+  });
+
+  it("coverBackupMetaRepo・coverBackupSchedulerのDI・所有dispose・非ネイティブ公開/ネイティブ非公開・store購読・auth/storageHealth連動・drive-sync・offline/online・WebDriverトグル・resetTestDbが契約どおり動作すること (AC-BK-18, AC-BK-22, AC-BK-24)", async () => {
+    const createMockCoverBackupScheduler = () => {
+      const progressListeners = new Set<
+        (snapshot: CoverBackupProgressSnapshot) => void
+      >();
+      let snapshot: CoverBackupProgressSnapshot = {
+        ...INITIAL_COVER_BACKUP_SNAPSHOT,
+      };
+      const scheduler: CoverBackupScheduler = {
+        getSnapshot: vi.fn(() => snapshot),
+        subscribeProgress: vi.fn((listener) => {
+          progressListeners.add(listener);
+          return () => {
+            progressListeners.delete(listener);
+          };
+        }),
+        pause: vi.fn(),
+        resume: vi.fn(),
+        setViewportVolumeIds: vi.fn(),
+        notifyCoversChanged: vi.fn(),
+        startManualUpload: vi.fn(),
+        startManualRestore: vi.fn(),
+        schedulePostMetaRestore: vi.fn(async () => undefined),
+        cancelActiveOperation: vi.fn(async () => undefined),
+        clearPendingRestore: vi.fn(async () => undefined),
+        deleteAllCloudCovers: vi.fn(async () => ({
+          deletedFiles: 0,
+          failedFiles: 0,
+        })),
+        hydrateAndResume: vi.fn(async () => undefined),
+        waitForIdle: vi.fn(async () => undefined),
+        clearLocalStateForAccountChange: vi.fn(async () => undefined),
+        resetForTest: vi.fn(async () => undefined),
+        dispose: vi.fn(),
+      };
+      return {
+        scheduler,
+        emitSnapshot: (next: CoverBackupProgressSnapshot) => {
+          snapshot = next;
+          for (const listener of [...progressListeners]) {
+            listener(next);
+          }
+        },
+      };
+    };
+
+    const customMetaRepo: CoverBackupMetaRepository = {
+      getLocalManifestCache: vi.fn(async () => null),
+      saveLocalManifestCache: vi.fn(async (cache) => cache),
+      setBucketManifestCache: vi.fn(async () => null),
+      clearLocalManifestCache: vi.fn(async () => undefined),
+      getPendingCoverRestore: vi.fn(async () => null),
+      savePendingCoverRestore: vi.fn(async (state) => state),
+      clearPendingCoverRestore: vi.fn(async () => undefined),
+      clearAllForAccountChange: vi.fn(async () => undefined),
+    };
+    const coverBackupMock = createMockCoverBackupScheduler();
+    const extractionResetOrder: string[] = [];
+    vi.mocked(coverBackupMock.scheduler.resetForTest).mockImplementation(
+      async () => {
+        extractionResetOrder.push("cover-backup");
+      },
+    );
+    const extractionMock: CoverExtractionScheduler = {
+      syncQueue: vi.fn(async () => undefined),
+      setViewportVolumeIds: vi.fn(),
+      pause: vi.fn(),
+      resume: vi.fn(),
+      retryFailedCovers: vi.fn(async () => 0),
+      reextractSeriesCovers: vi.fn(async () => 0),
+      notifyVolumesPending: vi.fn(async () => undefined),
+      notifyVolumesRestored: vi.fn(),
+      getSnapshot: vi.fn(() => ({
+        phase: "idle" as const,
+        totalCount: 0,
+        readyCount: 0,
+        pendingCount: 0,
+        errorCount: 0,
+        activeVolumeId: null,
+        pauseReasons: [],
+      })),
+      subscribeProgress: vi.fn(() => () => undefined),
+      subscribeVolumeUpdated: vi.fn(() => () => undefined),
+      resetForTest: vi.fn(async () => {
+        extractionResetOrder.push("cover-extraction");
+      }),
+      dispose: vi.fn(),
+    };
+
+    const mockAuthAdapter = new MockGoogleAuthAdapter();
+    const authBridge = new GoogleAuthTokenManager(mockAuthAdapter);
+
+    // 1. 初期状態 drive-sync="syncing"・navigator.onLine=false・auth=null でマウント
+    useDriveSyncStateStore.setState({
+      phase: "syncing",
+      activeMode: "incremental",
+      lastSyncedAt: null,
+      lastResult: null,
+      errorMessage: null,
+      completedSyncCount: 0,
+    });
+    const originalWebDriver = Object.getOwnPropertyDescriptor(
+      navigator,
+      "webdriver",
+    );
+    const originalOnLine = Object.getOwnPropertyDescriptor(navigator, "onLine");
+    Object.defineProperty(navigator, "webdriver", {
+      configurable: true,
+      get: () => true,
+    });
+    Object.defineProperty(navigator, "onLine", {
+      configurable: true,
+      get: () => false,
+    });
+
+    const captured: ServiceContextValue[] = [];
+    const { unmount } = render(
+      <ServiceProvider
+        googleAuthBridge={authBridge}
+        coverExtractionScheduler={extractionMock}
+        coverBackupMetaRepo={customMetaRepo}
+        coverBackupScheduler={coverBackupMock.scheduler}
+      >
+        <ServicesProbe onCapture={(s) => captured.push(s)} />
+      </ServiceProvider>,
+    );
+
+    expect(captured[0]?.coverBackupMetaRepo).toBe(customMetaRepo);
+    expect(captured[0]?.coverBackupScheduler).toBe(coverBackupMock.scheduler);
+    expect(window.__exLibrisServices?.coverBackupMetaRepo).toBe(customMetaRepo);
+    expect(window.__exLibrisServices?.coverBackupScheduler).toBe(
+      coverBackupMock.scheduler,
+    );
+    expect(window.__exLibrisServices?.setTestCoverBackupAutoRun).toEqual(
+      expect.any(Function),
+    );
+    expect(coverBackupMock.scheduler.pause).toHaveBeenCalledWith("drive-sync");
+    expect(coverBackupMock.scheduler.pause).toHaveBeenCalledWith("offline");
+    expect(coverBackupMock.scheduler.pause).toHaveBeenCalledWith(
+      "unauthenticated",
+    );
+    expect(coverBackupMock.scheduler.hydrateAndResume).not.toHaveBeenCalled();
+
+    // 未認証中に storageHealth が initializing -> ready 遷移しても hydrateAndResume しない
+    act(() => {
+      useStorageHealthStore.setState({ phase: "ready", healthKind: "healthy" });
+    });
+    expect(coverBackupMock.scheduler.hydrateAndResume).not.toHaveBeenCalled();
+
+    // 2. store 購読反映
+    act(() => {
+      coverBackupMock.emitSnapshot({
+        ...INITIAL_COVER_BACKUP_SNAPSHOT,
+        phase: "uploading",
+        mode: "auto",
+        processedCount: 3,
+        totalCount: 10,
+      });
+    });
+    expect(useCoverBackupStateStore.getState()).toMatchObject({
+      phase: "uploading",
+      mode: "auto",
+      processedCount: 3,
+      totalCount: 10,
+    });
+
+    // 3. window online / offline 連動
+    vi.mocked(coverBackupMock.scheduler.pause).mockClear();
+    vi.mocked(coverBackupMock.scheduler.resume).mockClear();
+    window.dispatchEvent(new Event("online"));
+    expect(coverBackupMock.scheduler.resume).toHaveBeenCalledWith("offline");
+    window.dispatchEvent(new Event("offline"));
+    expect(coverBackupMock.scheduler.pause).toHaveBeenCalledWith("offline");
+
+    // 4. auth 遷移: hasAppDataScope=false -> resume("unauthenticated") + pause("missing-scope") + 初回 hydrateAndResume()
+    resetStorageHealthState();
+    vi.mocked(coverBackupMock.scheduler.pause).mockClear();
+    vi.mocked(coverBackupMock.scheduler.resume).mockClear();
+    vi.mocked(coverBackupMock.scheduler.hydrateAndResume).mockClear();
+    mockAuthAdapter.setAppDataScopeGranted(false);
+    mockAuthAdapter.seedLinkedSession({
+      email: "reader@example.com",
+      accessToken: "ya29.limited",
+    });
+    await act(async () => {
+      await authBridge.getSession();
+    });
+    expect(coverBackupMock.scheduler.resume).toHaveBeenCalledWith(
+      "unauthenticated",
+    );
+    expect(coverBackupMock.scheduler.pause).toHaveBeenCalledWith(
+      "missing-scope",
+    );
+    expect(coverBackupMock.scheduler.hydrateAndResume).toHaveBeenCalledTimes(1);
+
+    // 同一アカウントのスコープ付与では hydrateAndResume を重複呼出しない
+    vi.mocked(coverBackupMock.scheduler.resume).mockClear();
+    await act(async () => {
+      await authBridge.authorizeAppDataScope();
+    });
+    expect(coverBackupMock.scheduler.resume).toHaveBeenCalledWith(
+      "unauthenticated",
+    );
+    expect(coverBackupMock.scheduler.resume).toHaveBeenCalledWith(
+      "missing-scope",
+    );
+    expect(coverBackupMock.scheduler.hydrateAndResume).toHaveBeenCalledTimes(1);
+
+    // 認証済み状態で storageHealth が initializing -> ready 遷移すると再 hydrateAndResume() される
+    act(() => {
+      useStorageHealthStore.setState({ phase: "ready", healthKind: "healthy" });
+    });
+    expect(coverBackupMock.scheduler.hydrateAndResume).toHaveBeenCalledTimes(2);
+    // ready -> ready への再更新では重複呼出しない
+    act(() => {
+      useStorageHealthStore.setState({
+        phase: "ready",
+        healthKind: "empty-while-linked",
+      });
+    });
+    expect(coverBackupMock.scheduler.hydrateAndResume).toHaveBeenCalledTimes(2);
+
+    // 5. drive-sync 遷移: skipped-no-roots は resume のみ / incremental は resume + notifyCoversChanged / error & idle は無条件 resume のみ
+    vi.mocked(coverBackupMock.scheduler.resume).mockClear();
+    vi.mocked(coverBackupMock.scheduler.notifyCoversChanged).mockClear();
+    act(() => {
+      useDriveSyncStateStore.setState({
+        phase: "completed",
+        completedSyncCount: 1,
+        lastResult: {
+          mode: "skipped-no-roots",
+          scannedRoots: 0,
+          upsertedVolumes: 0,
+          trashedVolumes: 0,
+          invalidatedZipCaches: 0,
+          syncedAt: 1,
+        },
+      });
+    });
+    expect(coverBackupMock.scheduler.resume).toHaveBeenCalledWith("drive-sync");
+    expect(
+      coverBackupMock.scheduler.notifyCoversChanged,
+    ).not.toHaveBeenCalled();
+
+    vi.mocked(coverBackupMock.scheduler.resume).mockClear();
+    act(() => {
+      useDriveSyncStateStore.setState({ phase: "syncing" });
+      useDriveSyncStateStore.setState({
+        phase: "completed",
+        completedSyncCount: 2,
+        lastResult: {
+          mode: "incremental",
+          scannedRoots: 1,
+          upsertedVolumes: 1,
+          trashedVolumes: 0,
+          invalidatedZipCaches: 0,
+          syncedAt: 2,
+        },
+      });
+    });
+    expect(coverBackupMock.scheduler.resume).toHaveBeenCalledWith("drive-sync");
+    expect(coverBackupMock.scheduler.notifyCoversChanged).toHaveBeenCalledTimes(
+      1,
+    );
+
+    vi.mocked(coverBackupMock.scheduler.resume).mockClear();
+    vi.mocked(coverBackupMock.scheduler.notifyCoversChanged).mockClear();
+    act(() => {
+      useDriveSyncStateStore.setState({ phase: "syncing" });
+      useDriveSyncStateStore.setState({ phase: "error", errorMessage: "boom" });
+    });
+    expect(coverBackupMock.scheduler.resume).toHaveBeenCalledWith("drive-sync");
+    expect(
+      coverBackupMock.scheduler.notifyCoversChanged,
+    ).not.toHaveBeenCalled();
+
+    vi.mocked(coverBackupMock.scheduler.resume).mockClear();
+    act(() => {
+      useDriveSyncStateStore.setState({ phase: "syncing" });
+      useDriveSyncStateStore.setState({ phase: "idle" });
+    });
+    expect(coverBackupMock.scheduler.resume).toHaveBeenCalledWith("drive-sync");
+
+    // 6. WebDriver 専用 setTestCoverBackupAutoRun
+    vi.mocked(coverBackupMock.scheduler.pause).mockClear();
+    vi.mocked(coverBackupMock.scheduler.resume).mockClear();
+    window.__exLibrisServices!.setTestCoverBackupAutoRun!(true);
+    expect(
+      window.sessionStorage.getItem("exLibris:test:coverBackupAutoRun"),
+    ).toBe("1");
+    expect(coverBackupMock.scheduler.resume).toHaveBeenCalledWith(
+      "test-harness",
+    );
+    window.__exLibrisServices!.setTestCoverBackupAutoRun!(false);
+    expect(
+      window.sessionStorage.getItem("exLibris:test:coverBackupAutoRun"),
+    ).toBeNull();
+    expect(coverBackupMock.scheduler.pause).toHaveBeenCalledWith(
+      "test-harness",
+    );
+
+    // 7. resetTestDb() で順序（coverBackup -> coverExtraction）・フラグ・ストア・test-harness・auth 再同期
+    window.sessionStorage.setItem("exLibris:test:coverBackupAutoRun", "1");
+    extractionResetOrder.length = 0;
+    vi.mocked(coverBackupMock.scheduler.pause).mockClear();
+    vi.mocked(coverBackupMock.scheduler.resume).mockClear();
+    await window.__exLibrisServices!.resetTestDb!();
+    expect(extractionResetOrder).toEqual(["cover-backup", "cover-extraction"]);
+    expect(
+      window.sessionStorage.getItem("exLibris:test:coverBackupAutoRun"),
+    ).toBeNull();
+    expect(coverBackupMock.scheduler.pause).toHaveBeenCalledWith(
+      "test-harness",
+    );
+    expect(coverBackupMock.scheduler.resume).toHaveBeenCalledWith(
+      "unauthenticated",
+    );
+    expect(coverBackupMock.scheduler.resume).toHaveBeenCalledWith(
+      "missing-scope",
+    );
+    expect(useCoverBackupStateStore.getState()).toMatchObject(
+      INITIAL_COVER_BACKUP_SNAPSHOT,
+    );
+
+    // 注入された外部インスタンスは unmount 時に dispose されない
+    unmount();
+    expect(coverBackupMock.scheduler.dispose).not.toHaveBeenCalled();
+
+    // 8. デフォルト生成（DexieCoverBackupMetaRepository / CoverBackupSchedulerCore / WebDriver test-harness / getAccountKey / getStorageHealth / dispose）とネイティブ非公開
+    Object.defineProperty(navigator, "onLine", {
+      configurable: true,
+      get: () => true,
+    });
+    const linkedAuthAdapter = new MockGoogleAuthAdapter({
+      initialLinked: true,
+      email: "owner@example.com",
+      initialAccessToken: "ya29.owner",
+      initialAppDataScopeGranted: true,
+    });
+    const linkedAuthBridge = new GoogleAuthTokenManager(linkedAuthAdapter);
+    await linkedAuthBridge.getSession();
+
+    const defaultCaptured: ServiceContextValue[] = [];
+    const { rerender: rerenderDefault, unmount: unmountDefault } = render(
+      <ServiceProvider googleAuthBridge={linkedAuthBridge}>
+        <ServicesProbe onCapture={(s) => defaultCaptured.push(s)} />
+      </ServiceProvider>,
+    );
+    expect(defaultCaptured[0]?.coverBackupMetaRepo).toBeInstanceOf(
+      DexieCoverBackupMetaRepository,
+    );
+    expect(defaultCaptured[0]?.coverBackupScheduler).toBeInstanceOf(
+      CoverBackupSchedulerCore,
+    );
+    expect(
+      defaultCaptured[0]?.coverBackupScheduler.getSnapshot().pauseReasons,
+    ).toContain("test-harness");
+    // 再描画で参照安定
+    rerenderDefault(
+      <ServiceProvider googleAuthBridge={linkedAuthBridge}>
+        <ServicesProbe onCapture={(s) => defaultCaptured.push(s)} />
+      </ServiceProvider>,
+    );
+    expect(defaultCaptured[1]?.coverBackupMetaRepo).toBe(
+      defaultCaptured[0]?.coverBackupMetaRepo,
+    );
+    expect(defaultCaptured[1]?.coverBackupScheduler).toBe(
+      defaultCaptured[0]?.coverBackupScheduler,
+    );
+
+    // デフォルト scheduler の getStorageHealth / getAccountKey 結線を実動作で検証
+    useStorageHealthStore.setState({ phase: "ready", healthKind: "healthy" });
+    await defaultCaptured[0]!.coverBackupScheduler.hydrateAndResume();
+    defaultCaptured[0]!.coverBackupScheduler.startManualUpload();
+    await defaultCaptured[0]!.coverBackupScheduler.waitForIdle();
+    await linkedAuthBridge.signOut();
+    await defaultCaptured[0]!.coverBackupScheduler.hydrateAndResume();
+    const ownedDisposeSpy = vi.spyOn(
+      defaultCaptured[0]!.coverBackupScheduler,
+      "dispose",
+    );
+    unmountDefault();
+    expect(ownedDisposeSpy).toHaveBeenCalledTimes(1);
+
+    // ネイティブ環境では __exLibrisServices へ coverBackup 系を公開せず test-harness 停止しないこと
+    vi.spyOn(Capacitor, "isNativePlatform").mockReturnValue(true);
+    const nativeCaptured: ServiceContextValue[] = [];
+    const { unmount: unmountNative } = render(
+      <ServiceProvider>
+        <ServicesProbe onCapture={(s) => nativeCaptured.push(s)} />
+      </ServiceProvider>,
+    );
+    expect(
+      nativeCaptured[0]?.coverBackupScheduler.getSnapshot().pauseReasons,
+    ).not.toContain("test-harness");
+    expect(window.__exLibrisServices?.coverBackupMetaRepo).toBeUndefined();
+    expect(window.__exLibrisServices?.coverBackupScheduler).toBeUndefined();
+    expect(
+      window.__exLibrisServices?.setTestCoverBackupAutoRun,
+    ).toBeUndefined();
+    unmountNative();
+
+    if (originalWebDriver) {
+      Object.defineProperty(navigator, "webdriver", originalWebDriver);
+    } else {
+      delete (navigator as unknown as { webdriver?: unknown }).webdriver;
+    }
+    if (originalOnLine) {
+      Object.defineProperty(navigator, "onLine", originalOnLine);
+    } else {
+      delete (navigator as unknown as { onLine?: unknown }).onLine;
+    }
+  });
+
+  it("coverBackupSchedulerのアカウント切替・サインアウト時クリア・エラー非機密ログ・アンマウント後遅延認証無視・抽出完了の非再帰notifyCoversChangedが動作すること (AC-BK-10, AC-BK-18, AC-BK-21, AC-BK-22)", async () => {
+    let coverBackupSnapshot: CoverBackupProgressSnapshot = {
+      ...INITIAL_COVER_BACKUP_SNAPSHOT,
+    };
+    const clearLocalStateForAccountChange = vi.fn(async () => undefined);
+    const hydrateAndResume = vi.fn(async () => undefined);
+    const notifyCoversChanged = vi.fn();
+    const coverBackupScheduler: CoverBackupScheduler = {
+      getSnapshot: vi.fn(() => coverBackupSnapshot),
+      subscribeProgress: vi.fn(() => () => undefined),
+      pause: vi.fn(),
+      resume: vi.fn(),
+      setViewportVolumeIds: vi.fn(),
+      notifyCoversChanged,
+      startManualUpload: vi.fn(),
+      startManualRestore: vi.fn(),
+      schedulePostMetaRestore: vi.fn(async () => undefined),
+      cancelActiveOperation: vi.fn(async () => undefined),
+      clearPendingRestore: vi.fn(async () => undefined),
+      deleteAllCloudCovers: vi.fn(async () => ({
+        deletedFiles: 0,
+        failedFiles: 0,
+      })),
+      hydrateAndResume,
+      waitForIdle: vi.fn(async () => undefined),
+      clearLocalStateForAccountChange,
+      resetForTest: vi.fn(async () => undefined),
+      dispose: vi.fn(),
+    };
+
+    let extractionSnapshot: CoverExtractionProgressSnapshot = {
+      phase: "running",
+      totalCount: 3,
+      readyCount: 0,
+      pendingCount: 3,
+      errorCount: 0,
+      activeVolumeId: "vol-1",
+      pauseReasons: [],
+    };
+    const volumeUpdatedListeners = new Set<
+      (event: CoverExtractionVolumeUpdateEvent) => void
+    >();
+    const progressListeners = new Set<
+      (snapshot: CoverExtractionProgressSnapshot) => void
+    >();
+    const coverExtractionScheduler: CoverExtractionScheduler = {
+      syncQueue: vi.fn(async () => undefined),
+      setViewportVolumeIds: vi.fn(),
+      pause: vi.fn(),
+      resume: vi.fn(),
+      retryFailedCovers: vi.fn(async () => 0),
+      reextractSeriesCovers: vi.fn(async () => 0),
+      notifyVolumesPending: vi.fn(async () => undefined),
+      notifyVolumesRestored: vi.fn(),
+      getSnapshot: vi.fn(() => extractionSnapshot),
+      subscribeProgress: vi.fn((listener) => {
+        progressListeners.add(listener);
+        return () => {
+          progressListeners.delete(listener);
+        };
+      }),
+      subscribeVolumeUpdated: vi.fn((listener) => {
+        volumeUpdatedListeners.add(listener);
+        return () => {
+          volumeUpdatedListeners.delete(listener);
+        };
+      }),
+      resetForTest: vi.fn(async () => undefined),
+      dispose: vi.fn(),
+    };
+    const emitVolumeUpdated = (event: CoverExtractionVolumeUpdateEvent) => {
+      for (const listener of [...volumeUpdatedListeners]) {
+        listener(event);
+      }
+    };
+    const emitExtractionProgress = (next: CoverExtractionProgressSnapshot) => {
+      extractionSnapshot = next;
+      for (const listener of [...progressListeners]) {
+        listener(next);
+      }
+    };
+
+    const authListeners = new Set<
+      (session: GoogleAuthSession | null) => void
+    >();
+    const emitAuth = (session: GoogleAuthSession | null) => {
+      for (const listener of [...authListeners]) {
+        listener(session);
+      }
+    };
+    const authBridge: GoogleAuthBridge = {
+      getCachedSession: vi.fn(() => null),
+      getSession: vi.fn(async () => null),
+      signIn: vi.fn(),
+      authorizeAppDataScope: vi.fn(),
+      signOut: vi.fn(async () => undefined),
+      getValidAccessToken: vi.fn(async () => "ya29.unused"),
+      subscribeSession: vi.fn((listener) => {
+        authListeners.add(listener);
+        return () => {
+          authListeners.delete(listener);
+        };
+      }),
+    };
+
+    const { unmount } = render(
+      <ServiceProvider
+        googleAuthBridge={authBridge}
+        coverExtractionScheduler={coverExtractionScheduler}
+        coverBackupScheduler={coverBackupScheduler}
+      >
+        <ServicesProbe onCapture={() => {}} />
+      </ServiceProvider>,
+    );
+
+    // 1. 抽出完了 volumeUpdated("ready") のみ notifyCoversChanged、復元中・cover-restore 中は完全抑止（再帰防止）
+    act(() => {
+      emitVolumeUpdated({
+        volumeId: "vol-1",
+        seriesId: "s-1",
+        coverStatus: "pending",
+        coverBlob: null,
+        coverUpdatedAt: 1,
+      });
+      emitVolumeUpdated({
+        volumeId: "vol-1",
+        seriesId: "s-1",
+        coverStatus: "error",
+        coverBlob: null,
+        coverUpdatedAt: 2,
+      });
+    });
+    expect(notifyCoversChanged).not.toHaveBeenCalled();
+
+    act(() => {
+      emitVolumeUpdated({
+        volumeId: "vol-1",
+        seriesId: "s-1",
+        coverStatus: "ready",
+        coverBlob: new Blob(["webp"], { type: "image/webp" }),
+        coverUpdatedAt: 3,
+      });
+    });
+    expect(notifyCoversChanged).toHaveBeenCalledTimes(1);
+
+    // coverBackupScheduler.phase === "restoring" 中は抑止
+    coverBackupSnapshot = {
+      ...INITIAL_COVER_BACKUP_SNAPSHOT,
+      phase: "restoring",
+    };
+    act(() => {
+      emitVolumeUpdated({
+        volumeId: "vol-2",
+        seriesId: "s-1",
+        coverStatus: "ready",
+        coverBlob: new Blob(["webp"], { type: "image/webp" }),
+        coverUpdatedAt: 4,
+      });
+    });
+    expect(notifyCoversChanged).toHaveBeenCalledTimes(1);
+
+    // coverExtractionScheduler が cover-restore 一時停止中も抑止
+    coverBackupSnapshot = { ...INITIAL_COVER_BACKUP_SNAPSHOT, phase: "idle" };
+    extractionSnapshot = {
+      ...extractionSnapshot,
+      pauseReasons: ["cover-restore"],
+    };
+    act(() => {
+      emitVolumeUpdated({
+        volumeId: "vol-2",
+        seriesId: "s-1",
+        coverStatus: "ready",
+        coverBlob: new Blob(["webp"], { type: "image/webp" }),
+        coverUpdatedAt: 5,
+      });
+    });
+    expect(notifyCoversChanged).toHaveBeenCalledTimes(1);
+
+    // 2. 抽出進捗 running/backoff -> idle 完了時の端数フラッシュ（readyCount > 0 かつ非復元中のみ）
+    extractionSnapshot = {
+      ...extractionSnapshot,
+      phase: "running",
+      pauseReasons: [],
+    };
+    act(() => {
+      emitExtractionProgress({
+        phase: "idle",
+        totalCount: 3,
+        readyCount: 2,
+        pendingCount: 0,
+        errorCount: 1,
+        activeVolumeId: null,
+        pauseReasons: [],
+      });
+    });
+    expect(notifyCoversChanged).toHaveBeenCalledTimes(2);
+
+    // backoff -> idle（readyCount > 0）でもフラッシュ
+    act(() => {
+      emitExtractionProgress({
+        phase: "backoff",
+        totalCount: 3,
+        readyCount: 2,
+        pendingCount: 1,
+        errorCount: 0,
+        activeVolumeId: null,
+        pauseReasons: [],
+      });
+      emitExtractionProgress({
+        phase: "idle",
+        totalCount: 3,
+        readyCount: 2,
+        pendingCount: 0,
+        errorCount: 1,
+        activeVolumeId: null,
+        pauseReasons: [],
+      });
+    });
+    expect(notifyCoversChanged).toHaveBeenCalledTimes(3);
+
+    // readyCount === 0 または復元中はフラッシュしない
+    act(() => {
+      emitExtractionProgress({
+        phase: "running",
+        totalCount: 1,
+        readyCount: 0,
+        pendingCount: 1,
+        errorCount: 0,
+        activeVolumeId: "vol-err",
+        pauseReasons: [],
+      });
+      emitExtractionProgress({
+        phase: "idle",
+        totalCount: 1,
+        readyCount: 0,
+        pendingCount: 0,
+        errorCount: 1,
+        activeVolumeId: null,
+        pauseReasons: [],
+      });
+    });
+    expect(notifyCoversChanged).toHaveBeenCalledTimes(3);
+
+    // 3. アカウント遷移（null->A: hydrate / A->A: no clear / A->B: clear のみ / B->null: clear + 失敗時非機密 warn / null->A 再ログイン: hydrate 失敗時非機密 warn）
+    act(() => {
+      emitAuth({
+        email: "acc-a@example.com",
+        accessToken: "ya29.a1",
+        expiresAt: Date.now() + 60_000,
+        hasAppDataScope: true,
+      });
+    });
+    expect(clearLocalStateForAccountChange).not.toHaveBeenCalled();
+    expect(hydrateAndResume).toHaveBeenCalledTimes(1);
+
+    act(() => {
+      emitAuth({
+        email: "acc-a@example.com",
+        accessToken: "ya29.a2",
+        expiresAt: Date.now() + 60_000,
+        hasAppDataScope: true,
+      });
+    });
+    expect(clearLocalStateForAccountChange).not.toHaveBeenCalled();
+    expect(hydrateAndResume).toHaveBeenCalledTimes(1);
+
+    act(() => {
+      emitAuth({
+        email: "acc-b@example.com",
+        accessToken: "ya29.b1",
+        expiresAt: Date.now() + 60_000,
+        hasAppDataScope: true,
+      });
+    });
+    expect(clearLocalStateForAccountChange).toHaveBeenCalledTimes(1);
+    expect(hydrateAndResume).toHaveBeenCalledTimes(1);
+
+    clearLocalStateForAccountChange.mockRejectedValueOnce(
+      new Error("clear-secret-token"),
+    );
+    act(() => {
+      emitAuth(null);
+    });
+    await vi.waitFor(() => {
+      expect(clearLocalStateForAccountChange).toHaveBeenCalledTimes(2);
+      expect(
+        diagnosticLogger
+          .getEntries()
+          .some(
+            (e) =>
+              e.scope === "backup" &&
+              e.level === "warn" &&
+              e.detail?.includes("reason=clear-cover-state-failed"),
+          ),
+      ).toBe(true);
+    });
+    expect(diagnosticLogger.formatReport()).not.toContain("clear-secret-token");
+
+    hydrateAndResume.mockRejectedValueOnce(new Error("hydrate-secret-token"));
+    act(() => {
+      emitAuth({
+        email: "acc-a@example.com",
+        accessToken: "ya29.a3",
+        expiresAt: Date.now() + 60_000,
+        hasAppDataScope: true,
+      });
+    });
+    await vi.waitFor(() => {
+      expect(hydrateAndResume).toHaveBeenCalledTimes(2);
+      expect(
+        diagnosticLogger
+          .getEntries()
+          .some(
+            (e) =>
+              e.scope === "backup" &&
+              e.level === "warn" &&
+              e.detail?.includes("reason=hydrate-cover-backup-failed"),
+          ),
+      ).toBe(true);
+    });
+    expect(diagnosticLogger.formatReport()).not.toContain(
+      "hydrate-secret-token",
+    );
+
+    unmount();
+
+    // 4. getSession() 失敗・アンマウント後の遅延 resolve / reject は安全に無視されること
+    const failScheduler: CoverBackupScheduler = {
+      ...coverBackupScheduler,
+      pause: vi.fn(),
+      resume: vi.fn(),
+      hydrateAndResume: vi.fn(async () => undefined),
+    };
+    const failAuth: GoogleAuthBridge = {
+      ...authBridge,
+      getCachedSession: vi.fn(() => null),
+      getSession: vi.fn(async () => {
+        throw new Error("auth boom");
+      }),
+      subscribeSession: vi.fn(() => () => undefined),
+    };
+    const { unmount: unmountFail } = render(
+      <ServiceProvider
+        googleAuthBridge={failAuth}
+        coverBackupScheduler={failScheduler}
+      >
+        <div>fail</div>
+      </ServiceProvider>,
+    );
+    await vi.waitFor(() => {
+      expect(failScheduler.pause).toHaveBeenCalledTimes(2);
+    });
+    expect(failScheduler.pause).toHaveBeenNthCalledWith(1, "unauthenticated");
+    expect(failScheduler.pause).toHaveBeenNthCalledWith(2, "unauthenticated");
+    unmountFail();
+
+    let resolveLate!: (s: GoogleAuthSession | null) => void;
+    const lateResolvePromise = new Promise<GoogleAuthSession | null>((r) => {
+      resolveLate = r;
+    });
+    const lateResolveScheduler: CoverBackupScheduler = {
+      ...coverBackupScheduler,
+      pause: vi.fn(),
+      resume: vi.fn(),
+      hydrateAndResume: vi.fn(async () => undefined),
+    };
+    const { unmount: unmountLateResolve } = render(
+      <ServiceProvider
+        googleAuthBridge={{
+          ...authBridge,
+          getCachedSession: vi.fn(() => null),
+          getSession: vi.fn(() => lateResolvePromise),
+          subscribeSession: vi.fn(() => () => undefined),
+        }}
+        coverBackupScheduler={lateResolveScheduler}
+      >
+        <div>late-resolve</div>
+      </ServiceProvider>,
+    );
+    unmountLateResolve();
+    await act(async () => {
+      resolveLate({
+        email: "late@example.com",
+        accessToken: "ya29.late",
+        expiresAt: Date.now() + 60_000,
+        hasAppDataScope: true,
+      });
+      await lateResolvePromise;
+    });
+    expect(lateResolveScheduler.resume).not.toHaveBeenCalled();
+
+    let rejectLate!: (err: Error) => void;
+    const lateRejectPromise = new Promise<GoogleAuthSession | null>(
+      (_, rej) => {
+        rejectLate = rej;
+      },
+    );
+    const lateRejectScheduler: CoverBackupScheduler = {
+      ...coverBackupScheduler,
+      pause: vi.fn(),
+      resume: vi.fn(),
+      hydrateAndResume: vi.fn(async () => undefined),
+    };
+    const { unmount: unmountLateReject } = render(
+      <ServiceProvider
+        googleAuthBridge={{
+          ...authBridge,
+          getCachedSession: vi.fn(() => null),
+          getSession: vi.fn(() => lateRejectPromise),
+          subscribeSession: vi.fn(() => () => undefined),
+        }}
+        coverBackupScheduler={lateRejectScheduler}
+      >
+        <div>late-reject</div>
+      </ServiceProvider>,
+    );
+    unmountLateReject();
+    await act(async () => {
+      rejectLate(new Error("late boom"));
+      await lateRejectPromise.catch(() => undefined);
+    });
+    expect(lateRejectScheduler.pause).toHaveBeenCalledTimes(1);
+  });
+
+  it("R1-05: online復帰およびvisibilitychange(visible)時に待機中pendingCoverRestoreを自動再開し、停止理由・非idle・hidden時は抑止すること (AC-BK-22)", async () => {
+    let snapshot: CoverBackupProgressSnapshot = {
+      ...INITIAL_COVER_BACKUP_SNAPSHOT,
+      phase: "idle",
+      pendingRestore: true,
+      pauseReasons: [],
+    };
+    const hydrateAndResume = vi.fn(async () => undefined);
+    const resume = vi.fn();
+    const coverBackupScheduler: CoverBackupScheduler = {
+      getSnapshot: vi.fn(() => snapshot),
+      subscribeProgress: vi.fn(() => () => undefined),
+      pause: vi.fn(),
+      resume,
+      setViewportVolumeIds: vi.fn(),
+      notifyCoversChanged: vi.fn(),
+      startManualUpload: vi.fn(),
+      startManualRestore: vi.fn(),
+      schedulePostMetaRestore: vi.fn(async () => undefined),
+      cancelActiveOperation: vi.fn(async () => undefined),
+      clearPendingRestore: vi.fn(async () => undefined),
+      deleteAllCloudCovers: vi.fn(async () => ({ deletedFiles: 0 })),
+      hydrateAndResume,
+      waitForIdle: vi.fn(async () => undefined),
+      clearLocalStateForAccountChange: vi.fn(async () => undefined),
+      resetForTest: vi.fn(async () => undefined),
+      dispose: vi.fn(),
+    };
+    const authBridge: GoogleAuthBridge = {
+      getCachedSession: vi.fn(() => ({
+        email: "resume@example.com",
+        accessToken: "ya29.resume",
+        expiresAt: Date.now() + 60_000,
+        hasAppDataScope: true,
+      })),
+      getSession: vi.fn(async () => ({
+        email: "resume@example.com",
+        accessToken: "ya29.resume",
+        expiresAt: Date.now() + 60_000,
+        hasAppDataScope: true,
+      })),
+      signIn: vi.fn(),
+      authorizeAppDataScope: vi.fn(),
+      signOut: vi.fn(async () => undefined),
+      getValidAccessToken: vi.fn(async () => "ya29.resume"),
+      subscribeSession: vi.fn(() => () => undefined),
+    };
+
+    const originalVisibility = Object.getOwnPropertyDescriptor(
+      document,
+      "visibilityState",
+    );
+    let currentVisibility: DocumentVisibilityState = "visible";
+    Object.defineProperty(document, "visibilityState", {
+      configurable: true,
+      get: () => currentVisibility,
+    });
+
+    try {
+      const { unmount } = render(
+        <ServiceProvider
+          googleAuthBridge={authBridge}
+          coverBackupScheduler={coverBackupScheduler}
+        >
+          <div>resume-probe</div>
+        </ServiceProvider>,
+      );
+
+      // 初回認証水和 1 回目をクリア
+      expect(hydrateAndResume).toHaveBeenCalledTimes(1);
+      hydrateAndResume.mockClear();
+      resume.mockClear();
+
+      // 1. online 復帰: pendingRestore=true & phase="idle" & pauseReasons=[] -> resume("offline") + hydrateAndResume()
+      act(() => {
+        window.dispatchEvent(new Event("online"));
+      });
+      expect(resume).toHaveBeenCalledWith("offline");
+      expect(hydrateAndResume).toHaveBeenCalledTimes(1);
+
+      // 2. visibilitychange(hidden) は抑止、visible は自動再開
+      currentVisibility = "hidden";
+      act(() => {
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+      expect(hydrateAndResume).toHaveBeenCalledTimes(1);
+
+      currentVisibility = "visible";
+      act(() => {
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+      expect(hydrateAndResume).toHaveBeenCalledTimes(2);
+
+      // 3. ガード条件: pauseReasons あり / phase !== "idle" / pendingRestore=false の場合は抑止
+      snapshot = {
+        ...INITIAL_COVER_BACKUP_SNAPSHOT,
+        phase: "idle",
+        pendingRestore: true,
+        pauseReasons: ["test-harness"],
+      };
+      act(() => {
+        window.dispatchEvent(new Event("online"));
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+      expect(hydrateAndResume).toHaveBeenCalledTimes(2);
+
+      snapshot = {
+        ...INITIAL_COVER_BACKUP_SNAPSHOT,
+        phase: "restoring",
+        pendingRestore: true,
+        pauseReasons: [],
+      };
+      act(() => {
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+      expect(hydrateAndResume).toHaveBeenCalledTimes(2);
+
+      snapshot = {
+        ...INITIAL_COVER_BACKUP_SNAPSHOT,
+        phase: "idle",
+        pendingRestore: false,
+        pauseReasons: [],
+      };
+      act(() => {
+        window.dispatchEvent(new Event("online"));
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+      expect(hydrateAndResume).toHaveBeenCalledTimes(2);
+
+      // 4. 再開失敗時は非機密 warn ログを記録
+      snapshot = {
+        ...INITIAL_COVER_BACKUP_SNAPSHOT,
+        phase: "idle",
+        pendingRestore: true,
+        pauseReasons: [],
+      };
+      hydrateAndResume.mockRejectedValueOnce(new Error("secret-resume-error"));
+      act(() => {
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+      await vi.waitFor(() => {
+        expect(hydrateAndResume).toHaveBeenCalledTimes(3);
+        expect(
+          diagnosticLogger
+            .getEntries()
+            .some(
+              (e) =>
+                e.scope === "backup" &&
+                e.level === "warn" &&
+                e.detail?.includes("reason=hydrate-cover-backup-failed"),
+            ),
+        ).toBe(true);
+      });
+      expect(diagnosticLogger.formatReport()).not.toContain(
+        "secret-resume-error",
+      );
+
+      // 5. unmount 後はリスナー解除されること
+      unmount();
+      act(() => {
+        window.dispatchEvent(new Event("online"));
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+      expect(hydrateAndResume).toHaveBeenCalledTimes(3);
+    } finally {
+      if (originalVisibility) {
+        Object.defineProperty(document, "visibilityState", originalVisibility);
+      } else {
+        delete (document as unknown as { visibilityState?: unknown })
+          .visibilityState;
+      }
+    }
   });
 });

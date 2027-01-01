@@ -1,5 +1,6 @@
 import type { Meta, StoryObj } from "@storybook/react";
 import type { CloudBackupMetadata } from "../../providers/sync/types";
+import { INITIAL_COVER_BACKUP_SNAPSHOT } from "../../shared/sync/coverBackupStateStore";
 import { CloudBackupSection } from "./CloudBackupSection";
 
 const noop = () => {};
@@ -89,11 +90,14 @@ const meta: Meta<typeof CloudBackupSection> = {
     lastSuccess: null,
     autoBackupEnabled: true,
     includeSecretWings: true,
+    coverBackupEnabled: true,
+    coverBackupState: INITIAL_COVER_BACKUP_SNAPSHOT,
     isLoadingSettings: false,
     isSavingSettings: false,
     isAuthorizingAppDataScope: false,
     isRunningManualBackup: false,
     isClearingStorageCache: false,
+    isDeletingCloudCovers: false,
     isBackBlocked: false,
     backupList: [],
     isLoadingBackupList: false,
@@ -101,12 +105,19 @@ const meta: Meta<typeof CloudBackupSection> = {
     isRestoringBackup: false,
     feedbackMessage: null,
     errorMessage: null,
+    coverBackupFeedbackMessage: null,
+    coverBackupErrorMessage: null,
     onAuthorizeAppDataScope: noop,
     onToggleAutoBackup: noop,
     onToggleIncludeSecretWings: noop,
+    onToggleCoverBackup: noop,
     onRunManualBackup: noop,
     onRefreshBackupList: noop,
     onSelectRestoreBackup: noop,
+    onStartManualCoverBackup: noop,
+    onStartManualCoverRestore: noop,
+    onCancelCoverBackupOperation: noop,
+    onOpenDeleteCoverBackupModal: noop,
   },
 };
 
@@ -141,7 +152,7 @@ export const EmptyDbSkipped: Story = {
   },
 };
 
-/** 保存済みサマリ（全7件数・Asia/Tokyo日時）とシークレット館トグルを表示した状態 */
+/** 保存済みサマリ（全7件数・Asia/Tokyo日時）とシークレット館トグル・表紙同期済みサマリを表示した状態 */
 export const SavedWithSecretToggle: Story = {
   name: "保存済み（全7件数・シークレット館設定表示）",
   args: {
@@ -152,6 +163,13 @@ export const SavedWithSecretToggle: Story = {
       kind: "manual",
       byteSize: 24_576,
       counts: SAMPLE_COUNTS,
+    },
+    coverBackupState: {
+      ...INITIAL_COVER_BACKUP_SNAPSHOT,
+      phase: "idle",
+      syncedCoverCount: 48,
+      syncedTotalBytes: 2_621_440,
+      lastSuccessAt: FIXED_BACKUP_AT,
     },
     backupList: SAMPLE_BACKUP_LIST,
     feedbackMessage: "バックアップを保存しました。",
@@ -195,7 +213,15 @@ export const ErrorWithSecretExcluded: Story = {
     secretRootCount: 2,
     includeSecretWings: false,
     autoBackupEnabled: false,
+    coverBackupEnabled: false,
     backupPhase: "error",
+    coverBackupState: {
+      ...INITIAL_COVER_BACKUP_SNAPSHOT,
+      phase: "error",
+      errorCode: "RATE_LIMITED",
+      errorMessage:
+        "Googleドライブの通信制限中です。しばらく待ってから再試行してください",
+    },
     lastSuccess: {
       at: FIXED_BACKUP_AT,
       kind: "auto",
@@ -244,6 +270,69 @@ export const InitializingStorage: Story = {
     storagePhase: "initializing",
     activeRootCount: 0,
     activeSeriesCount: 0,
+    backupList: SAMPLE_BACKUP_LIST,
+  },
+};
+
+/** 表紙差分バックアップがバックグラウンド進行中の状態（進捗バー・中止ボタン表示） */
+export const CoverBackupUploading: Story = {
+  name: "表紙バックアップ中（進捗・中止表示）",
+  args: {
+    coverBackupState: {
+      ...INITIAL_COVER_BACKUP_SNAPSHOT,
+      phase: "uploading",
+      mode: "manual",
+      processedCount: 18,
+      totalCount: 48,
+      syncedCoverCount: 18,
+      syncedTotalBytes: 1_048_576,
+      lastSuccessAt: FIXED_BACKUP_AT,
+    },
+    coverBackupFeedbackMessage:
+      "表紙のバックアップを開始しました（本棚へ戻っても裏で継続します）。",
+  },
+};
+
+/** クラウドから表紙パックを段階復元中の状態（進捗バー・スキップボタン表示） */
+export const CoverBackupRestoring: Story = {
+  name: "表紙を段階復元中（進捗・スキップ表示）",
+  args: {
+    coverBackupState: {
+      ...INITIAL_COVER_BACKUP_SNAPSHOT,
+      phase: "restoring",
+      mode: "auto",
+      processedCount: 12,
+      totalCount: 48,
+      pendingRestore: true,
+    },
+  },
+};
+
+/** 未完了表紙復元を保持したまま一時停止中の状態（スキップボタン活性） */
+export const CoverBackupPausedPendingRestore: Story = {
+  name: "表紙復元一時停止中（未完了復元スキップ可）",
+  args: {
+    coverBackupState: {
+      ...INITIAL_COVER_BACKUP_SNAPSHOT,
+      phase: "paused",
+      pauseReasons: ["offline"],
+      pendingRestore: true,
+    },
+  },
+};
+
+/** クラウド表紙データ一括削除の実行中状態（全操作排他ロック） */
+export const DeletingCloudCovers: Story = {
+  name: "クラウド表紙削除中（排他ロック）",
+  args: {
+    secretRootCount: 1,
+    isDeletingCloudCovers: true,
+    isBackBlocked: true,
+    coverBackupState: {
+      ...INITIAL_COVER_BACKUP_SNAPSHOT,
+      phase: "deleting",
+      mode: "manual",
+    },
     backupList: SAMPLE_BACKUP_LIST,
   },
 };

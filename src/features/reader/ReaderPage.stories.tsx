@@ -3,6 +3,7 @@ import { type ReactNode, useEffect, useState } from "react";
 import { ServiceProvider } from "../../app/ServiceProvider";
 import type { DecodedPageFrame } from "../../engine/types";
 import { NoopCloudBackupScheduler } from "../../providers/sync/CloudBackupSchedulerCore";
+import { NoopCoverBackupScheduler } from "../../providers/sync/CoverBackupSchedulerCore";
 import { DEFAULT_CUSTOM_TAP_GRID } from "../../shared/reader/tapZone";
 import { RouterProvider } from "../../shared/router/RouterProvider";
 import type { BookmarkRecord } from "../../storage/types";
@@ -14,6 +15,7 @@ import {
 import { useLocalReaderSessionStore } from "./localReaderSessionStore";
 
 const STORY_CLOUD_BACKUP_SCHEDULER = new NoopCloudBackupScheduler();
+const STORY_COVER_BACKUP_SCHEDULER = new NoopCoverBackupScheduler();
 
 const STORY_ARCHIVE_FILE = new File(
   ["storybook-mock-comic"],
@@ -159,7 +161,10 @@ function StorySessionDecorator({ children }: { readonly children: ReactNode }) {
   });
 
   return (
-    <ServiceProvider cloudBackupScheduler={STORY_CLOUD_BACKUP_SCHEDULER}>
+    <ServiceProvider
+      cloudBackupScheduler={STORY_CLOUD_BACKUP_SCHEDULER}
+      coverBackupScheduler={STORY_COVER_BACKUP_SCHEDULER}
+    >
       <RouterProvider initialPath="/read/local">{children}</RouterProvider>
     </ServiceProvider>
   );

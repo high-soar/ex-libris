@@ -74,6 +74,22 @@ export const CoverExtractionProgress: Story = {
   },
 };
 
+/** クラウド表紙差分パックから段階復元中の進捗表示（cover-restore 調停中） */
+export const CoverRestoringFromCloud: Story = {
+  name: "クラウド復元中",
+  args: {
+    coverExtractionState: {
+      phase: "paused",
+      totalCount: 24,
+      readyCount: 12,
+      pendingCount: 12,
+      errorCount: 0,
+      activeVolumeId: null,
+      pauseReasons: ["cover-restore"],
+    },
+  },
+};
+
 /** 同期エラーとフィルタ適用が重複発生した状態 */
 export const SyncErrorAndFilter: Story = {
   name: "同期エラー・フィルタ併用",

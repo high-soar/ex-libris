@@ -32,6 +32,11 @@ const BADGE_RETRY_REQUIRED: CoverStatusBadgeConfig = {
   className: "border border-amber-500/40 bg-amber-500/20 text-amber-200",
 };
 
+const BADGE_CLOUD_RESTORING: CoverStatusBadgeConfig = {
+  label: "クラウド復元中",
+  className: "border border-sky-400/40 bg-sky-500/20 text-sky-200",
+};
+
 const BADGE_RUNNING: CoverStatusBadgeConfig = {
   label: "抽出中",
   className: "border border-indigo-400/40 bg-indigo-500/20 text-indigo-200",
@@ -61,6 +66,9 @@ function resolveCoverStatusBadge(
   if (state.pendingCount === 0) {
     return state.errorCount === 0 ? BADGE_COMPLETED : BADGE_RETRY_REQUIRED;
   }
+  if (state.pauseReasons.includes("cover-restore")) {
+    return BADGE_CLOUD_RESTORING;
+  }
   if (state.phase === "running") {
     return BADGE_RUNNING;
   }
@@ -82,6 +90,8 @@ export function CoverExtractionSection({
   onRetryFailedCovers,
 }: CoverExtractionSectionProps): ReactNode {
   const badge = resolveCoverStatusBadge(extractionState);
+  const isRestoringFromCloud =
+    extractionState.pauseReasons.includes("cover-restore");
   const progressPercent =
     extractionState.totalCount > 0
       ? Math.round(
@@ -149,8 +159,9 @@ export function CoverExtractionSection({
           className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-300"
         >
           <span>
-            抽出済み {extractionState.readyCount} / {extractionState.totalCount}{" "}
-            冊
+            {isRestoringFromCloud
+              ? `クラウドから表紙を復元中: ${extractionState.readyCount} / ${extractionState.totalCount} 冊`
+              : `抽出済み ${extractionState.readyCount} / ${extractionState.totalCount} 冊`}
           </span>
           <span className="text-slate-400">
             待機 {extractionState.pendingCount} 冊

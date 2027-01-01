@@ -30,8 +30,10 @@ import {
   getCloudBackupErrorMessage,
 } from "../../providers/sync/cloudBackupErrors";
 import { runCloudBackupRestore } from "../../providers/sync/cloudBackupRestore";
+import type { CoverBackupProgressSnapshot } from "../../providers/sync/coverPackTypes";
 import {
   BACKUP_SCHEMA_VERSION,
+  type CloudBackupErrorCode,
   type CloudBackupMetadata,
 } from "../../providers/sync/types";
 import { hasAnySecretRoot } from "../../shared/bookshelf/secretIsolation";
@@ -53,6 +55,10 @@ import {
   syncRecoveryStateForSession,
   useCloudBackupStateStore,
 } from "../../shared/sync/cloudBackupStateStore";
+import {
+  INITIAL_COVER_BACKUP_SNAPSHOT,
+  useCoverBackupStateStore,
+} from "../../shared/sync/coverBackupStateStore";
 import {
   INITIAL_COVER_EXTRACTION_SNAPSHOT,
   useCoverExtractionStateStore,
@@ -89,6 +95,7 @@ import {
   type CloudBackupLastSuccessSummary,
   CloudBackupSection,
 } from "./CloudBackupSection";
+import { CoverBackupDeleteModal } from "./CoverBackupDeleteModal";
 import { CoverExtractionSection } from "./CoverExtractionSection";
 import { DiagnosticsSection } from "./DiagnosticsSection";
 import { DriveFolderPickerModal } from "./DriveFolderPickerModal";
@@ -199,6 +206,29 @@ function toBackupLastSuccessSummary(
   };
 }
 
+interface HydratedCoverBackupSummary {
+  readonly lastSuccessAt: number;
+  readonly syncedCoverCount: number;
+  readonly syncedTotalBytes: number;
+}
+
+function toCoverBackupSummary(
+  settings: CloudBackupSettings,
+): HydratedCoverBackupSummary | null {
+  if (
+    settings.lastCoverBackupAt === null ||
+    settings.lastCoverBackupCount === null ||
+    settings.lastCoverBackupBytes === null
+  ) {
+    return null;
+  }
+  return {
+    lastSuccessAt: settings.lastCoverBackupAt,
+    syncedCoverCount: settings.lastCoverBackupCount,
+    syncedTotalBytes: settings.lastCoverBackupBytes,
+  };
+}
+
 export function SettingsPage({
   initialSnapshot,
   logger = diagnosticLogger,
@@ -218,6 +248,7 @@ export function SettingsPage({
     cloudBackupSettingsRepo,
     driveAppDataClient,
     cloudBackupScheduler,
+    coverBackupScheduler,
     seriesRepo,
     volumesRepo,
     zipIndexCacheRepo,
@@ -326,6 +357,41 @@ export function SettingsPage({
   );
   const storeBackupLastSuccessCounts = useCloudBackupStateStore(
     (state) => state.lastSuccessCounts,
+  );
+
+  const storeCoverBackupPhase = useCoverBackupStateStore(
+    (state) => state.phase,
+  );
+  const storeCoverBackupMode = useCoverBackupStateStore((state) => state.mode);
+  const storeCoverBackupPauseReasons = useCoverBackupStateStore(
+    (state) => state.pauseReasons,
+  );
+  const storeCoverBackupProcessedCount = useCoverBackupStateStore(
+    (state) => state.processedCount,
+  );
+  const storeCoverBackupTotalCount = useCoverBackupStateStore(
+    (state) => state.totalCount,
+  );
+  const storeCoverBackupSyncedCount = useCoverBackupStateStore(
+    (state) => state.syncedCoverCount,
+  );
+  const storeCoverBackupSyncedBytes = useCoverBackupStateStore(
+    (state) => state.syncedTotalBytes,
+  );
+  const storeCoverBackupLastSuccessAt = useCoverBackupStateStore(
+    (state) => state.lastSuccessAt,
+  );
+  const storeCoverBackupPendingRestore = useCoverBackupStateStore(
+    (state) => state.pendingRestore,
+  );
+  const storeCoverBackupErrorCode = useCoverBackupStateStore(
+    (state) => state.errorCode,
+  );
+  const storeCoverBackupErrorMessage = useCoverBackupStateStore(
+    (state) => state.errorMessage,
+  );
+  const storeCoverBackupSnapshotRevision = useCoverBackupStateStore(
+    (state) => state.snapshotRevision,
   );
 
   const storeIsSecretVisible = useSecretModeStore(
@@ -486,8 +552,13 @@ export function SettingsPage({
   const [includeSecretWings, setIncludeSecretWings] = useState<boolean>(
     initialSnapshot?.cloudBackupState?.includeSecretWings ?? true,
   );
+  const [coverBackupEnabled, setCoverBackupEnabled] = useState<boolean>(
+    initialSnapshot?.cloudBackupState?.coverBackupEnabled ?? true,
+  );
   const [hydratedBackupLastSuccess, setHydratedBackupLastSuccess] =
     useState<CloudBackupLastSuccessSummary | null>(null);
+  const [hydratedCoverBackupSummary, setHydratedCoverBackupSummary] =
+    useState<HydratedCoverBackupSummary | null>(null);
   const [isLoadingCloudBackupSettings, setIsLoadingCloudBackupSettings] =
     useState<boolean>(
       initialSnapshot !== undefined
@@ -527,6 +598,18 @@ export function SettingsPage({
   const [cloudBackupErrorMessage, setCloudBackupErrorMessage] = useState<
     string | null
   >(initialSnapshot?.cloudBackupState?.errorMessage ?? null);
+  const [isCoverDeleteModalOpen, setIsCoverDeleteModalOpen] = useState<boolean>(
+    initialSnapshot?.coverBackupState?.isDeleteModalOpen ?? false,
+  );
+  const [isDeletingCloudCovers, setIsDeletingCloudCovers] = useState<boolean>(
+    initialSnapshot?.coverBackupState?.isDeleting ?? false,
+  );
+  const [coverBackupFeedbackMessage, setCoverBackupFeedbackMessage] = useState<
+    string | null
+  >(initialSnapshot?.coverBackupState?.feedbackMessage ?? null);
+  const [coverBackupErrorMessage, setCoverBackupErrorMessage] = useState<
+    string | null
+  >(initialSnapshot?.coverBackupState?.errorMessage ?? null);
 
   const hasSnapshot = initialSnapshot !== undefined;
   const effectiveIsSecretVisible = hasSnapshot
@@ -606,6 +689,33 @@ export function SettingsPage({
   const effectiveBackupLastSuccess = hasSnapshot
     ? (initialSnapshot.cloudBackupState?.lastSuccess ?? null)
     : (storeBackupLastSuccess ?? hydratedBackupLastSuccess);
+  const effectiveCoverBackupState: CoverBackupProgressSnapshot = hasSnapshot
+    ? (initialSnapshot.coverBackupState?.snapshot ??
+      INITIAL_COVER_BACKUP_SNAPSHOT)
+    : {
+        phase: storeCoverBackupPhase,
+        mode: storeCoverBackupMode,
+        pauseReasons: storeCoverBackupPauseReasons,
+        processedCount: storeCoverBackupProcessedCount,
+        totalCount: storeCoverBackupTotalCount,
+        syncedCoverCount:
+          storeCoverBackupLastSuccessAt !== null
+            ? storeCoverBackupSyncedCount
+            : (hydratedCoverBackupSummary?.syncedCoverCount ??
+              storeCoverBackupSyncedCount),
+        syncedTotalBytes:
+          storeCoverBackupLastSuccessAt !== null
+            ? storeCoverBackupSyncedBytes
+            : (hydratedCoverBackupSummary?.syncedTotalBytes ??
+              storeCoverBackupSyncedBytes),
+        lastSuccessAt:
+          storeCoverBackupLastSuccessAt ??
+          hydratedCoverBackupSummary?.lastSuccessAt ??
+          null,
+        pendingRestore: storeCoverBackupPendingRestore,
+        errorCode: storeCoverBackupErrorCode,
+        errorMessage: storeCoverBackupErrorMessage,
+      };
   const isSyncing = effectiveSyncPhase === "syncing";
   const enabledRootCount = syncRoots.filter(
     (root) => root.enabled === 1,
@@ -630,7 +740,8 @@ export function SettingsPage({
     isClearingStorageCache ||
     isRunningManualBackup ||
     isSavingCloudBackupSettings ||
-    isRestoringBackup;
+    isRestoringBackup ||
+    isDeletingCloudCovers;
 
   const isMountedRef = useRef<boolean>(true);
   const authFlowEpochRef = useRef<number>(0);
@@ -640,11 +751,26 @@ export function SettingsPage({
   const cloudBackupSettingsMutationSeqRef = useRef<number>(0);
   const storageRefreshSeqRef = useRef<number>(0);
   const backupListRequestSeqRef = useRef<number>(0);
+  const storeCoverBackupPauseReasonsKey =
+    storeCoverBackupPauseReasons.join(",");
   const prevCompletedSyncCountRef = useRef<number>(storeCompletedSyncCount);
+  const prevCoverBackupSnapshotRevisionRef = useRef<number>(
+    storeCoverBackupSnapshotRevision,
+  );
+  const prevCoverBackupPhaseRef = useRef(storeCoverBackupPhase);
+  const prevCoverBackupModeRef = useRef(storeCoverBackupMode);
+  const prevCoverBackupPauseReasonsKeyRef = useRef<string>(
+    storeCoverBackupPauseReasonsKey,
+  );
+  const coverBackupStoreAuthoritativeRef = useRef<boolean>(
+    storeCoverBackupLastSuccessAt !== null,
+  );
   const prevBackupListAccountKeyRef = useRef<string | null>(null);
   const prevAccountEmailRef = useRef<string | null>(null);
   const pendingAccountSessionResetRef = useRef<boolean>(false);
   const confirmedEmptyBackupListAccountKeyRef = useRef<string | null>(null);
+  const isCancellingCoverBackupRef = useRef<boolean>(false);
+  const cancelCoverBackupRequestedRef = useRef<boolean>(false);
   const pickerEpochRef = useRef<number>(0);
   const addInputAbortRef = useRef<AbortController | null>(null);
   const pickerAbortRef = useRef<AbortController | null>(null);
@@ -656,12 +782,17 @@ export function SettingsPage({
   const clearStorageCacheButtonRef = useRef<HTMLButtonElement | null>(null);
   const cloudBackupSectionRef = useRef<HTMLElement | null>(null);
   const refreshBackupListButtonRef = useRef<HTMLButtonElement | null>(null);
+  const deleteCoverBackupButtonRef = useRef<HTMLButtonElement | null>(null);
   const storageCacheClearFallbackFocusRefs = useMemo(
     () => [clearStorageCacheButtonRef, refreshStorageDiagnosticsButtonRef],
     [],
   );
   const cloudBackupRestoreFallbackFocusRefs = useMemo(
     () => [refreshBackupListButtonRef],
+    [],
+  );
+  const coverBackupDeleteFallbackFocusRefs = useMemo(
+    () => [deleteCoverBackupButtonRef],
     [],
   );
 
@@ -704,12 +835,16 @@ export function SettingsPage({
   isLoadingBackupListRef.current = isLoadingBackupList;
   const isRestoringBackupRef = useRef<boolean>(isRestoringBackup);
   isRestoringBackupRef.current = isRestoringBackup;
+  const isDeletingCloudCoversRef = useRef<boolean>(isDeletingCloudCovers);
+  isDeletingCloudCoversRef.current = isDeletingCloudCovers;
   const restoreTargetRef = useRef<CloudBackupMetadata | null>(restoreTarget);
   restoreTargetRef.current = restoreTarget;
   const autoBackupEnabledRef = useRef<boolean>(autoBackupEnabled);
   autoBackupEnabledRef.current = autoBackupEnabled;
   const includeSecretWingsRef = useRef<boolean>(includeSecretWings);
   includeSecretWingsRef.current = includeSecretWings;
+  const coverBackupEnabledRef = useRef<boolean>(coverBackupEnabled);
+  coverBackupEnabledRef.current = coverBackupEnabled;
   const hasAppDataScopeRef = useRef<boolean>(hasAppDataScope);
   hasAppDataScopeRef.current = hasAppDataScope;
   const hydratedBackupLastSuccessRef =
@@ -717,6 +852,13 @@ export function SettingsPage({
   hydratedBackupLastSuccessRef.current = hydratedBackupLastSuccess;
   const effectiveBackupPhaseRef = useRef(effectiveBackupPhase);
   effectiveBackupPhaseRef.current = effectiveBackupPhase;
+  const effectiveCoverBackupPhaseRef = useRef(effectiveCoverBackupState.phase);
+  effectiveCoverBackupPhaseRef.current = effectiveCoverBackupState.phase;
+  const effectiveCoverBackupPendingRestoreRef = useRef<boolean>(
+    effectiveCoverBackupState.pendingRestore,
+  );
+  effectiveCoverBackupPendingRestoreRef.current =
+    effectiveCoverBackupState.pendingRestore;
   const effectiveStoragePhaseRef = useRef(
     effectiveStorageDiagnosticsSnapshot.phase,
   );
@@ -800,6 +942,9 @@ export function SettingsPage({
     confirmedEmptyBackupListAccountKeyRef.current = null;
     setCloudBackupFeedbackMessage(null);
     setCloudBackupErrorMessage(null);
+    setCoverBackupFeedbackMessage(null);
+    setCoverBackupErrorMessage(null);
+    setHydratedCoverBackupSummary(null);
     updateHydratedBackupLastSuccess(null);
   }, [updateHydratedBackupLastSuccess]);
 
@@ -880,12 +1025,15 @@ export function SettingsPage({
 
     coverExtractionScheduler.pause("storage-maintenance");
     cloudBackupScheduler.pause("storage-maintenance");
+    coverBackupScheduler.pause("storage-maintenance");
     let clearResult: {
       readonly clearedCoverCount: number;
       readonly clearedZipCount: number;
     } | null = null;
     try {
+      await coverBackupScheduler.waitForIdle();
       try {
+        await coverBackupScheduler.clearPendingRestore();
         const clearedCoverCount = await volumesRepo.clearAllCoverBlobs();
         const clearedZipCount = await zipIndexCacheRepo.clearAll();
         logger.info(
@@ -934,6 +1082,7 @@ export function SettingsPage({
     } finally {
       coverExtractionScheduler.resume("storage-maintenance");
       cloudBackupScheduler.resume("storage-maintenance");
+      coverBackupScheduler.resume("storage-maintenance");
       if (isMountedRef.current) {
         isClearingStorageCacheRef.current = false;
         setIsClearingStorageCache(false);
@@ -942,6 +1091,7 @@ export function SettingsPage({
     }
   }, [
     cloudBackupScheduler,
+    coverBackupScheduler,
     coverExtractionScheduler,
     driveSyncRootsRepo,
     logger,
@@ -1144,6 +1294,10 @@ export function SettingsPage({
         }
         setAutoBackupEnabled(settings.autoBackupEnabled);
         setIncludeSecretWings(settings.includeSecretWings);
+        setCoverBackupEnabled(settings.coverBackupEnabled);
+        if (!coverBackupStoreAuthoritativeRef.current) {
+          setHydratedCoverBackupSummary(toCoverBackupSummary(settings));
+        }
         const lastSuccess = toBackupLastSuccessSummary(settings);
         if (lastSuccess !== null) {
           const currentAccountKey = backupListAccountKeyRef.current;
@@ -1211,6 +1365,57 @@ export function SettingsPage({
     void runStorageDiagnosticsRefresh();
   }, [hasSnapshot, runStorageDiagnosticsRefresh, storeCompletedSyncCount]);
 
+  useEffect(() => {
+    const previousRevision = prevCoverBackupSnapshotRevisionRef.current;
+    const previousPhase = prevCoverBackupPhaseRef.current;
+    const previousMode = prevCoverBackupModeRef.current;
+    const previousPauseReasonsKey = prevCoverBackupPauseReasonsKeyRef.current;
+    prevCoverBackupSnapshotRevisionRef.current =
+      storeCoverBackupSnapshotRevision;
+    prevCoverBackupPhaseRef.current = storeCoverBackupPhase;
+    prevCoverBackupModeRef.current = storeCoverBackupMode;
+    prevCoverBackupPauseReasonsKeyRef.current = storeCoverBackupPauseReasonsKey;
+
+    if (hasSnapshot || previousRevision === storeCoverBackupSnapshotRevision) {
+      return;
+    }
+    if (
+      storeCoverBackupLastSuccessAt !== null ||
+      (previousRevision > 0 &&
+        storeCoverBackupPhase === "idle" &&
+        previousPauseReasonsKey === storeCoverBackupPauseReasonsKey)
+    ) {
+      coverBackupStoreAuthoritativeRef.current = true;
+      setHydratedCoverBackupSummary(null);
+    }
+    if (storeCoverBackupPhase === "error") {
+      setCoverBackupFeedbackMessage(null);
+      return;
+    }
+    if (
+      storeCoverBackupPhase === "idle" &&
+      !cancelCoverBackupRequestedRef.current &&
+      !isDeletingCloudCoversRef.current
+    ) {
+      if (previousPhase === "uploading" && previousMode === "manual") {
+        setCoverBackupFeedbackMessage("表紙のバックアップが完了しました。");
+      } else if (
+        previousPhase === "restoring" &&
+        !storeCoverBackupPendingRestore
+      ) {
+        setCoverBackupFeedbackMessage("クラウドからの表紙復元が完了しました。");
+      }
+    }
+  }, [
+    hasSnapshot,
+    storeCoverBackupLastSuccessAt,
+    storeCoverBackupMode,
+    storeCoverBackupPauseReasonsKey,
+    storeCoverBackupPendingRestore,
+    storeCoverBackupPhase,
+    storeCoverBackupSnapshotRevision,
+  ]);
+
   const handleCloseFolderPicker = useCallback(() => {
     if (isSavingSyncRootRef.current) {
       return;
@@ -1231,13 +1436,22 @@ export function SettingsPage({
     setRestoreTarget(null);
   }, []);
 
+  const handleCloseCoverDeleteModal = useCallback(() => {
+    if (isDeletingCloudCoversRef.current) {
+      return;
+    }
+    setIsCoverDeleteModalOpen(false);
+  }, []);
+
   const activeModalCloseHandler = isPickerOpen
     ? handleCloseFolderPicker
     : isCacheClearModalOpen
       ? handleCloseStorageCacheClearModal
       : restoreTarget !== null
         ? handleCloseRestoreBackupModal
-        : null;
+        : isCoverDeleteModalOpen
+          ? handleCloseCoverDeleteModal
+          : null;
 
   useEffect(() => {
     if (activeModalCloseHandler === null) {
@@ -1408,6 +1622,7 @@ export function SettingsPage({
       isRunningManualBackupRef.current ||
       isSavingCloudBackupSettingsRef.current ||
       isRestoringBackupRef.current ||
+      isDeletingCloudCoversRef.current ||
       isAuthorizingAppDataScopeRef.current,
     [],
   );
@@ -1524,6 +1739,7 @@ export function SettingsPage({
         setSyncRoots(nextRoots);
         syncBackgroundQueues();
         cloudBackupScheduler.notifyDataChanged();
+        coverBackupScheduler.notifyCoversChanged();
       } catch (error: unknown) {
         if (!isMountedRef.current) {
           return;
@@ -1547,6 +1763,7 @@ export function SettingsPage({
     },
     [
       cloudBackupScheduler,
+      coverBackupScheduler,
       driveSyncRootsRepo,
       isRootMutationBlocked,
       logger,
@@ -1667,6 +1884,7 @@ export function SettingsPage({
         setSyncRoots(nextRoots);
         void metadataEnrichmentScheduler.syncQueue();
         cloudBackupScheduler.notifyDataChanged();
+        coverBackupScheduler.notifyCoversChanged();
         if (!hasAnySecretRoot(nextRoots)) {
           hideSecretMode();
         }
@@ -1693,6 +1911,7 @@ export function SettingsPage({
     },
     [
       cloudBackupScheduler,
+      coverBackupScheduler,
       driveSyncRootsRepo,
       hideSecretMode,
       isRootMutationBlocked,
@@ -1809,7 +2028,9 @@ export function SettingsPage({
         await driveSyncRootsRepo.removeRoot(folderId);
         coverExtractionScheduler.pause("storage-maintenance");
         cloudBackupScheduler.pause("storage-maintenance");
+        coverBackupScheduler.pause("storage-maintenance");
         try {
+          await coverBackupScheduler.waitForIdle();
           try {
             await volumesRepo.clearCoverBlobsByRootFolderId(folderId);
           } catch (clearError: unknown) {
@@ -1830,8 +2051,10 @@ export function SettingsPage({
         } finally {
           coverExtractionScheduler.resume("storage-maintenance");
           cloudBackupScheduler.resume("storage-maintenance");
+          coverBackupScheduler.resume("storage-maintenance");
         }
         cloudBackupScheduler.notifyDataChanged();
+        coverBackupScheduler.notifyCoversChanged();
         if (!isMountedRef.current) {
           return;
         }
@@ -1865,6 +2088,7 @@ export function SettingsPage({
     },
     [
       cloudBackupScheduler,
+      coverBackupScheduler,
       coverExtractionScheduler,
       driveSyncRootsRepo,
       hideSecretMode,
@@ -2421,7 +2645,7 @@ export function SettingsPage({
       return;
     }
     confirmedEmptyBackupListAccountKeyRef.current = null;
-    if (isRestoringBackupRef.current) {
+    if (isRestoringBackupRef.current || isDeletingCloudCoversRef.current) {
       pendingAccountSessionResetRef.current = true;
     } else {
       resetCloudBackupSessionUiState();
@@ -2446,10 +2670,11 @@ export function SettingsPage({
       setBackupList([]);
       setBackupListErrorMessage(null);
       confirmedEmptyBackupListAccountKeyRef.current = null;
-      if (isRestoringBackupRef.current) {
+      if (isRestoringBackupRef.current || isDeletingCloudCoversRef.current) {
         pendingAccountSessionResetRef.current = true;
       } else {
         setRestoreTarget(null);
+        setIsCoverDeleteModalOpen(false);
         resetCloudBackupSessionUiState();
       }
     }
@@ -2575,6 +2800,7 @@ export function SettingsPage({
         database: db,
         driveAppDataClient,
         cloudBackupScheduler,
+        coverBackupScheduler,
         coverExtractionScheduler,
         metadataEnrichmentScheduler,
         getStorageHealth: getStorageHealthSnapshot,
@@ -2604,7 +2830,7 @@ export function SettingsPage({
       setReaderSettingsFeedbackMessage(null);
       setReaderSettingsErrorMessage(null);
       setCloudBackupFeedbackMessage(
-        `バックアップを復元しました（${formatCloudBackupCountLabels(result.counts).join(" / ")}）。本棚へ戻るか、必要に応じて Google Drive 蔵書同期を実行してください。`,
+        `バックアップを復元しました（${formatCloudBackupCountLabels(result.counts).join(" / ")}）。本棚へ戻るか、必要に応じて Google Drive 蔵書同期を実行してください（クラウドに表紙バックアップがある場合は裏で表紙を順次復元します）。`,
       );
 
       const [rootsResult, readerResult, backupSettingsResult] =
@@ -2647,6 +2873,8 @@ export function SettingsPage({
         const settings = backupSettingsResult.value;
         setAutoBackupEnabled(settings.autoBackupEnabled);
         setIncludeSecretWings(settings.includeSecretWings);
+        setCoverBackupEnabled(settings.coverBackupEnabled);
+        setHydratedCoverBackupSummary(toCoverBackupSummary(settings));
         updateHydratedBackupLastSuccess(toBackupLastSuccessSummary(settings));
       } else {
         logger.warn(
@@ -2677,6 +2905,7 @@ export function SettingsPage({
   }, [
     cloudBackupScheduler,
     cloudBackupSettingsRepo,
+    coverBackupScheduler,
     coverExtractionScheduler,
     driveAppDataClient,
     driveSyncRootsRepo,
@@ -2786,9 +3015,11 @@ export function SettingsPage({
       options: {
         readonly previous: boolean;
         readonly applyOptimistic: (value: boolean) => void;
-        readonly save: (value: boolean) => Promise<void>;
+        readonly save: (value: boolean) => Promise<CloudBackupSettings>;
         readonly logMessage: string;
-        readonly notifyOnSuccess: boolean;
+        readonly clearNotices: () => void;
+        readonly setError: (message: string) => void;
+        readonly onSuccess: () => void;
       },
     ) => {
       if (
@@ -2806,18 +3037,18 @@ export function SettingsPage({
       cloudBackupSettingsMutationSeqRef.current += 1;
       isBackBlockedRef.current = true;
       setIsSavingCloudBackupSettings(true);
-      setCloudBackupFeedbackMessage(null);
-      setCloudBackupErrorMessage(null);
+      options.clearNotices();
       options.applyOptimistic(nextEnabled);
 
       try {
-        await options.save(nextEnabled);
+        const saved = await options.save(nextEnabled);
         if (!isMountedRef.current) {
           return;
         }
-        if (options.notifyOnSuccess) {
-          cloudBackupScheduler.notifyDataChanged();
-        }
+        setAutoBackupEnabled(saved.autoBackupEnabled);
+        setIncludeSecretWings(saved.includeSecretWings);
+        setCoverBackupEnabled(saved.coverBackupEnabled);
+        options.onSuccess();
       } catch (error: unknown) {
         if (!isMountedRef.current) {
           return;
@@ -2827,7 +3058,7 @@ export function SettingsPage({
           logger,
           options.logMessage,
           error,
-          setCloudBackupErrorMessage,
+          options.setError,
           "バックアップ設定の保存に失敗しました。",
         );
       } finally {
@@ -2838,7 +3069,7 @@ export function SettingsPage({
         }
       }
     },
-    [cloudBackupScheduler, logger, syncDiagnosticsFromLogger],
+    [logger, syncDiagnosticsFromLogger],
   );
 
   const handleToggleAutoBackup = useCallback(
@@ -2849,19 +3080,21 @@ export function SettingsPage({
           autoBackupEnabledRef.current = value;
           setAutoBackupEnabled(value);
         },
-        save: async (value) => {
-          const saved =
-            await cloudBackupSettingsRepo.setAutoBackupEnabled(value);
-          if (isMountedRef.current) {
-            setAutoBackupEnabled(saved.autoBackupEnabled);
-            setIncludeSecretWings(saved.includeSecretWings);
+        save: (value) => cloudBackupSettingsRepo.setAutoBackupEnabled(value),
+        logMessage: "自動バックアップ設定の保存に失敗しました",
+        clearNotices: () => {
+          setCloudBackupFeedbackMessage(null);
+          setCloudBackupErrorMessage(null);
+        },
+        setError: setCloudBackupErrorMessage,
+        onSuccess: () => {
+          if (nextEnabled) {
+            cloudBackupScheduler.notifyDataChanged();
           }
         },
-        logMessage: "自動バックアップ設定の保存に失敗しました",
-        notifyOnSuccess: nextEnabled,
       });
     },
-    [cloudBackupSettingsRepo, persistCloudBackupToggle],
+    [cloudBackupScheduler, cloudBackupSettingsRepo, persistCloudBackupToggle],
   );
 
   const handleToggleIncludeSecretWings = useCallback(
@@ -2872,19 +3105,50 @@ export function SettingsPage({
           includeSecretWingsRef.current = value;
           setIncludeSecretWings(value);
         },
-        save: async (value) => {
-          const saved =
-            await cloudBackupSettingsRepo.setIncludeSecretWings(value);
-          if (isMountedRef.current) {
-            setAutoBackupEnabled(saved.autoBackupEnabled);
-            setIncludeSecretWings(saved.includeSecretWings);
-          }
-        },
+        save: (value) => cloudBackupSettingsRepo.setIncludeSecretWings(value),
         logMessage: "シークレット館包含設定の保存に失敗しました",
-        notifyOnSuccess: true,
+        clearNotices: () => {
+          setCloudBackupFeedbackMessage(null);
+          setCloudBackupErrorMessage(null);
+        },
+        setError: setCloudBackupErrorMessage,
+        onSuccess: () => {
+          cloudBackupScheduler.notifyDataChanged();
+          coverBackupScheduler.notifyCoversChanged();
+        },
       });
     },
-    [cloudBackupSettingsRepo, persistCloudBackupToggle],
+    [
+      cloudBackupScheduler,
+      cloudBackupSettingsRepo,
+      coverBackupScheduler,
+      persistCloudBackupToggle,
+    ],
+  );
+
+  const handleToggleCoverBackup = useCallback(
+    (nextEnabled: boolean) => {
+      void persistCloudBackupToggle(nextEnabled, {
+        previous: coverBackupEnabledRef.current,
+        applyOptimistic: (value) => {
+          coverBackupEnabledRef.current = value;
+          setCoverBackupEnabled(value);
+        },
+        save: (value) => cloudBackupSettingsRepo.setCoverBackupEnabled(value),
+        logMessage: "表紙バックアップ設定の保存に失敗しました",
+        clearNotices: () => {
+          setCoverBackupFeedbackMessage(null);
+          setCoverBackupErrorMessage(null);
+        },
+        setError: setCoverBackupErrorMessage,
+        onSuccess: () => {
+          if (nextEnabled) {
+            coverBackupScheduler.notifyCoversChanged();
+          }
+        },
+      });
+    },
+    [cloudBackupSettingsRepo, coverBackupScheduler, persistCloudBackupToggle],
   );
 
   const handleRunManualBackup = useCallback(async () => {
@@ -2956,6 +3220,192 @@ export function SettingsPage({
     updateHydratedBackupLastSuccess,
   ]);
 
+  const canExecuteCoverCloudAction = useCallback(
+    (options: { readonly requireNonEmptyAndIdle: boolean }) => {
+      if (
+        authStatusRef.current !== "connected" ||
+        !hasAppDataScopeRef.current ||
+        isSyncingRef.current ||
+        isBackBlockedRef.current ||
+        effectiveStoragePhaseRef.current !== "ready" ||
+        effectiveStorageHealthKindRef.current === "db-error" ||
+        effectiveStorageHealthKindRef.current === "migration-error"
+      ) {
+        return false;
+      }
+      if (!options.requireNonEmptyAndIdle) {
+        return true;
+      }
+      const counts = effectiveStorageCountsRef.current;
+      const isEmptyDb =
+        counts.activeRootCount === 0 && counts.activeSeriesCount === 0;
+      const phase = effectiveCoverBackupPhaseRef.current;
+      const isJobActive =
+        phase === "uploading" || phase === "restoring" || phase === "deleting";
+      return !isEmptyDb && !isJobActive;
+    },
+    [],
+  );
+
+  const handleStartManualCoverBackup = useCallback(() => {
+    if (
+      !canExecuteCoverCloudAction({ requireNonEmptyAndIdle: true }) ||
+      effectiveStorageHealthKindRef.current !== "healthy"
+    ) {
+      return;
+    }
+    setCoverBackupErrorMessage(null);
+    setCoverBackupFeedbackMessage(
+      "表紙のバックアップを開始しました（バックグラウンドで継続されます）。",
+    );
+    coverBackupScheduler.startManualUpload();
+  }, [canExecuteCoverCloudAction, coverBackupScheduler]);
+
+  const handleStartManualCoverRestore = useCallback(() => {
+    if (!canExecuteCoverCloudAction({ requireNonEmptyAndIdle: true })) {
+      return;
+    }
+    setCoverBackupErrorMessage(null);
+    setCoverBackupFeedbackMessage(
+      "クラウドからの表紙復元を開始しました（バックグラウンドで継続されます）。",
+    );
+    coverBackupScheduler.startManualRestore();
+  }, [canExecuteCoverCloudAction, coverBackupScheduler]);
+
+  const handleCancelCoverBackupOperation = useCallback(async () => {
+    if (
+      isCancellingCoverBackupRef.current ||
+      isDeletingCloudCoversRef.current ||
+      isBackBlockedRef.current
+    ) {
+      return;
+    }
+    const wasRestoring =
+      effectiveCoverBackupPhaseRef.current === "restoring" ||
+      effectiveCoverBackupPendingRestoreRef.current;
+    isCancellingCoverBackupRef.current = true;
+    cancelCoverBackupRequestedRef.current = true;
+    setCoverBackupErrorMessage(null);
+    try {
+      await coverBackupScheduler.cancelActiveOperation();
+      if (!isMountedRef.current) {
+        return;
+      }
+      setCoverBackupFeedbackMessage(
+        wasRestoring
+          ? "クラウド表紙復元をスキップしました（未復元分は通常の Drive 抽出へ切り替わります）。"
+          : "表紙のバックアップを中止しました。",
+      );
+    } catch (error: unknown) {
+      if (!isMountedRef.current) {
+        return;
+      }
+      reportSettingsWarning(
+        logger,
+        "表紙バックアップ操作の中止に失敗しました",
+        error,
+        setCoverBackupErrorMessage,
+        "表紙バックアップ操作の中止に失敗しました。",
+      );
+    } finally {
+      cancelCoverBackupRequestedRef.current = false;
+      isCancellingCoverBackupRef.current = false;
+      if (isMountedRef.current) {
+        syncDiagnosticsFromLogger();
+      }
+    }
+  }, [coverBackupScheduler, logger, syncDiagnosticsFromLogger]);
+
+  const handleOpenCoverDeleteModal = useCallback(() => {
+    if (!canExecuteCoverCloudAction({ requireNonEmptyAndIdle: false })) {
+      return;
+    }
+    setCoverBackupFeedbackMessage(null);
+    setCoverBackupErrorMessage(null);
+    setIsCoverDeleteModalOpen(true);
+  }, [canExecuteCoverCloudAction]);
+
+  const handleConfirmDeleteCloudCovers = useCallback(
+    async (options: { readonly disableAutoUpload: boolean }) => {
+      if (!canExecuteCoverCloudAction({ requireNonEmptyAndIdle: false })) {
+        return;
+      }
+      isDeletingCloudCoversRef.current = true;
+      isBackBlockedRef.current = true;
+      setIsDeletingCloudCovers(true);
+      setCoverBackupFeedbackMessage(null);
+      setCoverBackupErrorMessage(null);
+
+      type DeleteOutcome =
+        | { readonly ok: true; readonly deletedFiles: number }
+        | { readonly ok: false; readonly errorCode: CloudBackupErrorCode };
+      let outcome: DeleteOutcome;
+      try {
+        try {
+          const result =
+            await coverBackupScheduler.deleteAllCloudCovers(options);
+          outcome = { ok: true, deletedFiles: result.deletedFiles };
+        } catch (error: unknown) {
+          outcome = {
+            ok: false,
+            errorCode:
+              error instanceof CloudBackupError ? error.code : "NETWORK_ERROR",
+          };
+        }
+
+        cloudBackupSettingsMutationSeqRef.current += 1;
+        let reloadedSettings: CloudBackupSettings | null = null;
+        try {
+          reloadedSettings = await cloudBackupSettingsRepo.getSettings();
+        } catch {
+          logger.warn(
+            "backup",
+            "Post-cover-delete settings reload failed",
+            "reason=backup-settings-reload",
+          );
+        }
+
+        if (!isMountedRef.current) {
+          return;
+        }
+        if (reloadedSettings !== null) {
+          setAutoBackupEnabled(reloadedSettings.autoBackupEnabled);
+          setIncludeSecretWings(reloadedSettings.includeSecretWings);
+          setCoverBackupEnabled(reloadedSettings.coverBackupEnabled);
+          setHydratedCoverBackupSummary(toCoverBackupSummary(reloadedSettings));
+        }
+        if (outcome.ok) {
+          setHydratedCoverBackupSummary(null);
+          setCoverBackupFeedbackMessage(
+            `クラウド上の表紙データを削除しました（${outcome.deletedFiles} ファイル）。`,
+          );
+        } else {
+          setCoverBackupErrorMessage(
+            getCloudBackupErrorMessage(outcome.errorCode),
+          );
+        }
+      } finally {
+        isDeletingCloudCoversRef.current = false;
+        if (isMountedRef.current) {
+          setIsDeletingCloudCovers(false);
+          setIsCoverDeleteModalOpen(false);
+          if (pendingAccountSessionResetRef.current) {
+            resetCloudBackupSessionUiState();
+          }
+          syncDiagnosticsFromLogger();
+        }
+      }
+    },
+    [
+      canExecuteCoverCloudAction,
+      cloudBackupSettingsRepo,
+      coverBackupScheduler,
+      logger,
+      resetCloudBackupSessionUiState,
+      syncDiagnosticsFromLogger,
+    ],
+  );
+
   const handleCopyDiagnostics = useCallback(async () => {
     const report = logger.formatReport();
     if (!navigator.clipboard) {
@@ -2988,7 +3438,10 @@ export function SettingsPage({
     !isRestoringBackup;
 
   const isAnyModalOpen =
-    isPickerOpen || isCacheClearModalOpen || restoreTarget !== null;
+    isPickerOpen ||
+    isCacheClearModalOpen ||
+    restoreTarget !== null ||
+    isCoverDeleteModalOpen;
 
   return (
     <div
@@ -3055,6 +3508,7 @@ export function SettingsPage({
             isRunningManualBackup={isRunningManualBackup}
             isSavingCloudBackupSettings={isSavingCloudBackupSettings}
             isRestoringBackup={isRestoringBackup}
+            isDeletingCloudCovers={isDeletingCloudCovers}
             isAuthorizingAppDataScope={isAuthorizingAppDataScope}
             isSecretVisible={effectiveIsSecretVisible}
             editingWingFolderId={editingWingFolderId}
@@ -3152,11 +3606,14 @@ export function SettingsPage({
             lastSuccess={effectiveBackupLastSuccess}
             autoBackupEnabled={autoBackupEnabled}
             includeSecretWings={includeSecretWings}
+            coverBackupEnabled={coverBackupEnabled}
+            coverBackupState={effectiveCoverBackupState}
             isLoadingSettings={isLoadingCloudBackupSettings}
             isSavingSettings={isSavingCloudBackupSettings}
             isAuthorizingAppDataScope={isAuthorizingAppDataScope}
             isRunningManualBackup={isRunningManualBackup}
             isClearingStorageCache={isClearingStorageCache}
+            isDeletingCloudCovers={isDeletingCloudCovers}
             isBackBlocked={isBackBlocked}
             backupList={backupList}
             isLoadingBackupList={isLoadingBackupList}
@@ -3164,18 +3621,28 @@ export function SettingsPage({
             isRestoringBackup={isRestoringBackup}
             sectionRef={cloudBackupSectionRef}
             refreshBackupListButtonRef={refreshBackupListButtonRef}
+            deleteCoverBackupButtonRef={deleteCoverBackupButtonRef}
             feedbackMessage={cloudBackupFeedbackMessage}
             errorMessage={cloudBackupErrorMessage}
+            coverBackupFeedbackMessage={coverBackupFeedbackMessage}
+            coverBackupErrorMessage={coverBackupErrorMessage}
             onAuthorizeAppDataScope={() => {
               void handleAuthorizeAppDataScope();
             }}
             onToggleAutoBackup={handleToggleAutoBackup}
             onToggleIncludeSecretWings={handleToggleIncludeSecretWings}
+            onToggleCoverBackup={handleToggleCoverBackup}
             onRunManualBackup={() => {
               void handleRunManualBackup();
             }}
             onRefreshBackupList={handleRefreshBackupList}
             onSelectRestoreBackup={handleSelectRestoreBackup}
+            onStartManualCoverBackup={handleStartManualCoverBackup}
+            onStartManualCoverRestore={handleStartManualCoverRestore}
+            onCancelCoverBackupOperation={() => {
+              void handleCancelCoverBackupOperation();
+            }}
+            onOpenDeleteCoverBackupModal={handleOpenCoverDeleteModal}
           />
           <DiagnosticsSection
             entries={diagnosticEntries}
@@ -3238,6 +3705,18 @@ export function SettingsPage({
           void handleConfirmRestoreBackup();
         }}
         onClose={handleCloseRestoreBackupModal}
+      />
+
+      <CoverBackupDeleteModal
+        isOpen={isCoverDeleteModalOpen}
+        syncedCoverCount={effectiveCoverBackupState.syncedCoverCount}
+        syncedTotalBytes={effectiveCoverBackupState.syncedTotalBytes}
+        isDeleting={isDeletingCloudCovers}
+        fallbackFocusRefs={coverBackupDeleteFallbackFocusRefs}
+        onConfirm={(options) => {
+          void handleConfirmDeleteCloudCovers(options);
+        }}
+        onClose={handleCloseCoverDeleteModal}
       />
     </div>
   );

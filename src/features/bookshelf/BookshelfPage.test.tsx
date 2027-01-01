@@ -37,6 +37,7 @@ import type {
   CoverExtractionVolumeUpdateEvent,
 } from "../../engine/cover/types";
 import { CloudBackupError } from "../../providers/sync/cloudBackupErrors";
+import type { CoverBackupScheduler } from "../../providers/sync/coverPackTypes";
 import type {
   CloudBackupMetadata,
   CloudBackupScheduler,
@@ -49,6 +50,7 @@ import {
   resetCloudBackupState,
   useCloudBackupStateStore,
 } from "../../shared/sync/cloudBackupStateStore";
+import { INITIAL_COVER_BACKUP_SNAPSHOT } from "../../shared/sync/coverBackupStateStore";
 import {
   INITIAL_COVER_EXTRACTION_SNAPSHOT,
   resetCoverExtractionState,
@@ -509,6 +511,7 @@ function TestServiceProvider({ children, ...props }: ServiceProviderProps) {
     metadataEnrichmentScheduler: MetadataEnrichmentScheduler;
     driveAppDataClient: DriveAppDataClient;
     cloudBackupScheduler: CloudBackupScheduler;
+    coverBackupScheduler: CoverBackupScheduler;
   } | null>(null);
   if (defaultsRef.current === null) {
     defaultsRef.current = {
@@ -549,6 +552,28 @@ function TestServiceProvider({ children, ...props }: ServiceProviderProps) {
         applyRestoredBaseline: vi.fn(async () => undefined),
         clearLastSuccess: vi.fn(async () => undefined),
       },
+      coverBackupScheduler: {
+        getSnapshot: vi.fn(() => INITIAL_COVER_BACKUP_SNAPSHOT),
+        subscribeProgress: vi.fn(() => () => undefined),
+        pause: vi.fn(),
+        resume: vi.fn(),
+        setViewportVolumeIds: vi.fn(),
+        notifyCoversChanged: vi.fn(),
+        startManualUpload: vi.fn(),
+        startManualRestore: vi.fn(),
+        schedulePostMetaRestore: vi.fn(async () => undefined),
+        cancelActiveOperation: vi.fn(async () => undefined),
+        clearPendingRestore: vi.fn(async () => undefined),
+        deleteAllCloudCovers: vi.fn(async () => ({
+          deletedFiles: 0,
+          failedFiles: 0,
+        })),
+        hydrateAndResume: vi.fn(async () => undefined),
+        waitForIdle: vi.fn(async () => undefined),
+        clearLocalStateForAccountChange: vi.fn(async () => undefined),
+        resetForTest: vi.fn(async () => undefined),
+        dispose: vi.fn(),
+      },
     };
   }
   const defaults = defaultsRef.current;
@@ -580,6 +605,9 @@ function TestServiceProvider({ children, ...props }: ServiceProviderProps) {
       }
       cloudBackupScheduler={
         props.cloudBackupScheduler ?? defaults.cloudBackupScheduler
+      }
+      coverBackupScheduler={
+        props.coverBackupScheduler ?? defaults.coverBackupScheduler
       }
       {...props}
     >
@@ -2640,7 +2668,8 @@ describe("BookshelfPage", () => {
       </TestServiceProvider>,
     );
 
-    expect(scheduler.subscribeVolumeUpdated).toHaveBeenCalledTimes(1);
+    // ServiceProvider（表紙バックアップ連動）+ BookshelfPage（サムネイル即時反映）の各 1 回
+    expect(scheduler.subscribeVolumeUpdated).toHaveBeenCalledTimes(2);
     expect(enrichmentScheduler.subscribeSeriesUpdated).toHaveBeenCalledTimes(1);
     expect(viewportObserverSpy).toHaveBeenLastCalledWith(
       expect.objectContaining({
@@ -10150,5 +10179,293 @@ describe("BookshelfPage", () => {
     expect(useCloudBackupStateStore.getState().recoveryCheckKey).toBeNull();
     expect(useCloudBackupStateStore.getState().recoveryBackupCount).toBe(0);
     uFailClear();
+  });
+
+  it("useViewportVolumeObserver へ secondaryScheduler: coverBackupScheduler を接続し、TR-02a/TR-02b 遷移で 5 種すべての pause('reader') と AC-BS-44/AC-BS-38 の cover-restore 可視件数伝達を行うこと (AC-BK-21, AC-BK-24, AC-BS-38, AC-BS-44, TR-02a, TR-02b)", async () => {
+    const normalRoot: DriveSyncRootRecord = {
+      folderId: "root-normal",
+      folderName: "Comics",
+      displayName: "マンガ館",
+      iconPreset: "manga",
+      themePreset: "amber",
+      enabled: 1,
+      metadataFetchEnabled: 1,
+      isSecret: 0,
+      addedAt: 100,
+      updatedAt: 100,
+      deletedAt: null,
+    };
+    const secretRoot: DriveSyncRootRecord = {
+      folderId: "root-secret",
+      folderName: "Secret",
+      displayName: "秘密館",
+      iconPreset: "manga",
+      themePreset: "amber",
+      enabled: 1,
+      metadataFetchEnabled: 0,
+      isSecret: 1,
+      addedAt: 200,
+      updatedAt: 200,
+      deletedAt: null,
+    };
+    const normalSeries = createSampleSeriesRecord({
+      id: "series-normal",
+      title: "通常作品",
+      titleReading: "つうじょうさくひん",
+      addedAt: 200,
+    });
+    const secretSeries = createSampleSeriesRecord({
+      id: "series-secret",
+      title: "秘密作品",
+      titleReading: "ひみつさくひん",
+      addedAt: 100,
+    });
+    const volNormalReady = createSampleVolumeRecord({
+      id: "vol-normal-1",
+      seriesId: "series-normal",
+      volumeNumber: 1,
+      rootFolderId: "root-normal",
+      coverStatus: "ready",
+      coverBlob: new Blob(["ok"], { type: "image/webp" }),
+    });
+    const volNormalPending = createSampleVolumeRecord({
+      id: "vol-normal-2",
+      seriesId: "series-normal",
+      volumeNumber: 2,
+      rootFolderId: "root-normal",
+      coverStatus: "pending",
+      coverBlob: null,
+    });
+    const volSecretPending = createSampleVolumeRecord({
+      id: "vol-secret-1",
+      seriesId: "series-secret",
+      volumeNumber: 1,
+      rootFolderId: "root-secret",
+      coverStatus: "pending",
+      coverBlob: null,
+    });
+
+    const coverExtractionScheduler = createMockCoverExtractionScheduler({
+      getSnapshot: vi.fn(() => ({
+        phase: "paused" as const,
+        totalCount: 3,
+        readyCount: 1,
+        pendingCount: 2,
+        errorCount: 0,
+        activeVolumeId: null,
+        pauseReasons: ["cover-restore" as const],
+      })),
+    });
+    const metadataRequestController = new MetadataRequestController({
+      httpClient: new MockMetadataHttpClient(),
+    });
+    const metadataPauseSpy = vi.spyOn(metadataRequestController, "pause");
+    const metadataEnrichmentScheduler = createMockMetadataEnrichmentScheduler();
+    const cloudBackupScheduler: CloudBackupScheduler = {
+      getSnapshot: vi.fn(() => INITIAL_CLOUD_BACKUP_SNAPSHOT),
+      subscribeProgress: vi.fn(() => () => undefined),
+      pause: vi.fn(),
+      resume: vi.fn(),
+      requestAutoBackup: vi.fn(),
+      notifyDataChanged: vi.fn(),
+      runManualBackup: vi.fn(async () => ({
+        status: "skipped-disabled" as const,
+      })),
+      dispose: vi.fn(),
+      resetForTest: vi.fn(async () => undefined),
+      waitForIdle: vi.fn(async () => undefined),
+      applyRestoredBaseline: vi.fn(async () => undefined),
+      clearLastSuccess: vi.fn(async () => undefined),
+    };
+    const coverBackupScheduler: CoverBackupScheduler = {
+      getSnapshot: vi.fn(() => INITIAL_COVER_BACKUP_SNAPSHOT),
+      subscribeProgress: vi.fn(() => () => undefined),
+      pause: vi.fn(),
+      resume: vi.fn(),
+      setViewportVolumeIds: vi.fn(),
+      notifyCoversChanged: vi.fn(),
+      startManualUpload: vi.fn(),
+      startManualRestore: vi.fn(),
+      schedulePostMetaRestore: vi.fn(async () => undefined),
+      cancelActiveOperation: vi.fn(async () => undefined),
+      clearPendingRestore: vi.fn(async () => undefined),
+      deleteAllCloudCovers: vi.fn(async () => ({
+        deletedFiles: 0,
+        failedFiles: 0,
+      })),
+      hydrateAndResume: vi.fn(async () => undefined),
+      waitForIdle: vi.fn(async () => undefined),
+      clearLocalStateForAccountChange: vi.fn(async () => undefined),
+      resetForTest: vi.fn(async () => undefined),
+      dispose: vi.fn(),
+    };
+
+    const bookmark: BookmarkRecord = {
+      id: "bm-1",
+      volumeId: "vol-normal-1",
+      pageIndex: 5,
+      note: "名シーン",
+      createdAt: 1000,
+      updatedAt: 1000,
+      deletedAt: null,
+    };
+
+    const { unmount } = render(
+      <TestServiceProvider
+        googleAuthBridge={createMockGoogleAuthBridge({
+          getSession: vi.fn(async () => ({
+            email: "reader@example.com",
+            accessToken: "ya29.ok",
+            expiresAt: Date.now() + 60_000,
+            hasAppDataScope: true,
+          })),
+        })}
+        driveSyncRootsRepo={createMockDriveSyncRootsRepo({
+          listActive: vi.fn(async () => [normalRoot, secretRoot]),
+          countEnabled: vi.fn(async () => 2),
+        })}
+        seriesRepo={createMockSeriesRepo({
+          listActive: vi.fn(async () => [normalSeries, secretSeries]),
+        })}
+        volumesRepo={createMockVolumesRepo({
+          listVisibleByEnabledRoots: vi.fn(async (rootIds) =>
+            [volNormalReady, volNormalPending, volSecretPending].filter((v) =>
+              rootIds.has(v.rootFolderId),
+            ),
+          ),
+        })}
+        bookmarksRepo={createMockBookmarksRepo({
+          listActive: vi.fn(async () => [bookmark]),
+        })}
+        coverExtractionScheduler={coverExtractionScheduler}
+        metadataRequestController={metadataRequestController}
+        metadataEnrichmentScheduler={metadataEnrichmentScheduler}
+        cloudBackupScheduler={cloudBackupScheduler}
+        coverBackupScheduler={coverBackupScheduler}
+      >
+        <RouterProvider initialPath="/">
+          <BookshelfPage />
+        </RouterProvider>
+      </TestServiceProvider>,
+    );
+
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(getLatestWingGateListProps().items).toHaveLength(1);
+
+    // 1. useViewportVolumeObserver へ secondaryScheduler: coverBackupScheduler が接続されること
+    expect(viewportObserverSpy).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        screenKey: "bookshelf",
+        scheduler: coverExtractionScheduler,
+        secondaryScheduler: coverBackupScheduler,
+        enabled: true,
+      }),
+    );
+
+    // 2. AC-BS-44 & AC-BS-38: シークレット OFF 時は通常館可視冊数(1/2)と pauseReasons:["cover-restore"] のみを渡すこと
+    act(() => {
+      getLatestWingGateListProps().onSelectWing("root-normal");
+    });
+    expect(getLatestWingStatusStripProps().coverExtractionState).toMatchObject({
+      phase: "paused",
+      totalCount: 2,
+      readyCount: 1,
+      pendingCount: 1,
+      errorCount: 0,
+      pauseReasons: ["cover-restore"],
+    });
+
+    // 全館絞り込み（BookshelfToolbar）でも同様に非シークレット可視冊数と cover-restore を渡すこと
+    act(() => {
+      getLatestHeaderProps().onOpenSearch?.();
+    });
+    act(() => {
+      getLatestSearchModalProps().onChangeCriteria({
+        query: "通常",
+        rootFolderId: null,
+        readStatus: "all",
+        tags: [],
+      });
+    });
+    act(() => {
+      getLatestSearchModalProps().onApplyToBookshelf();
+    });
+    expect(getLatestToolbarProps().coverExtractionState).toMatchObject({
+      phase: "paused",
+      totalCount: 2,
+      readyCount: 1,
+      pendingCount: 1,
+      errorCount: 0,
+      pauseReasons: ["cover-restore"],
+    });
+
+    // 通常巻がすべて ready になるとシークレット pending が残っていても pendingCount=0（非漏洩）
+    act(() => {
+      coverExtractionScheduler.emitVolumeUpdated({
+        volumeId: "vol-normal-2",
+        seriesId: "series-normal",
+        coverStatus: "ready",
+        coverBlob: new Blob(["restored"], { type: "image/webp" }),
+        coverUpdatedAt: 2000,
+      });
+    });
+    expect(getLatestToolbarProps().coverExtractionState).toMatchObject({
+      totalCount: 2,
+      readyCount: 2,
+      pendingCount: 0,
+      errorCount: 0,
+      pauseReasons: ["cover-restore"],
+    });
+
+    // 3. TR-02b クイック起動（BookshelfSeriesGrid）で 5 種すべてに pause("reader") が同期発火すること
+    const clearAllPauseSpies = () => {
+      vi.mocked(coverExtractionScheduler.pause).mockClear();
+      metadataPauseSpy.mockClear();
+      vi.mocked(metadataEnrichmentScheduler.pause).mockClear();
+      vi.mocked(cloudBackupScheduler.pause).mockClear();
+      vi.mocked(coverBackupScheduler.pause).mockClear();
+    };
+    clearAllPauseSpies();
+    act(() => {
+      getLatestSeriesGridProps().onQuickRead("series-normal", "vol-normal-1");
+    });
+    expect(coverExtractionScheduler.pause).toHaveBeenCalledWith("reader");
+    expect(metadataPauseSpy).toHaveBeenCalledWith("reader");
+    expect(metadataEnrichmentScheduler.pause).toHaveBeenCalledWith("reader");
+    expect(cloudBackupScheduler.pause).toHaveBeenCalledWith("reader");
+    expect(coverBackupScheduler.pause).toHaveBeenCalledWith("reader");
+
+    // 4. L0 エントランスしおりジャンプ（TR-02b）でも 5 種すべてに pause("reader") が同期発火すること
+    act(() => {
+      useBookshelfUiStateStore.getState().returnToEntrance();
+    });
+    clearAllPauseSpies();
+    const entranceBookmark = getLatestBookmarkShelfProps().items[0]!;
+    act(() => {
+      getLatestBookmarkShelfProps().onOpenBookmark(entranceBookmark);
+    });
+    expect(coverExtractionScheduler.pause).toHaveBeenCalledWith("reader");
+    expect(metadataPauseSpy).toHaveBeenCalledWith("reader");
+    expect(metadataEnrichmentScheduler.pause).toHaveBeenCalledWith("reader");
+    expect(cloudBackupScheduler.pause).toHaveBeenCalledWith("reader");
+    expect(coverBackupScheduler.pause).toHaveBeenCalledWith("reader");
+
+    // 5. TR-02a ローカル ZIP 選択でも 5 種すべてに pause("reader") が同期発火すること
+    clearAllPauseSpies();
+    const input = screen.getByTestId("local-zip-file-input");
+    fireEvent.change(input, {
+      target: {
+        files: [new File(["zip"], "local.cbz", { type: "application/zip" })],
+      },
+    });
+    expect(coverExtractionScheduler.pause).toHaveBeenCalledWith("reader");
+    expect(metadataPauseSpy).toHaveBeenCalledWith("reader");
+    expect(metadataEnrichmentScheduler.pause).toHaveBeenCalledWith("reader");
+    expect(cloudBackupScheduler.pause).toHaveBeenCalledWith("reader");
+    expect(coverBackupScheduler.pause).toHaveBeenCalledWith("reader");
+
+    unmount();
   });
 });

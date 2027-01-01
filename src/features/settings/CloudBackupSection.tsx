@@ -1,4 +1,5 @@
 import type { ReactNode, RefObject } from "react";
+import type { CoverBackupProgressSnapshot } from "../../providers/sync/coverPackTypes";
 import {
   BACKUP_SCHEMA_VERSION,
   type CloudBackupCounts,
@@ -15,7 +16,13 @@ import {
   formatByteSize,
   formatSyncTimestamp,
 } from "../bookshelf/bookshelfViewModel";
-import { formatCloudBackupCountLabels } from "./cloudBackupDisplay";
+import {
+  formatCloudBackupCountLabels,
+  formatCoverBackupProgress,
+  formatCoverBackupSummary,
+  resolveCoverBackupErrorMessage,
+  resolveCoverBackupStatusBadge,
+} from "./cloudBackupDisplay";
 import type { GoogleAccountAuthStatus } from "./types";
 
 export interface CloudBackupLastSuccessSummary {
@@ -38,11 +45,14 @@ export interface CloudBackupSectionProps {
   readonly lastSuccess: CloudBackupLastSuccessSummary | null;
   readonly autoBackupEnabled: boolean;
   readonly includeSecretWings: boolean;
+  readonly coverBackupEnabled: boolean;
+  readonly coverBackupState: CoverBackupProgressSnapshot;
   readonly isLoadingSettings?: boolean;
   readonly isSavingSettings: boolean;
   readonly isAuthorizingAppDataScope: boolean;
   readonly isRunningManualBackup: boolean;
   readonly isClearingStorageCache: boolean;
+  readonly isDeletingCloudCovers: boolean;
   readonly isBackBlocked: boolean;
   readonly backupList: readonly CloudBackupMetadata[];
   readonly isLoadingBackupList: boolean;
@@ -50,14 +60,22 @@ export interface CloudBackupSectionProps {
   readonly isRestoringBackup: boolean;
   readonly sectionRef?: RefObject<HTMLElement | null>;
   readonly refreshBackupListButtonRef?: RefObject<HTMLButtonElement | null>;
+  readonly deleteCoverBackupButtonRef?: RefObject<HTMLButtonElement | null>;
   readonly feedbackMessage: string | null;
   readonly errorMessage: string | null;
+  readonly coverBackupFeedbackMessage: string | null;
+  readonly coverBackupErrorMessage: string | null;
   readonly onAuthorizeAppDataScope: () => void;
   readonly onToggleAutoBackup: (nextEnabled: boolean) => void;
   readonly onToggleIncludeSecretWings: (nextEnabled: boolean) => void;
+  readonly onToggleCoverBackup: (nextEnabled: boolean) => void;
   readonly onRunManualBackup: () => void;
   readonly onRefreshBackupList: () => void;
   readonly onSelectRestoreBackup: (metadata: CloudBackupMetadata) => void;
+  readonly onStartManualCoverBackup: () => void;
+  readonly onStartManualCoverRestore: () => void;
+  readonly onCancelCoverBackupOperation: () => void;
+  readonly onOpenDeleteCoverBackupModal: () => void;
 }
 
 interface BackupBadgeConfig {
@@ -149,10 +167,14 @@ function resolveBackupStatusBadge(params: {
   return BADGE_IDLE;
 }
 
-function BackupSpinner(): ReactNode {
+function BackupSpinner({
+  testId = "settings-backup-spinner",
+}: {
+  readonly testId?: string;
+}): ReactNode {
   return (
     <svg
-      data-testid="settings-backup-spinner"
+      data-testid={testId}
       aria-hidden="true"
       className="h-3.5 w-3.5 animate-spin"
       viewBox="0 0 24 24"
@@ -188,11 +210,14 @@ export function CloudBackupSection({
   lastSuccess,
   autoBackupEnabled,
   includeSecretWings,
+  coverBackupEnabled,
+  coverBackupState,
   isLoadingSettings = false,
   isSavingSettings,
   isAuthorizingAppDataScope,
   isRunningManualBackup,
   isClearingStorageCache,
+  isDeletingCloudCovers,
   isBackBlocked,
   backupList,
   isLoadingBackupList,
@@ -200,14 +225,22 @@ export function CloudBackupSection({
   isRestoringBackup,
   sectionRef,
   refreshBackupListButtonRef,
+  deleteCoverBackupButtonRef,
   feedbackMessage,
   errorMessage,
+  coverBackupFeedbackMessage,
+  coverBackupErrorMessage,
   onAuthorizeAppDataScope,
   onToggleAutoBackup,
   onToggleIncludeSecretWings,
+  onToggleCoverBackup,
   onRunManualBackup,
   onRefreshBackupList,
   onSelectRestoreBackup,
+  onStartManualCoverBackup,
+  onStartManualCoverRestore,
+  onCancelCoverBackupOperation,
+  onOpenDeleteCoverBackupModal,
 }: CloudBackupSectionProps): ReactNode {
   const isStorageReady = storagePhase === "ready";
   const isEmptyDb =
@@ -231,6 +264,7 @@ export function CloudBackupSection({
     isSyncing ||
     isRunningManualBackup ||
     isRestoringBackup ||
+    isDeletingCloudCovers ||
     isClearingStorageCache ||
     isBackBlocked;
 
@@ -240,6 +274,7 @@ export function CloudBackupSection({
     isSavingSettings ||
     isRunningManualBackup ||
     isRestoringBackup ||
+    isDeletingCloudCovers ||
     isClearingStorageCache ||
     isBackBlocked;
 
@@ -251,6 +286,7 @@ export function CloudBackupSection({
     !isBackBlocked &&
     backupPhase !== "running" &&
     !isRestoringBackup &&
+    !isDeletingCloudCovers &&
     !isClearingStorageCache &&
     isStorageReady &&
     healthKind === "healthy" &&
@@ -261,6 +297,7 @@ export function CloudBackupSection({
     !hasAppDataScope ||
     isLoadingBackupList ||
     isRestoringBackup ||
+    isDeletingCloudCovers ||
     isSyncing ||
     isClearingStorageCache ||
     isBackBlocked;
@@ -271,16 +308,77 @@ export function CloudBackupSection({
     !isSyncing &&
     !isBackBlocked &&
     !isRestoringBackup &&
+    !isDeletingCloudCovers &&
     backupPhase !== "running" &&
     !isClearingStorageCache &&
     isStorageReady &&
     healthKind !== "db-error" &&
     healthKind !== "migration-error";
 
+  const coverBadge = resolveCoverBackupStatusBadge({
+    authStatus,
+    hasAppDataScope,
+    healthKind,
+    coverBackupPhase: coverBackupState.phase,
+    isDeletingCloudCovers,
+    coverBackupEnabled,
+    lastCoverBackupAt: coverBackupState.lastSuccessAt,
+  });
+  const coverSummary = formatCoverBackupSummary({
+    lastSuccessAt: coverBackupState.lastSuccessAt,
+    syncedCoverCount: coverBackupState.syncedCoverCount,
+    syncedTotalBytes: coverBackupState.syncedTotalBytes,
+  });
+  const coverProgress =
+    coverBackupState.phase === "uploading" ||
+    coverBackupState.phase === "restoring"
+      ? formatCoverBackupProgress(
+          coverBackupState.phase,
+          coverBackupState.processedCount,
+          coverBackupState.totalCount,
+        )
+      : null;
+  const isCoverJobActive =
+    coverBackupState.phase === "uploading" ||
+    coverBackupState.phase === "restoring" ||
+    coverBackupState.phase === "deleting";
+  const showCoverCancelButton =
+    coverBackupState.phase === "uploading" ||
+    coverBackupState.phase === "restoring" ||
+    coverBackupState.pendingRestore;
+  const canCoverActionBase =
+    authStatus === "connected" &&
+    hasAppDataScope &&
+    !isSyncing &&
+    !isBackBlocked &&
+    !isRunningManualBackup &&
+    !isRestoringBackup &&
+    !isDeletingCloudCovers &&
+    !isClearingStorageCache &&
+    isStorageReady &&
+    healthKind !== "db-error" &&
+    healthKind !== "migration-error";
+  const canStartManualCoverBackup =
+    canCoverActionBase &&
+    healthKind === "healthy" &&
+    !isCoverJobActive &&
+    !isEmptyDb;
+  const canStartManualCoverRestore =
+    canCoverActionBase && !isCoverJobActive && !isEmptyDb;
+  const canOpenDeleteCoverBackup = canCoverActionBase;
+
   const hasListError =
     backupListErrorMessage !== null && backupListErrorMessage.length > 0;
   const hasFeedback = feedbackMessage !== null && feedbackMessage.length > 0;
   const hasError = errorMessage !== null && errorMessage.length > 0;
+  const hasCoverFeedback =
+    coverBackupFeedbackMessage !== null &&
+    coverBackupFeedbackMessage.length > 0;
+  const resolvedCoverError = resolveCoverBackupErrorMessage({
+    localErrorMessage: coverBackupErrorMessage,
+    errorCode: coverBackupState.errorCode,
+    errorMessage: coverBackupState.errorMessage,
+  });
 
   return (
     <section
@@ -402,7 +500,7 @@ export function CloudBackupSection({
               </p>
               <p className="mt-0.5 text-[11px] leading-relaxed text-violet-200/80">
                 OFF
-                にすると、シークレット館のルート・所属巻・関連進捗/しおり・専用シリーズ・シークレット館スマート棚をバックアップ対象から除外します。
+                にすると、シークレット館のルート・所属巻・関連進捗/しおり・専用シリーズ・シークレット館スマート棚をバックアップ対象から除外し、次回同期時にクラウド上のシークレット館の表紙データも自動削除します（端末ローカルの表紙は保持）。
               </p>
             </div>
             <button
@@ -560,6 +658,189 @@ export function CloudBackupSection({
               );
             })}
           </ul>
+        )}
+      </div>
+
+      <div
+        data-testid="settings-cover-backup-subpanel"
+        className="mt-5 rounded-xl border border-slate-800 bg-slate-950/50 p-4"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-xs font-semibold text-slate-200 sm:text-sm">
+            表紙サムネイルの差分バックアップ・復元
+          </h3>
+          <span
+            data-testid="settings-cover-backup-status-badge"
+            className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-medium ${coverBadge.className}`}
+          >
+            {coverBadge.isSpinning && (
+              <BackupSpinner testId="settings-cover-backup-spinner" />
+            )}
+            <span>{coverBadge.label}</span>
+          </span>
+        </div>
+
+        <p className="mt-2 text-[11px] leading-relaxed text-slate-400 sm:text-xs">
+          抽出済みの表紙サムネイル（WebP）をメタバックアップとは別に差分パック保存し、復元時に画面表示中から順次復元します（進行中も本棚へ戻って操作を続けられます）。
+        </p>
+
+        <div
+          data-testid="settings-cover-backup-summary"
+          className="mt-3 rounded-xl border border-slate-800 bg-slate-900/80 px-3.5 py-2.5 text-xs"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-slate-400">最終同期</span>
+            <span className="font-medium text-slate-100">
+              {coverSummary.lastSyncedLabel}
+            </span>
+          </div>
+          {coverSummary.totalsLabel !== null && (
+            <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 border-t border-slate-800/80 pt-1.5">
+              <span className="text-slate-400">保存済み表紙</span>
+              <span className="font-medium text-slate-100">
+                {coverSummary.totalsLabel}
+              </span>
+            </div>
+          )}
+        </div>
+
+        {coverProgress !== null && (
+          <div
+            data-testid="settings-cover-backup-progress"
+            className="mt-3 rounded-xl border border-slate-800 bg-slate-900/80 px-3.5 py-2.5 text-xs"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-medium text-slate-200">
+                {coverProgress.label}
+              </span>
+              <span className="font-semibold text-slate-100">
+                {coverProgress.percent}%
+              </span>
+            </div>
+            <div
+              role="progressbar"
+              aria-label="表紙バックアップ・復元の進捗"
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={coverProgress.percent}
+              className="mt-2 h-2 w-full overflow-hidden rounded-full bg-slate-800"
+            >
+              <div
+                className="h-full rounded-full bg-sky-500 transition-all"
+                style={{ width: `${coverProgress.percent}%` }}
+              />
+            </div>
+          </div>
+        )}
+
+        {coverBackupState.pendingRestore &&
+          coverBackupState.phase !== "restoring" && (
+            <p
+              data-testid="settings-cover-backup-pending-restore-notice"
+              className="mt-3 rounded-lg border border-sky-500/30 bg-sky-950/30 px-3 py-2 text-[11px] leading-relaxed text-sky-200"
+            >
+              未完了の表紙復元が待機中です（再開またはスキップできます）。
+            </p>
+          )}
+
+        <div className="mt-3 flex flex-col gap-3 rounded-xl border border-slate-800 bg-slate-900/60 px-3.5 py-3 sm:flex-row sm:items-center sm:justify-between">
+          <div className="min-w-0 flex-1">
+            <p className="text-xs font-semibold text-slate-100">
+              表紙の自動バックアップ
+            </p>
+            <p className="mt-0.5 text-[11px] leading-relaxed text-slate-400">
+              抽出済みの表紙を差分パック単位で自動アップロードします（未連携時も設定変更できます）。
+            </p>
+          </div>
+          <button
+            type="button"
+            data-testid="settings-cover-backup-toggle"
+            aria-pressed={coverBackupEnabled}
+            disabled={isToggleDisabled}
+            onClick={() => onToggleCoverBackup(!coverBackupEnabled)}
+            className={`shrink-0 self-start touch-manipulation rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-40 sm:self-center ${
+              coverBackupEnabled
+                ? "border-emerald-500/40 bg-emerald-500/20 text-emerald-200 hover:bg-emerald-500/30"
+                : "border-slate-700 bg-slate-800 text-slate-300 hover:bg-slate-700"
+            }`}
+          >
+            {coverBackupEnabled
+              ? "表紙の自動バックアップ: ON"
+              : "表紙の自動バックアップ: OFF"}
+          </button>
+        </div>
+
+        <div className="mt-3 flex flex-wrap gap-2">
+          <button
+            type="button"
+            data-testid="settings-cover-backup-upload-button"
+            disabled={!canStartManualCoverBackup}
+            onClick={onStartManualCoverBackup}
+            className="inline-flex flex-1 items-center justify-center touch-manipulation rounded-lg border border-indigo-400/50 bg-indigo-500/20 px-3 py-2 text-xs font-semibold text-indigo-100 transition-colors hover:bg-indigo-500/30 disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            {coverBackupState.phase === "uploading"
+              ? "表紙をバックアップ中..."
+              : "今すぐ表紙をバックアップ"}
+          </button>
+          <button
+            type="button"
+            data-testid="settings-cover-backup-restore-button"
+            disabled={!canStartManualCoverRestore}
+            onClick={onStartManualCoverRestore}
+            className="inline-flex flex-1 items-center justify-center touch-manipulation rounded-lg border border-sky-400/50 bg-sky-500/20 px-3 py-2 text-xs font-semibold text-sky-100 transition-colors hover:bg-sky-500/30 disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            {coverBackupState.phase === "restoring"
+              ? "表紙を復元中..."
+              : "クラウドから表紙を復元"}
+          </button>
+        </div>
+
+        <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
+          {showCoverCancelButton && (
+            <button
+              type="button"
+              data-testid="settings-cover-backup-cancel-button"
+              disabled={isBackBlocked || isDeletingCloudCovers}
+              onClick={onCancelCoverBackupOperation}
+              className="touch-manipulation rounded-lg border border-amber-400/50 bg-amber-500/20 px-3 py-1.5 text-xs font-semibold text-amber-100 transition-colors hover:bg-amber-500/30 disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              {coverBackupState.phase === "uploading"
+                ? "バックアップを中止"
+                : "復元をスキップ"}
+            </button>
+          )}
+          <button
+            ref={deleteCoverBackupButtonRef}
+            type="button"
+            data-testid="settings-cover-backup-delete-button"
+            disabled={!canOpenDeleteCoverBackup}
+            onClick={onOpenDeleteCoverBackupModal}
+            className="ml-auto touch-manipulation rounded-lg border border-rose-500/40 bg-rose-950/50 px-3 py-1.5 text-xs font-medium text-rose-200 transition-colors hover:bg-rose-900/60 disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            {isDeletingCloudCovers || coverBackupState.phase === "deleting"
+              ? "クラウド表紙を削除中..."
+              : "クラウド表紙データを削除"}
+          </button>
+        </div>
+
+        {hasCoverFeedback && (
+          <p
+            role="status"
+            data-testid="cover-backup-feedback"
+            className="mt-3 rounded-lg border border-emerald-500/40 bg-emerald-950/50 px-3 py-2 text-xs font-medium text-emerald-300"
+          >
+            {coverBackupFeedbackMessage}
+          </p>
+        )}
+
+        {resolvedCoverError !== null && (
+          <p
+            role="alert"
+            data-testid="cover-backup-error"
+            className="mt-3 rounded-lg border border-rose-500/40 bg-rose-950/50 px-3 py-2 text-xs font-medium text-rose-300"
+          >
+            {resolvedCoverError}
+          </p>
         )}
       </div>
     </section>

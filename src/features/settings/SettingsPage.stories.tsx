@@ -7,9 +7,11 @@ import type {
 import { NoopCoverExtractionScheduler } from "../../engine/cover/CoverExtractionSchedulerCore";
 import { NoopMetadataEnrichmentScheduler } from "../../providers/metadata/MetadataEnrichmentSchedulerCore";
 import { NoopCloudBackupScheduler } from "../../providers/sync/CloudBackupSchedulerCore";
+import { NoopCoverBackupScheduler } from "../../providers/sync/CoverBackupSchedulerCore";
 import { RouterProvider } from "../../shared/router/RouterProvider";
 import { APP_NAME, APP_VERSION } from "../../shared/constants/app";
 import { DEFAULT_CUSTOM_TAP_GRID } from "../../shared/reader/tapZone";
+import { INITIAL_COVER_BACKUP_SNAPSHOT } from "../../shared/sync/coverBackupStateStore";
 import type { DriveSyncRootRecord } from "../../storage/types";
 import { SettingsPage } from "./SettingsPage";
 
@@ -17,6 +19,7 @@ const STORY_COVER_SCHEDULER = new NoopCoverExtractionScheduler();
 const STORY_METADATA_ENRICHMENT_SCHEDULER =
   new NoopMetadataEnrichmentScheduler();
 const STORY_CLOUD_BACKUP_SCHEDULER = new NoopCloudBackupScheduler();
+const STORY_COVER_BACKUP_SCHEDULER = new NoopCoverBackupScheduler();
 
 const FIXED_REPORT_TIME = new Date("2026-11-23T00:05:00.000Z");
 
@@ -151,6 +154,7 @@ const meta: Meta<typeof SettingsPage> = {
         coverExtractionScheduler={STORY_COVER_SCHEDULER}
         metadataEnrichmentScheduler={STORY_METADATA_ENRICHMENT_SCHEDULER}
         cloudBackupScheduler={STORY_CLOUD_BACKUP_SCHEDULER}
+        coverBackupScheduler={STORY_COVER_BACKUP_SCHEDULER}
       >
         <RouterProvider initialPath="/settings">
           <Story />
@@ -279,7 +283,17 @@ export const ConnectedWithRoots: Story = {
         },
         autoBackupEnabled: true,
         includeSecretWings: true,
+        coverBackupEnabled: true,
         feedbackMessage: "手動バックアップを Google Drive に保存しました。",
+      },
+      coverBackupState: {
+        snapshot: {
+          ...INITIAL_COVER_BACKUP_SNAPSHOT,
+          phase: "idle",
+          syncedCoverCount: 40,
+          syncedTotalBytes: 2_621_440,
+          lastSuccessAt: Date.UTC(2026, 10, 25, 12, 30, 0),
+        },
       },
       diagnosticEntries: FIXED_DIAGNOSTIC_ENTRIES,
       copyStatus: "copied",
@@ -647,6 +661,119 @@ export const CloudBackupRestoreModalOpen: Story = {
         includeSecretWings: true,
         backupList: STORY_RESTORE_BACKUP_LIST,
         restoreTarget: STORY_RESTORE_BACKUP_LIST[0],
+      },
+      diagnosticEntries: FIXED_DIAGNOSTIC_ENTRIES,
+      copyStatus: "idle",
+    },
+  },
+};
+
+/** クラウドから表紙パックを段階復元している状態（非ブロッキング・CoverExtractionSectionクラウド復元中） */
+export const CoverBackupRestoringAndSyncing: Story = {
+  name: "表紙パック段階復元中（非ブロッキング継続）",
+  args: {
+    logger: createDeterministicStoryLogger(FIXED_DIAGNOSTIC_ENTRIES),
+    initialSnapshot: {
+      authState: {
+        status: "connected",
+        email: "reader@example.com",
+        hasAppDataScope: true,
+      },
+      syncRoots: SAMPLE_SYNC_ROOTS,
+      coverExtractionState: {
+        phase: "paused",
+        totalCount: 48,
+        readyCount: 16,
+        pendingCount: 32,
+        errorCount: 0,
+        activeVolumeId: null,
+        pauseReasons: ["cover-restore"],
+      },
+      storageDiagnosticsState: {
+        phase: "ready",
+        healthKind: "healthy",
+        dbVersion: 5,
+        persistence: "granted",
+        usageBytes: 67_108_864,
+        quotaBytes: 2_147_483_648,
+        counts: {
+          activeRootCount: 2,
+          activeSeriesCount: 12,
+          activeVolumeCount: 48,
+          cachedCoverCount: 16,
+          zipIndexCacheCount: 12,
+        },
+        errorCode: null,
+        lastCheckedAt: Date.UTC(2026, 10, 25, 12, 30, 0),
+      },
+      cloudBackupState: {
+        phase: "idle",
+        autoBackupEnabled: true,
+        includeSecretWings: true,
+        coverBackupEnabled: true,
+      },
+      coverBackupState: {
+        snapshot: {
+          ...INITIAL_COVER_BACKUP_SNAPSHOT,
+          phase: "restoring",
+          mode: "auto",
+          processedCount: 16,
+          totalCount: 48,
+          pendingRestore: true,
+        },
+        feedbackMessage:
+          "クラウドからの表紙復元を開始しました（本棚へ戻っても裏で継続します）。",
+      },
+      diagnosticEntries: FIXED_DIAGNOSTIC_ENTRIES,
+      copyStatus: "idle",
+    },
+  },
+};
+
+/** クラウド表紙データ削除確認モーダルを展開している状態 */
+export const CoverBackupDeleteModalOpen: Story = {
+  name: "クラウド表紙削除確認モーダル展開",
+  args: {
+    logger: createDeterministicStoryLogger(FIXED_DIAGNOSTIC_ENTRIES),
+    initialSnapshot: {
+      authState: {
+        status: "connected",
+        email: "reader@example.com",
+        hasAppDataScope: true,
+      },
+      syncRoots: SAMPLE_SYNC_ROOTS,
+      storageDiagnosticsState: {
+        phase: "ready",
+        healthKind: "healthy",
+        dbVersion: 5,
+        persistence: "granted",
+        usageBytes: 134_217_728,
+        quotaBytes: 2_147_483_648,
+        counts: {
+          activeRootCount: 2,
+          activeSeriesCount: 12,
+          activeVolumeCount: 48,
+          cachedCoverCount: 40,
+          zipIndexCacheCount: 12,
+        },
+        errorCode: null,
+        lastCheckedAt: Date.UTC(2026, 10, 25, 12, 30, 0),
+      },
+      cloudBackupState: {
+        phase: "idle",
+        autoBackupEnabled: true,
+        includeSecretWings: true,
+        coverBackupEnabled: true,
+      },
+      coverBackupState: {
+        snapshot: {
+          ...INITIAL_COVER_BACKUP_SNAPSHOT,
+          phase: "idle",
+          syncedCoverCount: 40,
+          syncedTotalBytes: 2_621_440,
+          lastSuccessAt: Date.UTC(2026, 10, 25, 12, 30, 0),
+        },
+        isDeleteModalOpen: true,
       },
       diagnosticEntries: FIXED_DIAGNOSTIC_ENTRIES,
       copyStatus: "idle",

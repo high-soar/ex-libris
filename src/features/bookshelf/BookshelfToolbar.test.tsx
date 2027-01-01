@@ -14,6 +14,7 @@ const {
   CoverExtracting,
   CoverPausedWithErrors,
   CoverErrorsOnly,
+  CoverRestoringFromCloud,
 } = composeStories(stories);
 
 describe("BookshelfToolbar", () => {
@@ -259,5 +260,16 @@ describe("BookshelfToolbar", () => {
       screen.getByTestId("bookshelf-retry-failed-covers-button"),
     );
     expect(onRetryFailedCovers).toHaveBeenCalledTimes(1);
+  });
+
+  it("pauseReasons に 'cover-restore' を含む場合は「クラウドから表紙を復元中: X / Y 冊」を表示すること (AC-BS-44)", () => {
+    const { unmount } = render(<CoverRestoringFromCloud />);
+    const status = screen.getByTestId("bookshelf-cover-status");
+    expect(status).toHaveTextContent("クラウドから表紙を復元中: 12 / 24 冊");
+    expect(status).not.toHaveTextContent("表紙抽出中");
+    expect(
+      screen.queryByTestId("bookshelf-retry-failed-covers-button"),
+    ).toBeNull();
+    unmount();
   });
 });

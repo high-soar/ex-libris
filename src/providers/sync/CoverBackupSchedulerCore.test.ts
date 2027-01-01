@@ -1451,6 +1451,7 @@ describe("CoverBackupSchedulerCore（アップロード・GC・b1パージ・プ
     await noop.schedulePostMetaRestore({ includeSecretBucket: false });
     noop.startManualRestore();
     await noop.cancelActiveOperation();
+    await noop.clearPendingRestore();
     expect(
       await noop.deleteAllCloudCovers({ disableAutoUpload: true }),
     ).toEqual({ deletedFiles: 0 });
@@ -3917,5 +3918,255 @@ describe("CoverBackupSchedulerCore（アップロード・GC・b1パージ・プ
     await clearMidPromise;
     await sMismatch.waitForIdle();
     vi.restoreAllMocks();
+  });
+
+  it("起動時 storageHealth.phase === 'initializing' の間は pendingRestore で cover-restore 一時停止を先行確保しつつ復元を保留し、ready 遷移後の再 hydrateAndResume で自動開始すること (AC-BK-22)", async () => {
+    const v1 = makeVolume({
+      id: "vol-init-1",
+      driveFileId: "df-init-1",
+      coverBlob: makeBlob(200, 1),
+      coverStatus: "ready",
+    });
+    await harness.db.driveSyncRoots.put(makeRoot());
+    await harness.db.series.put(makeSeries());
+    await harness.db.volumes.put(v1);
+
+    // 1. 事前にクラウドへ 1 パック保存しておく
+    const uploader = harness.createScheduler();
+    uploader.startManualUpload();
+    await uploader.waitForIdle();
+    expect(harness.client.getStoredCoverFiles()).toHaveLength(2);
+
+    // 2. ローカル表紙を pending に戻し、pendingCoverRestore を永続化
+    await harness.db.volumes.update("vol-init-1", {
+      coverBlob: null,
+      coverStatus: "pending",
+    });
+    await harness.metaRepo.savePendingCoverRestore({
+      includeSecretBucket: false,
+      requestedAt: 50_000,
+      source: "meta-restore",
+    });
+
+    // 3. storageHealth.phase === "initializing" 下で hydrateAndResume() ->
+    //    STORAGE_UNHEALTHY 誤スキップせず cover-restore を先行確保し、offline 解除時も早計起動しない
+    harness.storageHealth = makeStorageHealth({ phase: "initializing" });
+    harness.extraction.pause.mockClear();
+    harness.extraction.resume.mockClear();
+    harness.logger.clear();
+
+    const bootScheduler = harness.createScheduler();
+    bootScheduler.pause("offline");
+    await bootScheduler.hydrateAndResume();
+    expect(bootScheduler.getSnapshot().pendingRestore).toBe(true);
+    expect(harness.extraction.pause).toHaveBeenCalledWith("cover-restore");
+    expect(harness.extraction.resume).not.toHaveBeenCalledWith("cover-restore");
+
+    // initializing 中に offline 解除されても STORAGE_UNHEALTHY で落ちず cover-restore を維持すること
+    bootScheduler.resume("offline");
+    await bootScheduler.waitForIdle();
+    expect(harness.extraction.resume).not.toHaveBeenCalledWith("cover-restore");
+    expect(
+      harness.logger
+        .getEntries()
+        .some((e) => e.detail?.includes("STORAGE_UNHEALTHY")),
+    ).toBe(false);
+
+    // unauthenticated / missing-scope 停止中に initializing で hydrate しても cover-restore は確保しないこと
+    const unauthBoot = harness.createScheduler();
+    unauthBoot.pause("unauthenticated");
+    harness.extraction.pause.mockClear();
+    await unauthBoot.hydrateAndResume();
+    expect(harness.extraction.pause).not.toHaveBeenCalledWith("cover-restore");
+
+    const missingScopeBoot = harness.createScheduler();
+    missingScopeBoot.pause("missing-scope");
+    harness.extraction.pause.mockClear();
+    await missingScopeBoot.hydrateAndResume();
+    expect(harness.extraction.pause).not.toHaveBeenCalledWith("cover-restore");
+
+    // 4. storageHealth.phase === "ready" 到達後の再 hydrateAndResume() で自動復元が完走すること
+    harness.storageHealth = makeStorageHealth({
+      phase: "ready",
+      healthKind: "healthy",
+    });
+    await bootScheduler.hydrateAndResume();
+    await bootScheduler.waitForIdle();
+    expect((await harness.db.volumes.get("vol-init-1"))?.coverStatus).toBe(
+      "ready",
+    );
+    expect(await harness.metaRepo.getPendingCoverRestore()).toBeNull();
+    expect(harness.extraction.resume).toHaveBeenCalledWith("cover-restore");
+  });
+
+  it("R1-01: clearPendingRestore()がoffline停止中・通常オンライン中・進行中復元/アップロード中・dispose境界で未完了復元とholdingCoverRestorePauseを原子整合すること (AC-BK-21, AC-BK-25)", async () => {
+    await harness.db.driveSyncRoots.put(makeRoot({ folderId: "r-clear" }));
+    await harness.db.series.put(makeSeries({ id: "s-clear" }));
+    const vReady = makeVolume({
+      id: "vol-clear-1",
+      seriesId: "s-clear",
+      rootFolderId: "r-clear",
+      parentFolderId: "r-clear",
+      driveFileId: "df-clear-1",
+      coverStatus: "ready",
+      coverBlob: makeBlob(140, 1),
+    });
+    await harness.db.volumes.put(vReady);
+
+    // 事前アップロードしてクラウドにパックを作成しておく
+    const uploader = harness.createScheduler();
+    uploader.startManualUpload();
+    await uploader.waitForIdle();
+    expect(harness.client.getStoredCoverFiles().length).toBeGreaterThanOrEqual(
+      2,
+    );
+    await harness.db.volumes.update("vol-clear-1", {
+      coverStatus: "pending",
+      coverBlob: null,
+      coverUpdatedAt: null,
+    });
+
+    // 1. offline 停止中の未完了復元に対するキャッシュクリア手順:
+    //    pause("storage-maintenance") -> waitForIdle() -> clearPendingRestore() -> resume("storage-maintenance")
+    await harness.metaRepo.savePendingCoverRestore({
+      includeSecretBucket: false,
+      requestedAt: harness.currentTime,
+      source: "meta-restore",
+    });
+    const offlineEvents: string[] = [];
+    harness.extraction.pause.mockImplementation((reason: string) => {
+      offlineEvents.push(`extract:pause:${reason}`);
+    });
+    harness.extraction.resume.mockImplementation((reason: string) => {
+      offlineEvents.push(`extract:resume:${reason}`);
+    });
+    harness.extraction.syncQueue.mockImplementation(async () => {
+      offlineEvents.push("extract:syncQueue");
+    });
+
+    const offlineScheduler = harness.createScheduler();
+    offlineScheduler.pause("offline");
+    await offlineScheduler.hydrateAndResume();
+    expect(offlineScheduler.getSnapshot().pendingRestore).toBe(true);
+    expect(offlineScheduler.getSnapshot().phase).toBe("paused");
+    expect(offlineEvents).toEqual(["extract:pause:cover-restore"]);
+
+    offlineEvents.length = 0;
+    harness.logger.clear();
+    offlineScheduler.pause("storage-maintenance");
+    await offlineScheduler.waitForIdle();
+    await offlineScheduler.clearPendingRestore();
+    offlineScheduler.resume("storage-maintenance");
+
+    expect(await harness.metaRepo.getPendingCoverRestore()).toBeNull();
+    expect(offlineScheduler.getSnapshot().pendingRestore).toBe(false);
+    expect(offlineScheduler.getSnapshot().phase).toBe("idle");
+    expect(offlineEvents).toEqual([
+      "extract:syncQueue",
+      "extract:resume:cover-restore",
+    ]);
+    // ユーザー手動スキップログ（reason=user-skipped）を汚染しないこと
+    expect(
+      harness.logger
+        .getEntries()
+        .some((e) => e.detail?.includes("reason=user-skipped")),
+    ).toBe(false);
+    // クラウド上の表紙パックは一切削除されないこと
+    expect(harness.client.getStoredCoverFiles().length).toBeGreaterThanOrEqual(
+      2,
+    );
+
+    // offline 解除後に後続 startManualRestore() を実行すると、再び pause("cover-restore") が取得されて完走すること
+    offlineEvents.length = 0;
+    offlineScheduler.resume("offline");
+    offlineScheduler.startManualRestore();
+    await offlineScheduler.waitForIdle();
+    expect(offlineEvents[0]).toBe("extract:pause:cover-restore");
+    expect(offlineEvents).toContain("extract:resume:cover-restore");
+    expect((await harness.db.volumes.get("vol-clear-1"))?.coverStatus).toBe(
+      "ready",
+    );
+
+    // 2. オンライン時: schedulePostMetaRestore -> pause("storage-maintenance") -> clearPendingRestore() -> resume("storage-maintenance")
+    //    resume 時に不要な startRestoreJob が発火しないこと、および hasPendingAutoUpload を維持すること
+    await harness.db.volumes.update("vol-clear-1", {
+      coverStatus: "pending",
+      coverBlob: null,
+      coverUpdatedAt: null,
+    });
+    const onlineScheduler = harness.createScheduler();
+    onlineScheduler.pause("storage-maintenance");
+    await onlineScheduler.schedulePostMetaRestore({
+      includeSecretBucket: false,
+    });
+    expect(onlineScheduler.getSnapshot().pendingRestore).toBe(true);
+
+    const listBefore = harness.client.getCoverCallCounts().listCoverFiles;
+    await onlineScheduler.clearPendingRestore();
+    onlineScheduler.resume("storage-maintenance");
+    await onlineScheduler.waitForIdle();
+    expect(harness.client.getCoverCallCounts().listCoverFiles).toBe(listBefore);
+    expect(onlineScheduler.getSnapshot().pendingRestore).toBe(false);
+    expect(onlineScheduler.getSnapshot().phase).toBe("idle");
+
+    // hasPendingAutoUpload が立っている offline 状態で clearPendingRestore() しても phase="paused" を維持し、hasPendingAutoUpload を消さないこと
+    const autoPendingScheduler = harness.createScheduler();
+    autoPendingScheduler.pause("offline");
+    autoPendingScheduler.notifyCoversChanged();
+    await autoPendingScheduler.schedulePostMetaRestore({
+      includeSecretBucket: false,
+    });
+    await autoPendingScheduler.clearPendingRestore();
+    expect(autoPendingScheduler.getSnapshot().pendingRestore).toBe(false);
+    expect(autoPendingScheduler.getSnapshot().phase).toBe("paused");
+
+    // 3. 進行中アップロード中は uploading フェーズを上書きしないこと、dispose 前後境界
+    let resolveUploadGate!: () => void;
+    const uploadGate = new Promise<void>((resolve) => {
+      resolveUploadGate = resolve;
+    });
+    const originalListCoverFiles = harness.client.listCoverFiles.bind(
+      harness.client,
+    );
+    let blockNextUploadList = true;
+    vi.spyOn(harness.client, "listCoverFiles").mockImplementation(
+      async (opts, signal) => {
+        if (blockNextUploadList) {
+          blockNextUploadList = false;
+          await uploadGate;
+        }
+        return originalListCoverFiles(opts, signal);
+      },
+    );
+    await harness.db.volumes.update("vol-clear-1", {
+      coverStatus: "ready",
+      coverBlob: makeBlob(140, 2),
+      coverUpdatedAt: harness.currentTime,
+    });
+    const activeUploadScheduler = harness.createScheduler();
+    activeUploadScheduler.startManualUpload();
+    await vi.waitFor(() => {
+      expect(activeUploadScheduler.getSnapshot().phase).toBe("uploading");
+    });
+    await activeUploadScheduler.clearPendingRestore();
+    expect(activeUploadScheduler.getSnapshot().phase).toBe("uploading");
+    resolveUploadGate();
+    await activeUploadScheduler.waitForIdle();
+
+    // dispose 済み・clearPendingCoverRestore 待機中 dispose でも例外なく終了すること
+    let resolveClearDeferred!: () => void;
+    const clearDeferred = new Promise<void>((resolve) => {
+      resolveClearDeferred = resolve;
+    });
+    const clearSpy = vi
+      .spyOn(harness.metaRepo, "clearPendingCoverRestore")
+      .mockImplementationOnce(() => clearDeferred);
+    const disposeMidScheduler = harness.createScheduler();
+    const midPromise = disposeMidScheduler.clearPendingRestore();
+    disposeMidScheduler.dispose();
+    resolveClearDeferred();
+    await midPromise;
+    await disposeMidScheduler.clearPendingRestore();
+    expect(clearSpy).toHaveBeenCalledTimes(1);
   });
 });

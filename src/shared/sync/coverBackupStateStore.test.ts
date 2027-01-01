@@ -26,6 +26,7 @@ describe("coverBackupStateStore", () => {
     expect(initial.pendingRestore).toBe(false);
     expect(initial.errorCode).toBeNull();
     expect(initial.errorMessage).toBeNull();
+    expect(initial.snapshotRevision).toBe(0);
 
     const pauseReasons = ["reader", "offline"] as const;
     useCoverBackupStateStore.getState().applySnapshot({
@@ -55,6 +56,15 @@ describe("coverBackupStateStore", () => {
     expect(updated.pendingRestore).toBe(true);
     expect(updated.errorCode).toBe("NETWORK_ERROR");
     expect(updated.errorMessage).toBe("通信エラー");
+    expect(updated.snapshotRevision).toBe(1);
+
+    useCoverBackupStateStore.getState().applySnapshot({
+      ...INITIAL_COVER_BACKUP_SNAPSHOT,
+      phase: "error",
+      errorCode: "STORAGE_UNHEALTHY",
+      errorMessage: "DB障害",
+    });
+    expect(useCoverBackupStateStore.getState().snapshotRevision).toBe(2);
 
     resetCoverBackupState();
     const reset = useCoverBackupStateStore.getState();
@@ -69,5 +79,6 @@ describe("coverBackupStateStore", () => {
     expect(reset.pendingRestore).toBe(false);
     expect(reset.errorCode).toBeNull();
     expect(reset.errorMessage).toBeNull();
+    expect(reset.snapshotRevision).toBe(0);
   });
 });

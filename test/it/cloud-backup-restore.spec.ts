@@ -1522,7 +1522,7 @@ test.describe("SCN-20: Google Drive appDataFolder クラウドバックアップ
     const feedback = page.getByTestId("cloud-backup-feedback");
     await expect(feedback).toHaveAttribute("role", "status");
     await expect(feedback).toContainText(
-      "バックアップを復元しました（登録フォルダ 2 件 / 作品 2 件 / 巻 2 冊 / 進捗 2 件 / 棚 2 件 / 棚所属 1 件 / しおり 2 件）。本棚へ戻るか、必要に応じて Google Drive 蔵書同期を実行してください。",
+      "バックアップを復元しました（登録フォルダ 2 件 / 作品 2 件 / 巻 2 冊 / 進捗 2 件 / 棚 2 件 / 棚所属 1 件 / しおり 2 件）。本棚へ戻るか、必要に応じて Google Drive 蔵書同期を実行してください（クラウドに表紙バックアップがある場合は裏で表紙を順次復元します）。",
     );
     await expect(page.getByTestId("settings-storage-health-badge")).toHaveText(
       "正常",
