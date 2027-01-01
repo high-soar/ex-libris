@@ -523,6 +523,7 @@ export function BookshelfPage({
     metadataEnrichmentScheduler,
     driveAppDataClient,
     cloudBackupScheduler,
+    coverBackupScheduler,
   } = useServices();
   const { navigate, setBackBlocked } = useRouter();
   const openLocalFile = useLocalReaderSessionStore(
@@ -1406,6 +1407,7 @@ export function BookshelfPage({
     containerRef: mainRef,
     screenKey: "bookshelf",
     scheduler: coverExtractionScheduler,
+    secondaryScheduler: coverBackupScheduler,
     pendingVolumeIds: pendingViewportVolumeIds,
     scanKey: viewportScanKey,
     enabled: !hasSnapshot,
@@ -2180,7 +2182,11 @@ export function BookshelfPage({
     coverExtractionScheduler.pause("reader");
     metadataRequestController.pause("reader");
     metadataEnrichmentScheduler.pause("reader");
+    cloudBackupScheduler.pause("reader");
+    coverBackupScheduler.pause("reader");
   }, [
+    cloudBackupScheduler,
+    coverBackupScheduler,
     coverExtractionScheduler,
     metadataEnrichmentScheduler,
     metadataRequestController,

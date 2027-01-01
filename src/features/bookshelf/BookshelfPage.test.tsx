@@ -10326,11 +10326,11 @@ describe("BookshelfPage", () => {
           listActive: vi.fn(async () => [normalSeries, secretSeries]),
         })}
         volumesRepo={createMockVolumesRepo({
-          listVisibleByEnabledRoots: vi.fn(async () => [
-            volNormalReady,
-            volNormalPending,
-            volSecretPending,
-          ]),
+          listVisibleByEnabledRoots: vi.fn(async (rootIds) =>
+            [volNormalReady, volNormalPending, volSecretPending].filter((v) =>
+              rootIds.has(v.rootFolderId),
+            ),
+          ),
         })}
         bookmarksRepo={createMockBookmarksRepo({
           listActive: vi.fn(async () => [bookmark]),
@@ -10347,9 +10347,10 @@ describe("BookshelfPage", () => {
       </TestServiceProvider>,
     );
 
-    await vi.waitFor(() => {
-      expect(getLatestWingGateListProps().items).toHaveLength(1);
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(getLatestWingGateListProps().items).toHaveLength(1);
 
     // 1. useViewportVolumeObserver へ secondaryScheduler: coverBackupScheduler が接続されること
     expect(viewportObserverSpy).toHaveBeenLastCalledWith(
