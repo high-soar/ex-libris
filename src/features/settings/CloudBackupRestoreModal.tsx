@@ -119,7 +119,7 @@ export function CloudBackupRestoreModal({
           <div className="rounded-xl border border-amber-500/30 bg-amber-950/25 px-3.5 py-2.5">
             <p className="font-semibold text-amber-200">置換されるもの</p>
             <p className="mt-1 leading-relaxed text-slate-200">
-              登録フォルダ・作品・巻メタ（表紙は未抽出へ初期化）・Drive
+              登録フォルダ・作品・巻メタ（表紙は復元直後にクラウド表紙パックから段階復元を試行し、未保存分のみ通常抽出）・Drive
               巻進捗・棚・棚所属・しおり・リーダー既定設定
             </p>
           </div>
@@ -140,6 +140,9 @@ export function CloudBackupRestoreModal({
                 同期は自動起動せず必要時に手動実行となります。
               </li>
               <li>復元後はシークレット館表示 OFF が維持されます。</li>
+              <li>
+                メタ復元完了後にクラウド上の表紙バックアップがある場合は、バックグラウンドで表紙の段階復元を自動開始します。
+              </li>
             </ul>
           </div>
         </div>
