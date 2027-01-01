@@ -57,6 +57,10 @@ describe("CloudBackupRestoreModal", () => {
     expect(dialog).toHaveTextContent("Drive 同期カーソル");
     expect(dialog).toHaveTextContent("シークレット館表示 OFF");
     expect(dialog).toHaveTextContent("自動起動せず");
+    expect(dialog).toHaveTextContent("クラウド表紙パックから段階復元を試行");
+    expect(dialog).toHaveTextContent(
+      "バックグラウンドで表紙の段階復元を自動開始",
+    );
 
     expect(
       screen.queryByTestId("cloud-backup-restore-overwrite-warning"),

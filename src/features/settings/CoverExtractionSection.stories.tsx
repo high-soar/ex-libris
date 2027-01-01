@@ -133,3 +133,19 @@ export const IdlePending: Story = {
     },
   },
 };
+
+/** クラウド表紙パックの段階復元中により cover-restore 一時停止している状態 */
+export const CloudRestoring: Story = {
+  name: "クラウド復元中",
+  args: {
+    extractionState: {
+      phase: "paused",
+      totalCount: 20,
+      readyCount: 8,
+      pendingCount: 12,
+      errorCount: 0,
+      activeVolumeId: null,
+      pauseReasons: ["cover-restore"],
+    },
+  },
+};

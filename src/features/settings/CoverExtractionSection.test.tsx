@@ -12,6 +12,7 @@ const {
   Completed,
   RetryRequired,
   IdlePending,
+  CloudRestoring,
 } = composeStories(stories);
 
 describe("CoverExtractionSection", () => {
@@ -19,7 +20,7 @@ describe("CoverExtractionSection", () => {
     vi.restoreAllMocks();
   });
 
-  it("全 7 状態ストーリーを描画し優先順位通りの状態バッジ・進捗率・内訳件数を表示する (AC-ST-09)", () => {
+  it("全 8 状態ストーリーを描画し優先順位通りの状態バッジ・進捗率・内訳件数を表示する (AC-ST-09)", () => {
     const cases = [
       {
         Story: NoTargets,
@@ -70,6 +71,17 @@ describe("CoverExtractionSection", () => {
         counts: ["抽出済み 4 / 10 冊", "待機 6 冊", "エラー 0 冊"],
         retryDisabled: true,
       },
+      {
+        Story: CloudRestoring,
+        badge: "クラウド復元中",
+        percent: "40",
+        counts: [
+          "クラウドから表紙を復元中: 8 / 20 冊",
+          "待機 12 冊",
+          "エラー 0 冊",
+        ],
+        retryDisabled: true,
+      },
     ] as const;
 
     for (const testCase of cases) {
@@ -93,6 +105,55 @@ describe("CoverExtractionSection", () => {
       }
       unmount();
     }
+  });
+
+  it("pauseReasons に cover-restore を含むとき totalCount=0 / pendingCount=0 より下位・running/backoff/paused より上位でクラウド復元中を表示すること (AC-ST-09)", () => {
+    const { rerender } = render(
+      <CoverExtractionSection
+        authStatus="connected"
+        enabledRootCount={1}
+        syncPhase="idle"
+        isBackBlocked={false}
+        extractionState={{
+          phase: "running",
+          totalCount: 10,
+          readyCount: 3,
+          pendingCount: 7,
+          errorCount: 0,
+          activeVolumeId: null,
+          pauseReasons: ["cover-restore"],
+        }}
+        onRetryFailedCovers={vi.fn()}
+      />,
+    );
+    expect(screen.getByTestId("settings-cover-status-badge")).toHaveTextContent(
+      "クラウド復元中",
+    );
+    expect(screen.getByTestId("settings-cover-counts")).toHaveTextContent(
+      "クラウドから表紙を復元中: 3 / 10 冊",
+    );
+
+    rerender(
+      <CoverExtractionSection
+        authStatus="connected"
+        enabledRootCount={1}
+        syncPhase="idle"
+        isBackBlocked={false}
+        extractionState={{
+          phase: "paused",
+          totalCount: 10,
+          readyCount: 10,
+          pendingCount: 0,
+          errorCount: 0,
+          activeVolumeId: null,
+          pauseReasons: ["cover-restore"],
+        }}
+        onRetryFailedCovers={vi.fn()}
+      />,
+    );
+    expect(screen.getByTestId("settings-cover-status-badge")).toHaveTextContent(
+      "完了",
+    );
   });
 
   it("活性条件を満たすとき「エラー分を再試行」ボタン押下で onRetryFailedCovers を呼ぶ (AC-ST-09)", () => {
