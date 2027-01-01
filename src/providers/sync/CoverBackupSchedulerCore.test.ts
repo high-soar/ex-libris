@@ -565,10 +565,10 @@ describe("CoverBackupSchedulerCore（アップロード・GC・b1パージ・プ
     expect(localSecret?.coverBlob).not.toBeNull();
     expect(localSecret?.coverStatus).toBe("ready");
 
-    // 診断ログに機密情報・バケット識別子・シークレット語句が一切漏れないこと
+    // 診断ログに機密情報・バケット識別子・シークレット語句・b1 固有ログ行が一切漏れないこと
     const logDump = JSON.stringify(harness.logger.getEntries());
     expect(logDump).not.toMatch(
-      /SECRET_|df-norm-1|df-sec-1|\bb0\b|\bb1\b|includeSecret|isSecret/i,
+      /SECRET_|df-norm-1|df-sec-1|\bb0\b|\bb1\b|includeSecret|isSecret|Cover backup cleanup completed/i,
     );
   });
 
@@ -1263,9 +1263,10 @@ describe("CoverBackupSchedulerCore（アップロード・GC・b1パージ・プ
       "pending",
     );
     expect(await harness.metaRepo.getPendingCoverRestore()).not.toBeNull();
-    // 中断時も finally で確実に resume("cover-restore") が実行されること
-    expect(harness.extraction.resume).toHaveBeenCalledWith("cover-restore");
+    // 一時プリエンプション("reader")中断時は pendingRestore 維持のため "cover-restore" ポーズを保持し、dispose() で確実に解放されること
+    expect(harness.extraction.resume).not.toHaveBeenCalledWith("cover-restore");
     scheduler1.dispose();
+    expect(harness.extraction.resume).toHaveBeenCalledWith("cover-restore");
 
     // アプリ再起動相当: 新インスタンスで hydrateAndResume() → 残る vol-2 のパックのみ 1 回 DL して完了
     vi.restoreAllMocks();
@@ -3032,5 +3033,825 @@ describe("CoverBackupSchedulerCore（アップロード・GC・b1パージ・プ
       { bucket: "b1" },
       expect.any(AbortSignal),
     );
+  });
+
+  it("連続抽出(167ms間隔)中にnotifyCoversChangedが2sタイマーを飢餓させず並走送信を起動し、0 RTTスキップ中の並行変更も取りこぼさないこと (AC-BK-18)", async () => {
+    const initialVols = Array.from({ length: 12 }, (_, idx) =>
+      makeVolume({
+        id: `vol-stream-${idx + 1}`,
+        volumeNumber: idx + 1,
+        driveFileId: `df-stream-${idx + 1}`,
+        coverBlob: idx < 5 ? makeBlob(180, idx + 1) : null,
+        coverStatus: idx < 5 ? "ready" : "pending",
+      }),
+    );
+    await seedBasicLibrary(initialVols, {
+      series: [makeSeries({ representativeVolumeId: "vol-stream-1" })],
+    });
+    harness.extraction.snapshot = makeExtractionSnapshot({
+      phase: "running",
+      totalCount: 100,
+      readyCount: 5,
+      pendingCount: 95,
+    });
+
+    const scheduler = harness.createScheduler({
+      batchMinCount: 5,
+      batchTargetBytes: 10_000_000,
+    });
+
+    // 167ms 間隔（約 6 冊/秒）で連続通知し続けても初回通知から 2,000ms でタイマーが発火すること
+    scheduler.notifyCoversChanged();
+    for (let tick = 1; tick <= 12; tick += 1) {
+      await advanceClock(167);
+      if (tick <= 7) {
+        await harness.db.volumes.update(`vol-stream-${5 + tick}`, {
+          coverBlob: makeBlob(180, 5 + tick),
+          coverStatus: "ready",
+        });
+      }
+      scheduler.notifyCoversChanged();
+    }
+    await scheduler.waitForIdle();
+
+    // 抽出継続中(running)のまま 2s コアレス並走アップロードが発火済みであること
+    expect(
+      harness.client.getCoverCallCounts().uploadCoverFile,
+    ).toBeGreaterThanOrEqual(2);
+    expect(
+      harness.client.getStoredCoverFiles({ bucket: "b0", type: "cover-pack" })
+        .length,
+    ).toBeGreaterThanOrEqual(1);
+
+    // 長い 10s 端数デバウンスタイマー稼働中に追加通知で閾値到達した場合は 2s へ短縮発火すること
+    harness.extraction.snapshot = makeExtractionSnapshot({
+      phase: "idle",
+      pendingCount: 0,
+    });
+    await advanceClock(COVER_BACKUP_MIN_INTERVAL_MS);
+    await scheduler.waitForIdle();
+    await harness.db.volumes.put(
+      makeVolume({
+        id: "vol-short-1",
+        volumeNumber: 20,
+        driveFileId: "df-short-1",
+        coverBlob: makeBlob(180, 20),
+      }),
+    );
+    scheduler.notifyCoversChanged();
+    await advanceClock(COVER_BACKUP_BATCH_COALESCE_MS);
+    await scheduler.waitForIdle();
+    // ここでは 1 冊のみなので 8s 残余デバウンスタイマーが予約中
+    const uploadsBeforeShorten =
+      harness.client.getCoverCallCounts().uploadCoverFile;
+    // 残り 4 冊を追加して閾値(5冊)到達＋再通知 → 残り 8s を待たず 2s で発火
+    for (let i = 2; i <= 5; i += 1) {
+      await harness.db.volumes.put(
+        makeVolume({
+          id: `vol-short-${i}`,
+          volumeNumber: 20 + i,
+          driveFileId: `df-short-${i}`,
+          coverBlob: makeBlob(180, 20 + i),
+        }),
+      );
+    }
+    scheduler.notifyCoversChanged();
+    await advanceClock(COVER_BACKUP_BATCH_COALESCE_MS);
+    await scheduler.waitForIdle();
+    expect(harness.client.getCoverCallCounts().uploadCoverFile).toBeGreaterThan(
+      uploadsBeforeShorten,
+    );
+
+    // 0 RTT 差分スキップ走査中に notifyCoversChanged が並行到着した場合、pendingRescheduleAfterJob=true で次変更を取りこぼさないこと
+    const origListActive = harness.rootsRepo.listActive.bind(harness.rootsRepo);
+    let injectedConcurrentChange = false;
+    vi.spyOn(harness.rootsRepo, "listActive").mockImplementationOnce(
+      async () => {
+        const res = await origListActive();
+        if (!injectedConcurrentChange) {
+          injectedConcurrentChange = true;
+          await harness.db.volumes.put(
+            makeVolume({
+              id: "vol-concurrent-after-0rtt",
+              volumeNumber: 99,
+              driveFileId: "df-concurrent-after-0rtt",
+              coverBlob: makeBlob(180, 99),
+            }),
+          );
+          scheduler.notifyCoversChanged();
+        }
+        return res;
+      },
+    );
+    const uploadsBefore0Rtt =
+      harness.client.getCoverCallCounts().uploadCoverFile;
+    scheduler.notifyCoversChanged();
+    await advanceClock(COVER_BACKUP_BATCH_COALESCE_MS);
+    await scheduler.waitForIdle();
+    // 並行到着した変更の再予約が 10s デバウンス＋15m 最小間隔後に確実にアップロードされること
+    await advanceClock(COVER_BACKUP_BATCH_COALESCE_MS);
+    await scheduler.waitForIdle();
+    await advanceClock(COVER_BACKUP_REMAINDER_DEBOUNCE_MS);
+    await scheduler.waitForIdle();
+    await advanceClock(COVER_BACKUP_MIN_INTERVAL_MS);
+    await scheduler.waitForIdle();
+    expect(harness.client.getCoverCallCounts().uploadCoverFile).toBeGreaterThan(
+      uploadsBefore0Rtt,
+    );
+    const finalCache = await harness.metaRepo.getLocalManifestCache();
+    expect(
+      finalCache?.buckets.b0?.entries.some((e) =>
+        e.coverKey.includes("df-concurrent-after-0rtt"),
+      ),
+    ).toBe(true);
+  });
+
+  it("startManualUpload/startManualRestore遷移とdeleteAllCloudCovers・cancelActiveOperation・clearLocalStateForAccountChange・IndexedDB例外の競合を安全直列化すること (AC-BK-21, AC-BK-22, AC-BK-23)", async () => {
+    const v1 = makeVolume({
+      id: "vol-1",
+      driveFileId: "df-1",
+      coverBlob: makeBlob(180, 1),
+    });
+    await seedBasicLibrary([v1], {
+      series: [makeSeries({ representativeVolumeId: "vol-1" })],
+    });
+    const scheduler = harness.createScheduler();
+    scheduler.startManualUpload();
+    await scheduler.waitForIdle();
+
+    // 1. startManualRestore の getSettings() 待機中に deleteAllCloudCovers が割り込んだ場合、削除が遷移収束を待機し復元が二重起動しないこと
+    const origGetSettings = harness.settingsRepo.getSettings.bind(
+      harness.settingsRepo,
+    );
+    let enteredGetSettings!: () => void;
+    const waitGetSettings = new Promise<void>((resolve) => {
+      enteredGetSettings = resolve;
+    });
+    let releaseGetSettings!: () => void;
+    vi.spyOn(harness.settingsRepo, "getSettings").mockImplementationOnce(
+      async () => {
+        enteredGetSettings();
+        await new Promise<void>((resolve) => {
+          releaseGetSettings = resolve;
+        });
+        return origGetSettings();
+      },
+    );
+    scheduler.startManualRestore();
+    await waitGetSettings;
+    const deletePromise = scheduler.deleteAllCloudCovers({
+      disableAutoUpload: false,
+    });
+    releaseGetSettings();
+    const deleteRes = await deletePromise;
+    await scheduler.waitForIdle();
+    expect(deleteRes.deletedFiles).toBe(2);
+    expect(await harness.metaRepo.getPendingCoverRestore()).toBeNull();
+    expect(scheduler.getSnapshot().phase).toBe("idle");
+    vi.restoreAllMocks();
+
+    // 2. startManualRestore の savePendingCoverRestore() 待機中に cancelActiveOperation / clearLocalStateForAccountChange が呼ばれても再書込み・復元暴発しないこと
+    const origSavePending = harness.metaRepo.savePendingCoverRestore.bind(
+      harness.metaRepo,
+    );
+    for (const interruptKind of ["cancel", "account-change"] as const) {
+      let enteredSave!: () => void;
+      const waitSave = new Promise<void>((resolve) => {
+        enteredSave = resolve;
+      });
+      let releaseSave!: () => void;
+      vi.spyOn(
+        harness.metaRepo,
+        "savePendingCoverRestore",
+      ).mockImplementationOnce(async (input) => {
+        enteredSave();
+        await new Promise<void>((resolve) => {
+          releaseSave = resolve;
+        });
+        return origSavePending(input);
+      });
+      scheduler.startManualRestore();
+      await waitSave;
+      const interruptPromise =
+        interruptKind === "cancel"
+          ? scheduler.cancelActiveOperation()
+          : scheduler.clearLocalStateForAccountChange();
+      releaseSave();
+      await interruptPromise;
+      await scheduler.waitForIdle();
+      expect(await harness.metaRepo.getPendingCoverRestore()).toBeNull();
+      expect(scheduler.getSnapshot().pendingRestore).toBe(false);
+      expect(scheduler.getSnapshot().phase).toBe("idle");
+      vi.restoreAllMocks();
+    }
+
+    // 3. startManualUpload が進行中 auto upload を preempt 中に deleteAllCloudCovers が割り込んだ場合、manual upload が起動しないこと
+    let enteredAutoList!: () => void;
+    const waitAutoList = new Promise<void>((resolve) => {
+      enteredAutoList = resolve;
+    });
+    let releaseAutoList!: () => void;
+    vi.spyOn(harness.client, "listCoverFiles").mockImplementationOnce(
+      async (_opts, sig) => {
+        enteredAutoList();
+        await new Promise<void>((resolve) => {
+          releaseAutoList = resolve;
+          sig?.addEventListener("abort", () => resolve(), { once: true });
+        });
+        throw new DOMException("Aborted", "AbortError");
+      },
+    );
+    scheduler.notifyCoversChanged();
+    await advanceClock(COVER_BACKUP_REMAINDER_DEBOUNCE_MS);
+    await waitAutoList;
+    scheduler.startManualUpload();
+    const deleteDuringPreempt = scheduler.deleteAllCloudCovers({
+      disableAutoUpload: false,
+    });
+    releaseAutoList();
+    await deleteDuringPreempt;
+    await scheduler.waitForIdle();
+    expect(harness.client.getStoredCoverFiles()).toHaveLength(0);
+    vi.restoreAllMocks();
+
+    // 4. enqueueTransition 内で getSettings() が IndexedDB 例外で reject しても unhandledRejection にならず error 状態へ収束すること
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown): void => {
+      unhandled.push(reason);
+    };
+    process.on("unhandledRejection", onUnhandled);
+    try {
+      vi.spyOn(harness.settingsRepo, "getSettings").mockRejectedValueOnce(
+        new Error("idb settings failed"),
+      );
+      scheduler.startManualRestore();
+      await scheduler.waitForIdle();
+      expect(unhandled).toHaveLength(0);
+      expect(scheduler.getSnapshot().phase).toBe("error");
+      expect(scheduler.getSnapshot().errorCode).toBe("NETWORK_ERROR");
+
+      // 制御エポック変更後の遷移 reject は現在スナップショットを error 上書きしないこと
+      let enteredReject!: () => void;
+      const waitReject = new Promise<void>((resolve) => {
+        enteredReject = resolve;
+      });
+      let rejectSettings!: (err: Error) => void;
+      vi.spyOn(harness.settingsRepo, "getSettings").mockImplementationOnce(
+        () => {
+          enteredReject();
+          return new Promise((_, reject) => {
+            rejectSettings = reject;
+          });
+        },
+      );
+      scheduler.startManualRestore();
+      await waitReject;
+      const cancelPromise = scheduler.cancelActiveOperation();
+      rejectSettings(new Error("stale idb error"));
+      await cancelPromise;
+      await scheduler.waitForIdle();
+      expect(unhandled).toHaveLength(0);
+      expect(scheduler.getSnapshot().phase).toBe("idle");
+    } finally {
+      process.off("unhandledRejection", onUnhandled);
+      vi.restoreAllMocks();
+    }
+
+    // 5. executeDeleteAllCloudCovers が遷移待機中に dispose() された場合は即時中断し削除 API を呼ばないこと
+    const sDisposeDel = harness.createScheduler();
+    let enteredSaveDispose!: () => void;
+    const waitSaveDispose = new Promise<void>((resolve) => {
+      enteredSaveDispose = resolve;
+    });
+    let releaseSaveDispose!: () => void;
+    vi.spyOn(
+      harness.metaRepo,
+      "savePendingCoverRestore",
+    ).mockImplementationOnce(async (input) => {
+      enteredSaveDispose();
+      await new Promise<void>((resolve) => {
+        releaseSaveDispose = resolve;
+      });
+      return origSavePending(input);
+    });
+    const listSpy = vi.spyOn(harness.client, "listCoverFiles");
+    sDisposeDel.startManualRestore();
+    await waitSaveDispose;
+    const delDisposedPromise = sDisposeDel.deleteAllCloudCovers({
+      disableAutoUpload: false,
+    });
+    sDisposeDel.dispose();
+    releaseSaveDispose();
+    expect(await delDisposedPromise).toEqual({ deletedFiles: 0 });
+    expect(listSpy).not.toHaveBeenCalled();
+    vi.restoreAllMocks();
+  });
+
+  it("段階復元の一時プリエンプション(offline/reader)中はcover-restoreポーズを維持し、認証喪失・エラー・削除・アカウント切替・完了時のみsyncQueue先行で確実に解放すること (AC-COV-13, AC-BK-21)", async () => {
+    const v1 = makeVolume({
+      id: "vol-1",
+      volumeNumber: 1,
+      driveFileId: "df-1",
+      coverBlob: makeBlob(220, 1),
+    });
+    const v2 = makeVolume({
+      id: "vol-2",
+      volumeNumber: 2,
+      driveFileId: "df-2",
+      coverBlob: makeBlob(220, 2),
+    });
+    await seedBasicLibrary([v1, v2], {
+      series: [makeSeries({ representativeVolumeId: "vol-1" })],
+    });
+
+    const scheduler = harness.createScheduler();
+    scheduler.startManualUpload();
+    await scheduler.waitForIdle();
+
+    // 1. 段階復元中に pause("offline") が発火しても "cover-restore" ポーズは維持され、resume("offline") で完走後に初めて解放されること
+    await harness.db.volumes.toCollection().modify({
+      coverBlob: null,
+      coverStatus: "pending",
+      coverUpdatedAt: null,
+    });
+    const origDl = harness.client.downloadCoverFile.bind(harness.client);
+    let packHits = 0;
+    vi.spyOn(harness.client, "downloadCoverFile").mockImplementation(
+      async (fileId, opts, sig) => {
+        if (fileId.startsWith("mock-cover-pack")) {
+          packHits += 1;
+          if (packHits === 2) {
+            scheduler.pause("offline");
+          }
+        }
+        return origDl(fileId, opts, sig);
+      },
+    );
+    harness.extraction.pause.mockClear();
+    harness.extraction.resume.mockClear();
+    await scheduler.schedulePostMetaRestore({ includeSecretBucket: false });
+    await scheduler.waitForIdle();
+
+    expect(harness.extraction.pause).toHaveBeenCalledWith("cover-restore");
+    expect(harness.extraction.resume).not.toHaveBeenCalledWith("cover-restore");
+    expect(scheduler.getSnapshot().phase).toBe("paused");
+    expect(scheduler.getSnapshot().pendingRestore).toBe(true);
+
+    // オンライン復帰で残りパック復元完了 → syncQueue → resume("cover-restore")
+    vi.restoreAllMocks();
+    const order: string[] = [];
+    harness.extraction.syncQueue.mockImplementationOnce(async () => {
+      order.push("syncQueue");
+    });
+    harness.extraction.resume.mockImplementationOnce((reason: string) => {
+      order.push(`resume:${reason}`);
+    });
+    scheduler.resume("offline");
+    await scheduler.waitForIdle();
+    expect(order).toEqual(["syncQueue", "resume:cover-restore"]);
+    expect((await harness.db.volumes.get("vol-2"))?.coverStatus).toBe("ready");
+
+    // 2. pause("offline") で保留中に pause("unauthenticated") が来た場合は即座に "cover-restore" が解放されること
+    await harness.db.volumes.toCollection().modify({
+      coverBlob: null,
+      coverStatus: "pending",
+    });
+    scheduler.pause("offline");
+    await scheduler.schedulePostMetaRestore({ includeSecretBucket: false });
+    harness.extraction.resume.mockClear();
+    scheduler.pause("unauthenticated");
+    expect(harness.extraction.resume).toHaveBeenCalledWith("cover-restore");
+    scheduler.resume("unauthenticated");
+    scheduler.resume("offline");
+    await scheduler.waitForIdle();
+
+    // 3. hydrateAndResume() がオフライン停止中に pendingRestore を検出した場合は "cover-restore" ポーズを先行確保すること
+    await harness.db.volumes.toCollection().modify({
+      coverBlob: null,
+      coverStatus: "pending",
+    });
+    await harness.metaRepo.savePendingCoverRestore({
+      includeSecretBucket: false,
+      requestedAt: 50_000,
+      source: "meta-restore",
+    });
+    const offlineBoot = harness.createScheduler();
+    offlineBoot.pause("offline");
+    harness.extraction.pause.mockClear();
+    harness.extraction.resume.mockClear();
+    await offlineBoot.hydrateAndResume();
+    expect(harness.extraction.pause).toHaveBeenCalledWith("cover-restore");
+    expect(harness.extraction.resume).not.toHaveBeenCalledWith("cover-restore");
+
+    // 4. deleteAllCloudCovers() が holdingCoverRestorePause 解放前に syncQueue() を先行実行すること
+    const delOrder: string[] = [];
+    harness.extraction.syncQueue.mockImplementationOnce(async () => {
+      delOrder.push("syncQueue");
+    });
+    harness.extraction.resume.mockImplementationOnce((reason: string) => {
+      delOrder.push(`resume:${reason}`);
+    });
+    await offlineBoot.deleteAllCloudCovers({ disableAutoUpload: false });
+    expect(delOrder).toEqual(["syncQueue", "resume:cover-restore"]);
+
+    // 5. clearLocalStateForAccountChange() も holdingCoverRestorePause 解放前に syncQueue() を先行実行すること
+    await offlineBoot.schedulePostMetaRestore({ includeSecretBucket: false });
+    const accOrder: string[] = [];
+    harness.extraction.syncQueue.mockImplementationOnce(async () => {
+      accOrder.push("syncQueue");
+    });
+    harness.extraction.resume.mockImplementationOnce((reason: string) => {
+      accOrder.push(`resume:${reason}`);
+    });
+    await offlineBoot.clearLocalStateForAccountChange();
+    expect(accOrder).toEqual(["syncQueue", "resume:cover-restore"]);
+  });
+
+  it("P2/P3是正: マニフェスト送信直後abort時のキャッシュ確定・b0+b1合算GC上限2・includeSecretWings=false初回スロットリング維持・hydrateアカウント不一致抑止を保証すること (AC-BK-18, AC-BK-19, AC-BK-20, AC-BK-22)", async () => {
+    // 1. [P2 #5] uploadCoverFile(cover-manifest) 成功直後に pause("reader") が発火してもローカルキャッシュを確定し、復帰後に重複アップロードしないこと
+    const v1 = makeVolume({
+      id: "vol-1",
+      volumeNumber: 1,
+      driveFileId: "df-1",
+      coverBlob: makeBlob(200, 1),
+    });
+    await seedBasicLibrary([v1], {
+      series: [makeSeries({ representativeVolumeId: "vol-1" })],
+    });
+    const sManifestAbort = harness.createScheduler();
+    const origUpload = harness.client.uploadCoverFile.bind(harness.client);
+    vi.spyOn(harness.client, "uploadCoverFile").mockImplementation(
+      async (input, sig) => {
+        const res = await origUpload(input, sig);
+        if (input.type === "cover-manifest") {
+          sManifestAbort.pause("reader");
+        }
+        return res;
+      },
+    );
+    sManifestAbort.startManualUpload();
+    await sManifestAbort.waitForIdle();
+    vi.restoreAllMocks();
+
+    // pause("reader") で中断されたがローカルマニフェストキャッシュと syncedCoverCount は確定済み
+    const cacheAfterAbort = await harness.metaRepo.getLocalManifestCache();
+    expect(cacheAfterAbort?.buckets.b0?.entries).toHaveLength(1);
+    expect(sManifestAbort.getSnapshot().syncedCoverCount).toBe(1);
+
+    // 復帰後に自動同期が走っても 0 RTT 差分スキップで重複アップロードが発生しないこと
+    const uploadCountBeforeResume =
+      harness.client.getCoverCallCounts().uploadCoverFile;
+    sManifestAbort.resume("reader");
+    await advanceClock(COVER_BACKUP_BATCH_COALESCE_MS);
+    await sManifestAbort.waitForIdle();
+    expect(harness.client.getCoverCallCounts().uploadCoverFile).toBe(
+      uploadCountBeforeResume,
+    );
+
+    // アカウント切替(accountEpoch変化)が uploadCoverFile(cover-manifest) 中に起きた場合はキャッシュを書き込まず中断すること
+    harness.client.reset();
+    await harness.metaRepo.clearAllForAccountChange();
+    const sEpochRace = harness.createScheduler();
+    let accSwitchPromise: Promise<void> = Promise.resolve();
+    vi.spyOn(harness.client, "uploadCoverFile").mockImplementation(
+      async (input, sig) => {
+        const res = await origUpload(input, sig);
+        if (input.type === "cover-manifest") {
+          accSwitchPromise = sEpochRace.clearLocalStateForAccountChange();
+        }
+        return res;
+      },
+    );
+    sEpochRace.startManualUpload();
+    await sEpochRace.waitForIdle();
+    await accSwitchPromise;
+    expect(await harness.metaRepo.getLocalManifestCache()).toBeNull();
+    vi.restoreAllMocks();
+
+    // 2. [P2 #6] Stage 2 自動 GC 上限 2 パックが b0 と b1 全体で共有され、1 同期で最大 2 パック超過しないこと
+    harness.client.reset();
+    await harness.metaRepo.clearAllForAccountChange();
+    await harness.db.volumes.clear();
+    await harness.db.driveSyncRoots.clear();
+    await harness.db.series.clear();
+    const rootNorm = makeRoot({ folderId: "root-normal", isSecret: 0 });
+    const rootSec = makeRoot({ folderId: "root-secret", isSecret: 1 });
+    await harness.db.driveSyncRoots.bulkPut([rootNorm, rootSec]);
+    await harness.db.series.bulkPut([
+      makeSeries({ id: "series-norm", representativeVolumeId: "vn-1" }),
+      makeSeries({ id: "series-sec", representativeVolumeId: "vs-1" }),
+    ]);
+    const vn1 = makeVolume({
+      id: "vn-1",
+      seriesId: "series-norm",
+      rootFolderId: "root-normal",
+      driveFileId: "df-gc-n1",
+      coverBlob: makeBlob(200, 1),
+    });
+    const vn2 = makeVolume({
+      id: "vn-2",
+      seriesId: "series-norm",
+      rootFolderId: "root-normal",
+      volumeNumber: 2,
+      driveFileId: "df-gc-n2",
+      coverBlob: makeBlob(200, 2),
+    });
+    const vs1 = makeVolume({
+      id: "vs-1",
+      seriesId: "series-sec",
+      rootFolderId: "root-secret",
+      driveFileId: "df-gc-s1",
+      coverBlob: makeBlob(200, 3),
+    });
+    const vs2 = makeVolume({
+      id: "vs-2",
+      seriesId: "series-sec",
+      rootFolderId: "root-secret",
+      volumeNumber: 2,
+      driveFileId: "df-gc-s2",
+      coverBlob: makeBlob(200, 4),
+    });
+    await harness.db.volumes.bulkPut([vn1, vn2, vs1, vs2]);
+
+    const seedDegradedBucket = async (
+      bucket: "b0" | "b1",
+      vols: readonly [VolumeRecord, VolumeRecord],
+    ): Promise<void> => {
+      const packs = [];
+      const entries = [];
+      for (let i = 0; i < vols.length; i += 1) {
+        const vol = vols[i]!;
+        const built = await buildCoverPack({
+          packId: `${bucket}deg000${i + 1}`,
+          tier: "other",
+          createdAt: 100 + i,
+          entries: [
+            { coverKey: buildCoverKey(vol), bytes: makeBytes(200, i + 10) },
+            {
+              coverKey: `dead-${bucket}-${i}-a|size:1|auto|0`,
+              bytes: makeBytes(200, 20),
+            },
+            {
+              coverKey: `dead-${bucket}-${i}-b|size:1|auto|0`,
+              bytes: makeBytes(200, 21),
+            },
+          ],
+        });
+        const fileId = `fp-${bucket}-deg-${i + 1}`;
+        harness.client.seedCoverFile(
+          {
+            type: "cover-pack",
+            fileId,
+            name: buildCoverPackFileName(bucket, "other", built.packId),
+            schemaVersion: 1,
+            bucket,
+            tier: "other",
+            packId: built.packId,
+            createdAt: built.createdAt,
+            byteSize: built.byteSize,
+            entryCount: 3,
+            sha256: built.sha256,
+          },
+          built.bytes,
+        );
+        packs.push({
+          packId: built.packId,
+          fileId,
+          tier: "other" as const,
+          byteSize: built.byteSize,
+          totalEntryCount: 3,
+          sha256: built.sha256,
+          createdAt: built.createdAt,
+        });
+        entries.push(
+          ...built.entries.map((e) => ({ ...e, packId: built.packId })),
+        );
+      }
+      const enc = await encodeCoverManifest(
+        {
+          format: "ex-libris-cover-manifest",
+          schemaVersion: 1,
+          bucket,
+          updatedAt: 500,
+          packs,
+          entries,
+        },
+        { idSeed: `${bucket}m00001` },
+      );
+      harness.client.seedCoverFile(
+        {
+          type: "cover-manifest",
+          fileId: `fm-${bucket}-deg`,
+          name: enc.fileName,
+          schemaVersion: 1,
+          bucket,
+          updatedAt: 500,
+          byteSize: enc.gzipBytes.byteLength,
+          entryCount: enc.entryCount,
+          packCount: enc.packCount,
+          totalPackBytes: enc.totalPackBytes,
+          contentHash: enc.contentHash,
+        },
+        enc.gzipBytes,
+      );
+    };
+    await seedDegradedBucket("b0", [vn1, vn2]);
+    await seedDegradedBucket("b1", [vs1, vs2]);
+
+    await harness.settingsRepo.setIncludeSecretWings(true);
+    const sGcCap = harness.createScheduler();
+    const loggerBeforeGc = harness.logger.getEntries().length;
+    sGcCap.startManualUpload();
+    await sGcCap.waitForIdle();
+    const gcLogEntry = harness.logger
+      .getEntries()
+      .slice(loggerBeforeGc)
+      .find((e) => e.message === "Cover backup completed");
+    // b0 2 パック＋b1 2 パック＝計 4 劣化パック存在しても 1 同期の compactedPacks は上限 2 に制限されること
+    expect(gcLogEntry?.detail).toContain("compactedPacks=2");
+
+    // 3. [P2 #7] includeSecretWings=false && localCache=null で抽出中抑止・10s デバウンスがバイパスされず、また b0 空の連続通知でも b1 list が反復発火しないこと
+    harness.client.reset();
+    await harness.metaRepo.clearAllForAccountChange();
+    await harness.settingsRepo.clearLastCoverBackupSuccess();
+    await harness.settingsRepo.setIncludeSecretWings(false);
+    await harness.db.volumes.clear();
+    await harness.db.volumes.put(
+      makeVolume({
+        id: "vn-single",
+        seriesId: "series-norm",
+        rootFolderId: "root-normal",
+        driveFileId: "df-single-throttle",
+        coverBlob: makeBlob(180, 5),
+      }),
+    );
+    harness.extraction.snapshot = makeExtractionSnapshot({
+      phase: "running",
+      totalCount: 50,
+      readyCount: 1,
+      pendingCount: 49,
+    });
+    const sThrottle = harness.createScheduler();
+    const listBeforeThrottle =
+      harness.client.getCoverCallCounts().listCoverFiles;
+    sThrottle.notifyCoversChanged();
+    await advanceClock(COVER_BACKUP_BATCH_COALESCE_MS);
+    await sThrottle.waitForIdle();
+    // 抽出中かつ 1 冊のみ（閾値未満）なので通信 0 回
+    expect(harness.client.getCoverCallCounts().listCoverFiles).toBe(
+      listBeforeThrottle,
+    );
+
+    // 抽出停止直後も 10s 端数デバウンス満了までは通信 0 回
+    harness.extraction.snapshot = makeExtractionSnapshot({
+      phase: "idle",
+      pendingCount: 0,
+    });
+    sThrottle.notifyCoversChanged();
+    await advanceClock(COVER_BACKUP_BATCH_COALESCE_MS);
+    await sThrottle.waitForIdle();
+    expect(harness.client.getCoverCallCounts().listCoverFiles).toBe(
+      listBeforeThrottle,
+    );
+
+    // 残り 8s（計 10s）経過で初回送信＋初回 b1 確認が 1 回だけ走る
+    await advanceClock(
+      COVER_BACKUP_REMAINDER_DEBOUNCE_MS - COVER_BACKUP_BATCH_COALESCE_MS,
+    );
+    await sThrottle.waitForIdle();
+    expect(harness.client.getStoredCoverFiles({ bucket: "b0" }).length).toBe(2);
+
+    // b0 に ready 巻 0 冊のまま localCache=null の状態で notifyCoversChanged を繰り返しても初回確認後の b1 list は反復しないこと
+    harness.client.reset();
+    await harness.metaRepo.clearAllForAccountChange();
+    await harness.settingsRepo.clearLastCoverBackupSuccess();
+    await harness.db.volumes.update("vn-single", {
+      coverBlob: null,
+      coverStatus: "pending",
+    });
+    const sEmptyB0 = harness.createScheduler();
+    const b1ListSpy = vi.spyOn(harness.client, "listCoverFiles");
+    sEmptyB0.notifyCoversChanged();
+    await advanceClock(COVER_BACKUP_REMAINDER_DEBOUNCE_MS);
+    await sEmptyB0.waitForIdle();
+    const b1CallsFirst = b1ListSpy.mock.calls.filter(
+      ([opts]) => opts?.bucket === "b1",
+    ).length;
+    expect(b1CallsFirst).toBe(1);
+
+    sEmptyB0.notifyCoversChanged();
+    await advanceClock(COVER_BACKUP_REMAINDER_DEBOUNCE_MS);
+    await sEmptyB0.waitForIdle();
+    const b1CallsSecond = b1ListSpy.mock.calls.filter(
+      ([opts]) => opts?.bucket === "b1",
+    ).length;
+    expect(b1CallsSecond).toBe(1);
+    vi.restoreAllMocks();
+
+    // 緊急 b1 パージ(ON→OFF)が抽出稼働中に発火した場合、b1 パージのみ即時実行し b0 の端数 1 冊は抽出中スロットリングを維持すること
+    harness.client.reset();
+    await harness.metaRepo.clearAllForAccountChange();
+    await harness.db.volumes.clear();
+    await harness.db.volumes.bulkPut([
+      makeVolume({
+        id: "vn-urgent-1",
+        seriesId: "series-norm",
+        rootFolderId: "root-normal",
+        driveFileId: "df-urgent-n1",
+        coverBlob: makeBlob(180, 11),
+      }),
+      makeVolume({
+        id: "vs-urgent-1",
+        seriesId: "series-sec",
+        rootFolderId: "root-secret",
+        driveFileId: "df-urgent-s1",
+        coverBlob: makeBlob(180, 12),
+      }),
+    ]);
+    await harness.settingsRepo.setIncludeSecretWings(true);
+    const sUrgent = harness.createScheduler();
+    sUrgent.startManualUpload();
+    await sUrgent.waitForIdle();
+    expect(harness.client.getStoredCoverFiles({ bucket: "b1" }).length).toBe(2);
+
+    // 抽出稼働中に新しい b0 端数巻 1 冊を追加し includeSecretWings を OFF へ切替
+    await harness.db.volumes.put(
+      makeVolume({
+        id: "vn-urgent-2",
+        seriesId: "series-norm",
+        rootFolderId: "root-normal",
+        volumeNumber: 2,
+        driveFileId: "df-urgent-n2",
+        coverBlob: makeBlob(180, 13),
+      }),
+    );
+    harness.extraction.snapshot = makeExtractionSnapshot({
+      phase: "running",
+      totalCount: 20,
+      readyCount: 2,
+      pendingCount: 18,
+    });
+    await harness.settingsRepo.setIncludeSecretWings(false);
+    sUrgent.notifyCoversChanged();
+    await advanceClock(COVER_BACKUP_BATCH_COALESCE_MS);
+    await sUrgent.waitForIdle();
+    // b1 は即時パージ済みだが、b0 の新規端数 1 冊は抽出中なのでまだ送信されていないこと
+    expect(harness.client.getStoredCoverFiles({ bucket: "b1" })).toHaveLength(
+      0,
+    );
+    const urgentCache = await harness.metaRepo.getLocalManifestCache();
+    expect(urgentCache?.buckets.b0?.entries).toHaveLength(1);
+    expect(
+      urgentCache?.buckets.b0?.entries.some((e) =>
+        e.coverKey.includes("df-urgent-n2"),
+      ),
+    ).toBe(false);
+
+    // 4. [P3 #1] hydrateAndResume() がアカウント不一致キャッシュ検出時に旧アカウントの lastCoverBackup* 表示と pendingRestore 自動再開を抑止すること
+    await harness.metaRepo.saveLocalManifestCache({
+      accountKey: "old-account@example.com",
+      buckets: {},
+    });
+    await harness.settingsRepo.recordCoverBackupSuccess({
+      lastCoverBackupAt: 99_999,
+      lastCoverBackupCount: 42,
+      lastCoverBackupBytes: 88_888,
+    });
+    await harness.metaRepo.savePendingCoverRestore({
+      includeSecretBucket: false,
+      requestedAt: 99_999,
+      source: "meta-restore",
+    });
+    const sMismatch = harness.createScheduler();
+    await sMismatch.hydrateAndResume();
+    await sMismatch.waitForIdle();
+    expect(await harness.metaRepo.getLocalManifestCache()).toBeNull();
+    expect(sMismatch.getSnapshot()).toMatchObject({
+      syncedCoverCount: 0,
+      syncedTotalBytes: 0,
+      lastSuccessAt: null,
+      pendingRestore: false,
+    });
+
+    // clearLocalManifestCache() 待機中に accountEpoch が変化しても安全早期リターンすること
+    await harness.metaRepo.saveLocalManifestCache({
+      accountKey: "old-account@example.com",
+      buckets: {},
+    });
+    let clearMidPromise: Promise<void> = Promise.resolve();
+    const origClearLocal = harness.metaRepo.clearLocalManifestCache.bind(
+      harness.metaRepo,
+    );
+    vi.spyOn(
+      harness.metaRepo,
+      "clearLocalManifestCache",
+    ).mockImplementationOnce(async () => {
+      await origClearLocal();
+      clearMidPromise = sMismatch.clearLocalStateForAccountChange();
+    });
+    await sMismatch.hydrateAndResume();
+    await clearMidPromise;
+    await sMismatch.waitForIdle();
+    vi.restoreAllMocks();
   });
 });
