@@ -454,10 +454,13 @@ export class CoverBackupSchedulerCore implements CoverBackupScheduler {
   private mutationSeq = 0;
   private lastMutationAt = 0;
   private accountEpoch = 0;
+  private controlEpoch = 0;
   private lastKnownIncludeSecretWings: boolean | null = null;
+  private initialB1PurgeCheckedAccountEpoch: number | null = null;
   private pendingRestoreState: PendingCoverRestoreState | null = null;
   private holdingCoverRestorePause = false;
   private scheduledTimer: ReturnType<typeof setTimeout> | null = null;
+  private scheduledTimerDueAt: number | null = null;
 
   private activeJobId = 0;
   private activeJobKind: ActiveJobKind | null = null;
@@ -521,6 +524,12 @@ export class CoverBackupSchedulerCore implements CoverBackupScheduler {
       }
       this.activeJobAbortController?.abort();
     }
+    if (
+      (reason === "unauthenticated" || reason === "missing-scope") &&
+      this.holdingCoverRestorePause
+    ) {
+      this.releaseCoverRestorePause();
+    }
     const shouldShowPaused =
       this.activeJobKind !== "deleting" &&
       (wasUploadOrRestore ||
@@ -553,7 +562,11 @@ export class CoverBackupSchedulerCore implements CoverBackupScheduler {
       return;
     }
     if (this.hasPendingAutoUpload && this.scheduledTimer === null) {
-      if (this.activeJobPromise !== null) {
+      if (
+        this.activeJobPromise !== null ||
+        this.pendingTransitionPromise !== null ||
+        this.pendingDeletePromise !== null
+      ) {
         this.pendingRescheduleAfterJob = true;
       } else {
         this.scheduleUploadTimer(this.batchCoalesceMs);
@@ -572,8 +585,9 @@ export class CoverBackupSchedulerCore implements CoverBackupScheduler {
     if (this.disposed) {
       return;
     }
+    const nowMs = this.now();
     this.mutationSeq += 1;
-    this.lastMutationAt = this.now();
+    this.lastMutationAt = nowMs;
     this.hasPendingAutoUpload = true;
     if (
       this.pauseReasons.size > 0 ||
@@ -583,12 +597,27 @@ export class CoverBackupSchedulerCore implements CoverBackupScheduler {
     ) {
       return;
     }
-    this.scheduleUploadTimer(this.batchCoalesceMs);
+    if (
+      this.activeJobPromise !== null ||
+      this.pendingTransitionPromise !== null ||
+      this.pendingDeletePromise !== null
+    ) {
+      this.pendingRescheduleAfterJob = true;
+      return;
+    }
+    const targetDueAt = nowMs + this.batchCoalesceMs;
+    if (
+      this.scheduledTimerDueAt === null ||
+      this.scheduledTimerDueAt > targetDueAt
+    ) {
+      this.scheduleUploadTimer(this.batchCoalesceMs);
+    }
   }
 
   startManualUpload(): void {
     if (
       this.isManualActionBlocked() ||
+      this.pendingDeletePromise !== null ||
       this.activeJobKind === "deleting" ||
       this.activeJobKind === "restoring" ||
       this.pendingTransitionPromise !== null ||
@@ -597,12 +626,20 @@ export class CoverBackupSchedulerCore implements CoverBackupScheduler {
       return;
     }
     this.clearScheduledTimer();
-    this.enqueueTransition(async () => {
-      await this.preemptActiveJob(["uploading"]);
-      if (!this.isManualActionBlocked()) {
-        this.startUploadJob("manual");
-      }
-    });
+    this.enqueueTransition(
+      "backup",
+      async (capturedControlEpoch, capturedAccountEpoch) => {
+        await this.preemptActiveJob(["uploading"]);
+        if (
+          this.isTransitionStillValid(
+            capturedControlEpoch,
+            capturedAccountEpoch,
+          )
+        ) {
+          this.startUploadJob("manual");
+        }
+      },
+    );
   }
 
   async schedulePostMetaRestore(options: {
@@ -611,9 +648,16 @@ export class CoverBackupSchedulerCore implements CoverBackupScheduler {
     if (this.disposed) {
       return;
     }
+    const capturedControlEpoch = ++this.controlEpoch;
+    const capturedAccountEpoch = this.accountEpoch;
     this.clearScheduledTimer();
     await this.preemptActiveJob(["uploading"]);
-    if (this.disposed) {
+    await this.awaitPendingTransition();
+    if (
+      this.disposed ||
+      this.controlEpoch !== capturedControlEpoch ||
+      this.accountEpoch !== capturedAccountEpoch
+    ) {
       return;
     }
 
@@ -627,8 +671,14 @@ export class CoverBackupSchedulerCore implements CoverBackupScheduler {
           source: "meta-restore",
         },
       );
-      if (this.disposed) {
-        this.releaseCoverRestorePause();
+      if (
+        this.disposed ||
+        this.controlEpoch !== capturedControlEpoch ||
+        this.accountEpoch !== capturedAccountEpoch
+      ) {
+        if (!hadPauseBefore) {
+          this.releaseCoverRestorePause();
+        }
         return;
       }
       this.pendingRestoreState = saved;
@@ -653,6 +703,7 @@ export class CoverBackupSchedulerCore implements CoverBackupScheduler {
   startManualRestore(): void {
     if (
       this.isManualActionBlocked() ||
+      this.pendingDeletePromise !== null ||
       this.activeJobKind === "deleting" ||
       this.activeJobKind === "restoring" ||
       this.pendingTransitionPromise !== null
@@ -660,31 +711,58 @@ export class CoverBackupSchedulerCore implements CoverBackupScheduler {
       return;
     }
     this.clearScheduledTimer();
-    this.enqueueTransition(async () => {
-      await this.preemptActiveJob(["uploading"]);
-      if (this.isManualActionBlocked()) {
-        return;
-      }
-      const settings = await this.deps.cloudBackupSettingsRepo.getSettings();
-      const saved = await this.deps.coverBackupMetaRepo.savePendingCoverRestore(
-        {
-          includeSecretBucket: settings.includeSecretWings,
-          requestedAt: this.now(),
-          source: "manual",
-        },
-      );
-      if (this.isManualActionBlocked()) {
-        return;
-      }
-      this.pendingRestoreState = saved;
-      this.startRestoreJob("manual");
-    });
+    this.enqueueTransition(
+      "restore",
+      async (capturedControlEpoch, capturedAccountEpoch) => {
+        await this.preemptActiveJob(["uploading"]);
+        if (
+          !this.isTransitionStillValid(
+            capturedControlEpoch,
+            capturedAccountEpoch,
+          )
+        ) {
+          return;
+        }
+        const settings = await this.deps.cloudBackupSettingsRepo.getSettings();
+        if (
+          !this.isTransitionStillValid(
+            capturedControlEpoch,
+            capturedAccountEpoch,
+          )
+        ) {
+          return;
+        }
+        const saved =
+          await this.deps.coverBackupMetaRepo.savePendingCoverRestore({
+            includeSecretBucket: settings.includeSecretWings,
+            requestedAt: this.now(),
+            source: "manual",
+          });
+        if (
+          !this.isTransitionStillValid(
+            capturedControlEpoch,
+            capturedAccountEpoch,
+          )
+        ) {
+          await this.deps.coverBackupMetaRepo
+            .clearPendingCoverRestore()
+            .catch(() => undefined);
+          return;
+        }
+        this.pendingRestoreState = saved;
+        this.startRestoreJob("manual");
+      },
+    );
   }
 
   async cancelActiveOperation(): Promise<void> {
-    if (this.activeJobKind === "deleting") {
+    if (
+      this.activeJobKind === "deleting" ||
+      this.pendingDeletePromise !== null
+    ) {
       return;
     }
+    this.controlEpoch += 1;
     const wasRestoreOrPending =
       this.activeJobKind === "restoring" ||
       this.pendingRestoreState !== null ||
@@ -696,8 +774,8 @@ export class CoverBackupSchedulerCore implements CoverBackupScheduler {
     this.pendingRestoreState = null;
     this.activeJobAbortController?.abort();
 
-    await this.deps.coverBackupMetaRepo.clearPendingCoverRestore();
     await this.waitForIdle();
+    await this.deps.coverBackupMetaRepo.clearPendingCoverRestore();
 
     if (wasRestoreOrPending) {
       await this.safeSyncCoverExtractionQueue();
@@ -740,32 +818,50 @@ export class CoverBackupSchedulerCore implements CoverBackupScheduler {
       return;
     }
     const capturedAccountEpoch = this.accountEpoch;
+    const capturedControlEpoch = this.controlEpoch;
     const [settings, rawLocalCache, pendingRestore] = await Promise.all([
       this.deps.cloudBackupSettingsRepo.getSettings(),
       this.deps.coverBackupMetaRepo.getLocalManifestCache(),
       this.deps.coverBackupMetaRepo.getPendingCoverRestore(),
     ]);
-    if (this.disposed || this.accountEpoch !== capturedAccountEpoch) {
+    if (
+      this.disposed ||
+      this.accountEpoch !== capturedAccountEpoch ||
+      this.controlEpoch !== capturedControlEpoch
+    ) {
       return;
     }
 
     this.lastKnownIncludeSecretWings = settings.includeSecretWings;
     const accountKey = this.getAccountKey();
-    let localCache = rawLocalCache;
-    if (localCache !== null && localCache.accountKey !== accountKey) {
+    if (rawLocalCache !== null && rawLocalCache.accountKey !== accountKey) {
       await this.deps.coverBackupMetaRepo.clearLocalManifestCache();
-      localCache = null;
+      if (
+        this.disposed ||
+        this.accountEpoch !== capturedAccountEpoch ||
+        this.controlEpoch !== capturedControlEpoch
+      ) {
+        return;
+      }
+      this.pendingRestoreState = null;
+      this.updateSnapshot({
+        syncedCoverCount: 0,
+        syncedTotalBytes: 0,
+        lastSuccessAt: null,
+        pendingRestore: false,
+      });
+      return;
     }
 
-    const totals = computeSyncedTotals(localCache);
+    const totals = computeSyncedTotals(rawLocalCache);
     this.pendingRestoreState = pendingRestore;
     this.updateSnapshot({
       syncedCoverCount:
-        localCache !== null
+        rawLocalCache !== null
           ? totals.coverCount
           : (settings.lastCoverBackupCount ?? 0),
       syncedTotalBytes:
-        localCache !== null
+        rawLocalCache !== null
           ? totals.totalBytes
           : (settings.lastCoverBackupBytes ?? 0),
       lastSuccessAt: settings.lastCoverBackupAt,
@@ -777,14 +873,14 @@ export class CoverBackupSchedulerCore implements CoverBackupScheduler {
         : {}),
     });
 
-    if (
-      pendingRestore !== null &&
-      this.pauseReasons.size === 0 &&
-      this.activeJobPromise === null
-    ) {
-      const mode: JobMode =
-        pendingRestore.source === "manual" ? "manual" : "auto";
-      this.startRestoreJob(mode);
+    if (pendingRestore !== null && this.activeJobPromise === null) {
+      if (this.pauseReasons.size === 0) {
+        const mode: JobMode =
+          pendingRestore.source === "manual" ? "manual" : "auto";
+        this.startRestoreJob(mode);
+      } else if (this.hasOnlyTransientPreemptionReasons()) {
+        this.acquireCoverRestorePause();
+      }
     }
   }
 
@@ -808,6 +904,8 @@ export class CoverBackupSchedulerCore implements CoverBackupScheduler {
 
   async clearLocalStateForAccountChange(): Promise<void> {
     this.accountEpoch += 1;
+    this.controlEpoch += 1;
+    this.initialB1PurgeCheckedAccountEpoch = null;
     this.clearScheduledTimer();
     this.hasPendingAutoUpload = false;
     this.pendingRescheduleAfterJob = false;
@@ -818,7 +916,10 @@ export class CoverBackupSchedulerCore implements CoverBackupScheduler {
     await this.waitForIdle();
     await this.deps.coverBackupMetaRepo.clearAllForAccountChange();
     await this.deps.cloudBackupSettingsRepo.clearLastCoverBackupSuccess();
-    this.releaseCoverRestorePause();
+    if (this.holdingCoverRestorePause) {
+      await this.safeSyncCoverExtractionQueue();
+      this.releaseCoverRestorePause();
+    }
 
     if (!this.disposed) {
       this.updateSnapshot({
@@ -838,6 +939,7 @@ export class CoverBackupSchedulerCore implements CoverBackupScheduler {
 
   async resetForTest(): Promise<void> {
     this.disposed = true;
+    this.controlEpoch += 1;
     this.clearScheduledTimer();
     this.hasPendingAutoUpload = false;
     this.pendingRescheduleAfterJob = false;
@@ -845,12 +947,14 @@ export class CoverBackupSchedulerCore implements CoverBackupScheduler {
     this.lastMutationAt = 0;
     this.accountEpoch = 0;
     this.lastKnownIncludeSecretWings = null;
+    this.initialB1PurgeCheckedAccountEpoch = null;
     this.pendingRestoreState = null;
     this.viewportByScreen.clear();
     this.activeJobAbortController?.abort();
     await this.waitForIdle();
     this.releaseCoverRestorePause();
     this.pauseReasons.clear();
+    this.controlEpoch = 0;
     this.activeJobKind = null;
     this.activeJobAbortController = null;
     this.activeJobPromise = null;
@@ -863,6 +967,7 @@ export class CoverBackupSchedulerCore implements CoverBackupScheduler {
 
   dispose(): void {
     this.disposed = true;
+    this.controlEpoch += 1;
     this.clearScheduledTimer();
     this.hasPendingAutoUpload = false;
     this.pendingRescheduleAfterJob = false;
@@ -875,15 +980,77 @@ export class CoverBackupSchedulerCore implements CoverBackupScheduler {
     return this.disposed || this.pauseReasons.has("storage-maintenance");
   }
 
+  private isTransitionStillValid(
+    capturedControlEpoch: number,
+    capturedAccountEpoch: number,
+  ): boolean {
+    return (
+      !this.isManualActionBlocked() &&
+      this.controlEpoch === capturedControlEpoch &&
+      this.accountEpoch === capturedAccountEpoch &&
+      this.activeJobPromise === null &&
+      this.pendingDeletePromise === null
+    );
+  }
+
+  private hasOnlyTransientPreemptionReasons(): boolean {
+    return (
+      this.pauseReasons.size > 0 &&
+      !this.pauseReasons.has("unauthenticated") &&
+      !this.pauseReasons.has("missing-scope")
+    );
+  }
+
   private resolveRestingPhase(): "idle" | "paused" {
     return this.pauseReasons.size > 0 ? "paused" : "idle";
   }
 
-  private enqueueTransition(action: () => Promise<void>): void {
-    const transition = action().finally(() => {
+  private enqueueTransition(
+    kindLabel: "backup" | "restore",
+    action: (
+      capturedControlEpoch: number,
+      capturedAccountEpoch: number,
+    ) => Promise<void>,
+  ): void {
+    const capturedControlEpoch = this.controlEpoch;
+    const capturedAccountEpoch = this.accountEpoch;
+    const transition = (async () => {
+      try {
+        await action(capturedControlEpoch, capturedAccountEpoch);
+      } catch (error) {
+        const errorCode = toBackupErrorCode(error);
+        this.logger.error(
+          "backup",
+          `Manual cover ${kindLabel} failed`,
+          `mode=manual errorCode=${errorCode}`,
+        );
+        if (
+          !this.disposed &&
+          this.controlEpoch === capturedControlEpoch &&
+          this.accountEpoch === capturedAccountEpoch &&
+          this.activeJobPromise === null &&
+          this.pendingDeletePromise === null
+        ) {
+          this.updateSnapshot({
+            phase: "error",
+            mode: null,
+            errorCode,
+            errorMessage: getCloudBackupErrorMessage(errorCode),
+            pendingRestore: this.pendingRestoreState !== null,
+          });
+        }
+      }
+    })().finally(() => {
       this.pendingTransitionPromise = null;
     });
     this.pendingTransitionPromise = transition;
+  }
+
+  private async awaitPendingTransition(): Promise<void> {
+    const pending = this.pendingTransitionPromise;
+    if (pending !== null) {
+      await pending.catch(() => undefined);
+    }
   }
 
   private async preemptActiveJob(
@@ -937,12 +1104,16 @@ export class CoverBackupSchedulerCore implements CoverBackupScheduler {
       clearTimeout(this.scheduledTimer);
       this.scheduledTimer = null;
     }
+    this.scheduledTimerDueAt = null;
   }
 
   private scheduleUploadTimer(delayMs: number): void {
     this.clearScheduledTimer();
+    const safeDelayMs = Math.max(0, delayMs);
+    this.scheduledTimerDueAt = this.now() + safeDelayMs;
     this.scheduledTimer = setTimeout(() => {
       this.scheduledTimer = null;
+      this.scheduledTimerDueAt = null;
       if (
         this.disposed ||
         this.pauseReasons.size > 0 ||
@@ -951,12 +1122,8 @@ export class CoverBackupSchedulerCore implements CoverBackupScheduler {
       ) {
         return;
       }
-      if (this.activeJobPromise !== null) {
-        this.pendingRescheduleAfterJob = true;
-        return;
-      }
       this.startUploadJob("auto");
-    }, delayMs);
+    }, safeDelayMs);
   }
 
   private updateSnapshot(patch: Partial<CoverBackupProgressSnapshot>): void {
@@ -971,13 +1138,16 @@ export class CoverBackupSchedulerCore implements CoverBackupScheduler {
     }
   }
 
-  private isJobStale(ctx: JobGuardContext): boolean {
+  private isJobContextReplaced(ctx: JobGuardContext): boolean {
     return (
       this.disposed ||
-      ctx.signal.aborted ||
       this.activeJobId !== ctx.jobId ||
       this.accountEpoch !== ctx.accountEpoch
     );
+  }
+
+  private isJobStale(ctx: JobGuardContext): boolean {
+    return this.isJobContextReplaced(ctx) || ctx.signal.aborted;
   }
 
   private assertJobActive(ctx: JobGuardContext): void {
@@ -1073,20 +1243,22 @@ export class CoverBackupSchedulerCore implements CoverBackupScheduler {
     }
   }
 
-  private finalizeJob(trailingDelayMs: number | null): void {
-    this.activeJobPromise = null;
-    this.activeJobKind = null;
-    this.activeJobAbortController = null;
-    if (
-      !this.disposed &&
-      this.pauseReasons.size === 0 &&
-      this.pendingRestoreState === null &&
-      this.hasPendingAutoUpload &&
-      this.scheduledTimer === null &&
-      (trailingDelayMs !== null || this.pendingRescheduleAfterJob)
-    ) {
-      this.pendingRescheduleAfterJob = false;
-      this.scheduleUploadTimer(trailingDelayMs ?? this.batchCoalesceMs);
+  private finalizeJob(jobId: number, trailingDelayMs: number | null): void {
+    if (this.activeJobId === jobId) {
+      this.activeJobPromise = null;
+      this.activeJobKind = null;
+      this.activeJobAbortController = null;
+      if (
+        !this.disposed &&
+        this.pauseReasons.size === 0 &&
+        this.pendingRestoreState === null &&
+        this.hasPendingAutoUpload &&
+        this.scheduledTimer === null &&
+        (trailingDelayMs !== null || this.pendingRescheduleAfterJob)
+      ) {
+        this.pendingRescheduleAfterJob = false;
+        this.scheduleUploadTimer(trailingDelayMs ?? this.batchCoalesceMs);
+      }
     }
   }
 
@@ -1104,7 +1276,7 @@ export class CoverBackupSchedulerCore implements CoverBackupScheduler {
     const jobPromise = this.runUploadJob(ctx, mode, (delayMs) => {
       trailingDelayMs = delayMs;
     }).finally(() => {
-      this.finalizeJob(trailingDelayMs);
+      this.finalizeJob(jobId, trailingDelayMs);
     });
     this.activeJobPromise = jobPromise;
   }
@@ -1121,7 +1293,7 @@ export class CoverBackupSchedulerCore implements CoverBackupScheduler {
     this.activeJobAbortController = controller;
     this.acquireCoverRestorePause();
     const jobPromise = this.runRestoreJob(ctx, mode).finally(() => {
-      this.finalizeJob(null);
+      this.finalizeJob(jobId, null);
     });
     this.activeJobPromise = jobPromise;
   }
@@ -1130,12 +1302,17 @@ export class CoverBackupSchedulerCore implements CoverBackupScheduler {
     readonly disableAutoUpload: boolean;
   }): Promise<{ readonly deletedFiles: number }> {
     const startedAt = this.now();
+    this.controlEpoch += 1;
     this.clearScheduledTimer();
     this.hasPendingAutoUpload = false;
     this.pendingRescheduleAfterJob = false;
     await this.preemptActiveJob(["uploading", "restoring"]);
+    await this.awaitPendingTransition();
+    if (this.disposed) {
+      return { deletedFiles: 0 };
+    }
 
-    this.activeJobId += 1;
+    const jobId = ++this.activeJobId;
     const controller = new AbortController();
     this.activeJobKind = "deleting";
     this.activeJobAbortController = controller;
@@ -1144,7 +1321,10 @@ export class CoverBackupSchedulerCore implements CoverBackupScheduler {
     const jobPromise = (async () => {
       this.pendingRestoreState = null;
       await this.deps.coverBackupMetaRepo.clearPendingCoverRestore();
-      this.releaseCoverRestorePause();
+      if (this.holdingCoverRestorePause) {
+        await this.safeSyncCoverExtractionQueue();
+        this.releaseCoverRestorePause();
+      }
 
       this.updateSnapshot({
         phase: "deleting",
@@ -1226,7 +1406,7 @@ export class CoverBackupSchedulerCore implements CoverBackupScheduler {
         throw error;
       }
     })().finally(() => {
-      this.finalizeJob(null);
+      this.finalizeJob(jobId, null);
     });
 
     this.activeJobPromise = jobPromise;
@@ -1338,6 +1518,7 @@ export class CoverBackupSchedulerCore implements CoverBackupScheduler {
     mode: JobMode,
   ): Promise<void> {
     const startedAt = this.now();
+    let keepCoverRestorePause = false;
 
     try {
       const persistedPending =
@@ -1558,8 +1739,18 @@ export class CoverBackupSchedulerCore implements CoverBackupScheduler {
         error,
         updateSnapshotOnAutoAbort: true,
       });
+      if (
+        (isAbortError(error) || ctx.signal.aborted) &&
+        !this.disposed &&
+        this.pendingRestoreState !== null &&
+        this.hasOnlyTransientPreemptionReasons()
+      ) {
+        keepCoverRestorePause = true;
+      }
     } finally {
-      this.releaseCoverRestorePause();
+      if (!keepCoverRestorePause) {
+        this.releaseCoverRestorePause();
+      }
     }
   }
 
@@ -1723,7 +1914,9 @@ export class CoverBackupSchedulerCore implements CoverBackupScheduler {
       },
       params.ctx.signal,
     );
-    this.assertJobActive(params.ctx);
+    if (this.isJobContextReplaced(params.ctx)) {
+      throw new DOMException("Aborted", "AbortError");
+    }
 
     const prevManifestFileId = params.state.manifestFileId;
     params.state.manifestFileId = uploadedManifest.fileId;
@@ -1746,13 +1939,16 @@ export class CoverBackupSchedulerCore implements CoverBackupScheduler {
       lastCoverBackupCount: totals.coverCount,
       lastCoverBackupBytes: totals.totalBytes,
     });
-    this.assertJobActive(params.ctx);
+    if (this.isJobContextReplaced(params.ctx)) {
+      throw new DOMException("Aborted", "AbortError");
+    }
 
     this.updateSnapshot({
       syncedCoverCount: totals.coverCount,
       syncedTotalBytes: totals.totalBytes,
       lastSuccessAt: updatedAt,
     });
+    this.assertJobActive(params.ctx);
 
     const toDeleteManifestIds = new Set<string>(params.staleManifestFileIds);
     if (
@@ -1894,13 +2090,6 @@ export class CoverBackupSchedulerCore implements CoverBackupScheduler {
       });
     }
 
-    if (deletedCount > 0) {
-      this.logger.info(
-        "backup",
-        "Cover backup cleanup completed",
-        `deletedPacks=${deletedCount}`,
-      );
-    }
     return deletedCount;
   }
 
@@ -2006,6 +2195,7 @@ export class CoverBackupSchedulerCore implements CoverBackupScheduler {
     readonly scanBucket: ScannedBucketData;
     readonly remotePacks: readonly CloudCoverPackFileMetadata[] | undefined;
     readonly staleManifestFileIds: string[];
+    readonly remainingCompactBudget: number;
   }): Promise<{
     readonly deletedPacks: number;
     readonly compactedPacks: number;
@@ -2036,7 +2226,7 @@ export class CoverBackupSchedulerCore implements CoverBackupScheduler {
       compactLiveRatio: this.compactLiveRatio,
       tinyPackMaxBytes: this.tinyPackMaxBytes,
       tinyCoalesceMinCount: this.tinyCoalesceMinCount,
-      maxCompactPacksPerRun: this.maxCompactPacksPerRun,
+      maxCompactPacksPerRun: params.remainingCompactBudget,
       targetPackMaxBytes: this.batchTargetBytes,
     });
 
@@ -2186,12 +2376,15 @@ export class CoverBackupSchedulerCore implements CoverBackupScheduler {
 
       const targetBuckets: readonly CoverBackupBucket[] =
         settings.includeSecretWings ? ["b0", "b1"] : ["b0"];
+      const isUrgentB1Purge =
+        !settings.includeSecretWings &&
+        (localCache?.buckets.b1 !== undefined || prevIncludeSecret === true);
       const needsB1Purge =
         !settings.includeSecretWings &&
         (mode === "manual" ||
-          localCache === null ||
-          localCache.buckets.b1 !== undefined ||
-          prevIncludeSecret === true);
+          isUrgentB1Purge ||
+          (localCache === null &&
+            this.initialB1PurgeCheckedAccountEpoch !== ctx.accountEpoch));
 
       let totalMissingCount = 0;
       let totalMissingBytes = 0;
@@ -2235,6 +2428,8 @@ export class CoverBackupSchedulerCore implements CoverBackupScheduler {
       const anyLocalGcNeeded = [...bucketLocalGcNeeded.values()].some(Boolean);
       const extractionActive = this.isExtractionActive();
 
+      let autoDeferredForB0 = false;
+      let autoTrailingDelayMs: number | null = null;
       if (mode === "auto") {
         if (
           localCache !== null &&
@@ -2245,6 +2440,9 @@ export class CoverBackupSchedulerCore implements CoverBackupScheduler {
           if (this.mutationSeq === capturedMutationSeq) {
             this.hasPendingAutoUpload = false;
             this.pendingRescheduleAfterJob = false;
+          } else {
+            this.hasPendingAutoUpload = true;
+            this.pendingRescheduleAfterJob = true;
           }
           this.logger.info(
             "backup",
@@ -2258,30 +2456,37 @@ export class CoverBackupSchedulerCore implements CoverBackupScheduler {
           totalMissingCount >= this.batchMinCount ||
           totalMissingBytes >= this.batchTargetBytes;
 
-        if (!needsB1Purge && !reachesBatchThreshold) {
+        if (!reachesBatchThreshold) {
           if (extractionActive) {
-            return;
-          }
-          const sinceMutation = Math.max(0, this.now() - this.lastMutationAt);
-          const debounceRemaining = Math.min(
-            this.remainderDebounceMs,
-            Math.max(0, this.remainderDebounceMs - sinceMutation),
-          );
-          if (debounceRemaining > 0) {
-            scheduleTrailing(debounceRemaining);
-            return;
-          }
-          if (settings.lastCoverBackupAt !== null) {
-            const elapsed = this.now() - settings.lastCoverBackupAt;
-            const intervalRemaining = Math.min(
-              this.minIntervalMs,
-              Math.max(0, this.minIntervalMs - elapsed),
+            autoDeferredForB0 = true;
+          } else {
+            const sinceMutation = Math.max(0, this.now() - this.lastMutationAt);
+            const debounceRemaining = Math.min(
+              this.remainderDebounceMs,
+              Math.max(0, this.remainderDebounceMs - sinceMutation),
             );
-            if (intervalRemaining > 0) {
-              scheduleTrailing(intervalRemaining);
-              return;
+            if (debounceRemaining > 0) {
+              autoDeferredForB0 = true;
+              autoTrailingDelayMs = debounceRemaining;
+            } else if (settings.lastCoverBackupAt !== null) {
+              const elapsed = this.now() - settings.lastCoverBackupAt;
+              const intervalRemaining = Math.min(
+                this.minIntervalMs,
+                Math.max(0, this.minIntervalMs - elapsed),
+              );
+              if (intervalRemaining > 0) {
+                autoDeferredForB0 = true;
+                autoTrailingDelayMs = intervalRemaining;
+              }
             }
           }
+        }
+
+        if (autoDeferredForB0 && !isUrgentB1Purge) {
+          if (autoTrailingDelayMs !== null) {
+            scheduleTrailing(autoTrailingDelayMs);
+          }
+          return;
         }
       }
 
@@ -2290,7 +2495,7 @@ export class CoverBackupSchedulerCore implements CoverBackupScheduler {
         phase: "uploading",
         mode,
         processedCount: 0,
-        totalCount: totalMissingCount,
+        totalCount: autoDeferredForB0 ? 0 : totalMissingCount,
         errorCode: null,
         errorMessage: null,
       });
@@ -2303,9 +2508,14 @@ export class CoverBackupSchedulerCore implements CoverBackupScheduler {
 
       if (needsB1Purge) {
         deletedPacks += await this.purgeSecretBucket(ctx, accountKey);
+        this.initialB1PurgeCheckedAccountEpoch = ctx.accountEpoch;
       }
 
-      for (const bucket of targetBuckets) {
+      const bucketsToProcess: readonly CoverBackupBucket[] = autoDeferredForB0
+        ? []
+        : targetBuckets;
+
+      for (const bucket of bucketsToProcess) {
         const scanBucket = scanned.buckets[bucket];
         const cachedBucket = localCache?.buckets[bucket];
         const shouldHydrateRemote =
@@ -2448,6 +2658,10 @@ export class CoverBackupSchedulerCore implements CoverBackupScheduler {
             scanBucket,
             remotePacks,
             staleManifestFileIds,
+            remainingCompactBudget: Math.max(
+              0,
+              this.maxCompactPacksPerRun - compactedPacks,
+            ),
           });
           deletedPacks += gcResult.deletedPacks;
           compactedPacks += gcResult.compactedPacks;
@@ -2455,7 +2669,12 @@ export class CoverBackupSchedulerCore implements CoverBackupScheduler {
       }
 
       this.assertJobActive(ctx);
-      if (this.mutationSeq === capturedMutationSeq) {
+      if (autoDeferredForB0 && (totalMissingCount > 0 || anyLocalGcNeeded)) {
+        this.hasPendingAutoUpload = true;
+        if (autoTrailingDelayMs !== null) {
+          scheduleTrailing(autoTrailingDelayMs);
+        }
+      } else if (this.mutationSeq === capturedMutationSeq) {
         this.hasPendingAutoUpload = false;
         this.pendingRescheduleAfterJob = false;
       } else {
@@ -2473,7 +2692,9 @@ export class CoverBackupSchedulerCore implements CoverBackupScheduler {
         phase: this.resolveRestingPhase(),
         mode: null,
         processedCount,
-        totalCount: Math.max(totalMissingCount, processedCount),
+        totalCount: autoDeferredForB0
+          ? 0
+          : Math.max(totalMissingCount, processedCount),
         errorCode: null,
         errorMessage: null,
       });

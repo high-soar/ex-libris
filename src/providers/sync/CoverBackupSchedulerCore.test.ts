@@ -2581,41 +2581,36 @@ describe("CoverBackupSchedulerCore（アップロード・GC・b1パージ・プ
 
     // 6. scheduleUploadTimer コールバック発火時点で pendingRestoreState が立っている場合の早期 return
     await harness.db.volumes.update("vol-1", {
-      coverBlob: makeBlob(180, 1),
-      coverStatus: "ready",
+      coverBlob: null,
+      coverStatus: "pending",
     });
-    let enteredAuto!: () => void;
-    const waitAuto = new Promise<void>((resolve) => {
-      enteredAuto = resolve;
+    scheduler.notifyCoversChanged();
+    await harness.metaRepo.savePendingCoverRestore({
+      includeSecretBucket: false,
+      requestedAt: 200,
+      source: "meta-restore",
     });
-    let releaseAuto!: () => void;
-    const origGetPending = harness.metaRepo.getPendingCoverRestore.bind(
-      harness.metaRepo,
-    );
-    vi.spyOn(harness.metaRepo, "getPendingCoverRestore").mockImplementationOnce(
+    let enteredHydrateList!: () => void;
+    const waitHydrateList = new Promise<void>((resolve) => {
+      enteredHydrateList = resolve;
+    });
+    let releaseHydrateList!: () => void;
+    vi.spyOn(harness.client, "listCoverFiles").mockImplementationOnce(
       async () => {
-        enteredAuto();
+        enteredHydrateList();
         await new Promise<void>((resolve) => {
-          releaseAuto = resolve;
+          releaseHydrateList = resolve;
         });
-        return {
-          includeSecretBucket: false,
-          requestedAt: 200,
-          source: "meta-restore",
-        };
+        return [];
       },
     );
-    scheduler.notifyCoversChanged();
+    await scheduler.hydrateAndResume();
+    await waitHydrateList;
+    // 予約済みの 2s アップロードタイマーが pendingRestoreState !== null 下で発火し安全に早期 return すること
     await advanceClock(COVER_BACKUP_BATCH_COALESCE_MS);
-    await waitAuto;
-    // auto job が pendingRestore を返して pendingRestoreState を立てる直前にタイマー予約しておく
-    scheduler.notifyCoversChanged();
-    releaseAuto();
+    releaseHydrateList();
     await scheduler.waitForIdle();
-    await advanceClock(COVER_BACKUP_BATCH_COALESCE_MS);
-    await scheduler.cancelActiveOperation();
     vi.restoreAllMocks();
-    void origGetPending;
 
     // 7. 復元優先比較の全分岐（other の後に rep 登場、同 createdAt で packId 昇順両分岐、異 createdAt、manifest 同 updatedAt の fileId 降順両分岐）
     harness.client.reset();
@@ -3122,12 +3117,14 @@ describe("CoverBackupSchedulerCore（アップロード・GC・b1パージ・プ
       uploadsBeforeShorten,
     );
 
-    // 0 RTT 差分スキップ走査中に notifyCoversChanged が並行到着した場合、pendingRescheduleAfterJob=true で次変更を取りこぼさないこと
-    const origListActive = harness.rootsRepo.listActive.bind(harness.rootsRepo);
+    // 0 RTT 差分スキップ走査後（getLocalManifestCache 中）に notifyCoversChanged が並行到着した場合、pendingRescheduleAfterJob=true で次変更を取りこぼさないこと
+    const origGetLocalCache = harness.metaRepo.getLocalManifestCache.bind(
+      harness.metaRepo,
+    );
     let injectedConcurrentChange = false;
-    vi.spyOn(harness.rootsRepo, "listActive").mockImplementationOnce(
+    vi.spyOn(harness.metaRepo, "getLocalManifestCache").mockImplementationOnce(
       async () => {
-        const res = await origListActive();
+        const res = await origGetLocalCache();
         if (!injectedConcurrentChange) {
           injectedConcurrentChange = true;
           await harness.db.volumes.put(
@@ -3528,6 +3525,27 @@ describe("CoverBackupSchedulerCore（アップロード・GC・b1パージ・プ
     expect(await harness.metaRepo.getLocalManifestCache()).toBeNull();
     vi.restoreAllMocks();
 
+    // recordCoverBackupSuccess 待機中のアカウント切替(accountEpoch変化)でもスナップショット上書きせず中断すること
+    harness.client.reset();
+    await harness.metaRepo.clearAllForAccountChange();
+    const sRecordRace = harness.createScheduler();
+    let accSwitchRecordPromise: Promise<void> = Promise.resolve();
+    const origRecordSuccess =
+      harness.settingsRepo.recordCoverBackupSuccess.bind(harness.settingsRepo);
+    vi.spyOn(
+      harness.settingsRepo,
+      "recordCoverBackupSuccess",
+    ).mockImplementationOnce(async (input) => {
+      const updated = await origRecordSuccess(input);
+      accSwitchRecordPromise = sRecordRace.clearLocalStateForAccountChange();
+      return updated;
+    });
+    sRecordRace.startManualUpload();
+    await sRecordRace.waitForIdle();
+    await accSwitchRecordPromise;
+    expect(sRecordRace.getSnapshot().syncedCoverCount).toBe(0);
+    vi.restoreAllMocks();
+
     // 2. [P2 #6] Stage 2 自動 GC 上限 2 パックが b0 と b1 全体で共有され、1 同期で最大 2 パック超過しないこと
     harness.client.reset();
     await harness.metaRepo.clearAllForAccountChange();
@@ -3806,6 +3824,52 @@ describe("CoverBackupSchedulerCore（アップロード・GC・b1パージ・プ
         e.coverKey.includes("df-urgent-n2"),
       ),
     ).toBe(false);
+
+    // 抽出非稼働かつ 15m 最小間隔内の緊急 b1 パージ(ON→OFF)時は b1 パージを即時実行し、未退避 b0 端数 1 冊は 15m 後に自動送信予約されること
+    harness.extraction.snapshot = makeExtractionSnapshot({
+      phase: "idle",
+      pendingCount: 0,
+    });
+    await harness.settingsRepo.setIncludeSecretWings(true);
+    sUrgent.startManualUpload();
+    await sUrgent.waitForIdle();
+    expect(harness.client.getStoredCoverFiles({ bucket: "b1" }).length).toBe(2);
+    await harness.db.volumes.put(
+      makeVolume({
+        id: "vn-urgent-3",
+        seriesId: "series-norm",
+        rootFolderId: "root-normal",
+        volumeNumber: 3,
+        driveFileId: "df-urgent-n3",
+        coverBlob: makeBlob(180, 14),
+      }),
+    );
+    await harness.settingsRepo.setIncludeSecretWings(false);
+    sUrgent.notifyCoversChanged();
+    await advanceClock(COVER_BACKUP_BATCH_COALESCE_MS);
+    await sUrgent.waitForIdle();
+    // b1 は即時パージ済みだが、新規 b0 端数は 10s デバウンス＋15m 最小間隔でまだ送信されていない
+    expect(harness.client.getStoredCoverFiles({ bucket: "b1" })).toHaveLength(
+      0,
+    );
+    const cacheRightAfterUrgent =
+      await harness.metaRepo.getLocalManifestCache();
+    expect(
+      cacheRightAfterUrgent?.buckets.b0?.entries.some((e) =>
+        e.coverKey.includes("df-urgent-n3"),
+      ),
+    ).toBe(false);
+    // 予約されたトレーリングタイマー（10s デバウンス + 15m 最小間隔）経過後に新規 b0 端数が自動送信されること
+    await advanceClock(COVER_BACKUP_REMAINDER_DEBOUNCE_MS);
+    await sUrgent.waitForIdle();
+    await advanceClock(COVER_BACKUP_MIN_INTERVAL_MS);
+    await sUrgent.waitForIdle();
+    const cacheAfterTrailing = await harness.metaRepo.getLocalManifestCache();
+    expect(
+      cacheAfterTrailing?.buckets.b0?.entries.some((e) =>
+        e.coverKey.includes("df-urgent-n3"),
+      ),
+    ).toBe(true);
 
     // 4. [P3 #1] hydrateAndResume() がアカウント不一致キャッシュ検出時に旧アカウントの lastCoverBackup* 表示と pendingRestore 自動再開を抑止すること
     await harness.metaRepo.saveLocalManifestCache({
