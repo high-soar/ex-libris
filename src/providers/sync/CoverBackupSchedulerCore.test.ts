@@ -3918,4 +3918,83 @@ describe("CoverBackupSchedulerCore（アップロード・GC・b1パージ・プ
     await sMismatch.waitForIdle();
     vi.restoreAllMocks();
   });
+
+  it("起動時 storageHealth.phase === 'initializing' の間は pendingRestore で cover-restore 一時停止を先行確保しつつ復元を保留し、ready 遷移後の再 hydrateAndResume で自動開始すること (AC-BK-22)", async () => {
+    const v1 = makeVolume({
+      id: "vol-init-1",
+      driveFileId: "df-init-1",
+      coverBlob: makeBlob(200, 1),
+      coverStatus: "ready",
+    });
+    await harness.db.driveSyncRoots.put(makeRoot());
+    await harness.db.series.put(makeSeries());
+    await harness.db.volumes.put(v1);
+
+    // 1. 事前にクラウドへ 1 パック保存しておく
+    const uploader = harness.createScheduler();
+    uploader.startManualUpload();
+    await uploader.waitForIdle();
+    expect(harness.client.getStoredCoverFiles()).toHaveLength(2);
+
+    // 2. ローカル表紙を pending に戻し、pendingCoverRestore を永続化
+    await harness.db.volumes.update("vol-init-1", {
+      coverBlob: null,
+      coverStatus: "pending",
+    });
+    await harness.metaRepo.savePendingCoverRestore({
+      includeSecretBucket: false,
+      requestedAt: 50_000,
+      source: "meta-restore",
+    });
+
+    // 3. storageHealth.phase === "initializing" 下で hydrateAndResume() ->
+    //    STORAGE_UNHEALTHY 誤スキップせず cover-restore を先行確保し、offline 解除時も早計起動しない
+    harness.storageHealth = makeStorageHealth({ phase: "initializing" });
+    harness.extraction.pause.mockClear();
+    harness.extraction.resume.mockClear();
+    harness.logger.clear();
+
+    const bootScheduler = harness.createScheduler();
+    bootScheduler.pause("offline");
+    await bootScheduler.hydrateAndResume();
+    expect(bootScheduler.getSnapshot().pendingRestore).toBe(true);
+    expect(harness.extraction.pause).toHaveBeenCalledWith("cover-restore");
+    expect(harness.extraction.resume).not.toHaveBeenCalledWith("cover-restore");
+
+    // initializing 中に offline 解除されても STORAGE_UNHEALTHY で落ちず cover-restore を維持すること
+    bootScheduler.resume("offline");
+    await bootScheduler.waitForIdle();
+    expect(harness.extraction.resume).not.toHaveBeenCalledWith("cover-restore");
+    expect(
+      harness.logger
+        .getEntries()
+        .some((e) => e.detail?.includes("STORAGE_UNHEALTHY")),
+    ).toBe(false);
+
+    // unauthenticated / missing-scope 停止中に initializing で hydrate しても cover-restore は確保しないこと
+    const unauthBoot = harness.createScheduler();
+    unauthBoot.pause("unauthenticated");
+    harness.extraction.pause.mockClear();
+    await unauthBoot.hydrateAndResume();
+    expect(harness.extraction.pause).not.toHaveBeenCalledWith("cover-restore");
+
+    const missingScopeBoot = harness.createScheduler();
+    missingScopeBoot.pause("missing-scope");
+    harness.extraction.pause.mockClear();
+    await missingScopeBoot.hydrateAndResume();
+    expect(harness.extraction.pause).not.toHaveBeenCalledWith("cover-restore");
+
+    // 4. storageHealth.phase === "ready" 到達後の再 hydrateAndResume() で自動復元が完走すること
+    harness.storageHealth = makeStorageHealth({
+      phase: "ready",
+      healthKind: "healthy",
+    });
+    await bootScheduler.hydrateAndResume();
+    await bootScheduler.waitForIdle();
+    expect((await harness.db.volumes.get("vol-init-1"))?.coverStatus).toBe(
+      "ready",
+    );
+    expect(await harness.metaRepo.getPendingCoverRestore()).toBeNull();
+    expect(harness.extraction.resume).toHaveBeenCalledWith("cover-restore");
+  });
 });
