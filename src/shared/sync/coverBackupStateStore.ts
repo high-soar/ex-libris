@@ -19,13 +19,28 @@ export interface CoverBackupState extends CoverBackupProgressSnapshot {
   readonly applySnapshot: (snapshot: CoverBackupProgressSnapshot) => void;
 }
 
-export const useCoverBackupStateStore = create<CoverBackupState>(() => ({
+export const useCoverBackupStateStore = create<CoverBackupState>((set) => ({
   ...INITIAL_COVER_BACKUP_SNAPSHOT,
-  applySnapshot: () => {
-    throw new Error("Not implemented");
+  applySnapshot: (snapshot) => {
+    set({
+      phase: snapshot.phase,
+      mode: snapshot.mode,
+      pauseReasons: [...snapshot.pauseReasons],
+      processedCount: snapshot.processedCount,
+      totalCount: snapshot.totalCount,
+      syncedCoverCount: snapshot.syncedCoverCount,
+      syncedTotalBytes: snapshot.syncedTotalBytes,
+      lastSuccessAt: snapshot.lastSuccessAt,
+      pendingRestore: snapshot.pendingRestore,
+      errorCode: snapshot.errorCode,
+      errorMessage: snapshot.errorMessage,
+    });
   },
 }));
 
 export function resetCoverBackupState(): void {
-  throw new Error("Not implemented");
+  useCoverBackupStateStore.setState({
+    ...INITIAL_COVER_BACKUP_SNAPSHOT,
+    pauseReasons: [],
+  });
 }

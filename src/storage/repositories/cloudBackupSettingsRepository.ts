@@ -18,6 +18,11 @@ export const CLOUD_BACKUP_SETTINGS_META_KEY = "cloudBackupSettingsJson";
 export const CLOUD_BACKUP_SETTINGS_SCHEMA_VERSION = 1;
 
 const CONTENT_HASH_PATTERN = /^[0-9a-f]{64}$/;
+const FORBIDDEN_JSON_KEYS: ReadonlySet<string> = new Set([
+  "__proto__",
+  "constructor",
+  "prototype",
+]);
 const COUNT_KEYS = [
   "roots",
   "series",
@@ -83,6 +88,20 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+function isNullableNonNegativeFinite(value: unknown): value is number | null {
+  return (
+    value === null ||
+    (typeof value === "number" && Number.isFinite(value) && value >= 0)
+  );
+}
+
+function isNullableNonNegativeSafeInt(value: unknown): value is number | null {
+  return (
+    value === null ||
+    (typeof value === "number" && Number.isSafeInteger(value) && value >= 0)
+  );
+}
+
 function cloneSettings(settings: CloudBackupSettings): CloudBackupSettings {
   return {
     ...settings,
@@ -123,14 +142,21 @@ function parseStoredSettings(
 ):
   | { readonly ok: true; readonly settings: CloudBackupSettings }
   | { readonly ok: false; readonly reason: StorageCorruptionReason } {
+  let hasForbiddenKey = false;
   let parsed: unknown;
   try {
-    parsed = JSON.parse(rawValue);
+    parsed = JSON.parse(rawValue, (key, value: unknown) => {
+      if (FORBIDDEN_JSON_KEYS.has(key)) {
+        hasForbiddenKey = true;
+      }
+      return value;
+    });
   } catch {
     return { ok: false, reason: "invalid-json" };
   }
 
   if (
+    hasForbiddenKey ||
     !isPlainObject(parsed) ||
     !hasOwn(parsed, "version") ||
     parsed.version !== CLOUD_BACKUP_SETTINGS_SCHEMA_VERSION
@@ -161,12 +187,7 @@ function parseStoredSettings(
   }
 
   const lastSuccessAt = parsed.lastSuccessAt;
-  if (
-    lastSuccessAt !== null &&
-    (typeof lastSuccessAt !== "number" ||
-      !Number.isFinite(lastSuccessAt) ||
-      lastSuccessAt < 0)
-  ) {
+  if (!isNullableNonNegativeFinite(lastSuccessAt)) {
     return { ok: false, reason: "invalid-schema" };
   }
 
@@ -180,12 +201,7 @@ function parseStoredSettings(
   }
 
   const lastSuccessByteSize = parsed.lastSuccessByteSize;
-  if (
-    lastSuccessByteSize !== null &&
-    (typeof lastSuccessByteSize !== "number" ||
-      !Number.isSafeInteger(lastSuccessByteSize) ||
-      lastSuccessByteSize < 0)
-  ) {
+  if (!isNullableNonNegativeSafeInt(lastSuccessByteSize)) {
     return { ok: false, reason: "invalid-schema" };
   }
 
@@ -207,20 +223,53 @@ function parseStoredSettings(
     lastSuccessCounts = parsedCounts;
   }
 
+  // v0.7 互換: 未定義時は既定値へ透過正規化し、存在時のみ厳格検証する
+  let coverBackupEnabled = DEFAULT_CLOUD_BACKUP_SETTINGS.coverBackupEnabled;
+  if (hasOwn(parsed, "coverBackupEnabled")) {
+    if (typeof parsed.coverBackupEnabled !== "boolean") {
+      return { ok: false, reason: "invalid-schema" };
+    }
+    coverBackupEnabled = parsed.coverBackupEnabled;
+  }
+
+  let lastCoverBackupAt: number | null = null;
+  if (hasOwn(parsed, "lastCoverBackupAt")) {
+    if (!isNullableNonNegativeFinite(parsed.lastCoverBackupAt)) {
+      return { ok: false, reason: "invalid-schema" };
+    }
+    lastCoverBackupAt = parsed.lastCoverBackupAt;
+  }
+
+  let lastCoverBackupCount: number | null = null;
+  if (hasOwn(parsed, "lastCoverBackupCount")) {
+    if (!isNullableNonNegativeSafeInt(parsed.lastCoverBackupCount)) {
+      return { ok: false, reason: "invalid-schema" };
+    }
+    lastCoverBackupCount = parsed.lastCoverBackupCount;
+  }
+
+  let lastCoverBackupBytes: number | null = null;
+  if (hasOwn(parsed, "lastCoverBackupBytes")) {
+    if (!isNullableNonNegativeSafeInt(parsed.lastCoverBackupBytes)) {
+      return { ok: false, reason: "invalid-schema" };
+    }
+    lastCoverBackupBytes = parsed.lastCoverBackupBytes;
+  }
+
   return {
     ok: true,
     settings: {
       autoBackupEnabled: parsed.autoBackupEnabled,
       includeSecretWings: parsed.includeSecretWings,
-      coverBackupEnabled: true,
+      coverBackupEnabled,
       lastSuccessAt,
       lastSuccessKind,
       lastSuccessByteSize,
       lastSuccessContentHash,
       lastSuccessCounts,
-      lastCoverBackupAt: null,
-      lastCoverBackupCount: null,
-      lastCoverBackupBytes: null,
+      lastCoverBackupAt,
+      lastCoverBackupCount,
+      lastCoverBackupBytes,
     },
   };
 }
@@ -313,8 +362,14 @@ export class DexieCloudBackupSettingsRepository implements CloudBackupSettingsRe
     });
   }
 
-  async setCoverBackupEnabled(_enabled: boolean): Promise<CloudBackupSettings> {
-    throw new Error("Not implemented");
+  setCoverBackupEnabled(enabled: boolean): Promise<CloudBackupSettings> {
+    return this.enqueue(async () => {
+      const current = await this.readSettingsInternal();
+      return this.writeSettingsInternal({
+        ...current,
+        coverBackupEnabled: enabled,
+      });
+    });
   }
 
   recordBackupSuccess(
@@ -357,13 +412,37 @@ export class DexieCloudBackupSettingsRepository implements CloudBackupSettingsRe
     });
   }
 
-  async recordCoverBackupSuccess(
-    _input: RecordCoverBackupSuccessInput,
+  recordCoverBackupSuccess(
+    input: RecordCoverBackupSuccessInput,
   ): Promise<CloudBackupSettings> {
-    throw new Error("Not implemented");
+    return this.enqueue(async () => {
+      const current = await this.readSettingsInternal();
+      return this.writeSettingsInternal({
+        ...current,
+        lastCoverBackupAt: input.lastCoverBackupAt,
+        lastCoverBackupCount: input.lastCoverBackupCount,
+        lastCoverBackupBytes: input.lastCoverBackupBytes,
+      });
+    });
   }
 
-  async clearLastCoverBackupSuccess(): Promise<CloudBackupSettings> {
-    throw new Error("Not implemented");
+  clearLastCoverBackupSuccess(): Promise<CloudBackupSettings> {
+    return this.enqueue(async () => {
+      const current = await this.readSettingsInternal();
+      const hasAnyLastCoverSuccess = [
+        current.lastCoverBackupAt,
+        current.lastCoverBackupCount,
+        current.lastCoverBackupBytes,
+      ].some((value) => value !== null);
+      if (!hasAnyLastCoverSuccess) {
+        return current;
+      }
+      return this.writeSettingsInternal({
+        ...current,
+        lastCoverBackupAt: null,
+        lastCoverBackupCount: null,
+        lastCoverBackupBytes: null,
+      });
+    });
   }
 }
