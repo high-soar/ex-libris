@@ -670,12 +670,14 @@ export async function runCloudBackupRestore(
   deps.coverExtractionScheduler.pause("storage-maintenance");
   deps.metadataEnrichmentScheduler.pause("storage-maintenance");
   deps.cloudBackupScheduler.pause("storage-maintenance");
+  deps.coverBackupScheduler?.pause("storage-maintenance");
   try {
     return await executeCloudBackupRestore(deps, logger, startedAt, now);
   } finally {
     deps.coverExtractionScheduler.resume("storage-maintenance");
     deps.metadataEnrichmentScheduler.resume("storage-maintenance");
     deps.cloudBackupScheduler.resume("storage-maintenance");
+    deps.coverBackupScheduler?.resume("storage-maintenance");
   }
 }
 
@@ -693,6 +695,7 @@ async function executeCloudBackupRestore(
     );
 
     await deps.cloudBackupScheduler.waitForIdle();
+    await deps.coverBackupScheduler?.waitForIdle();
     throwIfAborted(deps.signal);
 
     const bytes = await deps.driveAppDataClient.downloadBackup(
@@ -726,6 +729,15 @@ async function executeCloudBackupRestore(
         lastSuccessCounts: restoredCounts,
       }),
     );
+
+    if (deps.coverBackupScheduler !== undefined) {
+      const coverBackupScheduler = deps.coverBackupScheduler;
+      await safePostRestoreStep(logger, "cover-backup-post-restore", () =>
+        coverBackupScheduler.schedulePostMetaRestore({
+          includeSecretBucket: payload.includesSecretWings,
+        }),
+      );
+    }
 
     await safePostRestoreStep(logger, "cover-sync-queue", () =>
       deps.coverExtractionScheduler.syncQueue(),
